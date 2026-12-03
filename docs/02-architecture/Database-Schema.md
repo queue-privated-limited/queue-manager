@@ -1,0 +1,210 @@
+# Database Schema Design (`QM-8`)
+
+> **Jira Traceability**: `QM-8` (Set up PostgreSQL and Prisma schema with initial migrations)
+
+---
+
+## Privacy, Concurrency & Multi-Tenancy Rules
+
+1. **Token Uniqueness & Concurrency**: `QueueEntry` enforces `@@unique([locationId, queueDate, tokenNumber])`. Token allocation must run inside a `prisma.$transaction` locking the `ServiceLocation` row (`SELECT ... FOR UPDATE`) or using an atomic daily counter so concurrent online + walk-in requests never collide.
+2. **Timezone-Safe Queue Dates**: `queueDate` is computed using `ServiceLocation.timezone` (e.g., `Asia/Kolkata`), never server-local/UTC midnight.
+3. **PII & Non-PHI Policy (GDPR / India DPDP Act 2023)**:
+   - Walk-in intake captures `smsConsent` before dispatching SMS/WhatsApp.
+   - `QueueEntry.notes` is strictly for **non-clinical operational notes** (e.g., *"requested callback"*, *"wheelchair needed"*), never medical diagnoses/PHI.
+   - Support soft-delete (`deletedAt`) and PII anonymization (`anonymizedAt`) for retention compliance.
+
+---
+
+## Core Schema (PostgreSQL / Prisma)
+
+```prisma
+enum Role {
+  USER
+  OPERATOR
+  SERVICE_PROVIDER
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+enum QueueStatus {
+  WAITING
+  NOTIFIED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum EntryType {
+  ONLINE
+  WALK_IN
+}
+
+enum NotificationChannel {
+  PUSH
+  SMS
+  WHATSAPP
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  members   ServiceProviderProfile[]
+  locations ServiceLocation[]
+}
+
+model User {
+  id           String    @id @default(cuid())
+  name         String
+  email        String    @unique
+  passwordHash String
+  dob          DateTime?
+  phone        String?   // Required before joining online queue or collected at join
+  role         Role      @default(USER)
+  isVerified   Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
+
+  serviceProfile      ServiceProviderProfile?
+  operatorAt          LocationOperator[]
+  queueEntries        QueueEntry[]
+  refreshTokens       RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
+  auditLogs           AuditLog[]
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model ServiceProviderProfile {
+  id             String       @id @default(cuid())
+  userId         String       @unique
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  category       String       // e.g., "Clinic", "Hospital", "Salon", "College"
+  specialty      String?
+  bio            String?
+}
+
+model ServiceLocation {
+  id              String       @id @default(cuid())
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name            String
+  address         String?
+  timezone        String       @default("Asia/Kolkata")
+  isQueueOpen     Boolean      @default(true)
+  notifyThreshold Int          @default(2)
+  createdAt       DateTime     @default(now())
+  deletedAt       DateTime?
+
+  operators    LocationOperator[]
+  queueEntries QueueEntry[]
+}
+
+model LocationOperator {
+  id         String          @id @default(cuid())
+  locationId String
+  location   ServiceLocation @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  isActive   Boolean         @default(true)
+
+  @@unique([locationId, userId])
+}
+
+model QueueEntry {
+  id               String            @id @default(cuid())
+  locationId       String
+  location         ServiceLocation   @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  userId           String?           // Nullable for unregistered walk-ins
+  user             User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  patientName      String
+  gender           Gender?
+  age              Int?
+  phoneNumber      String
+  smsConsent       Boolean           @default(false)
+  idempotencyKey   String?           @unique
+
+  tokenNumber      Int
+  queueDate        DateTime          @db.Date
+  entryType        EntryType         @default(ONLINE)
+  status           QueueStatus       @default(WAITING)
+  notes            String?           // Non-clinical operational notes only
+  notifiedAt       DateTime?
+  completedAt      DateTime?
+  anonymizedAt     DateTime?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  notifications    NotificationLog[]
+
+  @@unique([locationId, queueDate, tokenNumber])
+  @@index([locationId, queueDate, status])
+}
+
+model NotificationLog {
+  id                String              @id @default(cuid())
+  queueEntryId      String
+  queueEntry        QueueEntry          @relation(fields: [queueEntryId], references: [id], onDelete: Cascade)
+  channel           NotificationChannel
+  status            NotificationStatus  @default(PENDING)
+  providerMessageId String?
+  errorMessage      String?
+  createdAt         DateTime            @default(now())
+
+  @@index([queueEntryId])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action     String   // e.g., "OPERATOR_INVITED", "WALKIN_CREATED", "NOTES_UPDATED"
+  entityType String
+  entityId   String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+}
+```
