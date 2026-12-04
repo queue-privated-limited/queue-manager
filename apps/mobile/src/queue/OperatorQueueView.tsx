@@ -14,6 +14,7 @@ import { PhoneSchema, type Gender, type QueueEntryDto, type ServiceLocationDto }
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
 import { useQueueLiveSync } from "./useQueueLiveSync";
 import { LiveSyncBanner } from "./LiveSyncBanner";
+import { liveQueueState } from "./liveQueueState";
 
 const GENDERS: Gender[] = ["MALE", "FEMALE", "OTHER"];
 
@@ -31,6 +32,9 @@ export function OperatorQueueView() {
   const [locations, setLocations] = useState<ServiceLocationDto[]>([]);
   const [selectedLocationId, setSelectedLocationId] = useState<string | null>(null);
   const [entries, setEntries] = useState<QueueEntryDto[]>([]);
+  // Live-queue load state, separate from form errors, so "empty" is shown only after a load (QM-32).
+  const [queueLoaded, setQueueLoaded] = useState(false);
+  const [queueError, setQueueError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -75,20 +79,21 @@ export function OperatorQueueView() {
   const loadLiveQueue = useCallback(
     async (locationId: string) => {
       if (!tokens?.accessToken) return;
-      setError(null);
+      setQueueError(null);
       try {
         const liveRes = await fetch(
           `${API_BASE_URL}/queue/live?locationId=${encodeURIComponent(locationId)}`,
           { headers: { Authorization: `Bearer ${tokens.accessToken}` } },
         );
         if (!liveRes.ok) {
-          setError(await readApiErrorMessage(liveRes, "Unable to load live queue."));
+          setQueueError(await readApiErrorMessage(liveRes, "Unable to load live queue."));
           return;
         }
         const liveData = (await liveRes.json()) as { entries: QueueEntryDto[] };
         setEntries(liveData.entries ?? []);
+        setQueueLoaded(true);
       } catch {
-        setError("Network error while loading live queue.");
+        setQueueError("Network error while loading live queue.");
       }
     },
     [tokens?.accessToken],
@@ -99,10 +104,12 @@ export function OperatorQueueView() {
   }, [loadLocations]);
 
   useEffect(() => {
+    // A different location starts unloaded, so its first render is "loading", not "empty".
+    setQueueLoaded(false);
+    setQueueError(null);
+    setEntries([]);
     if (selectedLocationId) {
       void loadLiveQueue(selectedLocationId);
-    } else {
-      setEntries([]);
     }
   }, [selectedLocationId, loadLiveQueue]);
 
@@ -261,6 +268,8 @@ export function OperatorQueueView() {
     );
   }
 
+  const queueState = liveQueueState({ loaded: queueLoaded, error: queueError, count: entries.length });
+
   if (locations.length === 0) {
     return (
       <View style={styles.center}>
@@ -384,7 +393,9 @@ export function OperatorQueueView() {
       </View>
 
       <View style={styles.liveHeader}>
-        <Text style={styles.sectionTitle}>Live Queue ({entries.length})</Text>
+        <Text style={styles.sectionTitle} accessibilityRole="header">
+          Live Queue ({queueLoaded ? entries.length : "…"})
+        </Text>
         <View style={styles.headerActions}>
           <Pressable
             style={[styles.callNextBtn, callingNext && styles.primaryBtnDisabled]}
@@ -407,7 +418,27 @@ export function OperatorQueueView() {
         </View>
       </View>
 
-      {entries.length === 0 ? (
+      {queueError && queueLoaded ? (
+        <Text style={styles.error} accessibilityRole="alert">
+          {queueError} Showing the last loaded queue.
+        </Text>
+      ) : null}
+
+      {queueState === "loading" ? (
+        <View style={styles.center}>
+          <ActivityIndicator />
+          <Text style={styles.muted}>Loading live queue...</Text>
+        </View>
+      ) : queueState === "error" ? (
+        <View style={styles.center}>
+          <Text style={styles.error} accessibilityRole="alert">
+            {queueError}
+          </Text>
+          <Pressable style={styles.retryBtn} onPress={() => void handleRefresh()} accessibilityRole="button">
+            <Text style={styles.retryBtnText}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : queueState === "empty" ? (
         <Text style={styles.muted}>No active tokens in queue.</Text>
       ) : (
         entries.map((entry) => {
