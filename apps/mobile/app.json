@@ -7,6 +7,12 @@
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
+    "ios": {
+      "bundleIdentifier": "com.queuemanager.app"
+    },
+    "android": {
+      "package": "com.queuemanager.app"
+    },
     "plugins": ["expo-router"]
   }
 }
