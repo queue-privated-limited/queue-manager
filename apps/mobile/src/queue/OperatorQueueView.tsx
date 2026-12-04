@@ -326,7 +326,7 @@ export function OperatorQueueView() {
         />
         <TextInput
           style={styles.input}
-          placeholder="Phone Number (e.g. +919876543210)"
+          placeholder="Phone Number (e.g. 98765 43210)"
           value={phoneNumber}
           onChangeText={setPhoneNumber}
           keyboardType="phone-pad"

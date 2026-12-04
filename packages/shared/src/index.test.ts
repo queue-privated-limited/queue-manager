@@ -4,6 +4,7 @@ import {
   HealthResponseSchema,
   InviteOperatorRequestSchema,
   JoinQueueRequestSchema,
+  PhoneSchema,
   ProfileDtoSchema,
   RegisterRequestSchema,
   SelfRegisterRoleSchema,
@@ -100,6 +101,46 @@ describe("@qm/shared schemas", () => {
         organizationName: null,
       }).phone,
     ).toBeNull();
+  });
+
+  // QM-33 (product decision): 10-digit Indian mobiles get +91 added automatically;
+  // everything else must already be E.164.
+  it.each([
+    ["9876543210", "+919876543210"],
+    ["98765 43210", "+919876543210"],
+    ["98765-43210", "+919876543210"],
+    ["(987) 654-3210", "+919876543210"],
+    ["09876543210", "+919876543210"],
+    ["919876543210", "+919876543210"],
+    ["+91 98765 43210", "+919876543210"],
+    [" +14155551234 ", "+14155551234"],
+    ["+44 20 7946 0958", "+442079460958"],
+  ])("normalizes %j to E.164 %s", (input, expected) => {
+    expect(PhoneSchema.parse(input)).toBe(expected);
+  });
+
+  it.each(["123", "abcdefg", "5876543210", "+0123456789", "+91 98765", "++919876543210", "+1234567890123456"])(
+    "rejects %j with a clear message",
+    (input) => {
+      const res = PhoneSchema.safeParse(input);
+      expect(res.success).toBe(false);
+      if (!res.success) expect(res.error.issues[0]?.message).toMatch(/valid phone number/);
+    },
+  );
+
+  it("applies the same phone rule to walk-in and online queue join", () => {
+    expect(
+      WalkInRequestSchema.parse({
+        locationId: "loc_1",
+        patientName: "Asha",
+        phoneNumber: "98765 43210",
+        smsConsent: true,
+      }).phoneNumber,
+    ).toBe("+919876543210");
+    expect(
+      JoinQueueRequestSchema.safeParse({ locationId: "loc_1", phoneNumber: "abcdefg", idempotencyKey: "k-123456789" })
+        .success,
+    ).toBe(false);
   });
 
   it("validates invite-operator payload", () => {
