@@ -1,9 +1,23 @@
+import { isIP } from "node:net";
+
 interface Bucket {
   count: number;
   resetAt: number;
 }
 
 const buckets = new Map<string, Bucket>();
+
+/** How often expired buckets are swept, so rotating keys can't grow memory without bound (QM-34). */
+const SWEEP_INTERVAL_MS = 60_000;
+let lastSweepAt = 0;
+
+function sweepExpired(now: number): void {
+  if (now - lastSweepAt < SWEEP_INTERVAL_MS) return;
+  lastSweepAt = now;
+  for (const [key, bucket] of buckets) {
+    if (bucket.resetAt <= now) buckets.delete(key);
+  }
+}
 
 /**
  * Simple in-memory fixed-window rate limiter for auth & sensitive endpoints.
@@ -14,6 +28,7 @@ export function checkRateLimit(
   windowMs = 60_000,
 ): { allowed: boolean; remaining: number; resetAt: number } {
   const now = Date.now();
+  sweepExpired(now);
   const existing = buckets.get(key);
 
   if (!existing || existing.resetAt <= now) {
@@ -34,15 +49,28 @@ export function checkRateLimit(
   };
 }
 
+/**
+ * Header set by the trusted edge proxy with the real client IP.
+ *
+ * Render sits behind Cloudflare, which sets `CF-Connecting-IP` to the real client and rejects
+ * requests that try to set it themselves (measured on the live service, QM-34). Never use
+ * `X-Forwarded-For`: Render keeps client-supplied entries on the left, so it can be spoofed.
+ * Hosts behind a different proxy set TRUSTED_CLIENT_IP_HEADER to the header that proxy sets.
+ */
+const DEFAULT_TRUSTED_CLIENT_IP_HEADER = "cf-connecting-ip";
+
 export function getClientIp(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first;
-  }
-  return request.headers.get("x-real-ip")?.trim() || "unknown";
+  const header = (process.env.TRUSTED_CLIENT_IP_HEADER || DEFAULT_TRUSTED_CLIENT_IP_HEADER).toLowerCase();
+  const value = request.headers.get(header)?.trim();
+  // A single, well-formed IP only; anything else (lists, junk) is not trusted.
+  return value && isIP(value) ? value : "unknown";
 }
 
 export function resetRateLimiterForTests(): void {
   buckets.clear();
+  lastSweepAt = 0;
+}
+
+export function bucketCountForTests(): number {
+  return buckets.size;
 }

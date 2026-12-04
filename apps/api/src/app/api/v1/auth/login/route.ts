@@ -17,6 +17,12 @@ export async function POST(request: Request) {
   if (!body.ok) return body.response;
 
   const { email, password } = body.data;
+  // Per-account cap (QM-34): brute force against one account is limited however many IPs are used.
+  const accountLimit = checkRateLimit(`auth:login:account:${email}`, 10, 15 * 60_000);
+  if (!accountLimit.allowed) {
+    return apiError(429, "RATE_LIMITED", "Too many login attempts for this account. Try again later.");
+  }
+
   const prisma = getPrisma();
 
   const user = await prisma.user.findUnique({

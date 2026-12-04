@@ -30,6 +30,9 @@
 
 - **Public Self-Registration**: Only `USER` and `SERVICE_PROVIDER` (creates an `Organization`, subject to verification) can self-register. **`OPERATOR` accounts are invite-only**—created/invited by an `Organization` `SERVICE_PROVIDER` and bound via `LocationOperator` (preventing unauthorized walk-in/queue access).
 - **Rate Limiting**: Enforce strict IP + user rate limits on `/api/v1/auth/*` (brute-force protection) and queue/notification triggers (anti-SMS-pumping protection).
+  - **Client IP (QM-34)**: comes only from the trusted proxy header (`CF-Connecting-IP` on Render, which sits behind Cloudflare; override with `TRUSTED_CLIENT_IP_HEADER`). Never use `X-Forwarded-For`, because Render keeps client-supplied entries in it. If the trusted header is missing or malformed, the IP is treated as `unknown`.
+  - **Per-account caps**: login allows 10 attempts per email per 15 min, and forgot-password 5 per email per hour, on top of the per-IP limits. Authenticated writes key on the user ID.
+  - **Memory**: expired limiter buckets are swept every minute.
 - **Idempotency & Duplicate Guard**: Online queue joins accept an `idempotencyKey` and reject duplicate active entries (`WAITING | NOTIFIED | IN_PROGRESS`) for the same `(userId, locationId, queueDate)`.
 
 ### RBAC Matrix

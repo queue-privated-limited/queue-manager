@@ -5,6 +5,7 @@ import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import * as prismaModule from "@/lib/prisma";
 import { POST as registerPost } from "./register/route";
 import { POST as loginPost } from "./login/route";
+import { POST as forgotPost } from "./forgot-password/route";
 import { POST as refreshPost } from "./refresh/route";
 import { POST as resetPost } from "./reset-password/route";
 import { POST as inviteOperatorPost } from "./invite-operator/route";
@@ -50,6 +51,45 @@ describe("Auth & RBAC API routes", () => {
     expect(body.error.details.fieldErrors.phone).toContain(
       "Phone number is required to join queues",
     );
+  });
+
+  // QM-34: brute force against one account is capped no matter how many IPs are used.
+  it("limits login attempts per account across rotating client IPs", async () => {
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      user: { findUnique: vi.fn().mockResolvedValue(null) },
+    } as never);
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i++) {
+      const res = await loginPost(
+        new Request("http://localhost/api/v1/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "CF-Connecting-IP": `203.0.113.${i + 1}` },
+          body: JSON.stringify({ email: "victim@example.com", password: `guess-${i}` }),
+        }),
+      );
+      statuses.push(res.status);
+    }
+    expect(statuses.slice(0, 10).every((s) => s === 401)).toBe(true);
+    expect(statuses[10]).toBe(429);
+  });
+
+  it("limits password reset requests per account across rotating client IPs", async () => {
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      user: { findUnique: vi.fn().mockResolvedValue(null) },
+    } as never);
+    const statuses: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const res = await forgotPost(
+        new Request("http://localhost/api/v1/auth/forgot-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "CF-Connecting-IP": `203.0.113.${i + 1}` },
+          body: JSON.stringify({ email: "victim@example.com" }),
+        }),
+      );
+      statuses.push(res.status);
+    }
+    expect(statuses.slice(0, 5).every((s) => s !== 429)).toBe(true);
+    expect(statuses[5]).toBe(429);
   });
 
   it("rejects invite-operator for non-SERVICE_PROVIDER roles", async () => {
