@@ -17,7 +17,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://queue-manager-api.onrender.com/api/v1"
+        "EXPO_PUBLIC_API_URL": "https://queue-manager-api-q4co.onrender.com/api/v1"
       }
     },
     "production": {
@@ -26,7 +26,7 @@
         "buildType": "app-bundle"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://queue-manager-api.onrender.com/api/v1"
+        "EXPO_PUBLIC_API_URL": "https://queue-manager-api-q4co.onrender.com/api/v1"
       }
     }
   }

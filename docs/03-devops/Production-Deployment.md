@@ -21,6 +21,6 @@ DATABASE_URL="postgresql://..." SEED_DEMO_PASSWORD="<random-strong-password>" np
 
 ## 4. Verify Live Deployment
 ```bash
-curl -sf https://<your-render-service>.onrender.com/api/v1/health
+curl -sf https://queue-manager-api-q4co.onrender.com/api/v1/health  # live service (Blueprint adds a random suffix)
 ```
 Then execute the multi-role smoke checks in [Staging-Smoke-Test-v0.1.0.md](../05-qa/Staging-Smoke-Test-v0.1.0.md).
