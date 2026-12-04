@@ -6,9 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-04
+
 ### Added
 - **Containerization (`QM-21`)**: Multi-stage `node:26-alpine` Dockerfiles for `apps/api` and `apps/mobile`, `docker-compose.yml` (`postgres:17-alpine`, `migrate`, `api`, `mobile`), `.dockerignore`, and `.env.example`.
 - **Release Pipeline (`QM-23`)**: Automated `.github/workflows/release.yml` to build & push `ghcr.io/queue-privated-limited/queue-manager-api` and attach `docker-compose.prod.yml`, `.env.example`, image digest, and `SHA256SUMS.txt` on `v*` tags.
+- **Free-Tier Production Deployment (`QM-24`)**: Added `render.yaml` Blueprint (Render Free Tier), `.github/workflows/deploy-migrate.yml` (Neon PostgreSQL migrations + Render deploy hook), and `docs/03-devops/Production-Deployment.md`.
+- **Mobile EAS Builds (`QM-25`)**: Added `apps/mobile/eas.json` (`development`, `preview` `.apk`, `production` `.aab`), `.easignore`, `app.json` bundle/package IDs, `.github/workflows/mobile-eas.yml`, and `docs/03-devops/Mobile-EAS-Releases.md`.
 
 ## [0.1.0] - 2026-12-04
 

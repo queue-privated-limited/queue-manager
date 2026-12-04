@@ -1,6 +1,6 @@
 {
   "name": "@qm/api",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -18,7 +18,7 @@
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "@qm/shared": "*",
-    "dotenv": "^16.4.7",
+    "dotenv": "^18.0.10",
     "jose": "^6.0.10",
     "next": "^16.5.0",
     "pg": "^8.13.0",
