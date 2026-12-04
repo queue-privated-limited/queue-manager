@@ -11,10 +11,10 @@ export interface AccessTokenPayload {
 const ACCESS_TTL_SECONDS = 15 * 60; // 15 minutes
 
 function getJwtAccessSecret(): Uint8Array {
-  const secret = process.env.JWT_ACCESS_SECRET;
+  const secret = process.env.JWT_SECRET;
   if (!secret) {
     if (process.env.NODE_ENV === "production") {
-      throw new Error("JWT_ACCESS_SECRET must be set in production");
+      throw new Error("JWT_SECRET must be set in production");
     }
     return new TextEncoder().encode("dev-only-access-secret-do-not-use-in-prod");
   }
