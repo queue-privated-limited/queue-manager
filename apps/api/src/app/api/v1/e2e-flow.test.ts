@@ -347,6 +347,10 @@ describe("Queue Manager MVP E2E Multi-Role Journey", () => {
       }),
     );
     expect(userReg.status).toBe(201);
+    // QM-30: the phone given at registration is stored, so queue join can use it.
+    expect(
+      (await mockDb.user.findUnique({ where: { email: "rohit@example.com" } }))?.phone,
+    ).toBe("+919876543210");
     const userToken = (await userReg.json()).tokens.accessToken as string;
 
     const joinRes = await joinPost(

@@ -30,12 +30,25 @@ export const RegisterRequestSchema = z
     email: z.string().trim().email().toLowerCase(),
     password: z.string().min(8).max(128),
     dob: z.string().date().optional(),
-    phone: z.string().trim().min(7).max(20).optional(),
+    phone: z
+      .string()
+      .trim()
+      .min(7, "Enter a valid phone number (7–20 characters)")
+      .max(20, "Enter a valid phone number (7–20 characters)")
+      .optional(),
     role: SelfRegisterRoleSchema.default("USER"),
     organizationName: z.string().trim().min(2).max(120).optional(),
     category: z.string().trim().min(2).max(60).optional(),
   })
   .superRefine((data, ctx) => {
+    // Queue join needs a phone (SMS/WhatsApp turn alerts), so USERs give it up front (QM-30).
+    if (data.role === "USER" && !data.phone) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["phone"],
+        message: "Phone number is required to join queues",
+      });
+    }
     if (data.role === "SERVICE_PROVIDER" && !data.organizationName) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
