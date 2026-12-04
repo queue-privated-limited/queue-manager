@@ -10,8 +10,9 @@ Everything needed for the Play Console listing. Steps that need the Play Console
 | **Short description** (≤80) | Skip the waiting room. Join queues and track your turn live. |
 | **Category** | Business (not *Medical*: the app manages queues and doesn't handle clinical data) |
 | **Tags** | Queue, Appointments, Waiting list, Clinic |
-| **Contact email** | *pending: founder to confirm* |
-| **Privacy policy URL** | `https://queue-manager-web-q4co.onrender.com/privacy` (*page ships once legal details are confirmed*) |
+| **Contact email** | `qprivatelimitedcompany@gmail.com` |
+| **Privacy policy URL** | `https://queue-manager-web-q4co.onrender.com/privacy` (content: `apps/mobile/src/legal/privacyPolicy.ts`) |
+| **Developer / legal name** | Q Private Limited |
 
 **Full description** (≤4000):
 
@@ -54,17 +55,18 @@ Screenshots, in listing order:
 | :--- | :--- |
 | Does the app collect or share user data? | **Collects** |
 | Data encrypted in transit? | **Yes** (HTTPS / TLS only) |
-| Can users request deletion? | **Yes**, in the app and on the web (**requires `QM-50`** before submitting) |
+| Can users request deletion? | **Yes**. Today it's by email to the privacy contact (see `/privacy`). `QM-50` adds in-app and web deletion, which Play requires before submitting; update `/privacy` when it ships |
 
 | Data type | Collected | Shared | Purpose | Optional? |
 | :--- | :--- | :--- | :--- | :--- |
 | Name | Yes | No¹ | Account management, app functionality (queue display) | Required |
-| Email address | Yes | No | Account management (sign-in, password reset) | Required |
+| Email address | Yes | No | Account management (sign-in) | Required |
 | Phone number | Yes | No¹ | App functionality (turn alerts via SMS/WhatsApp) | Required for visitors |
 | Other info (age, gender of walk-ins) | Yes | No | App functionality (operator intake) | Optional |
 | App activity: other actions (queue joins, timestamps) | Yes | No | App functionality, analytics (provider insights) | Required |
+| Other user-generated content (non-clinical visit notes, written by staff) | Yes | No | App functionality | Optional |
 
-¹ Phone numbers and names go to the SMS/WhatsApp provider (Twilio) only to deliver the user's own alerts. Under Play's definitions, transfers to a service provider acting on our behalf are **not** "sharing".
+¹ Name, phone number, token number and location name go to the SMS/WhatsApp provider (Twilio) only to deliver the user's own alerts. Under Play's definitions, transfers to a service provider acting on our behalf are **not** "sharing".
 
 Not collected: location, contacts, photos, health or medical records, financial info, device IDs or advertising IDs.
 
@@ -77,6 +79,7 @@ Not collected: location, contacts, photos, health or medical records, financial 
   - no location sharing
   - no digital purchases
 - **Expected rating**: Everyone / PEGI 3 / IARC 3+.
+- **Target audience** (separate Play section): 18 and over. The privacy policy says the app isn't directed at children.
 
 ## 5. Releasing to Google Play
 

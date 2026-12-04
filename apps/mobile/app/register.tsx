@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { useRouter } from "expo-router";
+import { Link, useRouter } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { AuthResponseSchema, RegisterRequestSchema, type SelfRegisterRole } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../src/auth/AuthContext";
@@ -159,6 +159,13 @@ export default function RegisterScreen() {
         ) : null}
 
         <Button label="Create account" loadingLabel="Creating account..." loading={submitting} onPress={handleSubmit} />
+        <Text style={styles.note}>
+          By creating an account, you agree to how we handle your data as described in our{" "}
+          <Link href="/privacy" style={styles.inlineLink}>
+            privacy policy
+          </Link>
+          .
+        </Text>
       </View>
     </Screen>
   );
@@ -182,4 +189,6 @@ const styles = StyleSheet.create({
   roleSelected: { borderColor: colors.ink, borderWidth: 2, paddingHorizontal: space.l - 1, paddingVertical: space.m - 1 },
   roleLabel: { fontFamily: fonts.semibold, fontSize: type.body, color: colors.ink },
   roleHint: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
+  note: { fontFamily: fonts.body, fontSize: type.small, lineHeight: 20, color: colors.muted, textAlign: "center" },
+  inlineLink: { fontFamily: fonts.medium, color: colors.ink, textDecorationLine: "underline" },
 });
