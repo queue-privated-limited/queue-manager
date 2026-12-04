@@ -1,21 +1,19 @@
 import { useRef, useState } from "react";
 import { useRouter } from "expo-router";
-import {
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
-import {
-  AuthResponseSchema,
-  RegisterRequestSchema,
-  type SelfRegisterRole,
-} from "@qm/shared";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { AuthResponseSchema, RegisterRequestSchema, type SelfRegisterRole } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../src/auth/AuthContext";
-import { layout } from "../src/ui/layout";
 import { goHomeAfterAuth } from "../src/auth/goHomeAfterAuth";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
+import { Button, Screen, TextField } from "../src/ui/components";
+import { fieldErrors } from "../src/ui/fieldErrors";
+import { layout } from "../src/ui/layout";
+import { colors, fonts, radius, space, type } from "../src/ui/theme";
+
+const ROLE_OPTIONS: Array<{ value: SelfRegisterRole; label: string; hint: string }> = [
+  { value: "USER", label: "I'm visiting", hint: "Join queues and get turn alerts" },
+  { value: "SERVICE_PROVIDER", label: "I run a clinic or counter", hint: "Manage queues and staff" },
+];
 
 export default function RegisterScreen() {
   const router = useRouter();
@@ -26,16 +24,16 @@ export default function RegisterScreen() {
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [organizationName, setOrganizationName] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
-  useDocumentTitle("Create Account");
+  useDocumentTitle("Create account");
 
   // Enter (onSubmitEditing) bypasses the disabled button, so guard against double submits.
   const inFlight = useRef(false);
 
   async function handleSubmit() {
     if (inFlight.current) return;
-    setError(null);
+    setErrors({});
     const parsed = RegisterRequestSchema.safeParse({
       name,
       email,
@@ -44,9 +42,8 @@ export default function RegisterScreen() {
       ...(role === "USER" && phone.trim() ? { phone } : {}),
       ...(role === "SERVICE_PROVIDER" ? { organizationName } : {}),
     });
-
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? "Please check your details.");
+      setErrors(fieldErrors(parsed.error.issues));
       return;
     }
 
@@ -60,14 +57,18 @@ export default function RegisterScreen() {
       });
       const data: unknown = await res.json();
       if (!res.ok) {
-        setError("Registration failed. Email may already be in use.");
+        setErrors({
+          _form:
+            res.status === 429
+              ? "Too many attempts. Wait a few minutes, then try again."
+              : "Couldn't create the account. That email may already be registered. Try signing in instead.",
+        });
         return;
       }
-      const session = AuthResponseSchema.parse(data);
-      signIn(session);
+      signIn(AuthResponseSchema.parse(data));
       goHomeAfterAuth(router);
     } catch {
-      setError("Unable to reach server. Please try again.");
+      setErrors({ _form: "No connection. Check your internet and try again." });
     } finally {
       inFlight.current = false;
       setSubmitting(false);
@@ -75,136 +76,101 @@ export default function RegisterScreen() {
   }
 
   return (
-    <View style={[styles.container, layout.formColumn]}>
-      <Text style={styles.title} accessibilityRole="header">
-        Create Account
-      </Text>
-      {error ? (
-        <Text style={styles.error} accessibilityLiveRegion="polite">
-          {error}
+    <Screen>
+      <View style={[layout.formColumn, styles.form]}>
+        <Text style={styles.title} accessibilityRole="header">
+          Create account
         </Text>
-      ) : null}
+        {errors._form ? (
+          <Text style={styles.formError} accessibilityRole="alert" accessibilityLiveRegion="polite">
+            {errors._form}
+          </Text>
+        ) : null}
 
-      <View style={styles.roleRow} accessibilityRole="radiogroup" accessibilityLabel="Account type">
-        {(["USER", "SERVICE_PROVIDER"] as const).map((option) => (
-          <Pressable
-            key={option}
-            style={[styles.roleBtn, role === option && styles.roleBtnActive]}
-            onPress={() => setRole(option)}
-            accessibilityRole="radio"
-            aria-checked={role === option}
-          >
-            <Text
-              style={[
-                styles.roleText,
-                role === option && styles.roleTextActive,
-              ]}
-            >
-              {option === "USER" ? "User / Patient" : "Service Provider"}
-            </Text>
-          </Pressable>
-        ))}
+        <View style={styles.roles} accessibilityRole="radiogroup" accessibilityLabel="Account type">
+          {ROLE_OPTIONS.map((option) => {
+            const selected = role === option.value;
+            return (
+              <Pressable
+                key={option.value}
+                style={[styles.role, selected && styles.roleSelected]}
+                onPress={() => setRole(option.value)}
+                accessibilityRole="radio"
+                aria-checked={selected}
+                accessibilityLabel={option.label}
+              >
+                <Text style={styles.roleLabel}>{option.label}</Text>
+                <Text style={styles.roleHint}>{option.hint}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <TextField label="Full name" value={name} onChangeText={setName} error={errors.name} autoComplete="name" onSubmitEditing={handleSubmit} />
+        <TextField
+          label="Email"
+          value={email}
+          onChangeText={setEmail}
+          error={errors.email}
+          autoCapitalize="none"
+          autoComplete="email"
+          keyboardType="email-address"
+          onSubmitEditing={handleSubmit}
+        />
+        {role === "USER" ? (
+          <TextField
+            label="Phone number"
+            hint="For turn alerts by SMS or WhatsApp. Indian numbers don't need +91."
+            value={phone}
+            onChangeText={setPhone}
+            error={errors.phone}
+            autoComplete="tel"
+            keyboardType="phone-pad"
+            onSubmitEditing={handleSubmit}
+          />
+        ) : null}
+        <TextField
+          label="Password"
+          hint="At least 8 characters"
+          value={password}
+          onChangeText={setPassword}
+          error={errors.password}
+          secureTextEntry
+          autoComplete="new-password"
+          onSubmitEditing={handleSubmit}
+        />
+        {role === "SERVICE_PROVIDER" ? (
+          <TextField
+            label="Clinic or organization name"
+            value={organizationName}
+            onChangeText={setOrganizationName}
+            error={errors.organizationName}
+            onSubmitEditing={handleSubmit}
+          />
+        ) : null}
+
+        <Button label="Create account" loadingLabel="Creating account..." loading={submitting} onPress={handleSubmit} />
       </View>
-
-      <TextInput
-        style={styles.input}
-        placeholder="Full Name"
-        accessibilityLabel="Full Name"
-        autoComplete="name"
-        onSubmitEditing={handleSubmit}
-        value={name}
-        onChangeText={setName}
-      />
-      <TextInput
-        style={styles.input}
-        placeholder="Email"
-        accessibilityLabel="Email"
-        autoComplete="email"
-        onSubmitEditing={handleSubmit}
-        autoCapitalize="none"
-        keyboardType="email-address"
-        value={email}
-        onChangeText={setEmail}
-      />
-      {role === "USER" ? (
-        <TextInput
-          style={styles.input}
-          placeholder="Phone (e.g. 98765 43210)"
-          accessibilityLabel="Phone number, for queue turn alerts"
-          autoComplete="tel"
-          keyboardType="phone-pad"
-          onSubmitEditing={handleSubmit}
-          value={phone}
-          onChangeText={setPhone}
-        />
-      ) : null}
-      <TextInput
-        style={styles.input}
-        placeholder="Password (min 8 chars)"
-        accessibilityLabel="Password, minimum 8 characters"
-        autoComplete="new-password"
-        onSubmitEditing={handleSubmit}
-        secureTextEntry
-        value={password}
-        onChangeText={setPassword}
-      />
-      {role === "SERVICE_PROVIDER" ? (
-        <TextInput
-          style={styles.input}
-          placeholder="Clinic / Organization Name"
-          accessibilityLabel="Clinic or Organization Name"
-          onSubmitEditing={handleSubmit}
-          value={organizationName}
-          onChangeText={setOrganizationName}
-        />
-      ) : null}
-
-      <Pressable
-        style={styles.primaryBtn}
-        onPress={handleSubmit}
-        disabled={submitting}
-        accessibilityRole="button"
-      >
-        <Text style={styles.primaryBtnText}>
-          {submitting ? "Creating..." : "Create Account"}
-        </Text>
-      </Pressable>
-    </View>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 24, justifyContent: "center", backgroundColor: "#fff" },
-  title: { fontSize: 24, fontWeight: "700", marginBottom: 16, color: "#0f172a" },
-  error: { color: "#dc2626", marginBottom: 12 },
-  roleRow: { flexDirection: "row", gap: 8, marginBottom: 16 },
-  roleBtn: {
-    flex: 1,
-    minHeight: 44,
+  form: { gap: space.l },
+  title: { fontFamily: fonts.semibold, fontSize: type.heading, color: colors.ink },
+  formError: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose },
+  roles: { gap: space.s },
+  role: {
+    minHeight: 56,
+    borderRadius: radius.row,
     borderWidth: 1,
-    borderColor: "#cbd5e1",
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
+    borderColor: colors.controlBorder,
+    backgroundColor: colors.surface,
+    paddingHorizontal: space.l,
+    paddingVertical: space.m,
+    gap: 2,
   },
-  roleBtnActive: { backgroundColor: "#0f172a", borderColor: "#0f172a" },
-  roleText: { color: "#0f172a", fontWeight: "600", fontSize: 13 },
-  roleTextActive: { color: "#fff" },
-  input: {
-    minHeight: 48,
-    borderWidth: 1,
-    borderColor: "#cbd5e1",
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    marginBottom: 12,
-  },
-  primaryBtn: {
-    minHeight: 48,
-    backgroundColor: "#0f172a",
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 4,
-  },
-  primaryBtnText: { color: "#fff", fontSize: 16, fontWeight: "600" },
+  roleSelected: { borderColor: colors.ink, borderWidth: 2, paddingHorizontal: space.l - 1, paddingVertical: space.m - 1 },
+  roleLabel: { fontFamily: fonts.semibold, fontSize: type.body, color: colors.ink },
+  roleHint: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
 });

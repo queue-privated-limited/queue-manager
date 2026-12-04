@@ -1,20 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { ProfileDtoSchema, UpdateProfileRequestSchema, type ProfileDto } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
+import { Button, TextField } from "../ui/components";
+import { colors, fonts, radius, space, type } from "../ui/theme";
 
 const ROLE_LABELS: Record<ProfileDto["role"], string> = {
-  USER: "User / Patient",
-  OPERATOR: "Operator",
-  SERVICE_PROVIDER: "Service Provider",
+  USER: "Visitor",
+  OPERATOR: "Front desk",
+  SERVICE_PROVIDER: "Provider",
 };
 
 /** Profile tab (QM-31): account details plus a self-service phone update. */
@@ -93,8 +87,8 @@ export function ProfileView() {
   if (loading && !profile) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" />
-        <Text style={styles.muted}>Loading profile...</Text>
+        <ActivityIndicator size="large" color={colors.ink} />
+        <Text style={styles.muted}>Loading your profile...</Text>
       </View>
     );
   }
@@ -103,11 +97,9 @@ export function ProfileView() {
     return (
       <View style={styles.center}>
         <Text style={styles.error} accessibilityRole="alert">
-          {loadError ?? "Unable to load your profile."}
+          {loadError ?? "Couldn't load your profile."}
         </Text>
-        <Pressable style={styles.secondaryBtn} onPress={() => void load()} accessibilityRole="button">
-          <Text style={styles.secondaryBtnText}>Retry</Text>
-        </Pressable>
+        <Button label="Try again" variant="secondary" onPress={() => void load()} />
       </View>
     );
   }
@@ -115,18 +107,15 @@ export function ProfileView() {
   const rows: Array<[string, string]> = [
     ["Name", profile.name],
     ["Email", profile.email],
-    ["Role", ROLE_LABELS[profile.role]],
+    ["Account type", ROLE_LABELS[profile.role]],
     ...(profile.organizationName ? ([["Organization", profile.organizationName]] as Array<[string, string]>) : []),
   ];
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
-      <Text style={styles.sectionTitle} accessibilityRole="header">
-        Account
-      </Text>
-      <View style={styles.card}>
-        {rows.map(([label, value]) => (
-          <View key={label} style={styles.row}>
+    <View style={styles.container}>
+      <View style={styles.list}>
+        {rows.map(([label, value], i) => (
+          <View key={label} style={[styles.row, i > 0 && styles.rowDivider]}>
             <Text style={styles.label}>{label}</Text>
             <Text style={styles.value}>{value}</Text>
           </View>
@@ -134,15 +123,16 @@ export function ProfileView() {
       </View>
 
       <Text style={styles.sectionTitle} accessibilityRole="header">
-        Phone for turn alerts
+        Turn alerts
       </Text>
-      {!profile.phone ? (
-        <Text style={styles.muted}>Add a phone number to join queues and get SMS/WhatsApp alerts.</Text>
-      ) : null}
-      <TextInput
-        style={styles.input}
-        placeholder="Phone (e.g. 98765 43210)"
-        accessibilityLabel="Phone number, for queue turn alerts"
+      <TextField
+        label="Phone number"
+        hint={
+          profile.phone
+            ? "We send SMS or WhatsApp alerts here. Indian numbers don't need +91."
+            : "Add your phone to join queues and get SMS or WhatsApp alerts."
+        }
+        error={saveMessage && !saveMessage.ok ? saveMessage.text : null}
         autoComplete="tel"
         keyboardType="phone-pad"
         returnKeyType="done"
@@ -150,72 +140,26 @@ export function ProfileView() {
         value={phone}
         onChangeText={setPhone}
       />
-      {saveMessage ? (
-        <Text
-          style={saveMessage.ok ? styles.success : styles.error}
-          accessibilityLiveRegion="polite"
-          // iOS VoiceOver ignores live regions; announce failures as alerts.
-          accessibilityRole={saveMessage.ok ? undefined : "alert"}
-        >
+      {saveMessage?.ok ? (
+        <Text style={styles.success} accessibilityLiveRegion="polite">
           {saveMessage.text}
         </Text>
       ) : null}
-      <Pressable
-        style={styles.primaryBtn}
-        onPress={() => void handleSave()}
-        disabled={saving}
-        accessibilityRole="button"
-        aria-disabled={saving}
-        aria-busy={saving}
-      >
-        <Text style={styles.primaryBtnText}>{saving ? "Saving..." : "Save Phone"}</Text>
-      </Pressable>
-    </ScrollView>
+      <Button label="Save phone" loadingLabel="Saving..." loading={saving} onPress={() => void handleSave()} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { paddingBottom: 16, width: "100%" },
-  center: { alignItems: "center", gap: 12, paddingVertical: 24 },
-  sectionTitle: { fontSize: 16, fontWeight: "700", color: "#0f172a", marginTop: 8, marginBottom: 8 },
-  card: {
-    borderWidth: 1,
-    borderColor: "#e2e8f0",
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 12,
-    backgroundColor: "#f8fafc",
-  },
-  row: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 6, gap: 12 },
-  label: { color: "#475569", fontWeight: "600" },
-  value: { color: "#0f172a", flexShrink: 1, textAlign: "right" },
-  muted: { color: "#475569", marginBottom: 8 },
-  error: { color: "#dc2626", marginBottom: 8 },
-  success: { color: "#15803d", marginBottom: 8 },
-  input: {
-    minHeight: 48,
-    borderWidth: 1,
-    borderColor: "#cbd5e1",
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    marginBottom: 8,
-  },
-  primaryBtn: {
-    minHeight: 48,
-    backgroundColor: "#0f172a",
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  primaryBtnText: { color: "#fff", fontSize: 16, fontWeight: "600" },
-  secondaryBtn: {
-    minHeight: 44,
-    minWidth: 120,
-    borderWidth: 1,
-    borderColor: "#cbd5e1",
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  secondaryBtnText: { color: "#0f172a", fontWeight: "600" },
+  container: { width: "100%", gap: space.l },
+  center: { alignItems: "center", gap: space.m, paddingVertical: space.xl },
+  sectionTitle: { fontFamily: fonts.semibold, fontSize: type.title, color: colors.ink, marginTop: space.s },
+  list: { backgroundColor: colors.surface, borderRadius: radius.row, paddingHorizontal: space.l },
+  row: { flexDirection: "row", justifyContent: "space-between", gap: space.m, paddingVertical: space.m, flexWrap: "wrap" },
+  rowDivider: { borderTopWidth: 1, borderTopColor: colors.line },
+  label: { fontFamily: fonts.medium, fontSize: type.small, color: colors.muted },
+  value: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink, flexShrink: 1, textAlign: "right" },
+  muted: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
+  error: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose, textAlign: "center" },
+  success: { fontFamily: fonts.medium, fontSize: type.small, color: colors.tealText },
 });

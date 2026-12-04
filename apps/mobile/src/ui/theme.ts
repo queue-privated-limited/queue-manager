@@ -79,6 +79,8 @@ export const textPairs: ReadonlyArray<readonly [string, string, string]> = [
   ["amber on surface", colors.amber, colors.surface],
   ["amber on paper", colors.amber, colors.paper],
   ["muted placeholder on surface (inputs)", colors.muted, colors.surface],
+  ["muted on neutralWash (unselected tabs, done pills)", colors.muted, colors.neutralWash],
+  ["ink on neutralWash (neutral pills)", colors.ink, colors.neutralWash],
 ];
 
 /** Non-text pairs (form-control boundaries, focus ring); each must meet 3:1 (WCAG 1.4.11). */

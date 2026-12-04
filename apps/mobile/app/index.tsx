@@ -1,13 +1,22 @@
 import { useState } from "react";
 import { Link } from "expo-router";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Image, Pressable, StyleSheet, Text, View } from "react-native";
+import type { Role } from "@qm/shared";
 import { useAuth } from "../src/auth/AuthContext";
 import { getTabsForRole, type HomeTab } from "../src/auth/roles";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
+import { Button, Screen } from "../src/ui/components";
+import { colors, fonts, radius, space, type } from "../src/ui/theme";
 import { QueueUserView } from "../src/queue/QueueUserView";
 import { OperatorQueueView } from "../src/queue/OperatorQueueView";
 import { InsightsView } from "../src/insights/InsightsView";
 import { ProfileView } from "../src/profile/ProfileView";
+
+const ROLE_NAMES: Record<Role, string> = {
+  USER: "Visitor",
+  OPERATOR: "Front desk",
+  SERVICE_PROVIDER: "Provider",
+};
 
 export default function HomeScreen() {
   const { user, signOut } = useAuth();
@@ -16,183 +25,115 @@ export default function HomeScreen() {
 
   if (!user) {
     return (
-      <View style={styles.container}>
-        <Text style={styles.title} accessibilityRole="header">
+      <Screen style={styles.welcome}>
+        <Image
+          source={require("../assets/icon.png")}
+          style={styles.mark}
+          accessibilityIgnoresInvertColors
+          accessible={false}
+        />
+        <Text style={styles.welcomeTitle} accessibilityRole="header">
           Queue Manager
         </Text>
-        <Text style={styles.subtitle}>
-          Digital Queue &amp; Appointment Platform
+        <Text style={styles.welcomeLead}>
+          Join a queue from your phone and see your place in line, live.
         </Text>
-
-        <Link href="/login" asChild>
-          <Pressable style={styles.primaryBtn} accessibilityRole="button">
-            <Text style={styles.primaryBtnText}>Sign In</Text>
-          </Pressable>
-        </Link>
-
-        <Link href="/register" asChild>
-          <Pressable style={styles.secondaryBtn} accessibilityRole="button">
-            <Text style={styles.secondaryBtnText}>Create Account</Text>
-          </Pressable>
-        </Link>
-      </View>
+        <View style={styles.welcomeActions}>
+          {/* Link asChild merges styles onto the DOM element on web; pass a flat object, not an array. */}
+          <Link href="/login" asChild>
+            <Pressable style={StyleSheet.flatten([styles.linkButton, styles.linkPrimary])} accessibilityRole="link">
+              <Text style={[styles.linkLabel, styles.linkPrimaryLabel]}>Sign in</Text>
+            </Pressable>
+          </Link>
+          <Link href="/register" asChild>
+            <Pressable style={StyleSheet.flatten([styles.linkButton, styles.linkSecondary])} accessibilityRole="link">
+              <Text style={styles.linkLabel}>Create account</Text>
+            </Pressable>
+          </Link>
+        </View>
+      </Screen>
     );
   }
 
   const tabs = getTabsForRole(user.role);
 
   return (
-    <View style={[styles.container, styles.signedIn]}>
-      <Text style={styles.title} accessibilityRole="header">
-        {activeTab}
-      </Text>
-      <Text style={styles.subtitle}>
-        Signed in as {user.name} ({user.role})
-      </Text>
-
-      <View style={styles.tabRow} accessibilityRole="tablist">
-        {tabs.map((tab) => (
-          <Pressable
-            key={tab}
-            style={[
-              styles.tabBtn,
-              activeTab === tab && styles.tabBtnActive,
-            ]}
-            onPress={() => setActiveTab(tab)}
-            accessibilityRole="tab"
-            aria-selected={activeTab === tab}
-          >
-            <Text
-              style={[
-                styles.tabText,
-                activeTab === tab && styles.tabTextActive,
-              ]}
-            >
-              {tab}
-            </Text>
-          </Pressable>
-        ))}
+    <Screen>
+      <View style={styles.header}>
+        <Text style={styles.title} accessibilityRole="header">
+          {activeTab}
+        </Text>
+        <Text style={styles.who}>
+          {user.name}, {ROLE_NAMES[user.role].toLowerCase()}
+        </Text>
       </View>
 
-      {activeTab === "Queue" && user.role === "USER" ? (
-        <View style={styles.content}>
-          <QueueUserView />
-        </View>
-      ) : null}
+      <View style={styles.tabs} accessibilityRole="tablist">
+        {tabs.map((tab) => {
+          const selected = activeTab === tab;
+          return (
+            <Pressable
+              key={tab}
+              style={[styles.tab, selected && styles.tabSelected]}
+              onPress={() => setActiveTab(tab)}
+              accessibilityRole="tab"
+              aria-selected={selected}
+            >
+              <Text style={[styles.tabLabel, selected && styles.tabLabelSelected]}>{tab}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
 
-      {activeTab === "Queue" &&
-      (user.role === "OPERATOR" || user.role === "SERVICE_PROVIDER") ? (
-        <View style={styles.content}>
-          <OperatorQueueView />
-        </View>
+      {activeTab === "Queue" && user.role === "USER" ? <QueueUserView /> : null}
+      {activeTab === "Queue" && (user.role === "OPERATOR" || user.role === "SERVICE_PROVIDER") ? (
+        <OperatorQueueView />
       ) : null}
+      {activeTab === "Insights" && user.role === "SERVICE_PROVIDER" ? <InsightsView /> : null}
+      {activeTab === "Profile" ? <ProfileView /> : null}
 
-      {activeTab === "Profile" ? (
-        <View style={styles.content}>
-          <ProfileView />
-        </View>
-      ) : null}
-
-      {activeTab === "Insights" && user.role === "SERVICE_PROVIDER" ? (
-        <View style={styles.content}>
-          <InsightsView />
-        </View>
-      ) : null}
-
-      <Pressable
-        style={styles.secondaryBtn}
-        onPress={signOut}
-        accessibilityRole="button"
-      >
-        <Text style={styles.secondaryBtnText}>Sign Out</Text>
-      </Pressable>
-    </View>
+      <Button label="Sign out" variant="secondary" onPress={signOut} style={styles.signOut} />
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 24,
-    backgroundColor: "#ffffff",
-  },
-  // Signed-in content is taller than short screens; centring would push its top
-  // (the screen title) above the viewport where it can't be scrolled to (QM-49).
-  signedIn: {
-    justifyContent: "flex-start",
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: "700",
-    marginBottom: 8,
-    color: "#0f172a",
-  },
-  subtitle: {
-    fontSize: 15,
-    color: "#475569",
-    marginBottom: 24,
+  welcome: { justifyContent: "center", alignItems: "center", gap: space.l },
+  mark: { width: 88, height: 88, borderRadius: 20 },
+  welcomeTitle: { fontFamily: fonts.semibold, fontSize: type.heading, color: colors.ink },
+  welcomeLead: {
+    fontFamily: fonts.body,
+    fontSize: type.body,
+    lineHeight: 24,
+    color: colors.muted,
     textAlign: "center",
+    maxWidth: 320,
   },
-  primaryBtn: {
+  welcomeActions: { width: "100%", maxWidth: 320, gap: space.m, marginTop: space.s },
+  linkButton: {
     minHeight: 48,
-    minWidth: 220,
+    borderRadius: radius.control,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#0f172a",
-    borderRadius: 10,
-    marginBottom: 12,
-    paddingHorizontal: 20,
+    paddingHorizontal: space.xl,
   },
-  primaryBtnText: {
-    color: "#ffffff",
-    fontSize: 16,
-    fontWeight: "600",
-  },
-  secondaryBtn: {
-    minHeight: 48,
-    minWidth: 220,
-    alignItems: "center",
-    justifyContent: "center",
-    borderColor: "#cbd5e1",
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 20,
-    marginTop: 8,
-  },
-  secondaryBtnText: {
-    color: "#0f172a",
-    fontSize: 16,
-    fontWeight: "600",
-  },
-  tabRow: {
+  linkPrimary: { backgroundColor: colors.ink },
+  linkSecondary: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },
+  linkLabel: { fontFamily: fonts.semibold, fontSize: type.body, color: colors.ink },
+  linkPrimaryLabel: { color: colors.onInk },
+  header: { gap: 2 },
+  title: { fontFamily: fonts.semibold, fontSize: type.heading, color: colors.ink },
+  who: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
+  tabs: {
     flexDirection: "row",
-    gap: 8,
-    marginBottom: 24,
+    backgroundColor: colors.neutralWash,
+    borderRadius: radius.control + 2,
+    padding: 3,
+    alignSelf: "flex-start",
   },
-  tabBtn: {
-    minHeight: 44,
-    paddingHorizontal: 16,
-    justifyContent: "center",
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "#cbd5e1",
-  },
-  tabBtnActive: {
-    backgroundColor: "#0f172a",
-    borderColor: "#0f172a",
-  },
-  tabText: {
-    color: "#0f172a",
-    fontWeight: "600",
-  },
-  tabTextActive: {
-    color: "#ffffff",
-  },
-  content: {
-    width: "100%",
-    maxHeight: 420,
-    marginBottom: 16,
-  },
+  tab: { minHeight: 44, paddingHorizontal: space.l, justifyContent: "center", borderRadius: radius.control },
+  tabSelected: { backgroundColor: colors.surface },
+  tabLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.muted },
+  tabLabelSelected: { fontFamily: fonts.semibold, color: colors.ink },
+  signOut: { alignSelf: "flex-start", marginTop: space.xl },
 });

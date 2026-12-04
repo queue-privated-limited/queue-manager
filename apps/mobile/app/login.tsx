@@ -1,37 +1,37 @@
 import { useRef, useState } from "react";
 import { Link, useRouter } from "expo-router";
-import {
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { Platform, StyleSheet, Text, View } from "react-native";
 import { AuthResponseSchema, LoginRequestSchema } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../src/auth/AuthContext";
-import { layout } from "../src/ui/layout";
 import { goHomeAfterAuth } from "../src/auth/goHomeAfterAuth";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
+import { Button, Screen, TextField } from "../src/ui/components";
+import { fieldErrors } from "../src/ui/fieldErrors";
+import { layout } from "../src/ui/layout";
+import { colors, fonts, space, type } from "../src/ui/theme";
 
 export default function LoginScreen() {
   const router = useRouter();
   const { signIn } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
-  useDocumentTitle("Sign In");
+  useDocumentTitle("Sign in");
 
   // Enter (onSubmitEditing) bypasses the disabled button, so guard against double submits.
   const inFlight = useRef(false);
 
   async function handleSubmit() {
     if (inFlight.current) return;
-    setError(null);
+    setErrors({});
     const parsed = LoginRequestSchema.safeParse({ email, password });
     if (!parsed.success) {
-      setError("Please enter a valid email and password.");
+      const byField = fieldErrors(parsed.error.issues);
+      setErrors({
+        ...(byField.email ? { email: "Enter the email you signed up with." } : {}),
+        ...(byField.password ? { password: "Enter your password." } : {}),
+      });
       return;
     }
 
@@ -45,14 +45,18 @@ export default function LoginScreen() {
       });
       const data: unknown = await res.json();
       if (!res.ok) {
-        setError("Invalid email or password.");
+        setErrors({
+          _form:
+            res.status === 429
+              ? "Too many attempts. Wait a few minutes, then try again."
+              : "That email and password don't match. Check them and try again.",
+        });
         return;
       }
-      const session = AuthResponseSchema.parse(data);
-      signIn(session);
+      signIn(AuthResponseSchema.parse(data));
       goHomeAfterAuth(router);
     } catch {
-      setError("Unable to reach server. Please try again.");
+      setErrors({ _form: "No connection. Check your internet and try again." });
     } finally {
       inFlight.current = false;
       setSubmitting(false);
@@ -60,85 +64,54 @@ export default function LoginScreen() {
   }
 
   return (
-    <View style={[styles.container, layout.formColumn]}>
-      <Text style={styles.title} accessibilityRole="header">
-        Sign In
-      </Text>
-      {error ? (
-        <Text style={styles.error} accessibilityLiveRegion="polite">
-          {error}
+    <Screen style={styles.screen}>
+      <View style={[layout.formColumn, styles.form]}>
+        <Text style={styles.title} accessibilityRole="header">
+          Sign in
         </Text>
-      ) : null}
-
-      <TextInput
-        style={styles.input}
-        placeholder="Email"
-        accessibilityLabel="Email"
-        autoCapitalize="none"
-        autoComplete="email"
-        returnKeyType="go"
-        onSubmitEditing={handleSubmit}
-        keyboardType="email-address"
-        value={email}
-        onChangeText={setEmail}
-      />
-      <TextInput
-        style={styles.input}
-        placeholder="Password"
-        accessibilityLabel="Password"
-        autoComplete="current-password"
-        returnKeyType="go"
-        onSubmitEditing={handleSubmit}
-        secureTextEntry
-        value={password}
-        onChangeText={setPassword}
-      />
-
-      <Pressable
-        style={styles.primaryBtn}
-        onPress={handleSubmit}
-        disabled={submitting}
-        accessibilityRole="button"
-      >
-        <Text style={styles.primaryBtnText}>
-          {submitting ? "Signing In..." : "Sign In"}
-        </Text>
-      </Pressable>
-
-      <Link href="/forgot-password" style={styles.link}>
-        Forgot Password?
-      </Link>
-
-      {Platform.OS === "web" ? (
-        <Text style={styles.note}>
-          For your security, refreshing the page signs you out.
-        </Text>
-      ) : null}
-    </View>
+        {errors._form ? (
+          <Text style={styles.formError} accessibilityRole="alert" accessibilityLiveRegion="polite">
+            {errors._form}
+          </Text>
+        ) : null}
+        <TextField
+          label="Email"
+          value={email}
+          onChangeText={setEmail}
+          error={errors.email}
+          autoCapitalize="none"
+          autoComplete="email"
+          keyboardType="email-address"
+          returnKeyType="next"
+          onSubmitEditing={handleSubmit}
+        />
+        <TextField
+          label="Password"
+          value={password}
+          onChangeText={setPassword}
+          error={errors.password}
+          secureTextEntry
+          autoComplete="current-password"
+          returnKeyType="go"
+          onSubmitEditing={handleSubmit}
+        />
+        <Button label="Sign in" loadingLabel="Signing in..." loading={submitting} onPress={handleSubmit} />
+        <Link href="/forgot-password" style={styles.link}>
+          Forgot your password?
+        </Link>
+        {Platform.OS === "web" ? (
+          <Text style={styles.note}>For your security, refreshing the page signs you out.</Text>
+        ) : null}
+      </View>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 24, justifyContent: "center", backgroundColor: "#fff" },
-  title: { fontSize: 24, fontWeight: "700", marginBottom: 16, color: "#0f172a" },
-  error: { color: "#dc2626", marginBottom: 12 },
-  input: {
-    minHeight: 48,
-    borderWidth: 1,
-    borderColor: "#cbd5e1",
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    marginBottom: 12,
-  },
-  primaryBtn: {
-    minHeight: 48,
-    backgroundColor: "#0f172a",
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 4,
-  },
-  primaryBtnText: { color: "#fff", fontSize: 16, fontWeight: "600" },
-  link: { color: "#2563eb", marginTop: 16, textAlign: "center" },
-  note: { color: "#475569", fontSize: 13, marginTop: 16, textAlign: "center" },
+  screen: { justifyContent: "center" },
+  form: { gap: space.l },
+  title: { fontFamily: fonts.semibold, fontSize: type.heading, color: colors.ink },
+  formError: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose },
+  link: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink, textDecorationLine: "underline", alignSelf: "center", paddingVertical: space.s },
+  note: { fontFamily: fonts.body, fontSize: type.caption, color: colors.muted, textAlign: "center" },
 });
