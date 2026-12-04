@@ -57,4 +57,11 @@ jobs:
             echo "RENDER_DEPLOY_HOOK_URL secret is not set; skipping deploy hook."
             exit 0
           fi
-          curl -fsS -X POST "${RENDER_DEPLOY_HOOK_URL}"
+          # Secrets pasted from a clipboard often carry a trailing newline, which curl rejects.
+          HOOK_URL="$(printf '%s' "${RENDER_DEPLOY_HOOK_URL}" | tr -d '[:space:]')"
+          case "${HOOK_URL}" in
+            https://api.render.com/deploy/*) ;;
+            *) echo "::error::RENDER_DEPLOY_HOOK_URL is not a Render deploy hook URL"; exit 1 ;;
+          esac
+          curl -fsS -X POST "${HOOK_URL}" > /dev/null
+          echo "Render deploy hook triggered."
