@@ -4,6 +4,12 @@ All notable changes to **Queue Manager (`QM`)** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Containerization (`QM-21`)**: Multi-stage `node:26-alpine` Dockerfiles for `apps/api` and `apps/mobile`, `docker-compose.yml` (`postgres:17-alpine`, `migrate`, `api`, `mobile`), `.dockerignore`, and `.env.example`.
+- **Release Pipeline (`QM-23`)**: Automated `.github/workflows/release.yml` to build & push `ghcr.io/queue-privated-limited/queue-manager-api` and attach `docker-compose.prod.yml`, `.env.example`, image digest, and `SHA256SUMS.txt` on `v*` tags.
+
 ## [0.1.0] - 2026-12-04
 
 ### Added
