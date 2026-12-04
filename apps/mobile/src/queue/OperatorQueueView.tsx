@@ -1,17 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Switch, Text, View, useWindowDimensions } from "react-native";
 import { PhoneSchema, type Gender, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
+import { Button, Numeral, StatusPill, TextField } from "../ui/components";
+import { colors, fonts, radius, space, type } from "../ui/theme";
 import { useQueueLiveSync } from "./useQueueLiveSync";
 import { LiveSyncBanner } from "./LiveSyncBanner";
 import { createLatestRequestGuard } from "./latestRequest";
@@ -28,8 +20,10 @@ async function readApiErrorMessage(res: Response, fallback: string): Promise<str
   }
 }
 
+/** Staff desk (QM-54): Now serving board, live queue rows, walk-in intake (two columns ≥900px). */
 export function OperatorQueueView() {
   const { tokens } = useAuth();
+  const wide = useWindowDimensions().width >= 900;
   const [locations, setLocations] = useState<ServiceLocationDto[]>([]);
   const [selectedLocationId, setSelectedLocationId] = useState<string | null>(null);
   const [entries, setEntries] = useState<QueueEntryDto[]>([]);
@@ -273,8 +267,8 @@ export function OperatorQueueView() {
   if (loading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" />
-        <Text style={styles.muted}>Loading operator queue...</Text>
+        <ActivityIndicator size="large" color={colors.ink} />
+        <Text style={styles.muted}>Loading the desk...</Text>
       </View>
     );
   }
@@ -284,153 +278,69 @@ export function OperatorQueueView() {
   if (locations.length === 0) {
     return (
       <View style={styles.center}>
-        {error ? (
-          <Text style={styles.error} accessibilityLiveRegion="polite">
-            {error}
-          </Text>
-        ) : (
-          <Text style={styles.muted}>No service locations assigned to your account.</Text>
-        )}
-        <Pressable
-          style={styles.retryBtn}
-          onPress={() => void loadLocations()}
-          accessibilityRole="button"
-        >
-          <Text style={styles.retryBtnText}>Retry</Text>
-        </Pressable>
+        <Text style={error ? styles.error : styles.muted} accessibilityRole={error ? "alert" : undefined}>
+          {error ?? "No service locations are assigned to your account yet. Ask your provider to add you."}
+        </Text>
+        <Button label="Try again" variant="secondary" onPress={() => void loadLocations()} />
       </View>
     );
   }
 
-  return (
-    <ScrollView
-      contentContainerStyle={styles.container}
-      refreshControl={
-        <RefreshControl refreshing={refreshing} onRefresh={() => void handleRefresh()} />
-      }
-    >
-      <LiveSyncBanner status={liveStatus} />
-      {error ? (
-        <Text style={styles.error} accessibilityLiveRegion="polite">
-          {error}
-        </Text>
-      ) : null}
+  const serving = entries.find((e) => e.status === "IN_PROGRESS");
+  const upNext = entries.find((e) => e.status === "WAITING" || e.status === "NOTIFIED");
+  const boardEntry = serving ?? upNext;
+  const waitingCount = entries.filter((e) => e.status === "WAITING" || e.status === "NOTIFIED").length;
 
-      {locations.length > 1 ? (
-        <View style={styles.locationRow}>
-          {locations.map((loc) => (
-            <Pressable
-              key={loc.id}
-              style={[
-                styles.chip,
-                selectedLocationId === loc.id && styles.chipActive,
-              ]}
-              onPress={() => setSelectedLocationId(loc.id)}
-              accessibilityRole="button"
-              accessibilityState={{ selected: selectedLocationId === loc.id }}
-            >
-              <Text
-                style={[
-                  styles.chipText,
-                  selectedLocationId === loc.id && styles.chipTextActive,
-                ]}
-              >
-                {loc.name}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
-
-      <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Fast Walk-In Intake</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="Patient Name"
-          value={patientName}
-          onChangeText={setPatientName}
-          accessibilityLabel="Patient Name"
-        />
-        <TextInput
-          style={styles.input}
-          placeholder="Phone Number (e.g. 98765 43210)"
-          value={phoneNumber}
-          onChangeText={setPhoneNumber}
-          keyboardType="phone-pad"
-          accessibilityLabel="Phone Number"
-        />
-        <TextInput
-          style={styles.input}
-          placeholder="Age (optional)"
-          value={ageText}
-          onChangeText={setAgeText}
-          keyboardType="number-pad"
-          accessibilityLabel="Age"
-        />
-        <View style={styles.genderRow}>
-          {GENDERS.map((g) => (
-            <Pressable
-              key={g}
-              style={[styles.chip, gender === g && styles.chipActive]}
-              onPress={() => setGender(gender === g ? null : g)}
-              accessibilityRole="button"
-              accessibilityState={{ selected: gender === g }}
-            >
-              <Text style={[styles.chipText, gender === g && styles.chipTextActive]}>
-                {g}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-        <View style={styles.switchRow}>
-          <Text style={styles.muted}>SMS notification consent</Text>
-          <Switch
-            value={smsConsent}
-            onValueChange={setSmsConsent}
-            accessibilityLabel="SMS notification consent"
-          />
-        </View>
-        <Pressable
-          style={[styles.primaryBtn, submitting && styles.primaryBtnDisabled]}
-          onPress={() => void handleWalkInSubmit()}
-          disabled={submitting}
-          accessibilityRole="button"
-          accessibilityState={{ disabled: submitting }}
-        >
-          <Text style={styles.primaryBtnText}>
-            {submitting ? "Adding..." : "Issue Walk-In Token"}
-          </Text>
-        </Pressable>
+  const board = (
+    <View style={styles.board} accessibilityRole="summary">
+      <View style={styles.boardMain}>
+        <Text style={styles.boardLabel}>{serving ? "Now serving" : "Up next"}</Text>
+        {boardEntry ? (
+          <>
+            <Numeral size={type.display.m} color={colors.onInk}>
+              {boardEntry.tokenNumber}
+            </Numeral>
+            <Text style={styles.boardName} numberOfLines={1}>
+              {boardEntry.patientName}
+            </Text>
+          </>
+        ) : (
+          <Text style={styles.boardName}>{queueLoaded ? "No one waiting" : "Loading..."}</Text>
+        )}
       </View>
+      {/* Right-aligned beside the token on wide screens; left-aligned when the board stacks. */}
+      <View style={[styles.boardSide, { alignItems: wide ? "flex-end" : "flex-start" }]}>
+        <Text style={styles.boardLabel} accessibilityLiveRegion="polite">
+          {queueLoaded ? `${waitingCount} waiting` : " "}
+        </Text>
+        <Button
+          label="Call next"
+          loadingLabel="Calling..."
+          variant="secondary"
+          loading={callingNext}
+          onPress={() => void handleCallNext()}
+        />
+      </View>
+    </View>
+  );
 
-      <View style={styles.liveHeader}>
+  const queue = (
+    <View style={styles.column}>
+      <View style={styles.queueHeader}>
         <Text
           style={styles.sectionTitle}
           accessibilityRole="header"
           accessibilityLabel={queueLoaded ? `Live queue, ${entries.length} active` : "Live queue, loading"}
         >
-          Live Queue ({queueLoaded ? entries.length : "…"})
+          Live queue
         </Text>
-        <View style={styles.headerActions}>
-          <Pressable
-            style={[styles.callNextBtn, callingNext && styles.primaryBtnDisabled]}
-            onPress={() => void handleCallNext()}
-            disabled={callingNext}
-            accessibilityRole="button"
-            accessibilityState={{ disabled: callingNext }}
-          >
-            <Text style={styles.primaryBtnText}>
-              {callingNext ? "Calling..." : "Call Next"}
-            </Text>
-          </Pressable>
-          <Pressable
-            style={styles.retryBtn}
-            onPress={() => void handleRefresh()}
-            accessibilityRole="button"
-          >
-            <Text style={styles.retryBtnText}>Refresh</Text>
-          </Pressable>
-        </View>
+        <Button
+          label="Refresh"
+          loadingLabel="Refreshing..."
+          variant="secondary"
+          loading={refreshing}
+          onPress={() => void handleRefresh()}
+        />
       </View>
 
       {queueError && queueLoaded ? (
@@ -441,188 +351,226 @@ export function OperatorQueueView() {
 
       {queueState === "loading" ? (
         <View style={styles.center}>
-          <ActivityIndicator />
-          <Text style={styles.muted}>Loading live queue...</Text>
+          <ActivityIndicator color={colors.ink} />
+          <Text style={styles.muted}>Loading the live queue...</Text>
         </View>
       ) : queueState === "error" ? (
         <View style={styles.center}>
           <Text style={styles.error} accessibilityRole="alert">
             {queueError}
           </Text>
-          <Pressable style={styles.retryBtn} onPress={() => void handleRefresh()} accessibilityRole="button">
-            <Text style={styles.retryBtnText}>Retry</Text>
-          </Pressable>
+          <Button label="Try again" variant="secondary" onPress={() => void handleRefresh()} />
         </View>
       ) : queueState === "empty" ? (
-        <Text style={styles.muted}>No active tokens in queue.</Text>
+        <Text style={styles.muted}>No one is in the queue. Add a walk-in to start.</Text>
       ) : (
-        entries.map((entry) => {
-          const isUpdating = updatingEntryId === entry.id;
-          return (
-            <View key={entry.id} style={styles.card}>
-              <Text style={styles.cardTitle}>
-                #{entry.tokenNumber} — {entry.patientName}
-              </Text>
-              <Text style={styles.muted}>
-                {entry.entryType} • {entry.status}
-                {entry.gender ? ` • ${entry.gender}` : ""}
-                {entry.age !== null && entry.age !== undefined ? ` • ${entry.age}y` : ""}
-              </Text>
-              {entry.status === "IN_PROGRESS" ? (
-                <TextInput
-                  style={styles.input}
-                  placeholder="Completion notes (optional)"
-                  maxLength={1000}
-                  value={notesByEntryId[entry.id] ?? ""}
-                  onChangeText={(text) =>
-                    setNotesByEntryId((prev) => ({ ...prev, [entry.id]: text }))
-                  }
-                  accessibilityLabel={`Completion notes for token ${entry.tokenNumber}`}
-                />
-              ) : null}
-              <View style={styles.actionRow}>
-                {entry.status === "WAITING" || entry.status === "NOTIFIED" ? (
-                  <Pressable
-                    style={[styles.deskBtn, isUpdating && styles.primaryBtnDisabled]}
-                    onPress={() => void handleStatusUpdate(entry.id, "IN_PROGRESS")}
-                    disabled={isUpdating}
-                    accessibilityRole="button"
-                    accessibilityState={{ disabled: isUpdating }}
-                  >
-                    <Text style={styles.primaryBtnText}>Start</Text>
-                  </Pressable>
-                ) : null}
+        <View style={styles.list}>
+          {entries.map((entry, i) => {
+            const isUpdating = updatingEntryId === entry.id;
+            const details = [
+              entry.entryType === "WALK_IN" ? "Walk-in" : "Online",
+              entry.gender ? GENDER_LABELS[entry.gender] : null,
+              entry.age !== null && entry.age !== undefined ? `${entry.age} yrs` : null,
+            ]
+              .filter(Boolean)
+              .join(", ");
+            return (
+              <View key={entry.id} style={[styles.row, i > 0 && styles.rowDivider]}>
+                <View style={styles.rowTop}>
+                  <Numeral size={36} style={styles.rowToken}>
+                    {entry.tokenNumber}
+                  </Numeral>
+                  <View style={styles.rowText}>
+                    <Text style={styles.rowName}>{entry.patientName}</Text>
+                    <Text style={styles.rowMeta}>{details}</Text>
+                  </View>
+                  <StatusPill status={entry.status} />
+                </View>
                 {entry.status === "IN_PROGRESS" ? (
-                  <Pressable
-                    style={[styles.completeBtn, isUpdating && styles.primaryBtnDisabled]}
-                    onPress={() => void handleStatusUpdate(entry.id, "COMPLETED")}
-                    disabled={isUpdating}
-                    accessibilityRole="button"
-                    accessibilityState={{ disabled: isUpdating }}
-                  >
-                    <Text style={styles.primaryBtnText}>Complete</Text>
-                  </Pressable>
+                  <TextField
+                    label="Visit notes (optional, non-clinical)"
+                    maxLength={1000}
+                    value={notesByEntryId[entry.id] ?? ""}
+                    onChangeText={(text) => setNotesByEntryId((prev) => ({ ...prev, [entry.id]: text }))}
+                    accessibilityLabel={`Visit notes for token ${entry.tokenNumber}`}
+                  />
                 ) : null}
-                <Pressable
-                  style={[styles.noShowBtn, isUpdating && styles.primaryBtnDisabled]}
-                  onPress={() => void handleStatusUpdate(entry.id, "NO_SHOW")}
-                  disabled={isUpdating}
-                  accessibilityRole="button"
-                  accessibilityState={{ disabled: isUpdating }}
-                >
-                  <Text style={styles.noShowBtnText}>No-Show</Text>
-                </Pressable>
+                <View style={styles.actions}>
+                  {entry.status === "WAITING" || entry.status === "NOTIFIED" ? (
+                    <Button
+                      label="Start"
+                      loading={isUpdating}
+                      onPress={() => void handleStatusUpdate(entry.id, "IN_PROGRESS")}
+                    />
+                  ) : null}
+                  {entry.status === "IN_PROGRESS" ? (
+                    <Button
+                      label="Complete"
+                      loading={isUpdating}
+                      onPress={() => void handleStatusUpdate(entry.id, "COMPLETED")}
+                    />
+                  ) : null}
+                  <Button
+                    label="No-show"
+                    variant="secondary"
+                    disabled={isUpdating}
+                    onPress={() => void handleStatusUpdate(entry.id, "NO_SHOW")}
+                  />
+                </View>
               </View>
-            </View>
-          );
-        })
+            );
+          })}
+        </View>
       )}
-    </ScrollView>
+    </View>
+  );
+
+  const intake = (
+    <View style={[styles.column, styles.panel]}>
+      <Text style={styles.sectionTitle} accessibilityRole="header">
+        Add a walk-in
+      </Text>
+      <TextField label="Name" value={patientName} onChangeText={setPatientName} autoComplete="off" />
+      <TextField
+        label="Phone number"
+        hint="Indian numbers don't need +91."
+        value={phoneNumber}
+        onChangeText={setPhoneNumber}
+        keyboardType="phone-pad"
+      />
+      <TextField label="Age (optional)" value={ageText} onChangeText={setAgeText} keyboardType="number-pad" />
+      <View style={styles.choiceGroup} accessibilityRole="radiogroup" accessibilityLabel="Gender (optional)">
+        <Text style={styles.fieldLabel}>Gender (optional)</Text>
+        <View style={styles.choices}>
+          {GENDERS.map((g) => {
+            const selected = gender === g;
+            return (
+              <Pressable
+                key={g}
+                style={[styles.choice, selected && styles.choiceSelected]}
+                onPress={() => setGender(selected ? null : g)}
+                accessibilityRole="radio"
+                aria-checked={selected}
+              >
+                <Text style={[styles.choiceLabel, selected && styles.choiceLabelSelected]}>{GENDER_LABELS[g]}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+      <View style={styles.switchRow}>
+        <Text style={styles.switchLabel}>Visitor agrees to SMS turn alerts</Text>
+        <Switch
+          value={smsConsent}
+          onValueChange={setSmsConsent}
+          accessibilityLabel="Visitor agrees to SMS turn alerts"
+          trackColor={{ true: colors.ink, false: colors.controlBorder }}
+        />
+      </View>
+      <Button
+        label="Issue token"
+        loadingLabel="Issuing token..."
+        loading={submitting}
+        onPress={() => void handleWalkInSubmit()}
+      />
+    </View>
+  );
+
+  return (
+    <View style={styles.container}>
+      <LiveSyncBanner status={liveStatus} />
+      {error ? (
+        <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
+          {error}
+        </Text>
+      ) : null}
+
+      {locations.length > 1 ? (
+        <View style={styles.choices} accessibilityRole="radiogroup" accessibilityLabel="Location">
+          {locations.map((loc) => {
+            const selected = selectedLocationId === loc.id;
+            return (
+              <Pressable
+                key={loc.id}
+                style={[styles.choice, selected && styles.choiceSelected]}
+                onPress={() => setSelectedLocationId(loc.id)}
+                accessibilityRole="radio"
+                aria-checked={selected}
+              >
+                <Text style={[styles.choiceLabel, selected && styles.choiceLabelSelected]}>{loc.name}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+
+      {board}
+      {wide ? (
+        <View style={styles.columns}>
+          {intake}
+          <View style={styles.queueColumn}>{queue}</View>
+        </View>
+      ) : (
+        <>
+          {queue}
+          {intake}
+        </>
+      )}
+    </View>
   );
 }
 
+const GENDER_LABELS: Record<Gender, string> = { MALE: "Male", FEMALE: "Female", OTHER: "Other" };
+
 const styles = StyleSheet.create({
-  container: { gap: 12, paddingVertical: 8 },
-  center: { alignItems: "center", justifyContent: "center", padding: 24, gap: 12 },
-  sectionTitle: { fontSize: 16, fontWeight: "700", color: "#0f172a", marginBottom: 4 },
-  liveHeader: {
+  container: { width: "100%", gap: space.l },
+  center: { alignItems: "center", gap: space.m, paddingVertical: space.xl },
+  board: {
+    backgroundColor: colors.ink,
+    borderRadius: radius.panel,
+    padding: space.xl,
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 8,
-    alignItems: "center",
+    alignItems: "flex-end",
     justifyContent: "space-between",
+    gap: space.l,
   },
-  headerActions: { flexDirection: "row", gap: 8 },
-  actionRow: { flexDirection: "row", gap: 8, marginTop: 4 },
-  callNextBtn: {
-    backgroundColor: "#0f172a",
+  boardMain: { gap: 2, minWidth: 160, flexShrink: 1 },
+  boardSide: { gap: space.s },
+  boardLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.onInk },
+  boardName: { fontFamily: fonts.semibold, fontSize: type.title, color: colors.onInk },
+  columns: { flexDirection: "row", gap: space.xl, alignItems: "flex-start" },
+  column: { flex: 1, gap: space.m, minWidth: 0 },
+  queueColumn: { flex: 1.4, minWidth: 0 },
+  panel: { backgroundColor: colors.surface, borderRadius: radius.panel, padding: space.l },
+  queueHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space.m },
+  sectionTitle: { fontFamily: fonts.semibold, fontSize: type.title, color: colors.ink },
+  list: { backgroundColor: colors.surface, borderRadius: radius.row, paddingHorizontal: space.l },
+  row: { paddingVertical: space.l, gap: space.m },
+  rowDivider: { borderTopWidth: 1, borderTopColor: colors.line },
+  rowTop: { flexDirection: "row", alignItems: "center", gap: space.m },
+  rowToken: { minWidth: 44, textAlign: "center" },
+  rowText: { flex: 1, gap: 2 },
+  rowName: { fontFamily: fonts.semibold, fontSize: type.body, color: colors.ink },
+  rowMeta: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: space.s },
+  fieldLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink },
+  choiceGroup: { gap: space.xs },
+  choices: { flexDirection: "row", flexWrap: "wrap", gap: space.s },
+  choice: {
     minHeight: 44,
+    paddingHorizontal: space.l,
     justifyContent: "center",
-    paddingHorizontal: 14,
-    borderRadius: 8,
-  },
-  deskBtn: {
-    flex: 1,
-    backgroundColor: "#0284c7",
-    minHeight: 44,
-    justifyContent: "center",
-    alignItems: "center",
-    borderRadius: 8,
-  },
-  completeBtn: {
-    flex: 1,
-    backgroundColor: "#15803d",
-    minHeight: 44,
-    justifyContent: "center",
-    alignItems: "center",
-    borderRadius: 8,
-  },
-  noShowBtn: {
-    minHeight: 44,
-    justifyContent: "center",
-    alignItems: "center",
-    paddingHorizontal: 14,
-    borderRadius: 8,
+    borderRadius: radius.control,
     borderWidth: 1,
-    borderColor: "#dc2626",
+    borderColor: colors.controlBorder,
+    backgroundColor: colors.surface,
   },
-  noShowBtnText: { color: "#dc2626", fontWeight: "600", fontSize: 13 },
-  locationRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  genderRow: { flexDirection: "row", gap: 8, marginBottom: 8 },
-  switchRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 10,
-  },
-  card: {
-    borderWidth: 1,
-    borderColor: "#cbd5e1",
-    borderRadius: 10,
-    padding: 12,
-    backgroundColor: "#f8fafc",
-    gap: 6,
-  },
-  cardTitle: { fontSize: 15, fontWeight: "600", color: "#0f172a" },
-  input: {
-    borderWidth: 1,
-    borderColor: "#cbd5e1",
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
-    minHeight: 44,
-    backgroundColor: "#ffffff",
-  },
-  chip: {
-    minHeight: 44,
-    justifyContent: "center",
-    paddingHorizontal: 14,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: "#cbd5e1",
-    backgroundColor: "#ffffff",
-  },
-  chipActive: { backgroundColor: "#0f172a", borderColor: "#0f172a" },
-  chipText: { fontSize: 13, fontWeight: "600", color: "#334155" },
-  chipTextActive: { color: "#ffffff" },
-  primaryBtn: {
-    backgroundColor: "#0f172a",
-    minHeight: 44,
-    justifyContent: "center",
-    borderRadius: 8,
-    alignItems: "center",
-  },
-  primaryBtnDisabled: { opacity: 0.6 },
-  primaryBtnText: { color: "#ffffff", fontWeight: "600" },
-  retryBtn: {
-    minHeight: 44,
-    justifyContent: "center",
-    paddingHorizontal: 14,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "#0f172a",
-  },
-  retryBtnText: { color: "#0f172a", fontWeight: "600", fontSize: 13 },
-  muted: { fontSize: 13, color: "#475569" },
-  error: { color: "#dc2626", fontSize: 13, fontWeight: "500" },
+  choiceSelected: { backgroundColor: colors.ink, borderColor: colors.ink },
+  choiceLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink },
+  choiceLabelSelected: { color: colors.onInk },
+  switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.m, minHeight: 44 },
+  switchLabel: { fontFamily: fonts.body, fontSize: type.small, color: colors.ink, flex: 1 },
+  muted: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted, textAlign: "center" },
+  error: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose },
 });

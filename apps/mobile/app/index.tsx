@@ -56,9 +56,10 @@ export default function HomeScreen() {
   }
 
   const tabs = getTabsForRole(user.role);
+  const isStaff = user.role === "OPERATOR" || user.role === "SERVICE_PROVIDER";
 
   return (
-    <Screen>
+    <Screen wide={isStaff && activeTab !== "Profile"}>
       <View style={styles.header}>
         <Text style={styles.title} accessibilityRole="header">
           {activeTab}

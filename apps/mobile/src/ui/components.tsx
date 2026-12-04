@@ -15,15 +15,27 @@ import {
 import type { QueueStatus } from "@qm/shared";
 import { statusPill } from "./statusPill";
 import { colors, fonts, radius, space, touchTarget, type } from "./theme";
+import { CONTENT_MAX_WIDTH, WIDE_MAX_WIDTH } from "./layout";
 
-/** Page scaffold: paper ground, centred readable column, scrolls when content is tall. */
-export function Screen({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+/**
+ * Page scaffold: paper ground, a centred column, scrolls when content is tall.
+ * `wide` widens the column for staff desks (two columns on desktop, QM-54).
+ */
+export function Screen({
+  children,
+  style,
+  wide = false,
+}: {
+  children: ReactNode;
+  style?: StyleProp<ViewStyle>;
+  wide?: boolean;
+}) {
   return (
     // "handled": on native, a tap on a button while the keyboard is open reaches the button
     // instead of only dismissing the keyboard.
     <ScrollView
       style={styles.screen}
-      contentContainerStyle={[styles.screenContent, style]}
+      contentContainerStyle={[styles.screenContent, { maxWidth: wide ? WIDE_MAX_WIDTH : CONTENT_MAX_WIDTH }, style]}
       keyboardShouldPersistTaps="handled"
     >
       {children}
@@ -173,8 +185,7 @@ const buttonLabelVariants = StyleSheet.create({
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.paper },
   // No `flex: 1` here: on a ScrollView content container it caps height and stops scrolling.
-  // The 720px column width comes from the root layout (_layout.tsx).
-  screenContent: { flexGrow: 1, width: "100%", padding: space.xl, gap: space.l },
+  screenContent: { flexGrow: 1, width: "100%", alignSelf: "center", padding: space.xl, gap: space.l },
   button: {
     minHeight: 48,
     minWidth: touchTarget,

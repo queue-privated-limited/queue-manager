@@ -4,6 +4,8 @@ import { StyleSheet } from "react-native";
 export const CONTENT_MAX_WIDTH = 720;
 /** Narrower cap for single-column forms (login, register, forgot password). */
 export const FORM_MAX_WIDTH = 420;
+/** Wider column for staff desks: room for two columns on desktop (QM-54). */
+export const WIDE_MAX_WIDTH = 1120;
 
 export const layout = StyleSheet.create({
   /** Centers a full-height column, capped at CONTENT_MAX_WIDTH. */
