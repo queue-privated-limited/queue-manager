@@ -24,16 +24,26 @@ export type QueueStatus = z.infer<typeof QueueStatusSchema>;
 export const EntryTypeSchema = z.enum(["ONLINE", "WALK_IN"]);
 export type EntryType = z.infer<typeof EntryTypeSchema>;
 
-export const RegisterRequestSchema = z.object({
-  name: z.string().trim().min(2).max(120),
-  email: z.string().trim().email().toLowerCase(),
-  password: z.string().min(8).max(128),
-  dob: z.string().date().optional(),
-  phone: z.string().trim().min(7).max(20).optional(),
-  role: SelfRegisterRoleSchema.default("USER"),
-  organizationName: z.string().trim().min(2).max(120).optional(),
-  category: z.string().trim().min(2).max(60).optional(),
-});
+export const RegisterRequestSchema = z
+  .object({
+    name: z.string().trim().min(2).max(120),
+    email: z.string().trim().email().toLowerCase(),
+    password: z.string().min(8).max(128),
+    dob: z.string().date().optional(),
+    phone: z.string().trim().min(7).max(20).optional(),
+    role: SelfRegisterRoleSchema.default("USER"),
+    organizationName: z.string().trim().min(2).max(120).optional(),
+    category: z.string().trim().min(2).max(60).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.role === "SERVICE_PROVIDER" && !data.organizationName) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["organizationName"],
+        message: "organizationName is required for SERVICE_PROVIDER registration",
+      });
+    }
+  });
 export type RegisterRequest = z.infer<typeof RegisterRequestSchema>;
 
 export const LoginRequestSchema = z.object({
@@ -41,6 +51,52 @@ export const LoginRequestSchema = z.object({
   password: z.string().min(1),
 });
 export type LoginRequest = z.infer<typeof LoginRequestSchema>;
+
+export const RefreshRequestSchema = z.object({
+  refreshToken: z.string().min(16),
+});
+export type RefreshRequest = z.infer<typeof RefreshRequestSchema>;
+
+export const ForgotPasswordRequestSchema = z.object({
+  email: z.string().trim().email().toLowerCase(),
+});
+export type ForgotPasswordRequest = z.infer<typeof ForgotPasswordRequestSchema>;
+
+export const ResetPasswordRequestSchema = z.object({
+  token: z.string().min(16),
+  newPassword: z.string().min(8).max(128),
+});
+export type ResetPasswordRequest = z.infer<typeof ResetPasswordRequestSchema>;
+
+export const InviteOperatorRequestSchema = z.object({
+  locationId: z.string().min(1),
+  name: z.string().trim().min(2).max(120),
+  email: z.string().trim().email().toLowerCase(),
+  temporaryPassword: z.string().min(8).max(128),
+});
+export type InviteOperatorRequest = z.infer<typeof InviteOperatorRequestSchema>;
+
+export const AuthUserSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  email: z.string().email(),
+  role: RoleSchema,
+  organizationId: z.string().nullable().optional(),
+});
+export type AuthUser = z.infer<typeof AuthUserSchema>;
+
+export const AuthTokensSchema = z.object({
+  accessToken: z.string(),
+  refreshToken: z.string(),
+  expiresIn: z.number().int().positive(),
+});
+export type AuthTokens = z.infer<typeof AuthTokensSchema>;
+
+export const AuthResponseSchema = z.object({
+  user: AuthUserSchema,
+  tokens: AuthTokensSchema,
+});
+export type AuthResponse = z.infer<typeof AuthResponseSchema>;
 
 export const WalkInRequestSchema = z.object({
   locationId: z.string().min(1),

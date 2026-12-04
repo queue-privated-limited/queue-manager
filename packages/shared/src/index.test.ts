@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   HealthResponseSchema,
+  InviteOperatorRequestSchema,
   JoinQueueRequestSchema,
   RegisterRequestSchema,
   SelfRegisterRoleSchema,
@@ -21,6 +22,35 @@ describe("@qm/shared schemas", () => {
     });
     expect(parsed.role).toBe("USER");
     expect(parsed.email).toBe("rohit@example.com");
+  });
+
+  it("requires organizationName when registering as SERVICE_PROVIDER", () => {
+    const missingOrg = RegisterRequestSchema.safeParse({
+      name: "Dr. Rohikar",
+      email: "dr@rohikar.example",
+      password: "securePassword123",
+      role: "SERVICE_PROVIDER",
+    });
+    expect(missingOrg.success).toBe(false);
+
+    const validProvider = RegisterRequestSchema.safeParse({
+      name: "Dr. Rohikar",
+      email: "dr@rohikar.example",
+      password: "securePassword123",
+      role: "SERVICE_PROVIDER",
+      organizationName: "Dr. Rohikar Clinic",
+    });
+    expect(validProvider.success).toBe(true);
+  });
+
+  it("validates invite-operator payload", () => {
+    const parsed = InviteOperatorRequestSchema.parse({
+      locationId: "loc_123",
+      name: "Front Desk",
+      email: "Desk@Clinic.COM ",
+      temporaryPassword: "TempPassword123",
+    });
+    expect(parsed.email).toBe("desk@clinic.com");
   });
 
   it("validates walk-in intake fields", () => {
