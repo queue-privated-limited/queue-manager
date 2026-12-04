@@ -47,3 +47,20 @@ The solo founder acts as **Product Owner & Release Approver** at 3 lightweight g
 | **Confluence Docs** | Atlassian Remote MCP (`live_doc`) | `docs/` in Git is source of truth; sync milestones to `QM` space |
 | **Git & PRs** | `git` + `gh` CLI | PR template enforces DoD & `QM-XX` traceability |
 | **Skill Discovery** | `.agents/skills/sdlc-*/SKILL.md` | Routed via `AGENTS.md` / `GEMINI.md` |
+
+---
+
+## 4. Agent Environment Setup (Pre-Work Checklist)
+
+Before an AI agent starts work on `Queue-Manager`, ensure the local environment has:
+
+1. **Repo SDLC Skills** *(auto-discovered)*: `.agents/skills/sdlc-*` (7 persona skills).
+2. **Global Stack Skills**:
+   ```bash
+   npx -y skills@latest add expo/skills --skill '*' -g -y
+   npx -y skills@latest add prisma/skills --skill '*' -g -y
+   ```
+3. **Antigravity (`agy`) Plugins**: `typescript-lsp`, `vercel`, `railway`, `code-review`, `security-guidance`, `superpowers`, `commit-commands`, `context7`.
+4. **Atlassian & GitHub Connectivity**:
+   - `gh auth status` authenticated for `queue-privated-limited/queue-manager`.
+   - `atlassian` MCP (`npx -y mcp-remote https://mcp.atlassian.com/v2/mcp`) + `twg` CLI (`twg login`, `twg upkeep enable`, `twg skills install`).
