@@ -22,6 +22,7 @@ export default function RegisterScreen() {
   const [role, setRole] = useState<SelfRegisterRole>("USER");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [organizationName, setOrganizationName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -39,6 +40,7 @@ export default function RegisterScreen() {
       email,
       password,
       role,
+      ...(role === "USER" && phone.trim() ? { phone } : {}),
       ...(role === "SERVICE_PROVIDER" ? { organizationName } : {}),
     });
 
@@ -123,6 +125,18 @@ export default function RegisterScreen() {
         value={email}
         onChangeText={setEmail}
       />
+      {role === "USER" ? (
+        <TextInput
+          style={styles.input}
+          placeholder="Phone (e.g. +919876543210)"
+          accessibilityLabel="Phone number, for queue turn alerts"
+          autoComplete="tel"
+          keyboardType="phone-pad"
+          onSubmitEditing={handleSubmit}
+          value={phone}
+          onChangeText={setPhone}
+        />
+      ) : null}
       <TextInput
         style={styles.input}
         placeholder="Password (min 8 chars)"

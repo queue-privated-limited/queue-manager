@@ -21,9 +21,36 @@ describe("@qm/shared schemas", () => {
       name: "Rohit Sharma",
       email: "Rohit@Example.COM ",
       password: "securePassword123",
+      phone: " +919876543210 ",
     });
     expect(parsed.role).toBe("USER");
     expect(parsed.email).toBe("rohit@example.com");
+    expect(parsed.phone).toBe("+919876543210");
+  });
+
+  // QM-30: joining a queue needs a phone, so USERs must give one at registration.
+  it("requires a phone number when registering as USER", () => {
+    const missingPhone = RegisterRequestSchema.safeParse({
+      name: "Rohit Sharma",
+      email: "rohit@example.com",
+      password: "securePassword123",
+    });
+    expect(missingPhone.success).toBe(false);
+    if (!missingPhone.success) {
+      expect(missingPhone.error.issues[0]?.path).toEqual(["phone"]);
+      expect(missingPhone.error.issues[0]?.message).toBe("Phone number is required to join queues");
+    }
+
+    const shortPhone = RegisterRequestSchema.safeParse({
+      name: "Rohit Sharma",
+      email: "rohit@example.com",
+      password: "securePassword123",
+      phone: "123",
+    });
+    expect(shortPhone.success).toBe(false);
+    if (!shortPhone.success) {
+      expect(shortPhone.error.issues[0]?.message).toMatch(/valid phone number/);
+    }
   });
 
   it("requires organizationName when registering as SERVICE_PROVIDER", () => {

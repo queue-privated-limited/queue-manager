@@ -32,6 +32,22 @@ describe("Auth & RBAC API routes", () => {
     expect(res.status).toBe(400);
   });
 
+  it("rejects USER registration without a phone number (QM-30)", async () => {
+    const res = await registerPost(
+      new Request("http://localhost/api/v1/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "No Phone",
+          email: "nophone@example.com",
+          password: "Password123!",
+          role: "USER",
+        }),
+      }),
+    );
+    expect(res.status).toBe(400);
+  });
+
   it("rejects invite-operator for non-SERVICE_PROVIDER roles", async () => {
     const { token } = await signAccessToken({
       sub: "user_1",
