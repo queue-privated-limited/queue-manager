@@ -32,6 +32,9 @@ export function OperatorQueueView() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [callingNext, setCallingNext] = useState(false);
+  const [updatingEntryId, setUpdatingEntryId] = useState<string | null>(null);
+  const [notesByEntryId, setNotesByEntryId] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
 
   const [patientName, setPatientName] = useState("");
@@ -162,6 +165,68 @@ export function OperatorQueueView() {
       setError("Network error while adding walk-in.");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleCallNext() {
+    if (!tokens?.accessToken || !selectedLocationId) return;
+    setError(null);
+    setCallingNext(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/queue/call-next`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tokens.accessToken}`,
+        },
+        body: JSON.stringify({ locationId: selectedLocationId }),
+      });
+      if (!res.ok) {
+        setError(await readApiErrorMessage(res, "Could not call next token."));
+        return;
+      }
+      await loadLiveQueue(selectedLocationId);
+    } catch {
+      setError("Network error while calling next token.");
+    } finally {
+      setCallingNext(false);
+    }
+  }
+
+  async function handleStatusUpdate(
+    entryId: string,
+    status: "IN_PROGRESS" | "COMPLETED" | "NO_SHOW",
+  ) {
+    if (!tokens?.accessToken || !selectedLocationId) return;
+    setError(null);
+    setUpdatingEntryId(entryId);
+    try {
+      const note = notesByEntryId[entryId]?.trim();
+      const res = await fetch(`${API_BASE_URL}/queue/${entryId}/status`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tokens.accessToken}`,
+        },
+        body: JSON.stringify({
+          status,
+          ...(status === "COMPLETED" && note ? { notes: note } : {}),
+        }),
+      });
+      if (!res.ok) {
+        setError(await readApiErrorMessage(res, "Could not update token status."));
+        return;
+      }
+      setNotesByEntryId((prev) => {
+        const next = { ...prev };
+        delete next[entryId];
+        return next;
+      });
+      await loadLiveQueue(selectedLocationId);
+    } catch {
+      setError("Network error while updating token status.");
+    } finally {
+      setUpdatingEntryId(null);
     }
   }
 
@@ -297,30 +362,91 @@ export function OperatorQueueView() {
 
       <View style={styles.liveHeader}>
         <Text style={styles.sectionTitle}>Live Queue ({entries.length})</Text>
-        <Pressable
-          style={styles.retryBtn}
-          onPress={() => void handleRefresh()}
-          accessibilityRole="button"
-        >
-          <Text style={styles.retryBtnText}>Refresh</Text>
-        </Pressable>
+        <View style={styles.headerActions}>
+          <Pressable
+            style={[styles.callNextBtn, callingNext && styles.primaryBtnDisabled]}
+            onPress={() => void handleCallNext()}
+            disabled={callingNext}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: callingNext }}
+          >
+            <Text style={styles.primaryBtnText}>
+              {callingNext ? "Calling..." : "Call Next"}
+            </Text>
+          </Pressable>
+          <Pressable
+            style={styles.retryBtn}
+            onPress={() => void handleRefresh()}
+            accessibilityRole="button"
+          >
+            <Text style={styles.retryBtnText}>Refresh</Text>
+          </Pressable>
+        </View>
       </View>
 
       {entries.length === 0 ? (
         <Text style={styles.muted}>No active tokens in queue.</Text>
       ) : (
-        entries.map((entry) => (
-          <View key={entry.id} style={styles.card}>
-            <Text style={styles.cardTitle}>
-              #{entry.tokenNumber} — {entry.patientName}
-            </Text>
-            <Text style={styles.muted}>
-              {entry.entryType} • {entry.status}
-              {entry.gender ? ` • ${entry.gender}` : ""}
-              {entry.age !== null && entry.age !== undefined ? ` • ${entry.age}y` : ""}
-            </Text>
-          </View>
-        ))
+        entries.map((entry) => {
+          const isUpdating = updatingEntryId === entry.id;
+          return (
+            <View key={entry.id} style={styles.card}>
+              <Text style={styles.cardTitle}>
+                #{entry.tokenNumber} — {entry.patientName}
+              </Text>
+              <Text style={styles.muted}>
+                {entry.entryType} • {entry.status}
+                {entry.gender ? ` • ${entry.gender}` : ""}
+                {entry.age !== null && entry.age !== undefined ? ` • ${entry.age}y` : ""}
+              </Text>
+              {entry.status === "IN_PROGRESS" ? (
+                <TextInput
+                  style={styles.input}
+                  placeholder="Completion notes (optional)"
+                  maxLength={1000}
+                  value={notesByEntryId[entry.id] ?? ""}
+                  onChangeText={(text) =>
+                    setNotesByEntryId((prev) => ({ ...prev, [entry.id]: text }))
+                  }
+                  accessibilityLabel={`Completion notes for token ${entry.tokenNumber}`}
+                />
+              ) : null}
+              <View style={styles.actionRow}>
+                {entry.status === "WAITING" || entry.status === "NOTIFIED" ? (
+                  <Pressable
+                    style={[styles.deskBtn, isUpdating && styles.primaryBtnDisabled]}
+                    onPress={() => void handleStatusUpdate(entry.id, "IN_PROGRESS")}
+                    disabled={isUpdating}
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: isUpdating }}
+                  >
+                    <Text style={styles.primaryBtnText}>Start</Text>
+                  </Pressable>
+                ) : null}
+                {entry.status === "IN_PROGRESS" ? (
+                  <Pressable
+                    style={[styles.completeBtn, isUpdating && styles.primaryBtnDisabled]}
+                    onPress={() => void handleStatusUpdate(entry.id, "COMPLETED")}
+                    disabled={isUpdating}
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: isUpdating }}
+                  >
+                    <Text style={styles.primaryBtnText}>Complete</Text>
+                  </Pressable>
+                ) : null}
+                <Pressable
+                  style={[styles.noShowBtn, isUpdating && styles.primaryBtnDisabled]}
+                  onPress={() => void handleStatusUpdate(entry.id, "NO_SHOW")}
+                  disabled={isUpdating}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: isUpdating }}
+                >
+                  <Text style={styles.noShowBtnText}>No-Show</Text>
+                </Pressable>
+              </View>
+            </View>
+          );
+        })
       )}
     </ScrollView>
   );
@@ -332,9 +458,46 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: 16, fontWeight: "700", color: "#0f172a", marginBottom: 4 },
   liveHeader: {
     flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
     alignItems: "center",
     justifyContent: "space-between",
   },
+  headerActions: { flexDirection: "row", gap: 8 },
+  actionRow: { flexDirection: "row", gap: 8, marginTop: 4 },
+  callNextBtn: {
+    backgroundColor: "#0f172a",
+    minHeight: 44,
+    justifyContent: "center",
+    paddingHorizontal: 14,
+    borderRadius: 8,
+  },
+  deskBtn: {
+    flex: 1,
+    backgroundColor: "#0284c7",
+    minHeight: 44,
+    justifyContent: "center",
+    alignItems: "center",
+    borderRadius: 8,
+  },
+  completeBtn: {
+    flex: 1,
+    backgroundColor: "#15803d",
+    minHeight: 44,
+    justifyContent: "center",
+    alignItems: "center",
+    borderRadius: 8,
+  },
+  noShowBtn: {
+    minHeight: 44,
+    justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#dc2626",
+  },
+  noShowBtnText: { color: "#dc2626", fontWeight: "600", fontSize: 13 },
   locationRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   genderRow: { flexDirection: "row", gap: 8, marginBottom: 8 },
   switchRow: {

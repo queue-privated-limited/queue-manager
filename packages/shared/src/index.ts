@@ -165,10 +165,30 @@ export const QueueEntryDtoSchema = z.object({
   entryType: EntryTypeSchema,
   status: QueueStatusSchema,
   positionAhead: z.number().int().min(0),
+  notes: z.string().nullable().optional(),
   notifiedAt: z.string().datetime().nullable().optional(),
+  completedAt: z.string().datetime().nullable().optional(),
   createdAt: z.string().datetime(),
 });
 export type QueueEntryDto = z.infer<typeof QueueEntryDtoSchema>;
+
+export const QueueStatusUpdateRequestSchema = z.object({
+  status: z.enum(["IN_PROGRESS", "COMPLETED", "NO_SHOW"]),
+  notes: z
+    .string()
+    .trim()
+    .max(1000)
+    .transform((v) => (v === "" ? undefined : v))
+    .optional(),
+});
+export type QueueStatusUpdateRequest = z.infer<
+  typeof QueueStatusUpdateRequestSchema
+>;
+
+export const CallNextRequestSchema = z.object({
+  locationId: z.string().trim().min(1),
+});
+export type CallNextRequest = z.infer<typeof CallNextRequestSchema>;
 
 export const WalkInRequestSchema = z.object({
   locationId: z.string().min(1),
