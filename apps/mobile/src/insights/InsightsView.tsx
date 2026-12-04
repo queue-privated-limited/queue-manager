@@ -1,19 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
-import {
-  ActivityIndicator,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import type {
   InsightsRange,
   InsightsSummaryDto,
   ServiceLocationDto,
 } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
+import { Button, Numeral } from "../ui/components";
+import { colors, fonts, radius, space, type } from "../ui/theme";
+import { entryMix } from "./entryMix";
 
 async function readApiErrorMessage(res: Response, fallback: string): Promise<string> {
   try {
@@ -96,162 +91,161 @@ export function InsightsView() {
   if (loading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" />
+        <ActivityIndicator size="large" color={colors.ink} />
         <Text style={styles.muted}>Loading insights...</Text>
       </View>
     );
   }
 
+  const ranges: Array<{ value: InsightsRange; label: string }> = [
+    { value: "7d", label: "Last 7 days" },
+    { value: "30d", label: "Last 30 days" },
+  ];
+  const locationOptions: Array<{ id: string | null; label: string }> = [
+    { id: null, label: "All locations" },
+    ...locations.map((loc) => ({ id: loc.id, label: loc.name })),
+  ];
+
   return (
-    <ScrollView
-      contentContainerStyle={styles.container}
-      refreshControl={
-        <RefreshControl refreshing={refreshing} onRefresh={() => void handleRefresh()} />
-      }
-    >
-      <View style={styles.chipRow}>
-        {(["7d", "30d"] as const).map((r) => (
-          <Pressable
-            key={r}
-            style={[styles.chip, range === r && styles.chipActive]}
-            onPress={() => setRange(r)}
-            accessibilityRole="button"
-            accessibilityState={{ selected: range === r }}
-          >
-            <Text style={[styles.chipText, range === r && styles.chipTextActive]}>
-              Last {r === "7d" ? "7 Days" : "30 Days"}
-            </Text>
-          </Pressable>
-        ))}
+    <View style={styles.container}>
+      <View style={styles.filters}>
+        <View style={styles.choices} accessibilityRole="radiogroup" accessibilityLabel="Period">
+          {ranges.map((r) => (
+            <Choice key={r.value} label={r.label} selected={range === r.value} onPress={() => setRange(r.value)} />
+          ))}
+        </View>
+        <Button
+          label="Refresh"
+          loadingLabel="Refreshing..."
+          variant="secondary"
+          loading={refreshing}
+          onPress={() => void handleRefresh()}
+        />
       </View>
 
       {locations.length > 1 ? (
-        <View style={styles.chipRow}>
-          <Pressable
-            style={[styles.chip, selectedLocationId === null && styles.chipActive]}
-            onPress={() => setSelectedLocationId(null)}
-            accessibilityRole="button"
-            accessibilityState={{ selected: selectedLocationId === null }}
-          >
-            <Text
-              style={[
-                styles.chipText,
-                selectedLocationId === null && styles.chipTextActive,
-              ]}
-            >
-              All Locations
-            </Text>
-          </Pressable>
-          {locations.map((loc) => (
-            <Pressable
-              key={loc.id}
-              style={[styles.chip, selectedLocationId === loc.id && styles.chipActive]}
-              onPress={() => setSelectedLocationId(loc.id)}
-              accessibilityRole="button"
-              accessibilityState={{ selected: selectedLocationId === loc.id }}
-            >
-              <Text
-                style={[
-                  styles.chipText,
-                  selectedLocationId === loc.id && styles.chipTextActive,
-                ]}
-              >
-                {loc.name}
-              </Text>
-            </Pressable>
+        <View style={styles.choices} accessibilityRole="radiogroup" accessibilityLabel="Location">
+          {locationOptions.map((opt) => (
+            <Choice
+              key={opt.id ?? "all"}
+              label={opt.label}
+              selected={selectedLocationId === opt.id}
+              onPress={() => setSelectedLocationId(opt.id)}
+            />
           ))}
         </View>
       ) : null}
 
       {error ? (
         <View style={styles.center}>
-          <Text style={styles.error} accessibilityLiveRegion="polite">
+          <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
             {error}
           </Text>
-          <Pressable
-            style={styles.retryBtn}
-            onPress={() => void loadInsights()}
-            accessibilityRole="button"
-          >
-            <Text style={styles.retryBtnText}>Retry</Text>
-          </Pressable>
+          <Button label="Try again" variant="secondary" onPress={() => void loadInsights()} />
         </View>
       ) : !insights || insights.totalEntries === 0 ? (
-        <View style={styles.card}>
-          <Text style={styles.muted}>No queue activity recorded in this period.</Text>
-        </View>
+        <Text style={styles.muted}>No queue activity in this period yet.</Text>
       ) : (
-        <View style={styles.grid}>
-          <View style={styles.card}>
-            <Text style={styles.kpiLabel}>Total Served</Text>
-            <Text style={styles.kpiValue}>
-              {insights.totalServed} / {insights.totalEntries}
+        <>
+          <View style={styles.band}>
+            <Stat value={insights.totalServed} label={`served of ${insights.totalEntries}`} />
+            <Stat
+              value={insights.avgWaitMinutes !== null ? insights.avgWaitMinutes : "–"}
+              label="min average wait"
+            />
+            <Stat value={`${(insights.noShowRate * 100).toFixed(1)}%`} label={`no-shows (${insights.noShowCount})`} />
+            <Stat value={insights.cancelledCount} label="left the queue" />
+          </View>
+
+          <View style={styles.mix}>
+            <Text style={styles.sectionTitle} accessibilityRole="header">
+              Online vs walk-in
             </Text>
+            <MixBar online={insights.onlineCount} walkIn={insights.walkInCount} />
           </View>
-          <View style={styles.card}>
-            <Text style={styles.kpiLabel}>Avg Wait Time</Text>
-            <Text style={styles.kpiValue}>
-              {insights.avgWaitMinutes !== null ? `${insights.avgWaitMinutes} min` : "—"}
-            </Text>
-          </View>
-          <View style={styles.card}>
-            <Text style={styles.kpiLabel}>Online vs Walk-In</Text>
-            <Text style={styles.kpiValue}>
-              {insights.onlineCount} online • {insights.walkInCount} walk-in
-            </Text>
-          </View>
-          <View style={styles.card}>
-            <Text style={styles.kpiLabel}>No-Show Rate</Text>
-            <Text style={styles.kpiValue}>
-              {(insights.noShowRate * 100).toFixed(1)}% ({insights.noShowCount})
-            </Text>
-          </View>
-          <View style={styles.card}>
-            <Text style={styles.kpiLabel}>Cancelled</Text>
-            <Text style={styles.kpiValue}>{insights.cancelledCount}</Text>
-          </View>
-        </View>
+        </>
       )}
-    </ScrollView>
+    </View>
+  );
+}
+
+function Choice({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      style={[styles.choice, selected && styles.choiceSelected]}
+      onPress={onPress}
+      accessibilityRole="radio"
+      aria-checked={selected}
+    >
+      <Text style={[styles.choiceLabel, selected && styles.choiceLabelSelected]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function Stat({ value, label }: { value: number | string; label: string }) {
+  return (
+    <View style={styles.stat} accessible accessibilityLabel={`${value} ${label}`}>
+      <Numeral size={type.display.s}>{value}</Numeral>
+      <Text style={styles.statLabel}>{label}</Text>
+    </View>
+  );
+}
+
+function MixBar({ online, walkIn }: { online: number; walkIn: number }) {
+  const mix = entryMix(online, walkIn);
+  return (
+    <View accessible accessibilityLabel={`${online} online, ${walkIn} walk-in`} style={styles.mixBody}>
+      <View style={styles.bar}>
+        {mix.online > 0 ? <View style={[styles.barOnline, { flex: mix.online }]} /> : null}
+        {mix.walkIn > 0 ? <View style={[styles.barWalkIn, { flex: mix.walkIn }]} /> : null}
+      </View>
+      <View style={styles.legend}>
+        <Text style={styles.legendText}>
+          <Text style={styles.legendStrong}>{online}</Text> online
+        </Text>
+        <Text style={styles.legendText}>
+          <Text style={styles.legendStrong}>{walkIn}</Text> walk-in
+        </Text>
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { gap: 12, paddingVertical: 8 },
-  center: { alignItems: "center", justifyContent: "center", padding: 24, gap: 12 },
-  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  chip: {
+  container: { width: "100%", gap: space.l },
+  center: { alignItems: "center", gap: space.m, paddingVertical: space.xl },
+  filters: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: space.m },
+  choices: { flexDirection: "row", flexWrap: "wrap", gap: space.s },
+  choice: {
     minHeight: 44,
+    paddingHorizontal: space.l,
     justifyContent: "center",
-    paddingHorizontal: 14,
-    borderRadius: 999,
+    borderRadius: radius.control,
     borderWidth: 1,
-    borderColor: "#cbd5e1",
-    backgroundColor: "#ffffff",
+    borderColor: colors.controlBorder,
+    backgroundColor: colors.surface,
   },
-  chipActive: { backgroundColor: "#0f172a", borderColor: "#0f172a" },
-  chipText: { fontSize: 13, fontWeight: "600", color: "#334155" },
-  chipTextActive: { color: "#ffffff" },
-  grid: { gap: 10 },
-  card: {
-    borderWidth: 1,
-    borderColor: "#cbd5e1",
-    borderRadius: 10,
-    padding: 12,
-    backgroundColor: "#f8fafc",
-    gap: 4,
+  choiceSelected: { backgroundColor: colors.ink, borderColor: colors.ink },
+  choiceLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink },
+  choiceLabelSelected: { color: colors.onInk },
+  band: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    backgroundColor: colors.surface,
+    borderRadius: radius.panel,
+    paddingVertical: space.l,
   },
-  kpiLabel: { fontSize: 12, fontWeight: "600", color: "#475569" },
-  kpiValue: { fontSize: 18, fontWeight: "700", color: "#0f172a" },
-  retryBtn: {
-    minHeight: 44,
-    justifyContent: "center",
-    paddingHorizontal: 14,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "#0f172a",
-  },
-  retryBtnText: { color: "#0f172a", fontWeight: "600", fontSize: 13 },
-  muted: { fontSize: 13, color: "#475569" },
-  error: { color: "#dc2626", fontSize: 13, fontWeight: "500" },
+  stat: { flexGrow: 1, flexBasis: 140, paddingHorizontal: space.xl, paddingVertical: space.s, gap: 2 },
+  statLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.muted },
+  mix: { gap: space.m },
+  sectionTitle: { fontFamily: fonts.semibold, fontSize: type.title, color: colors.ink },
+  mixBody: { gap: space.s },
+  bar: { flexDirection: "row", height: 16, borderRadius: radius.pill, overflow: "hidden", backgroundColor: colors.neutralWash },
+  barOnline: { backgroundColor: colors.ink },
+  barWalkIn: { backgroundColor: colors.controlBorder },
+  legend: { flexDirection: "row", justifyContent: "space-between" },
+  legendText: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
+  legendStrong: { fontFamily: fonts.semibold, color: colors.ink },
+  muted: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted, textAlign: "center" },
+  error: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose, textAlign: "center" },
 });

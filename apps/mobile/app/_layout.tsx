@@ -8,7 +8,6 @@ import { InstrumentSans_400Regular } from "@expo-google-fonts/instrument-sans/40
 import { InstrumentSans_500Medium } from "@expo-google-fonts/instrument-sans/500Medium";
 import { InstrumentSans_600SemiBold } from "@expo-google-fonts/instrument-sans/600SemiBold";
 import { AuthProvider } from "../src/auth/AuthContext";
-import { layout } from "../src/ui/layout";
 import { colors, fonts } from "../src/ui/theme";
 
 // Keep the splash up until the brand fonts are ready (QM-52).
@@ -34,7 +33,8 @@ export default function RootLayout() {
 
   return (
     <AuthProvider>
-      <View style={[layout.contentColumn, { backgroundColor: colors.paper }]}>
+      {/* Column width is set per page by Screen (720px, or 1120px for staff desks). */}
+      <View style={{ flex: 1, backgroundColor: colors.paper }}>
         <Stack
           screenOptions={{
             headerStyle: { backgroundColor: colors.surface },
