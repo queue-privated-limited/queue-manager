@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  CreateLocationRequestSchema,
   HealthResponseSchema,
   InviteOperatorRequestSchema,
   JoinQueueRequestSchema,
   RegisterRequestSchema,
   SelfRegisterRoleSchema,
+  UpdateLocationRequestSchema,
   WalkInRequestSchema,
 } from "./index";
 
@@ -70,6 +72,28 @@ describe("@qm/shared schemas", () => {
       locationId: "loc_123",
     });
     expect(missing.success).toBe(false);
+  });
+
+  it("validates ServiceLocation create and update payloads", () => {
+    const created = CreateLocationRequestSchema.parse({
+      name: "Andheri West OPD",
+      address: "Mumbai, MH",
+    });
+    expect(created.timezone).toBe("Asia/Kolkata");
+    expect(created.isQueueOpen).toBe(true);
+    expect(created.notifyThreshold).toBe(2);
+
+    const emptyUpdate = UpdateLocationRequestSchema.safeParse({});
+    expect(emptyUpdate.success).toBe(false);
+
+    const toggle = UpdateLocationRequestSchema.parse({ isQueueOpen: false });
+    expect(toggle.isQueueOpen).toBe(false);
+
+    const badTz = CreateLocationRequestSchema.safeParse({
+      name: "Mars Clinic",
+      timezone: "Mars/Olympus",
+    });
+    expect(badTz.success).toBe(false);
   });
 
   it("validates health response contract", () => {
