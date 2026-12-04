@@ -31,3 +31,39 @@ services:
         sync: false
       - key: PUSH_DISPATCH_WEBHOOK_SECRET
         sync: false
+
+  # Web app (QM-29, ADR-002): Expo for Web static export on Render's free CDN.
+  - type: web
+    name: queue-manager-web
+    runtime: static
+    buildCommand: npm ci && npm run build --workspace=@qm/shared && npm run build:web --workspace=@qm/mobile
+    staticPublishPath: ./apps/mobile/dist
+    autoDeploy: true
+    previews:
+      generation: "off"
+    envVars:
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
+      - key: EXPO_PUBLIC_API_URL
+        value: https://queue-manager-api-q4co.onrender.com/api/v1
+    routes:
+      # SPA fallback so deep links like /login and /register survive a refresh.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Content-Security-Policy
+        value: frame-ancestors 'none'
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /_expo/static/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
