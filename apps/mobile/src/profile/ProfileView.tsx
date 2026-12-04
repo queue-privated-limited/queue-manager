@@ -154,6 +154,8 @@ export function ProfileView() {
         <Text
           style={saveMessage.ok ? styles.success : styles.error}
           accessibilityLiveRegion="polite"
+          // iOS VoiceOver ignores live regions; announce failures as alerts.
+          accessibilityRole={saveMessage.ok ? undefined : "alert"}
         >
           {saveMessage.text}
         </Text>
@@ -163,6 +165,8 @@ export function ProfileView() {
         onPress={() => void handleSave()}
         disabled={saving}
         accessibilityRole="button"
+        aria-disabled={saving}
+        aria-busy={saving}
       >
         <Text style={styles.primaryBtnText}>{saving ? "Saving..." : "Save Phone"}</Text>
       </Pressable>

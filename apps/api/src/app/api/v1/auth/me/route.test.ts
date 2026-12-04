@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { signAccessToken } from "@/lib/auth/jwt";
 import * as prismaModule from "@/lib/prisma";
+import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { GET, PATCH } from "./route";
 
 const dbUser = {
@@ -45,6 +46,7 @@ const patch = async (body: unknown, auth?: string) =>
 describe("/api/v1/auth/me profile (QM-31)", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    resetRateLimiterForTests();
   });
 
   it("GET returns the stored profile, including phone and name", async () => {
@@ -90,6 +92,23 @@ describe("/api/v1/auth/me profile (QM-31)", () => {
     const res = await patch({ phone: "123" }, await bearer());
     expect(res.status).toBe(400);
     expect(tx.user.update).not.toHaveBeenCalled();
+  });
+
+  it("PATCH returns 401 and saves nothing for a deleted or missing account", async () => {
+    for (const user of [{ ...dbUser, deletedAt: new Date() as never }, null]) {
+      const { tx } = mockPrisma(user);
+      expect((await patch({ phone: "+919800001111" }, await bearer())).status).toBe(401);
+      expect(tx.user.update).not.toHaveBeenCalled();
+    }
+  });
+
+  it("PATCH is rate limited per user (System-Architecture: /auth/* limits)", async () => {
+    mockPrisma();
+    const auth = await bearer();
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i++) statuses.push((await patch({ phone: "+919800001111" }, auth)).status);
+    expect(statuses.slice(0, 10).every((s) => s === 200)).toBe(true);
+    expect(statuses[10]).toBe(429);
   });
 
   it("PATCH requires authentication", async () => {

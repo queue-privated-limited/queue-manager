@@ -3,6 +3,8 @@ import { UpdateProfileRequestSchema, type ProfileDto } from "@qm/shared";
 import { requireAuth } from "@/lib/auth/rbac";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import type { Prisma } from "../../../../../../generated/prisma/client";
 
 const PROFILE_SELECT = {
   id: true,
@@ -16,14 +18,7 @@ const PROFILE_SELECT = {
   },
 } as const;
 
-type ProfileRow = {
-  id: string;
-  name: string;
-  email: string;
-  role: ProfileDto["role"];
-  phone: string | null;
-  serviceProfile: { organizationId: string; organization: { name: string } | null } | null;
-};
+type ProfileRow = Prisma.UserGetPayload<{ select: typeof PROFILE_SELECT }>;
 
 function toProfile(user: ProfileRow): ProfileDto {
   return {
@@ -33,7 +28,7 @@ function toProfile(user: ProfileRow): ProfileDto {
     role: user.role,
     phone: user.phone,
     organizationId: user.serviceProfile?.organizationId ?? null,
-    organizationName: user.serviceProfile?.organization?.name ?? null,
+    organizationName: user.serviceProfile?.organization.name ?? null,
   };
 }
 
@@ -50,13 +45,19 @@ export async function GET(request: Request) {
     return apiError(401, "UNAUTHORIZED", "User account not found");
   }
 
-  return NextResponse.json({ user: toProfile(user as ProfileRow) }, { status: 200 });
+  return NextResponse.json({ user: toProfile(user) }, { status: 200 });
 }
 
 /** Self-service profile update (QM-31). Only the caller's own phone is editable. */
 export async function PATCH(request: Request) {
   const auth = await requireAuth(request);
   if (!auth.ok) return auth.response;
+
+  // /auth/* writes are rate limited per user + IP (System-Architecture.md).
+  const limit = checkRateLimit(`auth:me:patch:${auth.user.sub}:${getClientIp(request)}`, 10, 60_000);
+  if (!limit.allowed) {
+    return apiError(429, "RATE_LIMITED", "Too many profile updates. Try again in a minute.");
+  }
 
   const body = await parseJsonBody(request, UpdateProfileRequestSchema);
   if (!body.ok) return body.response;
@@ -88,5 +89,5 @@ export async function PATCH(request: Request) {
     return user;
   });
 
-  return NextResponse.json({ user: toProfile(updated as ProfileRow) }, { status: 200 });
+  return NextResponse.json({ user: toProfile(updated) }, { status: 200 });
 }
