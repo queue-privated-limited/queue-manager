@@ -1,0 +1,197 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { signAccessToken } from "@/lib/auth/jwt";
+import { hashPassword } from "@/lib/auth/password";
+import { resetRateLimiterForTests } from "@/lib/rate-limit";
+import * as prismaModule from "@/lib/prisma";
+import { POST as registerPost } from "./register/route";
+import { POST as loginPost } from "./login/route";
+import { POST as refreshPost } from "./refresh/route";
+import { POST as resetPost } from "./reset-password/route";
+import { POST as inviteOperatorPost } from "./invite-operator/route";
+import { GET as meGet } from "./me/route";
+
+describe("Auth & RBAC API routes", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    resetRateLimiterForTests();
+  });
+
+  it("blocks OPERATOR self-registration at validation boundary", async () => {
+    const req = new Request("http://localhost/api/v1/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Attacker",
+        email: "attacker@example.com",
+        password: "Password123!",
+        role: "OPERATOR",
+      }),
+    });
+
+    const res = await registerPost(req);
+    expect(res.status).toBe(400);
+  });
+
+  it("rejects invite-operator for non-SERVICE_PROVIDER roles", async () => {
+    const { token } = await signAccessToken({
+      sub: "user_1",
+      email: "user@example.com",
+      role: "USER",
+    });
+
+    const req = new Request("http://localhost/api/v1/auth/invite-operator", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        locationId: "loc_1",
+        name: "Desk",
+        email: "desk@example.com",
+        temporaryPassword: "Password123!",
+      }),
+    });
+
+    const res = await inviteOperatorPost(req);
+    expect(res.status).toBe(403);
+  });
+
+  it("returns authenticated user on GET /api/v1/auth/me", async () => {
+    const { token } = await signAccessToken({
+      sub: "sp_1",
+      email: "dr@rohikar.example",
+      role: "SERVICE_PROVIDER",
+      organizationId: "org_1",
+    });
+
+    const req = new Request("http://localhost/api/v1/auth/me", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+
+    const res = await meGet(req);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.user.role).toBe("SERVICE_PROVIDER");
+    expect(body.user.organizationId).toBe("org_1");
+  });
+
+  it("authenticates valid credentials on POST /api/v1/auth/login", async () => {
+    const passwordHash = await hashPassword("Password123!");
+    const mockPrisma = {
+      user: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "u_1",
+          name: "Rohit",
+          email: "rohit@example.com",
+          passwordHash,
+          role: "USER",
+          deletedAt: null,
+          serviceProfile: null,
+        }),
+      },
+      refreshToken: {
+        create: vi.fn().mockResolvedValue({ id: "rt_1" }),
+      },
+    };
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue(
+      mockPrisma as unknown as ReturnType<typeof prismaModule.getPrisma>,
+    );
+
+    const req = new Request("http://localhost/api/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "rohit@example.com",
+        password: "Password123!",
+      }),
+    });
+
+    const res = await loginPost(req);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.user.email).toBe("rohit@example.com");
+    expect(body.tokens.accessToken).toBeTruthy();
+    expect(body.tokens.refreshToken).toBeTruthy();
+  });
+
+  it("detects refresh token reuse and revokes all user sessions", async () => {
+    const updateManyMock = vi
+      .fn()
+      .mockResolvedValueOnce({ count: 0 }) // already revoked -> triggers reuse branch
+      .mockResolvedValueOnce({ count: 2 }); // revokes all user sessions
+
+    const mockPrisma = {
+      refreshToken: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "rt_1",
+          userId: "u_1",
+          revokedAt: new Date(Date.now() - 1000),
+          expiresAt: new Date(Date.now() + 60_000),
+          user: {
+            id: "u_1",
+            name: "Rohit",
+            email: "rohit@example.com",
+            role: "USER",
+            deletedAt: null,
+            serviceProfile: null,
+          },
+        }),
+      },
+      $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn({ refreshToken: { updateMany: updateManyMock } }),
+      ),
+    };
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue(
+      mockPrisma as unknown as ReturnType<typeof prismaModule.getPrisma>,
+    );
+
+    const req = new Request("http://localhost/api/v1/auth/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refreshToken: "a".repeat(32) }),
+    });
+
+    const res = await refreshPost(req);
+    expect(res.status).toBe(401);
+    const body = await res.json();
+    expect(body.error.code).toBe("REFRESH_TOKEN_REUSED");
+    expect(updateManyMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects concurrent reset-password replay atomically", async () => {
+    const mockPrisma = {
+      passwordResetToken: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "prt_1",
+          userId: "u_1",
+          usedAt: null,
+          expiresAt: new Date(Date.now() + 60_000),
+          user: { id: "u_1", deletedAt: null },
+        }),
+      },
+      $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn({
+          passwordResetToken: {
+            updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+          },
+        }),
+      ),
+    };
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue(
+      mockPrisma as unknown as ReturnType<typeof prismaModule.getPrisma>,
+    );
+
+    const req = new Request("http://localhost/api/v1/auth/reset-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        token: "b".repeat(32),
+        newPassword: "NewSecurePassword123!",
+      }),
+    });
+
+    const res = await resetPost(req);
+    expect(res.status).toBe(400);
+  });
+});
