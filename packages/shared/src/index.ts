@@ -98,6 +98,61 @@ export const AuthResponseSchema = z.object({
 });
 export type AuthResponse = z.infer<typeof AuthResponseSchema>;
 
+function isValidIanaTimeZone(tz: string): boolean {
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const CreateLocationRequestSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  address: z.string().trim().min(2).max(255).optional(),
+  timezone: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .refine(isValidIanaTimeZone, "Invalid IANA timezone")
+    .default("Asia/Kolkata"),
+  isQueueOpen: z.boolean().default(true),
+  notifyThreshold: z.number().int().min(1).max(20).default(2),
+});
+export type CreateLocationRequest = z.infer<typeof CreateLocationRequestSchema>;
+
+export const UpdateLocationRequestSchema = z
+  .object({
+    name: z.string().trim().min(2).max(120).optional(),
+    address: z.string().trim().min(2).max(255).nullable().optional(),
+    timezone: z
+      .string()
+      .trim()
+      .min(1)
+      .max(64)
+      .refine(isValidIanaTimeZone, "Invalid IANA timezone")
+      .optional(),
+    isQueueOpen: z.boolean().optional(),
+    notifyThreshold: z.number().int().min(1).max(20).optional(),
+  })
+  .refine((data) => Object.values(data).some((v) => v !== undefined), {
+    message: "At least one field must be provided for update",
+  });
+export type UpdateLocationRequest = z.infer<typeof UpdateLocationRequestSchema>;
+
+export const ServiceLocationSchema = z.object({
+  id: z.string(),
+  organizationId: z.string(),
+  name: z.string(),
+  address: z.string().nullable(),
+  timezone: z.string(),
+  isQueueOpen: z.boolean(),
+  notifyThreshold: z.number().int(),
+  createdAt: z.string().datetime(),
+});
+export type ServiceLocationDto = z.infer<typeof ServiceLocationSchema>;
+
 export const WalkInRequestSchema = z.object({
   locationId: z.string().min(1),
   patientName: z.string().trim().min(1).max(120),
