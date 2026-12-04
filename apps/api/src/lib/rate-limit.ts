@@ -50,12 +50,13 @@ export function checkRateLimit(
 }
 
 /**
- * Reports whether `key` has used up `limit` in its current window, without consuming anything.
- * Pair with checkRateLimit() to count only some outcomes (e.g. failed logins).
+ * Gives back one slot taken by checkRateLimit() in the current window. Lets a caller reserve
+ * a slot before slow work (atomically, so concurrent requests can't all slip under the limit)
+ * and refund it when the outcome shouldn't count, e.g. a successful login (QM-34).
  */
-export function isRateLimited(key: string, limit: number): boolean {
+export function refundRateLimit(key: string): void {
   const bucket = buckets.get(key);
-  return Boolean(bucket && bucket.resetAt > Date.now() && bucket.count >= limit);
+  if (bucket && bucket.resetAt > Date.now() && bucket.count > 0) bucket.count -= 1;
 }
 
 /**

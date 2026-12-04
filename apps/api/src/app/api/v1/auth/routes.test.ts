@@ -89,6 +89,15 @@ describe("Auth & RBAC API routes", () => {
     expect((await loginAs("victim@example.com", "Password123!", "198.51.100.7")).status).toBe(200);
   });
 
+  it("does not let a concurrent burst of guesses exceed the per-(account, IP) cap", async () => {
+    await mockLoginUser();
+    const statuses = await Promise.all(
+      Array.from({ length: 20 }, (_, i) => loginAs("victim@example.com", `burst-${i}`, "203.0.113.77")),
+    );
+    expect(statuses.filter((r) => r.status === 401)).toHaveLength(10);
+    expect(statuses.filter((r) => r.status === 429)).toHaveLength(10);
+  });
+
   it("does not count successful logins against the account", async () => {
     await mockLoginUser();
     for (let i = 0; i < 12; i++) {
