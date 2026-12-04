@@ -198,6 +198,23 @@ export const QueueUpdateEventSchema = z.object({
 });
 export type QueueUpdateEvent = z.infer<typeof QueueUpdateEventSchema>;
 
+export const NotificationChannelSchema = z.enum(["PUSH", "SMS", "WHATSAPP"]);
+export type NotificationChannelDto = z.infer<typeof NotificationChannelSchema>;
+
+export const NotificationStatusSchema = z.enum(["PENDING", "SENT", "FAILED"]);
+export type NotificationStatusDto = z.infer<typeof NotificationStatusSchema>;
+
+export const NotificationLogDtoSchema = z.object({
+  id: z.string(),
+  queueEntryId: z.string(),
+  channel: NotificationChannelSchema,
+  status: NotificationStatusSchema,
+  providerMessageId: z.string().nullable(),
+  errorMessage: z.string().nullable(),
+  createdAt: z.string().datetime(),
+});
+export type NotificationLogDto = z.infer<typeof NotificationLogDtoSchema>;
+
 export const WalkInRequestSchema = z.object({
   locationId: z.string().min(1),
   patientName: z.string().trim().min(1).max(120),

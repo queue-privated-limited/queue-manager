@@ -4,6 +4,7 @@ import { apiError } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
 import { ACTIVE_QUEUE_STATUSES } from "@/lib/queue/token";
 import { publishQueueUpdate } from "@/lib/queue/events";
+import { dispatchTurnApproachingNotifications } from "@/lib/notifications/dispatcher";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 interface RouteContext {
@@ -75,6 +76,11 @@ export async function POST(request: Request, context: RouteContext) {
   }
 
   publishQueueUpdate(updated.locationId, "cancelled");
+  await dispatchTurnApproachingNotifications(
+    prisma,
+    updated.locationId,
+    updated.queueDate,
+  ).catch(() => undefined);
 
   return NextResponse.json(
     {

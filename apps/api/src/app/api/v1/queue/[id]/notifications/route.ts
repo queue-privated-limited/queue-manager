@@ -1,0 +1,81 @@
+import { NextResponse } from "next/server";
+import { requireRole } from "@/lib/auth/rbac";
+import { apiError } from "@/lib/http";
+import { getPrisma } from "@/lib/prisma";
+import { verifyLocationStaffAccess } from "@/lib/queue/access";
+
+interface RouteContext {
+  params: Promise<{ id: string }>;
+}
+
+export async function GET(request: Request, context: RouteContext) {
+  const auth = await requireRole(request, [
+    "USER",
+    "OPERATOR",
+    "SERVICE_PROVIDER",
+  ]);
+  if (!auth.ok) return auth.response;
+
+  const { id } = await context.params;
+  const prisma = getPrisma();
+
+  const entry = await prisma.queueEntry.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      userId: true,
+      locationId: true,
+    },
+  });
+
+  if (!entry) {
+    return apiError(404, "ENTRY_NOT_FOUND", "Queue entry not found");
+  }
+
+  if (auth.user.role === "USER") {
+    if (entry.userId !== auth.user.sub) {
+      return apiError(
+        403,
+        "FORBIDDEN",
+        "You can only view notifications for your own queue entry",
+      );
+    }
+  } else {
+    const access = await verifyLocationStaffAccess(
+      prisma,
+      auth.user,
+      entry.locationId,
+    );
+    if (!access.ok) return access.response;
+  }
+
+  const logs = await prisma.notificationLog.findMany({
+    where: { queueEntryId: id },
+    select: {
+      id: true,
+      queueEntryId: true,
+      channel: true,
+      status: true,
+      providerMessageId: true,
+      errorMessage: true,
+      createdAt: true,
+    },
+    orderBy: { createdAt: "desc" },
+    take: 50,
+  });
+
+  return NextResponse.json(
+    {
+      notifications: logs.map((l) => ({
+        id: l.id,
+        queueEntryId: l.queueEntryId,
+        channel: l.channel,
+        status: l.status,
+        providerMessageId: l.providerMessageId,
+        errorMessage: l.errorMessage,
+        createdAt: l.createdAt.toISOString(),
+      })),
+    },
+    { status: 200 },
+  );
+}
