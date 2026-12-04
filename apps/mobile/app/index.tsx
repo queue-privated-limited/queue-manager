@@ -7,6 +7,7 @@ import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { QueueUserView } from "../src/queue/QueueUserView";
 import { OperatorQueueView } from "../src/queue/OperatorQueueView";
 import { InsightsView } from "../src/insights/InsightsView";
+import { ProfileView } from "../src/profile/ProfileView";
 
 export default function HomeScreen() {
   const { user, signOut } = useAuth();
@@ -83,6 +84,12 @@ export default function HomeScreen() {
       (user.role === "OPERATOR" || user.role === "SERVICE_PROVIDER") ? (
         <View style={styles.content}>
           <OperatorQueueView />
+        </View>
+      ) : null}
+
+      {activeTab === "Profile" ? (
+        <View style={styles.content}>
+          <ProfileView />
         </View>
       ) : null}
 

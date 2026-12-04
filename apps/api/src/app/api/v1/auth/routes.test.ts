@@ -85,6 +85,20 @@ describe("Auth & RBAC API routes", () => {
       organizationId: "org_1",
     });
 
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      user: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "sp_1",
+          name: "Dr. Rohikar",
+          email: "dr@rohikar.example",
+          role: "SERVICE_PROVIDER",
+          phone: null,
+          deletedAt: null,
+          serviceProfile: { organizationId: "org_1", organization: { name: "Rohikar Clinic" } },
+        }),
+      },
+    } as never);
+
     const req = new Request("http://localhost/api/v1/auth/me", {
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -94,6 +108,7 @@ describe("Auth & RBAC API routes", () => {
     const body = await res.json();
     expect(body.user.role).toBe("SERVICE_PROVIDER");
     expect(body.user.organizationId).toBe("org_1");
+    expect(body.user.organizationName).toBe("Rohikar Clinic");
   });
 
   it("authenticates valid credentials on POST /api/v1/auth/login", async () => {

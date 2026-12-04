@@ -4,9 +4,11 @@ import {
   HealthResponseSchema,
   InviteOperatorRequestSchema,
   JoinQueueRequestSchema,
+  ProfileDtoSchema,
   RegisterRequestSchema,
   SelfRegisterRoleSchema,
   UpdateLocationRequestSchema,
+  UpdateProfileRequestSchema,
   WalkInRequestSchema,
 } from "./index";
 
@@ -71,6 +73,33 @@ describe("@qm/shared schemas", () => {
     });
     // Providers don't join queues, so no phone is required (QM-30 applies to USER only).
     expect(validProvider.success).toBe(true);
+  });
+
+  it("validates a profile phone update with the registration phone rule (QM-31)", () => {
+    expect(UpdateProfileRequestSchema.parse({ phone: " +919876543210 " })).toEqual({
+      phone: "+919876543210",
+    });
+    const tooShort = UpdateProfileRequestSchema.safeParse({ phone: "123" });
+    expect(tooShort.success).toBe(false);
+    expect(UpdateProfileRequestSchema.safeParse({}).success).toBe(false);
+    expect(UpdateProfileRequestSchema.safeParse({ phone: "+919876543210", role: "SERVICE_PROVIDER" })).toMatchObject({
+      success: true,
+      data: { phone: "+919876543210" },
+    });
+  });
+
+  it("describes a profile with nullable phone and organization (QM-31)", () => {
+    expect(
+      ProfileDtoSchema.parse({
+        id: "u_1",
+        name: "Rohit",
+        email: "rohit@example.com",
+        role: "USER",
+        phone: null,
+        organizationId: null,
+        organizationName: null,
+      }).phone,
+    ).toBeNull();
   });
 
   it("validates invite-operator payload", () => {
