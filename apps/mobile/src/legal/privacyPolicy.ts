@@ -1,0 +1,98 @@
+/**
+ * Privacy policy content (QM-46), shown at /privacy and linked from the Play listing.
+ * Every statement must match the real data flows; update this file when they change
+ * (e.g. push notifications going live, or QM-50 account deletion shipping).
+ */
+export const PRIVACY_LEGAL_NAME = "Q Private Limited";
+export const PRIVACY_CONTACT_EMAIL = "qprivatelimitedcompany@gmail.com";
+
+export type PolicySection = { heading: string; paragraphs: string[]; bullets?: string[] };
+
+export const privacyPolicy: { effectiveDate: string; intro: string; sections: PolicySection[] } = {
+  effectiveDate: "5 December 2026",
+  intro: `Queue Manager is run by ${PRIVACY_LEGAL_NAME} ("we", "us"). This policy explains what we collect when you use the Queue Manager app or website, why, and the choices you have.`,
+  sections: [
+    {
+      heading: "What we collect",
+      paragraphs: ["We collect only what the queue needs to work:"],
+      bullets: [
+        "Account details: your name, email address, and a password, which we store only as a one-way hash. Organisation name for clinics and counters.",
+        "Phone number: required for visitors, so we can send turn alerts.",
+        "Queue details: the queues you join, your token number, status and times (joined, called, completed).",
+        "Walk-in details entered by front-desk staff: the visitor's name and phone number, and optionally age and gender.",
+        "Visit notes: short notes staff may add to a visit. The notes field asks staff to keep them non-clinical.",
+        "Technical data: your IP address, used briefly to limit repeated requests and protect accounts. We don't store it in our database; our hosting providers may keep short-lived request logs.",
+      ],
+    },
+    {
+      heading: "What we don't collect",
+      paragraphs: [
+        "We don't collect your location, contacts, photos, health or medical records, payment details, or advertising IDs. We don't use advertising or third-party analytics trackers.",
+      ],
+    },
+    {
+      heading: "How we use it",
+      paragraphs: ["We use your information only to run Queue Manager:"],
+      bullets: [
+        "to sign you in and keep your account secure;",
+        "to show your place in the queue, and to show staff the live queue they manage;",
+        "to send turn alerts (see below);",
+        "to give clinics and counters totals for their own queues, such as people served, average wait and no-show rate.",
+      ],
+    },
+    {
+      heading: "SMS and WhatsApp alerts",
+      paragraphs: [
+        "When your turn is near, we send an SMS and a WhatsApp message to your phone number. Visitors who join a queue in the app get these alerts automatically; walk-in visitors get them only if they agree at the desk. Each message contains your name, token number and the location. We send them through our messaging provider, Twilio, which uses this information only to deliver the messages. We keep a delivery log (channel, status, time and any error) to check that alerts arrive.",
+      ],
+    },
+    {
+      heading: "Who we share it with",
+      paragraphs: [
+        "We don't sell your information or share it for advertising. It is seen only by:",
+      ],
+      bullets: [
+        "the clinic or counter whose queue you join, and its staff, who see your name, token, status and times, your age and gender if given, and any visit notes, so they can serve you. The clinic also sees totals for its own queues;",
+        "service providers that run Queue Manager for us: Render (hosting; our servers are in Singapore and the website is served through its global network), Neon (database, in Singapore) and Twilio (SMS and WhatsApp). They may only use the data to provide their service to us;",
+        "authorities, if the law requires it.",
+      ],
+    },
+    {
+      heading: "How we protect it",
+      paragraphs: [
+        "All traffic uses HTTPS. Passwords and sign-in tokens are stored only as hashes. Each role sees only what it needs: visitors see their own entries, staff see the queues they are assigned to.",
+      ],
+    },
+    {
+      heading: "How long we keep it",
+      paragraphs: [
+        "We keep your account details for as long as your account is open, and queue history so clinics and counters can see their own totals. When we process a request to delete your account, we delete your account details and remove your name and phone number from your past queue entries and alert logs, keeping only anonymous totals.",
+      ],
+    },
+    {
+      heading: "Deleting your account and your rights",
+      paragraphs: [
+        `To delete your account and its data, or to see or correct what we hold about you, email ${PRIVACY_CONTACT_EMAIL} from the address you signed up with. We reply within 30 days. You can update your phone number at any time in the Profile tab.`,
+        "If you joined a queue as a walk-in, ask the clinic or counter, or email us with the phone number you gave.",
+      ],
+    },
+    {
+      heading: "Children",
+      paragraphs: [
+        "Queue Manager isn't directed at children. A parent or guardian can join a queue on a child's behalf.",
+      ],
+    },
+    {
+      heading: "Changes to this policy",
+      paragraphs: [
+        "If we change this policy, we'll post the new version on this page and update the date at the top before the change takes effect.",
+      ],
+    },
+    {
+      heading: "Contact us",
+      paragraphs: [
+        `${PRIVACY_LEGAL_NAME}. For privacy questions, requests or complaints, email ${PRIVACY_CONTACT_EMAIL}.`,
+      ],
+    },
+  ],
+};

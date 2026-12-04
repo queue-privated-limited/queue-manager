@@ -105,6 +105,9 @@ export default function LoginScreen() {
         {Platform.OS === "web" ? (
           <Text style={styles.note}>For your security, refreshing the page signs you out.</Text>
         ) : null}
+        <Link href="/privacy" style={styles.link}>
+          Privacy policy
+        </Link>
       </View>
     </Screen>
   );
