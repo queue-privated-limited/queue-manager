@@ -18,12 +18,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  detect-languages:
+    runs-on: ubuntu-latest
+    outputs:
+      languages: ${{ steps.detect.outputs.languages }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Detect active CodeQL languages
+        id: detect
+        run: |
+          if find . -maxdepth 4 -not -path '*/.*' -not -path '*/node_modules/*' \( -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.jsx' -o -name '*.mjs' -o -name '*.cjs' \) | grep -q .; then
+            echo 'languages=["actions","javascript-typescript"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'languages=["actions"]' >> "$GITHUB_OUTPUT"
+          fi
+
   analyze:
+    needs: detect-languages
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        language: ["actions", "javascript-typescript"]
+        language: ${{ fromJson(needs.detect-languages.outputs.languages) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
