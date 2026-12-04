@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-04
+
+### Added
+- **Web App (`QM-26`, [ADR-002](docs/02-architecture/ADR-002-Web-Client-Expo-Web.md))**: Queue Manager runs in the browser at https://queue-manager-web-q4co.onrender.com. iPhone users use the web app; there's no App Store build.
+  - **Expo for Web build (`QM-27`)**: `npm run build:web -w @qm/mobile`, also run in CI. Content is capped at 720px and forms at 420px; every input is labelled; Enter submits each form, with a double-submit guard; radio and tab ARIA states are set; each page sets its own title; the live-sync Reconnecting banner appears only on web, never on native.
+  - **API CORS allowlist (`QM-28`)**: the Next.js 16 `proxy.ts` reads `CORS_ALLOWED_ORIGINS`. It never accepts `*` or `null`, sends no credentials, and leaves native and curl requests untouched.
+  - **Render Static Site (`QM-29`)**: `queue-manager-web` in `render.yaml` has an SPA rewrite and security headers (`nosniff`, `Referrer-Policy`, `frame-ancestors 'none'`, `X-Frame-Options`) plus long-lived caching for bundles. A web smoke-test section was added.
+
+### Fixed
+- **Login 500 on Render (`QM-24`)**: access tokens are now signed with `JWT_SECRET`, matching the deploy configs (`JWT_ACCESS_SECRET` was read before).
+- **Self-registered users couldn't join a queue (`QM-30`)**: a phone number is now required at `USER` registration and collected on the register form.
+
+### Changed
+- **Production (`QM-24`, `QM-25`)**: Render now runs in Singapore, next to Neon. The migrate workflow requires `SEED_DEMO_PASSWORD` before seeding production. EAS builds point at the live API URL.
+- **Dependencies**: `react` 19.3.0 to match Expo SDK 58 and `react-dom`.
+
 ## [0.2.0] - 2026-12-04
 
 ### Added
