@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useRouter } from "expo-router";
 import {
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -9,6 +10,8 @@ import {
 } from "react-native";
 import { AuthResponseSchema, LoginRequestSchema } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../src/auth/AuthContext";
+import { layout } from "../src/ui/layout";
+import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -17,8 +20,13 @@ export default function LoginScreen() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  useDocumentTitle("Sign In");
+
+  // Enter (onSubmitEditing) bypasses the disabled button, so guard against double submits.
+  const inFlight = useRef(false);
 
   async function handleSubmit() {
+    if (inFlight.current) return;
     setError(null);
     const parsed = LoginRequestSchema.safeParse({ email, password });
     if (!parsed.success) {
@@ -26,6 +34,7 @@ export default function LoginScreen() {
       return;
     }
 
+    inFlight.current = true;
     setSubmitting(true);
     try {
       const res = await fetch(`${API_BASE_URL}/auth/login`, {
@@ -44,12 +53,13 @@ export default function LoginScreen() {
     } catch {
       setError("Unable to reach server. Please try again.");
     } finally {
+      inFlight.current = false;
       setSubmitting(false);
     }
   }
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, layout.formColumn]}>
       <Text style={styles.title} accessibilityRole="header">
         Sign In
       </Text>
@@ -62,7 +72,11 @@ export default function LoginScreen() {
       <TextInput
         style={styles.input}
         placeholder="Email"
+        accessibilityLabel="Email"
         autoCapitalize="none"
+        autoComplete="email"
+        returnKeyType="go"
+        onSubmitEditing={handleSubmit}
         keyboardType="email-address"
         value={email}
         onChangeText={setEmail}
@@ -70,6 +84,10 @@ export default function LoginScreen() {
       <TextInput
         style={styles.input}
         placeholder="Password"
+        accessibilityLabel="Password"
+        autoComplete="current-password"
+        returnKeyType="go"
+        onSubmitEditing={handleSubmit}
         secureTextEntry
         value={password}
         onChangeText={setPassword}
@@ -89,6 +107,12 @@ export default function LoginScreen() {
       <Link href="/forgot-password" style={styles.link}>
         Forgot Password?
       </Link>
+
+      {Platform.OS === "web" ? (
+        <Text style={styles.note}>
+          For your security, refreshing the page signs you out.
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -115,4 +139,5 @@ const styles = StyleSheet.create({
   },
   primaryBtnText: { color: "#fff", fontSize: 16, fontWeight: "600" },
   link: { color: "#2563eb", marginTop: 16, textAlign: "center" },
+  note: { color: "#475569", fontSize: 13, marginTop: 16, textAlign: "center" },
 });

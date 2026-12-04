@@ -14,7 +14,16 @@
     "android": {
       "package": "com.queuemanager.app"
     },
-    "plugins": ["expo-router"],
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "name": "Queue Manager",
+      "shortName": "QM",
+      "lang": "en"
+    },
+    "plugins": [
+      "expo-router"
+    ],
     "extra": {
       "eas": {
         "projectId": "e9591573-84ba-4fab-845d-e0986e38605e"
