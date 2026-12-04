@@ -1,0 +1,25 @@
+# Production Deployment Guide ($0/mo Free Tier)
+
+Queue Manager (`apps/api`) deploys to **Render Free Tier** (Docker runtime, supporting long-lived HTTP & SSE `/api/v1/queue/stream`) backed by **Neon Free Tier PostgreSQL**.
+
+## 1. Provision Neon PostgreSQL (Free)
+1. Create a free project at [neon.tech](https://neon.tech) (no credit card required).
+2. Copy the PostgreSQL connection string (`postgresql://...?sslmode=require`).
+
+## 2. Deploy `apps/api` to Render (Free)
+1. In [Render](https://render.com), click **New + → Blueprint** and connect `queue-privated-limited/queue-manager`.
+2. Render automatically reads [render.yaml](../../render.yaml) (`plan: free`, `apps/api/Dockerfile`, health check `/api/v1/health`).
+3. Set `DATABASE_URL` in Render's Blueprint prompt (auto-generated `JWT_SECRET` and `JWT_REFRESH_SECRET` are created automatically).
+
+## 3. Run Migrations & Seed
+Add `DATABASE_URL` (and optionally `RENDER_DEPLOY_HOOK_URL`) as GitHub Actions secrets, then run **Actions → Production Migrate & Deploy** (`seed: true` for initial demo data), or run locally:
+```bash
+DATABASE_URL="postgresql://..." npm run db:deploy --workspace=@qm/api
+DATABASE_URL="postgresql://..." npm run db:seed --workspace=@qm/api
+```
+
+## 4. Verify Live Deployment
+```bash
+curl -sf https://<your-render-service>.onrender.com/api/v1/health
+```
+Then execute the multi-role smoke checks in [Staging-Smoke-Test-v0.1.0.md](../05-qa/Staging-Smoke-Test-v0.1.0.md).
