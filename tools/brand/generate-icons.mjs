@@ -28,15 +28,31 @@ function ring(cx, cy, ro, ri) {
 }
 
 /**
- * The mark in a 1024 box: a "Q" ring whose tail is a queue of three dots.
- * Its bounding box is ~[150, 875], so translate(-22) optically centres it.
+ * Rounded "capsule" between two points (a thick line with round caps), as a filled path.
+ * Used instead of stroked lines or rotated rects, which ImageMagick's SVG renderer drops.
  */
-function mark({ ring: ringColor = COLORS.white, dots = COLORS.teal, mono = false } = {}) {
-  const dot = (c, r, o) =>
-    `<circle cx="${c}" cy="${c}" r="${r}" fill="${dots}"${mono ? "" : ` fill-opacity="${o}"`}/>`;
-  return `<g transform="translate(-22 -22)">
-    <path d="${ring(448, 448, 276, 172)}" fill="${ringColor}" fill-rule="evenodd"/>
-    ${dot(664, 64, 1)}${dot(770, 50, 0.8)}${dot(858, 38, 0.6)}
+function capsule(x1, y1, x2, y2, r) {
+  const len = Math.hypot(x2 - x1, y2 - y1);
+  const nx = (-(y2 - y1) / len) * r;
+  const ny = ((x2 - x1) / len) * r;
+  const f = (n) => Number(n.toFixed(3));
+  return `M ${f(x1 + nx)} ${f(y1 + ny)} L ${f(x2 + nx)} ${f(y2 + ny)} A ${r} ${r} 0 0 0 ${f(x2 - nx)} ${f(y2 - ny)} L ${f(x1 - nx)} ${f(y1 - ny)} A ${r} ${r} 0 0 0 ${f(x1 + nx)} ${f(y1 + ny)} Z`;
+}
+
+/**
+ * The mark ("Q Clock", concept E): a "Q" whose ring is a clock face (wait time) and whose
+ * tail is the Q's stroke. Drawn in a 100-unit box, scaled to 1024; its bounding box is
+ * ~[18, 80], so translate(0.8) optically centres it.
+ */
+function mark({ mono = false } = {}) {
+  const ringColor = COLORS.white;
+  const accent = mono ? COLORS.white : COLORS.teal;
+  return `<g transform="scale(10.24) translate(0.8 0.8)">
+    <path d="${ring(45, 45, 26.75, 19.25)}" fill="${ringColor}" fill-rule="evenodd"/>
+    <path d="${capsule(45, 45, 45, 31, 2.25)}" fill="${accent}"/>
+    <path d="${capsule(45, 45, 54.5, 49.5, 2.25)}" fill="${COLORS.white}"/>
+    <circle cx="45" cy="45" r="3.2" fill="${accent}"/>
+    <path d="${capsule(62, 62, 77, 77, 4.5)}" fill="${accent}"/>
   </g>`;
 }
 
@@ -110,7 +126,7 @@ render(svg(scaled(mark(), 0.92), { bg: COLORS.navy }), join(APP_ASSETS, "icon.pn
 // Android adaptive icon: transparent foreground inside the ~66% safe zone; navy background set in app.json.
 render(svg(scaled(mark(), 0.6)), join(APP_ASSETS, "adaptive-icon.png"), "1024x1024");
 // Android 13+ themed icon: single-colour silhouette.
-render(svg(scaled(mark({ dots: COLORS.white, mono: true }), 0.6)), join(APP_ASSETS, "monochrome-icon.png"), "1024x1024");
+render(svg(scaled(mark({ mono: true }), 0.6)), join(APP_ASSETS, "monochrome-icon.png"), "1024x1024");
 // Splash: transparent mark on the navy splash background (configured via expo-splash-screen).
 render(svg(mark()), join(APP_ASSETS, "splash-icon.png"), "1024x1024");
 // Web favicon source (Expo generates favicon.ico from it).

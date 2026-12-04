@@ -2,7 +2,7 @@
 
 ## Mark
 
-The mark is a **"Q" ring whose tail is a line of three dots**: people waiting in a queue, with the first in line about to be served. The master files are [`brand/logo-mark.svg`](../../brand/logo-mark.svg) (transparent) and [`brand/logo-app-icon.svg`](../../brand/logo-app-icon.svg) (on navy).
+The mark is **"Q Clock"**: a "Q" whose ring is a clock face (the wait) and whose tail is the Q's stroke in teal. It was chosen on 2026-12-05 from seven concepts; the comparison is kept in [`brand/concepts/icon-concepts-sheet.png`](../../brand/concepts/icon-concepts-sheet.png). The master files are [`brand/logo-mark.svg`](../../brand/logo-mark.svg) (transparent) and [`brand/logo-app-icon.svg`](../../brand/logo-app-icon.svg) (on navy).
 
 ![App icon](../../apps/mobile/assets/icon.png)
 
@@ -11,10 +11,10 @@ The mark is a **"Q" ring whose tail is a line of three dots**: people waiting in
 | Token | Hex | Use |
 | :--- | :--- | :--- |
 | Navy | `#0f172a` | Icon and splash background, primary buttons, headings (matches the app's primary colour) |
-| White | `#ffffff` | The "Q" ring, text on navy |
-| Teal | `#2dd4bf` | Queue dots, taglines and accents (decreasing opacity: 100% / 80% / 60%) |
+| White | `#ffffff` | The "Q" ring and the minute hand, text on navy |
+| Teal | `#2dd4bf` | Hour hand, centre pin and the Q's tail; taglines and accents |
 
-The monochrome (Android 13+ themed icon) variant is a single-colour silhouette: ring and dots in one colour.
+The monochrome (Android 13+ themed icon) variant is a single-colour silhouette: ring, hands and tail in one colour.
 
 ## Assets
 
@@ -46,5 +46,6 @@ Change the mark or colours in that script, re-run it, and commit the outputs. Do
 ## Usage
 
 - Keep clear space around the mark of at least the inner radius of the ring.
-- Don't recolour the ring teal or the dots white, except in the monochrome variant.
+- Keep the ring white and the hour hand and tail teal, except in the monochrome variant.
+- The mark is drawn with filled paths only (capsules, even-odd ring) because ImageMagick's SVG renderer drops strokes and rotations. Keep it that way when editing.
 - Don't stretch, rotate or add effects (shadows, gradients) to the mark.

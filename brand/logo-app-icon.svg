@@ -1,4 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024"><rect width="1024" height="1024" rx="224" fill="#0f172a"/><g transform="translate(-22 -22)">
-    <path d="M 172 448 a 276 276 0 1 0 552 0 a 276 276 0 1 0 -552 0 Z M 276 448 a 172 172 0 1 0 344 0 a 172 172 0 1 0 -344 0 Z" fill="#ffffff" fill-rule="evenodd"/>
-    <circle cx="664" cy="664" r="64" fill="#2dd4bf" fill-opacity="1"/><circle cx="770" cy="770" r="50" fill="#2dd4bf" fill-opacity="0.8"/><circle cx="858" cy="858" r="38" fill="#2dd4bf" fill-opacity="0.6"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024"><rect width="1024" height="1024" rx="224" fill="#0f172a"/><g transform="scale(10.24) translate(0.8 0.8)">
+    <path d="M 18.25 45 a 26.75 26.75 0 1 0 53.5 0 a 26.75 26.75 0 1 0 -53.5 0 Z M 25.75 45 a 19.25 19.25 0 1 0 38.5 0 a 19.25 19.25 0 1 0 -38.5 0 Z" fill="#ffffff" fill-rule="evenodd"/>
+    <path d="M 47.25 45 L 47.25 31 A 2.25 2.25 0 0 0 42.75 31 L 42.75 45 A 2.25 2.25 0 0 0 47.25 45 Z" fill="#2dd4bf"/>
+    <path d="M 44.037 47.033 L 53.537 51.533 A 2.25 2.25 0 0 0 55.463 47.467 L 45.963 42.967 A 2.25 2.25 0 0 0 44.037 47.033 Z" fill="#ffffff"/>
+    <circle cx="45" cy="45" r="3.2" fill="#2dd4bf"/>
+    <path d="M 58.818 65.182 L 73.818 80.182 A 4.5 4.5 0 0 0 80.182 73.818 L 65.182 58.818 A 4.5 4.5 0 0 0 58.818 65.182 Z" fill="#2dd4bf"/>
   </g></svg>
