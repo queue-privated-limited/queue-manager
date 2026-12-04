@@ -1,0 +1,22 @@
+# Mobile Releases with Expo EAS (Free Tier)
+
+Queue Manager (`apps/mobile`) uses **Expo Application Services (EAS)** Free Tier (30 free cloud builds/month) to produce installable Android `.apk` previews and store-ready `.aab`/iOS archives.
+
+## 1. One-Time Linking (Account Owner)
+```bash
+cd apps/mobile
+npx --yes eas-cli@latest login --browser
+npx --yes eas-cli@latest init
+```
+This links the project to your Expo account and adds `extra.eas.projectId` in [app.json](../../apps/mobile/app.json).
+
+## 2. Configure Production API URL
+Update `env.EXPO_PUBLIC_API_URL` in [eas.json](../../apps/mobile/eas.json) (or via `eas env:create`) to point to your live Render URL (`https://<your-render-service>.onrender.com/api/v1`).
+
+## 3. Build an Installable Android Preview `.apk`
+From CLI:
+```bash
+cd apps/mobile
+npx --yes eas-cli@latest build --platform android --profile preview
+```
+Or from GitHub Actions: add `EXPO_TOKEN` to repository secrets and trigger **Actions → Mobile EAS Build**.
