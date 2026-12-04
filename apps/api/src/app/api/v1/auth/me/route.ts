@@ -3,7 +3,7 @@ import { UpdateProfileRequestSchema, type ProfileDto } from "@qm/shared";
 import { requireAuth } from "@/lib/auth/rbac";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { checkRateLimit } from "@/lib/rate-limit";
 import type { Prisma } from "../../../../../../generated/prisma/client";
 
 const PROFILE_SELECT = {
@@ -53,8 +53,9 @@ export async function PATCH(request: Request) {
   const auth = await requireAuth(request);
   if (!auth.ok) return auth.response;
 
-  // /auth/* writes are rate limited per user + IP (System-Architecture.md).
-  const limit = checkRateLimit(`auth:me:patch:${auth.user.sub}:${getClientIp(request)}`, 10, 60_000);
+  // /auth/* writes are rate limited (System-Architecture.md). Key on the verified user only:
+  // the client IP comes from X-Forwarded-For, which the client can spoof to get fresh buckets (QM-34).
+  const limit = checkRateLimit(`auth:me:patch:${auth.user.sub}`, 10, 60_000);
   if (!limit.allowed) {
     return apiError(429, "RATE_LIMITED", "Too many profile updates. Try again in a minute.");
   }

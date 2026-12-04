@@ -102,11 +102,21 @@ describe("/api/v1/auth/me profile (QM-31)", () => {
     }
   });
 
-  it("PATCH is rate limited per user (System-Architecture: /auth/* limits)", async () => {
+  it("PATCH is rate limited per user, even when X-Forwarded-For rotates", async () => {
     mockPrisma();
     const auth = await bearer();
     const statuses: number[] = [];
-    for (let i = 0; i < 11; i++) statuses.push((await patch({ phone: "+919800001111" }, auth)).status);
+    // Rotating X-Forwarded-For must not grant fresh buckets.
+    for (let i = 0; i < 11; i++) {
+      const res = await PATCH(
+        new Request("http://localhost/api/v1/auth/me", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", Authorization: auth, "X-Forwarded-For": `10.0.0.${i}` },
+          body: JSON.stringify({ phone: "+919800001111" }),
+        }),
+      );
+      statuses.push(res.status);
+    }
     expect(statuses.slice(0, 10).every((s) => s === 200)).toBe(true);
     expect(statuses[10]).toBe(429);
   });
