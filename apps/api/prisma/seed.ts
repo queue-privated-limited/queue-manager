@@ -1,8 +1,12 @@
 import "dotenv/config";
+import { hashPassword } from "../src/lib/auth/password";
 import { getPrisma } from "../src/lib/prisma";
+import { getLocationQueueDate } from "../src/lib/queue/date";
 
 async function main() {
   const prisma = getPrisma();
+  const demoPassword = process.env.SEED_DEMO_PASSWORD ?? "DemoPass123!";
+  const passwordHash = await hashPassword(demoPassword);
 
   const org = await prisma.organization.upsert({
     where: { slug: "rohikar-clinic" },
@@ -15,11 +19,11 @@ async function main() {
 
   const providerUser = await prisma.user.upsert({
     where: { email: "provider@rohikar-clinic.example" },
-    update: {},
+    update: { passwordHash },
     create: {
       name: "Dr. Rohikar",
       email: "provider@rohikar-clinic.example",
-      passwordHash: "SEED_PLACEHOLDER_HASH_CHANGE_IN_QM9",
+      passwordHash,
       role: "SERVICE_PROVIDER",
       isVerified: true,
     },
@@ -52,11 +56,11 @@ async function main() {
 
   const operatorUser = await prisma.user.upsert({
     where: { email: "operator@rohikar-clinic.example" },
-    update: {},
+    update: { passwordHash },
     create: {
       name: "Front Desk Operator",
       email: "operator@rohikar-clinic.example",
-      passwordHash: "SEED_PLACEHOLDER_HASH_CHANGE_IN_QM9",
+      passwordHash,
       role: "OPERATOR",
       isVerified: true,
     },
@@ -69,7 +73,7 @@ async function main() {
         userId: operatorUser.id,
       },
     },
-    update: {},
+    update: { isActive: true },
     create: {
       locationId: location.id,
       userId: operatorUser.id,
@@ -77,20 +81,71 @@ async function main() {
     },
   });
 
-  await prisma.user.upsert({
+  const demoUser = await prisma.user.upsert({
     where: { email: "rohit@example.com" },
-    update: {},
+    update: { passwordHash },
     create: {
       name: "Rohit",
       email: "rohit@example.com",
-      passwordHash: "SEED_PLACEHOLDER_HASH_CHANGE_IN_QM9",
+      passwordHash,
       phone: "+919876543210",
       role: "USER",
       isVerified: true,
     },
   });
 
-  console.log("Seeded Queue Manager demo organization, location, and roles.");
+  const queueDate = getLocationQueueDate(location.timezone);
+  const completedAt = new Date();
+
+  await prisma.queueEntry.upsert({
+    where: {
+      locationId_queueDate_tokenNumber: {
+        locationId: location.id,
+        queueDate,
+        tokenNumber: 1,
+      },
+    },
+    update: {},
+    create: {
+      locationId: location.id,
+      patientName: "Asha (Walk-In)",
+      gender: "FEMALE",
+      age: 34,
+      phoneNumber: "+919800000001",
+      smsConsent: true,
+      tokenNumber: 1,
+      queueDate,
+      entryType: "WALK_IN",
+      status: "COMPLETED",
+      notes: "Routine checkup completed",
+      completedAt,
+    },
+  });
+
+  await prisma.queueEntry.upsert({
+    where: {
+      locationId_queueDate_tokenNumber: {
+        locationId: location.id,
+        queueDate,
+        tokenNumber: 2,
+      },
+    },
+    update: {},
+    create: {
+      locationId: location.id,
+      userId: demoUser.id,
+      patientName: demoUser.name,
+      phoneNumber: demoUser.phone ?? "+919876543210",
+      smsConsent: true,
+      idempotencyKey: "seed-entry-rohit-token-2",
+      tokenNumber: 2,
+      queueDate,
+      entryType: "ONLINE",
+      status: "WAITING",
+    },
+  });
+
+  console.log("Seeded Queue Manager demo organization, location, roles, and queue entries.");
   await prisma.$disconnect();
 }
 
