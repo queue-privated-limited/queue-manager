@@ -15,6 +15,7 @@
    - `GET /api/v1/locations?openOnly=true` lists `Andheri West OPD`.
    - `POST /api/v1/queue/join` returns `201` (or `200` on idempotent replay) and `GET /api/v1/queue/my` shows live `positionAhead`.
    - Confirm `403` when calling `POST /api/v1/queue/walk-in`, `POST /api/v1/queue/call-next`, or `GET /api/v1/insights`.
+   - Profile (`QM-31`): `GET /api/v1/auth/me` returns `name`, `email`, `role` and `phone`. `PATCH /api/v1/auth/me` with `{ "phone": "+91..." }` updates only the caller's phone (`400` if invalid, `401` without a token). The Profile tab shows the account details and saves the phone.
 3. **Operator (`operator@rohikar-clinic.example`)**
    - `POST /api/v1/auth/login` returns `200` with `role: "OPERATOR"`.
    - `POST /api/v1/queue/walk-in` issues next token and `GET /api/v1/queue/live` displays active queue without `phoneNumber`.

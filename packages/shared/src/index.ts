@@ -24,18 +24,20 @@ export type QueueStatus = z.infer<typeof QueueStatusSchema>;
 export const EntryTypeSchema = z.enum(["ONLINE", "WALK_IN"]);
 export type EntryType = z.infer<typeof EntryTypeSchema>;
 
+/** Phone rule shared by registration and profile updates (7–20 characters, trimmed). */
+export const PhoneSchema = z
+  .string()
+  .trim()
+  .min(7, "Enter a valid phone number (7–20 characters)")
+  .max(20, "Enter a valid phone number (7–20 characters)");
+
 export const RegisterRequestSchema = z
   .object({
     name: z.string().trim().min(2).max(120),
     email: z.string().trim().email().toLowerCase(),
     password: z.string().min(8).max(128),
     dob: z.string().date().optional(),
-    phone: z
-      .string()
-      .trim()
-      .min(7, "Enter a valid phone number (7–20 characters)")
-      .max(20, "Enter a valid phone number (7–20 characters)")
-      .optional(),
+    phone: PhoneSchema.optional(),
     role: SelfRegisterRoleSchema.default("USER"),
     organizationName: z.string().trim().min(2).max(120).optional(),
     category: z.string().trim().min(2).max(60).optional(),
@@ -110,6 +112,23 @@ export const AuthResponseSchema = z.object({
   tokens: AuthTokensSchema,
 });
 export type AuthResponse = z.infer<typeof AuthResponseSchema>;
+
+/** GET/PATCH /api/v1/auth/me profile (QM-31). Only phone is self-editable. */
+export const ProfileDtoSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  email: z.string().email(),
+  role: RoleSchema,
+  phone: z.string().nullable(),
+  organizationId: z.string().nullable(),
+  organizationName: z.string().nullable(),
+});
+export type ProfileDto = z.infer<typeof ProfileDtoSchema>;
+
+export const UpdateProfileRequestSchema = z.object({
+  phone: PhoneSchema,
+});
+export type UpdateProfileRequest = z.infer<typeof UpdateProfileRequestSchema>;
 
 function isValidIanaTimeZone(tz: string): boolean {
   try {
