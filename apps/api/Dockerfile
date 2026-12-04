@@ -1,41 +1,38 @@
 # syntax=docker/dockerfile:1
 
-FROM node:24-alpine AS base
+FROM node:26-alpine AS base
 WORKDIR /app
 
-# 1. Install dependencies
 FROM base AS deps
 COPY package.json package-lock.json ./
-COPY packages/shared/package.json ./packages/shared/
-COPY apps/api/package.json ./apps/api/
-COPY apps/mobile/package.json ./apps/mobile/
+COPY packages/shared/package.json packages/shared/package.json
+COPY apps/api/package.json apps/api/package.json
+COPY apps/mobile/package.json apps/mobile/package.json
 RUN npm ci
 
-# 2. Build shared package, Prisma client, and Next.js standalone bundle
-FROM base AS builder
-COPY --from=deps /app/node_modules ./node_modules
-COPY package.json tsconfig.base.json ./
-COPY packages/shared ./packages/shared
-COPY apps/api ./apps/api
-
+FROM deps AS builder
+COPY packages/shared packages/shared
+COPY apps/api apps/api
+COPY tsconfig.base.json ./
 RUN npm run build --workspace=@qm/shared
-RUN npx --workspace=@qm/api prisma generate
+RUN npm run db:generate --workspace=@qm/api
 RUN npm run build --workspace=@qm/api
 
-# 3. Production runtime image
-FROM node:24-alpine AS runner
-WORKDIR /app
+FROM base AS runner
 ENV NODE_ENV=production
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 
-RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 nextjs
+RUN addgroup --system --gid 1001 nodejs && \
+    adduser --system --uid 1001 nextjs
 
 COPY --from=builder --chown=nextjs:nodejs /app/apps/api/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/apps/api/.next/static ./apps/api/.next/static
-COPY --from=builder --chown=nextjs:nodejs /app/apps/api/prisma ./apps/api/prisma
 
 USER nextjs
 EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:3000/api/v1/health >/dev/null 2>&1 || exit 1
 
 CMD ["node", "apps/api/server.js"]

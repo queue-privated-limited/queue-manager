@@ -1,7 +1,6 @@
 services:
   postgres:
-    image: postgres:16-alpine
-    container_name: qm-postgres
+    image: postgres:17-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
@@ -10,31 +9,59 @@ services:
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - qm_pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-queue_manager}"]
       interval: 5s
       timeout: 5s
       retries: 10
 
-  api:
+  migrate:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
-    container_name: qm-api
-    restart: unless-stopped
+      target: builder
     depends_on:
       postgres:
         condition: service_healthy
     environment:
-      NODE_ENV: production
-      PORT: 3000
       DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-queue_manager}?schema=public
-      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev-access-secret-change-me-32-chars}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-dev-refresh-secret-change-me-32-chars}
-      NOTIFICATION_PROVIDER: ${NOTIFICATION_PROVIDER:-mock}
+      SEED_DEMO_PASSWORD: ${SEED_DEMO_PASSWORD:-DemoPass123!}
+    command: >
+      sh -c "npm run db:deploy --workspace=@qm/api && npm run db:seed --workspace=@qm/api"
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: runner
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     ports:
       - "${API_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-queue_manager}?schema=public
+      JWT_SECRET: ${JWT_SECRET:-dev-only-jwt-secret-change-in-production-32b}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-dev-only-refresh-secret-change-in-prod-32b}
+    restart: unless-stopped
+
+  mobile:
+    profiles: ["mobile"]
+    build:
+      context: .
+      dockerfile: apps/mobile/Dockerfile
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "8081:8081"
+    environment:
+      EXPO_PUBLIC_API_URL: ${EXPO_PUBLIC_API_URL:-http://localhost:3000/api/v1}
 
 volumes:
-  qm_pgdata:
+  pgdata:
