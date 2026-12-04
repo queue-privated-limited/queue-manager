@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { colors, contrastRatio, textPairs } from "./theme";
+import { colors, contrastRatio, nonTextPairs, textPairs } from "./theme";
 
 // QM-52: every text/background pair the design system uses must meet WCAG AA (4.5:1).
 describe("theme contrast", () => {
@@ -10,6 +10,11 @@ describe("theme contrast", () => {
 
   it.each(textPairs)("%s meets AA (≥4.5:1)", (_name, fg, bg) => {
     expect(contrastRatio(fg, bg)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  // WCAG 1.4.11: form-control boundaries and focus indicators need ≥3:1 against adjacent colours.
+  it.each(nonTextPairs)("%s meets the 3:1 non-text minimum", (_name, fg, bg) => {
+    expect(contrastRatio(fg, bg)).toBeGreaterThanOrEqual(3);
   });
 
   it("keeps the brand colours from the approved plan", () => {

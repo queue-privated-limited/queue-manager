@@ -15,7 +15,6 @@ import {
 import type { QueueStatus } from "@qm/shared";
 import { statusPill } from "./statusPill";
 import { colors, fonts, radius, space, touchTarget, type } from "./theme";
-import { layout } from "./layout";
 
 /** Page scaffold: paper ground, centred readable column, scrolls when content is tall. */
 export function Screen({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
@@ -58,7 +57,7 @@ export function Button({
         styles.button,
         buttonVariants[variant],
         pressed && !inactive && styles.buttonPressed,
-        inactive && styles.buttonInactive,
+        disabled && styles.buttonInactive, // loading keeps full contrast; the spinner shows it's busy
         style,
       ]}
     >
@@ -77,15 +76,21 @@ export function TextField({
   label,
   hint,
   error,
-  style,
+  containerStyle,
   ...input
-}: TextInputProps & { label: string; hint?: string; error?: string | null }) {
+}: TextInputProps & {
+  label: string;
+  hint?: string;
+  error?: string | null;
+  containerStyle?: StyleProp<ViewStyle>;
+}) {
   const [focused, setFocused] = useState(false);
   return (
-    <View style={[styles.field, style as StyleProp<ViewStyle>]}>
+    <View style={[styles.field, containerStyle]}>
       <Text style={styles.fieldLabel}>{label}</Text>
       <TextInput
         accessibilityLabel={input.accessibilityLabel ?? label}
+        accessibilityHint={input.accessibilityHint ?? error ?? hint}
         placeholderTextColor={colors.muted}
         {...input}
         onFocus={(e) => {
@@ -96,7 +101,7 @@ export function TextField({
           setFocused(false);
           input.onBlur?.(e);
         }}
-        style={[styles.input, focused && styles.inputFocused, error ? styles.inputError : null]}
+        style={[styles.input, focused && styles.inputFocused, error ? styles.inputError : null, input.style]}
       />
       {error ? (
         <Text style={styles.fieldError} accessibilityRole="alert" accessibilityLiveRegion="polite">
@@ -157,7 +162,9 @@ const buttonLabelVariants = StyleSheet.create({
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.paper },
-  screenContent: { ...layout.contentColumn, flexGrow: 1, padding: space.xl, gap: space.l },
+  // No `flex: 1` here: on a ScrollView content container it caps height and stops scrolling.
+  // The 720px column width comes from the root layout (_layout.tsx).
+  screenContent: { flexGrow: 1, width: "100%", padding: space.xl, gap: space.l },
   button: {
     minHeight: 48,
     minWidth: touchTarget,
@@ -176,7 +183,7 @@ const styles = StyleSheet.create({
   input: {
     minHeight: 48,
     borderWidth: 1,
-    borderColor: colors.line,
+    borderColor: colors.controlBorder,
     borderRadius: radius.control,
     backgroundColor: colors.surface,
     paddingHorizontal: space.m,

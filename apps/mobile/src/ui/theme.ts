@@ -9,7 +9,8 @@ export const colors = {
   ink: "#0f172a", // text, primary buttons, the Now serving board
   paper: "#f4f7f9", // app background (cool, not cream)
   surface: "#ffffff", // grouped content
-  line: "#dbe3ea", // dividers, input borders
+  line: "#dbe3ea", // dividers (decorative; not a control boundary)
+  controlBorder: "#7c8b9b", // input borders: ≥3:1 on surface and paper (WCAG 1.4.11)
   muted: "#5b6b7c", // secondary text
   teal: "#2dd4bf", // live / your-turn fills (never decoration)
   tealText: "#0f766e", // teal for text on light backgrounds (AA)
@@ -74,5 +75,16 @@ export const textPairs: ReadonlyArray<readonly [string, string, string]> = [
   ["ink on teal (live fill)", colors.ink, colors.teal],
   ["onInk on rose (danger button)", colors.onInk, colors.rose],
   ["rose on surface (errors)", colors.rose, colors.surface],
+  ["rose on paper (field errors on Screen)", colors.rose, colors.paper],
   ["amber on surface", colors.amber, colors.surface],
+  ["amber on paper", colors.amber, colors.paper],
+  ["muted placeholder on surface (inputs)", colors.muted, colors.surface],
+];
+
+/** Non-text pairs (form-control boundaries, focus ring); each must meet 3:1 (WCAG 1.4.11). */
+export const nonTextPairs: ReadonlyArray<readonly [string, string, string]> = [
+  ["input border on surface", colors.controlBorder, colors.surface],
+  ["input border on paper", colors.controlBorder, colors.paper],
+  ["focus ring (ink) on surface", colors.ink, colors.surface],
+  ["focus ring (ink) on paper", colors.ink, colors.paper],
 ];

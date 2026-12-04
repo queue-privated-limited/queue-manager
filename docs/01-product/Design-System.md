@@ -10,13 +10,14 @@
 | `ink` | `#0f172a` | Text, primary buttons, the Now serving board |
 | `paper` | `#f4f7f9` | App background (cool, not cream) |
 | `surface` | `#ffffff` | Grouped content, inputs |
-| `line` | `#dbe3ea` | Dividers, input borders |
+| `line` | `#dbe3ea` | Dividers (decorative only) |
+| `controlBorder` | `#7c8b9b` | Input borders: at least 3:1 on surface and paper (WCAG 1.4.11) |
 | `muted` | `#5b6b7c` | Secondary text |
 | `teal` / `tealText` / `tealWash` | `#2dd4bf` / `#0f766e` / `#ccfbf1` | **Live and "your turn" only**: fills, text on light, and the pill background. Never decoration |
 | `amber` / `amberWash` | `#b45309` / `#fef3c7` | Called / in progress |
 | `rose` / `roseWash` | `#be123c` / `#ffe4e6` | No-show, errors, destructive actions |
 
-Every text/background pair the components use is listed in `textPairs` and checked for **WCAG AA (≥4.5:1)** in `theme.test.ts`. Add new pairs there.
+Every text/background pair the components use is listed in `textPairs` and checked for **WCAG AA (≥4.5:1)** in `theme.test.ts`. Control boundaries and the focus ring are listed in `nonTextPairs` and checked for **≥3:1** (WCAG 1.4.11). Add new pairs whenever a component introduces one.
 
 **Type**:
 - **Big Shoulders Display** 800/700 (`fonts.display`), for **numbers only**: tokens, people ahead, counts and KPIs, always with tabular figures.
@@ -31,8 +32,8 @@ Every text/background pair the components use is listed in `textPairs` and check
 | Component | Use |
 | :--- | :--- |
 | `Screen` | Page scaffold: paper ground, a centred 720px column, scrolls when tall |
-| `Button` | `primary` (ink), `secondary` (outlined), `danger` (rose). Has `loading` + `loadingLabel` (exposes `aria-busy`) and `disabled` |
-| `TextField` | **Visible label** above the input (labels are never placeholders), plus optional `hint`, and an `error` announced as an alert. The focus ring is a 2px ink border |
+| `Button` | `primary` (ink), `secondary` (outlined), `danger` (rose). Has `loading` + `loadingLabel` (spinner, `aria-busy`, full-contrast text) and `disabled` (dimmed) |
+| `TextField` | **Visible label** above the input (labels are never placeholders), plus optional `hint`, and an `error` announced as an alert. The hint or error is also the input's accessibility hint. The focus ring is a 2px ink border; `containerStyle` styles the wrapper |
 | `StatusPill` | Queue status as a sentence-case pill (`statusPill()`): Waiting, Turn is near (teal, the only live state), In progress (amber), Done, Left queue, No-show (rose) |
 | `Numeral` | A board-style numeral in the display face |
 
