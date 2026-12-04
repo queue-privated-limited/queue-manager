@@ -1,0 +1,193 @@
+import { useState, type ReactNode } from "react";
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type StyleProp,
+  type TextInputProps,
+  type TextStyle,
+  type ViewStyle,
+} from "react-native";
+import type { QueueStatus } from "@qm/shared";
+import { statusPill } from "./statusPill";
+import { colors, fonts, radius, space, touchTarget, type } from "./theme";
+import { layout } from "./layout";
+
+/** Page scaffold: paper ground, centred readable column, scrolls when content is tall. */
+export function Screen({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  return (
+    <ScrollView style={styles.screen} contentContainerStyle={[styles.screenContent, style]}>
+      {children}
+    </ScrollView>
+  );
+}
+
+type ButtonVariant = "primary" | "secondary" | "danger";
+
+export function Button({
+  label,
+  onPress,
+  variant = "primary",
+  loading = false,
+  loadingLabel,
+  disabled = false,
+  style,
+}: {
+  label: string;
+  onPress: () => void;
+  variant?: ButtonVariant;
+  loading?: boolean;
+  /** Shown while loading, e.g. "Saving..." (defaults to the label). */
+  loadingLabel?: string;
+  disabled?: boolean;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const inactive = disabled || loading;
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={inactive}
+      accessibilityRole="button"
+      aria-disabled={inactive}
+      aria-busy={loading}
+      style={({ pressed }) => [
+        styles.button,
+        buttonVariants[variant],
+        pressed && !inactive && styles.buttonPressed,
+        inactive && styles.buttonInactive,
+        style,
+      ]}
+    >
+      {loading ? (
+        <ActivityIndicator color={variant === "secondary" ? colors.ink : colors.onInk} size="small" />
+      ) : null}
+      <Text style={[styles.buttonLabel, buttonLabelVariants[variant]]}>
+        {loading ? (loadingLabel ?? label) : label}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** Text input with a visible label (labels are not placeholders), optional hint and error. */
+export function TextField({
+  label,
+  hint,
+  error,
+  style,
+  ...input
+}: TextInputProps & { label: string; hint?: string; error?: string | null }) {
+  const [focused, setFocused] = useState(false);
+  return (
+    <View style={[styles.field, style as StyleProp<ViewStyle>]}>
+      <Text style={styles.fieldLabel}>{label}</Text>
+      <TextInput
+        accessibilityLabel={input.accessibilityLabel ?? label}
+        placeholderTextColor={colors.muted}
+        {...input}
+        onFocus={(e) => {
+          setFocused(true);
+          input.onFocus?.(e);
+        }}
+        onBlur={(e) => {
+          setFocused(false);
+          input.onBlur?.(e);
+        }}
+        style={[styles.input, focused && styles.inputFocused, error ? styles.inputError : null]}
+      />
+      {error ? (
+        <Text style={styles.fieldError} accessibilityRole="alert" accessibilityLiveRegion="polite">
+          {error}
+        </Text>
+      ) : hint ? (
+        <Text style={styles.fieldHint}>{hint}</Text>
+      ) : null}
+    </View>
+  );
+}
+
+/** Queue status as a sentence-case pill (replaces "ONLINE • NOTIFIED" strings). */
+export function StatusPill({ status }: { status: QueueStatus }) {
+  const pill = statusPill(status);
+  return (
+    <View style={[styles.pill, { backgroundColor: pill.bg }]}>
+      <Text style={[styles.pillLabel, { color: pill.fg }]}>{pill.label}</Text>
+    </View>
+  );
+}
+
+/** Board-style numeral (Big Shoulders Display) for tokens, counts and KPIs only. */
+export function Numeral({
+  children,
+  size = type.display.s,
+  color = colors.ink,
+  style,
+}: {
+  children: ReactNode;
+  size?: number;
+  color?: string;
+  style?: StyleProp<TextStyle>;
+}) {
+  return (
+    <Text
+      style={[
+        { fontFamily: fonts.display, fontSize: size, lineHeight: Math.round(size * 1.05), color, fontVariant: ["tabular-nums"] },
+        style,
+      ]}
+    >
+      {children}
+    </Text>
+  );
+}
+
+const buttonVariants = StyleSheet.create({
+  primary: { backgroundColor: colors.ink },
+  secondary: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },
+  danger: { backgroundColor: colors.rose },
+});
+
+const buttonLabelVariants = StyleSheet.create({
+  primary: { color: colors.onInk },
+  secondary: { color: colors.ink },
+  danger: { color: colors.onInk },
+});
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.paper },
+  screenContent: { ...layout.contentColumn, flexGrow: 1, padding: space.xl, gap: space.l },
+  button: {
+    minHeight: 48,
+    minWidth: touchTarget,
+    borderRadius: radius.control,
+    paddingHorizontal: space.xl,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: space.s,
+  },
+  buttonPressed: { opacity: 0.85 },
+  buttonInactive: { opacity: 0.55 },
+  buttonLabel: { fontFamily: fonts.semibold, fontSize: type.body },
+  field: { gap: space.xs },
+  fieldLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink },
+  input: {
+    minHeight: 48,
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: radius.control,
+    backgroundColor: colors.surface,
+    paddingHorizontal: space.m,
+    fontFamily: fonts.body,
+    fontSize: type.body,
+    color: colors.ink,
+  },
+  inputFocused: { borderColor: colors.ink, borderWidth: 2, paddingHorizontal: space.m - 1 },
+  inputError: { borderColor: colors.rose },
+  fieldHint: { fontFamily: fonts.body, fontSize: type.caption, color: colors.muted },
+  fieldError: { fontFamily: fonts.medium, fontSize: type.caption, color: colors.rose },
+  pill: { alignSelf: "flex-start", borderRadius: radius.pill, paddingHorizontal: space.m, paddingVertical: space.xs },
+  pillLabel: { fontFamily: fonts.semibold, fontSize: type.caption },
+});

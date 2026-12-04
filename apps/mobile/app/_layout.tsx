@@ -1,20 +1,53 @@
+import { useEffect } from "react";
 import { Stack } from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
 import { View } from "react-native";
+import { useFonts } from "expo-font";
+// Per-weight imports: the packages' index modules would bundle every weight (~1.5 MB).
+import { InstrumentSans_400Regular } from "@expo-google-fonts/instrument-sans/400Regular";
+import { InstrumentSans_500Medium } from "@expo-google-fonts/instrument-sans/500Medium";
+import { InstrumentSans_600SemiBold } from "@expo-google-fonts/instrument-sans/600SemiBold";
 import { AuthProvider } from "../src/auth/AuthContext";
 import { layout } from "../src/ui/layout";
+import { colors, fonts } from "../src/ui/theme";
+
+// Keep the splash up until the brand fonts are ready (QM-52).
+void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
 export default function RootLayout() {
+  const [fontsLoaded, fontError] = useFonts({
+    // This package version has no per-weight subpaths, so require the two files directly.
+    BigShouldersDisplay_700Bold: require("@expo-google-fonts/big-shoulders-display/BigShouldersDisplay_700Bold.ttf"),
+    BigShouldersDisplay_800ExtraBold: require("@expo-google-fonts/big-shoulders-display/BigShouldersDisplay_800ExtraBold.ttf"),
+    InstrumentSans_400Regular,
+    InstrumentSans_500Medium,
+    InstrumentSans_600SemiBold,
+  });
+  // If fonts fail to load, carry on with system fonts rather than blocking the app.
+  const ready = fontsLoaded || Boolean(fontError);
+
+  useEffect(() => {
+    if (ready) void SplashScreen.hideAsync().catch(() => undefined);
+  }, [ready]);
+
+  if (!ready) return null;
+
   return (
     <AuthProvider>
-      <View style={layout.contentColumn}>
-        <Stack>
+      <View style={[layout.contentColumn, { backgroundColor: colors.paper }]}>
+        <Stack
+          screenOptions={{
+            headerStyle: { backgroundColor: colors.surface },
+            headerTintColor: colors.ink,
+            headerTitleStyle: { fontFamily: fonts.semibold, color: colors.ink },
+            headerShadowVisible: false,
+            contentStyle: { backgroundColor: colors.paper },
+          }}
+        >
           <Stack.Screen name="index" options={{ title: "Queue Manager" }} />
           <Stack.Screen name="login" options={{ title: "Sign In" }} />
           <Stack.Screen name="register" options={{ title: "Create Account" }} />
-          <Stack.Screen
-            name="forgot-password"
-            options={{ title: "Forgot Password" }}
-          />
+          <Stack.Screen name="forgot-password" options={{ title: "Forgot Password" }} />
         </Stack>
       </View>
     </AuthProvider>
