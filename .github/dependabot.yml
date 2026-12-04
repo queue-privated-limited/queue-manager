@@ -1,6 +1,14 @@
 version: 2
 updates:
-  # Note: Enable package-ecosystem: "npm" once QM-7 scaffolds /package.json
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "security"
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
