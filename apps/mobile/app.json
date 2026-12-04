@@ -19,7 +19,8 @@
       "output": "single",
       "name": "Queue Manager",
       "shortName": "QM",
-      "lang": "en"
+      "lang": "en",
+      "favicon": "./assets/favicon.png"
     },
     "plugins": [
       "expo-router"
