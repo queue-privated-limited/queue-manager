@@ -1,0 +1,36 @@
+# OS & Editor
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build & Runtime
+.next/
+out/
+dist/
+build/
+coverage/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Backups & Archives
+*.zip
+jira-export.zip
+
+# Database / Local tools
+*.db
+*.sqlite
+prisma/*.db

@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check project scaffold status
+        id: scaffold
+        run: |
+          if [ ! -f package.json ]; then
+            echo "has_pkg=false" >> "$GITHUB_OUTPUT"
+            echo "No package.json yet (pre-QM-7 foundation). Skipping Node CI."
+          else
+            echo "has_pkg=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js
+        if: steps.scaffold.outputs.has_pkg == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - name: Install dependencies
+        if: steps.scaffold.outputs.has_pkg == 'true'
+        run: npm ci
+
+      - name: Security audit (high/critical)
+        if: steps.scaffold.outputs.has_pkg == 'true'
+        run: npm audit --audit-level=high
+
+      - name: Lint
+        if: steps.scaffold.outputs.has_pkg == 'true'
+        run: npm run lint
+
+      - name: Typecheck
+        if: steps.scaffold.outputs.has_pkg == 'true'
+        run: npm run typecheck
+
+      - name: Test
+        if: steps.scaffold.outputs.has_pkg == 'true'
+        run: npm test
+
+      - name: Build
+        if: steps.scaffold.outputs.has_pkg == 'true'
+        run: npm run build

@@ -1,0 +1,61 @@
+# System Architecture — Queue Manager (`QM`)
+
+> **Jira Traceability**: `QM-1` (Foundation & Engineering Setup), `QM-2` (Auth, Onboarding & RBAC), `QM-9`
+
+---
+
+## 1. High-Level Architecture
+
+```text
+[ Expo Mobile App (iOS / Android) ] ◄── shared types/Zod ──► [ packages/shared ]
+   │  (USER | OPERATOR | SERVICE_PROVIDER)
+   │  HTTPS + Bearer JWT (/api/v1/*)
+   ▼
+[ Next.js / Node API Server (apps/api) ]
+   ├── Auth, Rate-Limit & RBAC Middleware (JWT verify + Role & Tenant guard)
+   └── /api/v1/* Route Handlers
+         ├── GET /api/v1/health (DB readiness & uptime check)
+         ├── Auth Service (Register, Invite Operator, Login, Refresh, Forgot Password)
+         ├── Queue Engine (Idempotent Join, Walk-in Add, Next/Call, Complete + Notes)
+         ├── Insights Service (Daily served, avg wait time)
+         └── Notification Dispatcher (Expo Push / SMS / WhatsApp + NotificationLog)
+               │
+               ▼
+         [ PostgreSQL (Prisma) ] + [ Expo Push / SMS / WhatsApp Provider ]
+```
+
+---
+
+## 2. Security, RBAC & Onboarding Guardrails
+
+- **Public Self-Registration**: Only `USER` and `SERVICE_PROVIDER` (creates an `Organization`, subject to verification) can self-register. **`OPERATOR` accounts are invite-only**—created/invited by an `Organization` `SERVICE_PROVIDER` and bound via `LocationOperator` (preventing unauthorized walk-in/queue access).
+- **Rate Limiting**: Enforce strict IP + user rate limits on `/api/v1/auth/*` (brute-force protection) and queue/notification triggers (anti-SMS-pumping protection).
+- **Idempotency & Duplicate Guard**: Online queue joins accept an `idempotencyKey` and reject duplicate active entries (`WAITING | NOTIFIED | IN_PROGRESS`) for the same `(userId, locationId, queueDate)`.
+
+### RBAC Matrix
+
+| Capability | `USER` | `OPERATOR` | `SERVICE_PROVIDER` |
+| :--- | :---: | :---: | :---: |
+| Register (`USER` / `SERVICE_PROVIDER`) / Login / Profile | ✅ | ✅ | ✅ |
+| Invite / Manage `OPERATOR`s for Owned Locations | ❌ | ❌ | ✅ |
+| Select Service Location & Join Queue | ✅ | ❌ | ❌ |
+| View Own Queue Position | ✅ | ❌ | ❌ |
+| View Full Location Queue *(assigned location only)* | ❌ | ✅ | ✅ |
+| Add Walk-in User (`name, gender, age, number`) | ❌ | ✅ | ✅ *(when operator absent)* |
+| Call Next / Complete Appointment / Add Operational Notes | ❌ | ❌ | ✅ |
+| View `Insights` Tab | ❌ | ❌ | ✅ |
+
+---
+
+## 3. Queue State Machine
+
+Each `QueueEntry` transitions through a deterministic lifecycle:
+
+```text
+WAITING ──▶ NOTIFIED ──▶ IN_PROGRESS ──▶ COMPLETED
+   │            │              │
+   └────────────┴──────────────┴──▶ CANCELLED / NO_SHOW
+```
+
+- **Position Calculation**: Ordered by `(tokenNumber ASC)` per `(locationId, queueDate)` where `queueDate` uses `ServiceLocation.timezone`.
+- **Notification Trigger (`Should notify user?`)**: When a user's remaining position ahead drops to `<= notifyThreshold` and `notifiedAt IS NULL`, dispatch Push (if registered) and/or SMS/WhatsApp (if `smsConsent = true`), record in `NotificationLog`, and mark `NOTIFIED`.

@@ -1,0 +1,31 @@
+name: PR Hygiene
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-title:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce Conventional Commit + Jira Key (QM-XX) in PR Title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_ACTOR: ${{ github.actor }}
+        run: |
+          if [[ "$PR_ACTOR" == "dependabot[bot]" && "$PR_TITLE" =~ ^chore\(deps\): ]]; then
+            echo "Dependabot PR allowed: $PR_TITLE"
+            exit 0
+          fi
+          if [[ ! "$PR_TITLE" =~ ^(feat|fix|docs|chore|refactor|test|ci|build|perf)\(QM-[0-9]+\):\ .+ ]]; then
+            echo "::error::PR title must match '<type>(QM-<id>): <imperative summary>' (e.g., 'feat(QM-7): scaffold monorepo'). Got: '$PR_TITLE'"
+            exit 1
+          fi
+          echo "PR title valid: $PR_TITLE"
