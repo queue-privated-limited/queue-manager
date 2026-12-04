@@ -42,7 +42,7 @@ export default function HomeScreen() {
   const tabs = getTabsForRole(user.role);
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, styles.signedIn]}>
       <Text style={styles.title} accessibilityRole="header">
         {activeTab}
       </Text>
@@ -117,6 +117,11 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     padding: 24,
     backgroundColor: "#ffffff",
+  },
+  // Signed-in content is taller than short screens; centring would push its top
+  // (the screen title) above the viewport where it can't be scrolled to (QM-49).
+  signedIn: {
+    justifyContent: "flex-start",
   },
   title: {
     fontSize: 28,
