@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024"><g transform="translate(-22 -22)">
+    <path d="M 172 448 a 276 276 0 1 0 552 0 a 276 276 0 1 0 -552 0 Z M 276 448 a 172 172 0 1 0 344 0 a 172 172 0 1 0 -344 0 Z" fill="#ffffff" fill-rule="evenodd"/>
+    <circle cx="664" cy="664" r="64" fill="#2dd4bf" fill-opacity="1"/><circle cx="770" cy="770" r="50" fill="#2dd4bf" fill-opacity="0.8"/><circle cx="858" cy="858" r="38" fill="#2dd4bf" fill-opacity="0.6"/>
+  </g></svg>
