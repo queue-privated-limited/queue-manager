@@ -45,9 +45,9 @@ export default function RootLayout() {
           }}
         >
           <Stack.Screen name="index" options={{ title: "Queue Manager" }} />
-          <Stack.Screen name="login" options={{ title: "Sign In" }} />
-          <Stack.Screen name="register" options={{ title: "Create Account" }} />
-          <Stack.Screen name="forgot-password" options={{ title: "Forgot Password" }} />
+          <Stack.Screen name="login" options={{ title: "Sign in" }} />
+          <Stack.Screen name="register" options={{ title: "Create account" }} />
+          <Stack.Screen name="forgot-password" options={{ title: "Reset password" }} />
         </Stack>
       </View>
     </AuthProvider>

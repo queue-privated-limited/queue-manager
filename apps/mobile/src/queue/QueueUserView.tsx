@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
-import {
-  ActivityIndicator,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { ActivityIndicator, Platform, StyleSheet, Text, View } from "react-native";
 import type { QueueEntryDto, ServiceLocationDto } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
+import { Button, Numeral, StatusPill } from "../ui/components";
+import { colors, fonts, radius, space, type } from "../ui/theme";
 import { useQueueLiveSync } from "./useQueueLiveSync";
 import { LiveSyncBanner } from "./LiveSyncBanner";
+import { ringProgress } from "./ringProgress";
+import { TokenRing } from "./TokenRing";
+
+const ACTIVE = ["WAITING", "NOTIFIED", "IN_PROGRESS"];
 
 function createIdempotencyKey(locationId: string): string {
   return `qm-${locationId}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -26,6 +24,13 @@ async function readApiErrorMessage(res: Response, fallback: string): Promise<str
   }
 }
 
+/**
+ * First "people ahead" seen per entry: the ring's starting point (see ringProgress). Kept at
+ * module level so it survives tab switches (the view unmounts); it resets on a full reload.
+ */
+const firstSeenAhead = new Map<string, number>();
+
+/** Visitor's queue (QM-53): the token ring for an active entry, then open locations as rows. */
 export function QueueUserView() {
   const { tokens } = useAuth();
   const [locations, setLocations] = useState<ServiceLocationDto[]>([]);
@@ -50,15 +55,18 @@ export function QueueUserView() {
       ]);
 
       if (!locRes.ok || !myRes.ok) {
-        setError("Unable to load queues. Pull or tap refresh.");
+        setError("Couldn't load queues. Try again in a moment.");
         return;
       }
       const locData = (await locRes.json()) as { locations: ServiceLocationDto[] };
       const myData = (await myRes.json()) as { entries: QueueEntryDto[] };
+      for (const e of myData.entries ?? []) {
+        if (!firstSeenAhead.has(e.id)) firstSeenAhead.set(e.id, e.positionAhead);
+      }
       setLocations(locData.locations ?? []);
       setEntries(myData.entries ?? []);
     } catch {
-      setError("Network error while loading queues.");
+      setError("No connection. Check your internet and try again.");
     } finally {
       setLoading(false);
     }
@@ -68,10 +76,7 @@ export function QueueUserView() {
     void loadData();
   }, [loadData]);
 
-  const activeLocationId =
-    entries.find((e) =>
-      ["WAITING", "NOTIFIED", "IN_PROGRESS"].includes(e.status),
-    )?.locationId ?? null;
+  const activeLocationId = entries.find((e) => ACTIVE.includes(e.status))?.locationId ?? null;
 
   const liveStatus = useQueueLiveSync({
     enabled: Boolean(tokens?.accessToken && activeLocationId),
@@ -98,16 +103,12 @@ export function QueueUserView() {
         }),
       });
       if (!res.ok) {
-        const msg = await readApiErrorMessage(
-          res,
-          "Could not join queue. You may already have an active token.",
-        );
-        setError(msg);
+        setError(await readApiErrorMessage(res, "Couldn't join the queue. You may already have an active token."));
         return;
       }
       await loadData();
     } catch {
-      setError("Network error while joining queue.");
+      setError("No connection. Check your internet and try joining again.");
     } finally {
       setJoiningId(null);
     }
@@ -123,13 +124,12 @@ export function QueueUserView() {
         headers: { Authorization: `Bearer ${tokens.accessToken}` },
       });
       if (!res.ok) {
-        const msg = await readApiErrorMessage(res, "Could not cancel queue entry.");
-        setError(msg);
+        setError(await readApiErrorMessage(res, "Couldn't leave the queue."));
         return;
       }
       await loadData();
     } catch {
-      setError("Network error while cancelling.");
+      setError("No connection. Check your internet and try again.");
     } finally {
       setCancellingId(null);
     }
@@ -138,124 +138,114 @@ export function QueueUserView() {
   if (loading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" />
-        <Text style={styles.muted}>Loading queues...</Text>
+        <ActivityIndicator size="large" color={colors.ink} />
+        <Text style={styles.muted}>Loading your queue...</Text>
       </View>
     );
   }
 
-  const activeEntries = entries.filter((e) =>
-    ["WAITING", "NOTIFIED", "IN_PROGRESS"].includes(e.status),
-  );
+  const activeEntries = entries.filter((e) => ACTIVE.includes(e.status));
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
+    <View style={styles.container}>
       <LiveSyncBanner status={liveStatus} />
       {error ? (
-        <Text style={styles.error} accessibilityLiveRegion="polite">
-          {error}
-        </Text>
+        <View style={styles.errorBox}>
+          <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
+            {error}
+          </Text>
+          <Button label="Try again" variant="secondary" onPress={() => void loadData()} />
+        </View>
       ) : null}
 
-      <Text style={styles.sectionTitle} accessibilityRole="header">
-        Your Active Queue
-      </Text>
-      {Platform.OS === "web" ? (
-        <Text style={styles.muted}>
-          On the web, turn alerts arrive by SMS or WhatsApp (no push notifications).
-        </Text>
-      ) : null}
-      {activeEntries.length === 0 ? (
-        <Text style={styles.muted}>No active appointments. Join a location below.</Text>
-      ) : (
-        activeEntries.map((entry) => (
-          <View key={entry.id} style={styles.card}>
-            <Text style={styles.cardTitle}>
-              {entry.locationName ?? entry.locationId} — Token #{entry.tokenNumber}
+      {activeEntries.map((entry) => (
+        <View key={entry.id} style={styles.ticket}>
+          <Text style={styles.place} accessibilityRole="header">
+            {entry.locationName ?? "Your queue"}
+          </Text>
+          <TokenRing
+            tokenNumber={entry.tokenNumber}
+            aheadNow={entry.positionAhead}
+            progress={ringProgress({
+              firstSeenAhead: firstSeenAhead.get(entry.id) ?? entry.positionAhead,
+              aheadNow: entry.positionAhead,
+              status: entry.status,
+            })}
+          />
+          {/* Live region on the visible count, so position changes are announced on web too. */}
+          <View style={styles.aheadRow} accessibilityLiveRegion="polite" aria-live="polite">
+            <Numeral size={type.display.s}>{entry.positionAhead}</Numeral>
+            <Text style={styles.aheadLabel}>
+              {entry.positionAhead === 1 ? "person ahead of you" : "people ahead of you"}
             </Text>
-            <Text style={styles.position} accessibilityLiveRegion="polite">
-              People ahead: {entry.positionAhead} ({entry.status})
-            </Text>
-            <Pressable
-              style={styles.cancelBtn}
-              onPress={() => void handleCancel(entry.id)}
-              disabled={cancellingId === entry.id}
-              accessibilityRole="button"
-            >
-              <Text style={styles.cancelBtnText}>
-                {cancellingId === entry.id ? "Cancelling..." : "Cancel"}
-              </Text>
-            </Pressable>
           </View>
-        ))
-      )}
+          <StatusPill status={entry.status} style={styles.centered} />
+          <Text style={styles.muted}>
+            {Platform.OS === "web"
+              ? "We'll send an SMS or WhatsApp when your turn is near."
+              : "We'll alert you when your turn is near."}
+          </Text>
+          <Button
+            label="Leave queue"
+            loadingLabel="Leaving..."
+            variant="secondary"
+            loading={cancellingId === entry.id}
+            onPress={() => void handleCancel(entry.id)}
+            style={styles.leave}
+          />
+        </View>
+      ))}
 
       <Text style={styles.sectionTitle} accessibilityRole="header">
-        Open Service Locations
+        {activeEntries.length === 0 ? "Join a queue" : "Other open queues"}
       </Text>
-      {locations.length === 0 ? (
-        <Text style={styles.muted}>No open queues right now.</Text>
+      {error ? null : locations.length === 0 ? (
+        <Text style={styles.muted}>No queues are open right now. Check back later.</Text>
       ) : (
-        locations.map((loc) => (
-          <View key={loc.id} style={styles.card}>
-            <Text style={styles.cardTitle}>{loc.name}</Text>
-            {loc.address ? <Text style={styles.muted}>{loc.address}</Text> : null}
-            <Pressable
-              style={styles.joinBtn}
-              onPress={() => void handleJoin(loc.id)}
-              disabled={joiningId === loc.id}
-              accessibilityRole="button"
-            >
-              <Text style={styles.joinBtnText}>
-                {joiningId === loc.id ? "Joining..." : "Join Queue"}
-              </Text>
-            </Pressable>
-          </View>
-        ))
+        <View style={styles.list}>
+          {locations.map((loc, i) => (
+            <View key={loc.id} style={[styles.row, i > 0 && styles.rowDivider]}>
+              <View style={styles.rowText}>
+                <Text style={styles.rowTitle}>{loc.name}</Text>
+                {loc.address ? <Text style={styles.rowMuted}>{loc.address}</Text> : null}
+              </View>
+              <Button
+                label="Join queue"
+                loadingLabel="Joining..."
+                loading={joiningId === loc.id}
+                onPress={() => void handleJoin(loc.id)}
+              />
+            </View>
+          ))}
+        </View>
       )}
-    </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 16, width: "100%" },
-  center: { padding: 24, alignItems: "center" },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: "700",
-    marginTop: 12,
-    marginBottom: 8,
-    color: "#0f172a",
-  },
-  card: {
-    borderWidth: 1,
-    borderColor: "#cbd5e1",
-    borderRadius: 10,
-    padding: 14,
-    marginBottom: 10,
-    backgroundColor: "#f8fafc",
-  },
-  cardTitle: { fontSize: 16, fontWeight: "600", color: "#0f172a" },
-  position: { fontSize: 14, color: "#0f172a", marginTop: 4, fontWeight: "500" },
-  muted: { fontSize: 14, color: "#64748b", marginTop: 2 },
-  error: { color: "#dc2626", marginBottom: 10 },
-  joinBtn: {
-    minHeight: 44,
-    marginTop: 10,
-    backgroundColor: "#0f172a",
-    borderRadius: 8,
+  container: { width: "100%", gap: space.l },
+  center: { padding: space.xl, alignItems: "center", gap: space.s },
+  ticket: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.panel,
+    padding: space.xl,
     alignItems: "center",
-    justifyContent: "center",
+    gap: space.m,
   },
-  joinBtnText: { color: "#fff", fontWeight: "600" },
-  cancelBtn: {
-    minHeight: 44,
-    marginTop: 10,
-    borderWidth: 1,
-    borderColor: "#dc2626",
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  cancelBtnText: { color: "#dc2626", fontWeight: "600" },
+  place: { fontFamily: fonts.semibold, fontSize: type.title, color: colors.ink, textAlign: "center" },
+  aheadRow: { flexDirection: "row", alignItems: "baseline", gap: space.s },
+  aheadLabel: { fontFamily: fonts.medium, fontSize: type.body, color: colors.ink },
+  leave: { alignSelf: "stretch" },
+  sectionTitle: { fontFamily: fonts.semibold, fontSize: type.title, color: colors.ink, marginTop: space.s },
+  list: { backgroundColor: colors.surface, borderRadius: radius.row, paddingHorizontal: space.l },
+  row: { flexDirection: "row", alignItems: "center", gap: space.m, paddingVertical: space.l, flexWrap: "wrap" },
+  rowDivider: { borderTopWidth: 1, borderTopColor: colors.line },
+  rowText: { flex: 1, minWidth: 160, gap: 2 },
+  rowTitle: { fontFamily: fonts.semibold, fontSize: type.body, color: colors.ink },
+  muted: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted, textAlign: "center" },
+  rowMuted: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
+  centered: { alignSelf: "center" },
+  errorBox: { gap: space.s, alignItems: "flex-start" },
+  error: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose },
 });

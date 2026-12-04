@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, type ComponentRef, type ReactNode, type Ref } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -19,7 +19,13 @@ import { colors, fonts, radius, space, touchTarget, type } from "./theme";
 /** Page scaffold: paper ground, centred readable column, scrolls when content is tall. */
 export function Screen({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={[styles.screenContent, style]}>
+    // "handled": on native, a tap on a button while the keyboard is open reaches the button
+    // instead of only dismissing the keyboard.
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={[styles.screenContent, style]}
+      keyboardShouldPersistTaps="handled"
+    >
       {children}
     </ScrollView>
   );
@@ -77,18 +83,22 @@ export function TextField({
   hint,
   error,
   containerStyle,
+  ref,
   ...input
 }: TextInputProps & {
   label: string;
   hint?: string;
   error?: string | null;
   containerStyle?: StyleProp<ViewStyle>;
+  /** React 19: ref is a plain prop on function components (used to move focus between fields). */
+  ref?: Ref<ComponentRef<typeof TextInput>>;
 }) {
   const [focused, setFocused] = useState(false);
   return (
     <View style={[styles.field, containerStyle]}>
       <Text style={styles.fieldLabel}>{label}</Text>
       <TextInput
+        ref={ref}
         accessibilityLabel={input.accessibilityLabel ?? label}
         accessibilityHint={input.accessibilityHint ?? error ?? hint}
         placeholderTextColor={colors.muted}
@@ -115,10 +125,10 @@ export function TextField({
 }
 
 /** Queue status as a sentence-case pill (replaces "ONLINE • NOTIFIED" strings). */
-export function StatusPill({ status }: { status: QueueStatus }) {
+export function StatusPill({ status, style }: { status: QueueStatus; style?: StyleProp<ViewStyle> }) {
   const pill = statusPill(status);
   return (
-    <View style={[styles.pill, { backgroundColor: pill.bg }]}>
+    <View style={[styles.pill, { backgroundColor: pill.bg }, style]}>
       <Text style={[styles.pillLabel, { color: pill.fg }]}>{pill.label}</Text>
     </View>
   );

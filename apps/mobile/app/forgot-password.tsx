@@ -1,31 +1,29 @@
 import { useRef, useState } from "react";
-import {
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { ForgotPasswordRequestSchema } from "@qm/shared";
 import { API_BASE_URL } from "../src/auth/AuthContext";
-import { layout } from "../src/ui/layout";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
+import { Button, Screen, TextField } from "../src/ui/components";
+import { layout } from "../src/ui/layout";
+import { colors, fonts, space, type } from "../src/ui/theme";
 
 export default function ForgotPasswordScreen() {
   const [email, setEmail] = useState("");
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [emailError, setEmailError] = useState<string | null>(null);
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  useDocumentTitle("Forgot Password");
+  useDocumentTitle("Reset password");
 
   // Enter (onSubmitEditing) bypasses the disabled button, so guard against double submits.
   const inFlight = useRef(false);
 
   async function handleSubmit() {
     if (inFlight.current) return;
-    setStatusMessage(null);
+    setStatus(null);
+    setEmailError(null);
     const parsed = ForgotPasswordRequestSchema.safeParse({ email });
     if (!parsed.success) {
-      setStatusMessage("Please enter a valid email address.");
+      setEmailError("Enter the email you signed up with.");
       return;
     }
 
@@ -37,11 +35,9 @@ export default function ForgotPasswordScreen() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(parsed.data),
       });
-      setStatusMessage(
-        "If an account exists for that email, a reset link has been sent.",
-      );
+      setStatus({ ok: true, text: "If an account exists for that email, we've sent a reset link. Check your inbox." });
     } catch {
-      setStatusMessage("Unable to reach server. Please try again.");
+      setStatus({ ok: false, text: "No connection. Check your internet and try again." });
     } finally {
       inFlight.current = false;
       setSubmitting(false);
@@ -49,61 +45,43 @@ export default function ForgotPasswordScreen() {
   }
 
   return (
-    <View style={[styles.container, layout.formColumn]}>
-      <Text style={styles.title} accessibilityRole="header">
-        Forgot Password
-      </Text>
-      {statusMessage ? (
-        <Text style={styles.status} accessibilityLiveRegion="polite">
-          {statusMessage}
+    <Screen style={styles.screen}>
+      <View style={[layout.formColumn, styles.form]}>
+        <Text style={styles.title} accessibilityRole="header">
+          Reset password
         </Text>
-      ) : null}
-
-      <TextInput
-        style={styles.input}
-        placeholder="Email"
-        accessibilityLabel="Email"
-        autoComplete="email"
-        returnKeyType="send"
-        onSubmitEditing={handleSubmit}
-        autoCapitalize="none"
-        keyboardType="email-address"
-        value={email}
-        onChangeText={setEmail}
-      />
-
-      <Pressable
-        style={styles.primaryBtn}
-        onPress={handleSubmit}
-        disabled={submitting}
-        accessibilityRole="button"
-      >
-        <Text style={styles.primaryBtnText}>
-          {submitting ? "Sending..." : "Send Reset Link"}
-        </Text>
-      </Pressable>
-    </View>
+        <Text style={styles.lead}>Enter your email and we'll send you a link to set a new password.</Text>
+        {status ? (
+          <Text
+            style={status.ok ? styles.ok : styles.error}
+            accessibilityRole={status.ok ? undefined : "alert"}
+            accessibilityLiveRegion="polite"
+          >
+            {status.text}
+          </Text>
+        ) : null}
+        <TextField
+          label="Email"
+          value={email}
+          onChangeText={setEmail}
+          error={emailError}
+          autoCapitalize="none"
+          autoComplete="email"
+          keyboardType="email-address"
+          returnKeyType="send"
+          onSubmitEditing={handleSubmit}
+        />
+        <Button label="Send reset link" loadingLabel="Sending..." loading={submitting} onPress={handleSubmit} />
+      </View>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 24, justifyContent: "center", backgroundColor: "#fff" },
-  title: { fontSize: 24, fontWeight: "700", marginBottom: 16, color: "#0f172a" },
-  status: { color: "#0f172a", marginBottom: 12 },
-  input: {
-    minHeight: 48,
-    borderWidth: 1,
-    borderColor: "#cbd5e1",
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    marginBottom: 12,
-  },
-  primaryBtn: {
-    minHeight: 48,
-    backgroundColor: "#0f172a",
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  primaryBtnText: { color: "#fff", fontSize: 16, fontWeight: "600" },
+  screen: { justifyContent: "center" },
+  form: { gap: space.l },
+  title: { fontFamily: fonts.semibold, fontSize: type.heading, color: colors.ink },
+  lead: { fontFamily: fonts.body, fontSize: type.body, lineHeight: 24, color: colors.muted },
+  ok: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink }, // teal is reserved for live states
+  error: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose },
 });
