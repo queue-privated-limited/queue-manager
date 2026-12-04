@@ -1,0 +1,51 @@
+# Design System: Q Clock (`QM-51`)
+
+> **Idea**: the token number is the product. In OPDs and railway halls, the thing everyone watches is the token display board. Queue Manager's numbers should read like that board: big, condensed and readable at a glance. The UI around them stays quiet.
+> Brand mark and colours: [Brand-Guide.md](Brand-Guide.md). Code: `apps/mobile/src/ui/`.
+
+## Tokens (`src/ui/theme.ts`)
+
+| Token | Hex | Role |
+| :--- | :--- | :--- |
+| `ink` | `#0f172a` | Text, primary buttons, the Now serving board |
+| `paper` | `#f4f7f9` | App background (cool, not cream) |
+| `surface` | `#ffffff` | Grouped content, inputs |
+| `line` | `#dbe3ea` | Dividers (decorative only) |
+| `controlBorder` | `#7c8b9b` | Input borders: at least 3:1 on surface and paper (WCAG 1.4.11) |
+| `muted` | `#5b6b7c` | Secondary text |
+| `teal` / `tealText` / `tealWash` | `#2dd4bf` / `#0f766e` / `#ccfbf1` | **Live and "your turn" only**: fills, text on light, and the pill background. Never decoration |
+| `amber` / `amberWash` | `#b45309` / `#fef3c7` | Called / in progress |
+| `rose` / `roseWash` | `#be123c` / `#ffe4e6` | No-show, errors, destructive actions |
+
+Every text/background pair the components use is listed in `textPairs` and checked for **WCAG AA (≥4.5:1)** in `theme.test.ts`. Control boundaries and the focus ring are listed in `nonTextPairs` and checked for **≥3:1** (WCAG 1.4.11). Add new pairs whenever a component introduces one.
+
+**Type**:
+- **Big Shoulders Display** 800/700 (`fonts.display`), for **numbers only**: tokens, people ahead, counts and KPIs, always with tabular figures.
+- **Instrument Sans** 400/500/600, for everything else.
+- **Scale**: 12 / 14 / 16 / 20 / 28; display 48 / 72 / 128.
+- **Loading**: fonts load through `expo-font` in `app/_layout.tsx` using per-weight imports (5 files, about 410 KB). The splash screen holds until they're ready, and the app falls back to system fonts if they fail.
+
+**Space**: 4 / 8 / 12 / 16 / 24 / 32. **Radius** varies by hierarchy: control 10, row 12, panel 16, pill fully rounded. **Touch target**: at least 44px.
+
+## Components (`src/ui/components.tsx`)
+
+| Component | Use |
+| :--- | :--- |
+| `Screen` | Page scaffold: paper ground, a centred 720px column, scrolls when tall |
+| `Button` | `primary` (ink), `secondary` (outlined), `danger` (rose). Has `loading` + `loadingLabel` (spinner, `aria-busy`, full-contrast text) and `disabled` (dimmed) |
+| `TextField` | **Visible label** above the input (labels are never placeholders), plus optional `hint`, and an `error` announced as an alert. The hint or error is also the input's accessibility hint. The focus ring is a 2px ink border; `containerStyle` styles the wrapper |
+| `StatusPill` | Queue status as a sentence-case pill (`statusPill()`): Waiting, Turn is near (teal, the only live state), In progress (amber), Done, Left queue, No-show (rose) |
+| `Numeral` | A board-style numeral in the display face |
+
+## Rules
+
+- **Teal means live.** Use it only for "your turn is near" and live-sync states, never for decoration or generic links.
+- **One bold element per screen**: the token ring on the visitor queue, the Now serving board on the desk. Keep everything around it quiet.
+- **No generic kit**:
+  - no identical rounded cards for every block (prefer rows on one surface)
+  - no middle-dot status strings (use `StatusPill`)
+  - no all-caps labels
+  - no arrows appended to button text
+- **Copy**: sentence case, and buttons name the action ("Join queue", "Call next", "Save phone"). Errors say what happened and how to fix it.
+- **Motion**: only in response to the user or to show a live change (the ring filling as the queue moves), and always disabled under reduced motion.
+- **Dark mode**: the tokens are structured for it. It's a follow-up after the light theme ships.
