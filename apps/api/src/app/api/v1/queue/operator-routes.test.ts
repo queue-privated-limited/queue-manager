@@ -1,0 +1,462 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { signAccessToken } from "@/lib/auth/jwt";
+import * as prismaModule from "@/lib/prisma";
+import * as tokenModule from "@/lib/queue/token";
+import { resetRateLimiterForTests } from "@/lib/rate-limit";
+import { GET as liveGet } from "./live/route";
+import { GET as locationsGet } from "./locations/route";
+import { POST as walkInPost } from "./walk-in/route";
+
+describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    resetRateLimiterForTests();
+  });
+
+  it("blocks USER role from /queue/locations, /queue/walk-in, and /queue/live", async () => {
+    const { token } = await signAccessToken({
+      sub: "u_1",
+      email: "user@example.com",
+      role: "USER",
+    });
+
+    const locRes = await locationsGet(
+      new Request("http://localhost/api/v1/queue/locations", {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+    );
+    expect(locRes.status).toBe(403);
+
+    const walkInRes = await walkInPost(
+      new Request("http://localhost/api/v1/queue/walk-in", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          locationId: "loc_1",
+          patientName: "Walk In",
+          phoneNumber: "+919876543210",
+        }),
+      }),
+    );
+    expect(walkInRes.status).toBe(403);
+
+    const liveRes = await liveGet(
+      new Request("http://localhost/api/v1/queue/live?locationId=loc_1", {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+    );
+    expect(liveRes.status).toBe(403);
+  });
+
+  it("returns assigned locations for OPERATOR on GET /api/v1/queue/locations", async () => {
+    const { token } = await signAccessToken({
+      sub: "op_1",
+      email: "op@clinic.example",
+      role: "OPERATOR",
+    });
+
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      locationOperator: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            location: {
+              id: "loc_1",
+              organizationId: "org_1",
+              name: "OPD Counter 1",
+              address: "Andheri West",
+              timezone: "Asia/Kolkata",
+              isQueueOpen: true,
+              notifyThreshold: 2,
+              createdAt: new Date("2026-12-04T09:00:00.000Z"),
+            },
+          },
+        ]),
+      },
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+
+    const res = await locationsGet(
+      new Request("http://localhost/api/v1/queue/locations", {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.locations).toHaveLength(1);
+    expect(body.locations[0].name).toBe("OPD Counter 1");
+  });
+
+  it("rejects walk-in intake for unassigned OPERATOR with 403", async () => {
+    const { token } = await signAccessToken({
+      sub: "op_unassigned",
+      email: "op2@clinic.example",
+      role: "OPERATOR",
+    });
+
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      serviceLocation: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: "loc_1",
+          organizationId: "org_1",
+          name: "OPD Counter 1",
+          timezone: "Asia/Kolkata",
+          isQueueOpen: true,
+          deletedAt: null,
+        }),
+      },
+      locationOperator: {
+        findFirst: vi.fn().mockResolvedValue(null),
+      },
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+
+    const res = await walkInPost(
+      new Request("http://localhost/api/v1/queue/walk-in", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          locationId: "loc_1",
+          patientName: "Meera",
+          gender: "FEMALE",
+          age: 29,
+          phoneNumber: "+919876543210",
+          smsConsent: true,
+        }),
+      }),
+    );
+    expect(res.status).toBe(403);
+  });
+
+  it("creates WALK_IN entry with gender and age for assigned OPERATOR", async () => {
+    const { token } = await signAccessToken({
+      sub: "op_1",
+      email: "op@clinic.example",
+      role: "OPERATOR",
+    });
+
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      serviceLocation: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: "loc_1",
+          organizationId: "org_1",
+          name: "OPD Counter 1",
+          timezone: "Asia/Kolkata",
+          isQueueOpen: true,
+          deletedAt: null,
+        }),
+      },
+      locationOperator: {
+        findFirst: vi.fn().mockResolvedValue({ id: "assign_1", isActive: true }),
+      },
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+
+    vi.spyOn(tokenModule, "allocateQueueEntry").mockResolvedValueOnce({
+      ok: true,
+      replayed: false,
+      positionAhead: 1,
+      entry: {
+        id: "qe_walkin",
+        locationId: "loc_1",
+        locationName: "OPD Counter 1",
+        patientName: "Meera",
+        gender: "FEMALE",
+        age: 29,
+        tokenNumber: 2,
+        queueDate: new Date("2026-12-04T00:00:00.000Z"),
+        entryType: "WALK_IN",
+        status: "WAITING",
+        notifiedAt: null,
+        createdAt: new Date("2026-12-04T12:10:00.000Z"),
+      },
+    });
+
+    const res = await walkInPost(
+      new Request("http://localhost/api/v1/queue/walk-in", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          locationId: "loc_1",
+          patientName: "Meera",
+          gender: "FEMALE",
+          age: 29,
+          phoneNumber: "+919876543210",
+          smsConsent: true,
+        }),
+      }),
+    );
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.entry).toMatchObject({
+      tokenNumber: 2,
+      entryType: "WALK_IN",
+      gender: "FEMALE",
+      age: 29,
+      positionAhead: 1,
+    });
+    expect(body.entry.phoneNumber).toBeUndefined();
+    expect(body.entry.smsConsent).toBeUndefined();
+  });
+
+  it("validates locationId and returns ordered active queue on GET /api/v1/queue/live", async () => {
+    const { token } = await signAccessToken({
+      sub: "sp_1",
+      email: "owner@clinic.example",
+      role: "SERVICE_PROVIDER",
+      organizationId: "org_1",
+    });
+
+    const missing = await liveGet(
+      new Request("http://localhost/api/v1/queue/live", {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+    );
+    expect(missing.status).toBe(400);
+
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      serviceLocation: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: "loc_1",
+          organizationId: "org_1",
+          name: "OPD Counter 1",
+          address: null,
+          timezone: "Asia/Kolkata",
+          isQueueOpen: true,
+          notifyThreshold: 2,
+          createdAt: new Date("2026-12-04T09:00:00.000Z"),
+          deletedAt: null,
+        }),
+      },
+      queueEntry: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "qe_1",
+            locationId: "loc_1",
+            patientName: "Rohit",
+            gender: null,
+            age: null,
+            tokenNumber: 1,
+            queueDate: new Date("2026-12-04T00:00:00.000Z"),
+            entryType: "ONLINE",
+            status: "IN_PROGRESS",
+            notifiedAt: null,
+            createdAt: new Date("2026-12-04T11:00:00.000Z"),
+          },
+          {
+            id: "qe_2",
+            locationId: "loc_1",
+            patientName: "Meera",
+            gender: "FEMALE",
+            age: 29,
+            tokenNumber: 2,
+            queueDate: new Date("2026-12-04T00:00:00.000Z"),
+            entryType: "WALK_IN",
+            status: "WAITING",
+            notifiedAt: null,
+            createdAt: new Date("2026-12-04T12:10:00.000Z"),
+          },
+        ]),
+      },
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+
+    const ok = await liveGet(
+      new Request("http://localhost/api/v1/queue/live?locationId=loc_1", {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+    );
+    expect(ok.status).toBe(200);
+    const body = await ok.json();
+    expect(body.entries).toHaveLength(2);
+    expect(body.entries[0].positionAhead).toBe(0);
+    expect(body.entries[1].positionAhead).toBe(1);
+    expect(body.entries[1].entryType).toBe("WALK_IN");
+    expect(body.entries[0].phoneNumber).toBeUndefined();
+    expect(body.entries[1].phoneNumber).toBeUndefined();
+  });
+
+  it("returns 401 when Bearer token is missing", async () => {
+    const res = await locationsGet(
+      new Request("http://localhost/api/v1/queue/locations"),
+    );
+    expect(res.status).toBe(401);
+  });
+
+  it("handles SERVICE_PROVIDER locations with and without organizationId", async () => {
+    const { token: noOrgToken } = await signAccessToken({
+      sub: "sp_no_org",
+      email: "noorg@clinic.example",
+      role: "SERVICE_PROVIDER",
+    });
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue(
+      {} as unknown as ReturnType<typeof prismaModule.getPrisma>,
+    );
+    const noOrgRes = await locationsGet(
+      new Request("http://localhost/api/v1/queue/locations", {
+        headers: { Authorization: `Bearer ${noOrgToken}` },
+      }),
+    );
+    expect(noOrgRes.status).toBe(200);
+    expect((await noOrgRes.json()).locations).toEqual([]);
+
+    const { token: orgToken } = await signAccessToken({
+      sub: "sp_1",
+      email: "owner@clinic.example",
+      role: "SERVICE_PROVIDER",
+      organizationId: "org_1",
+    });
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      serviceLocation: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "loc_1",
+            organizationId: "org_1",
+            name: "Main Clinic",
+            address: null,
+            timezone: "Asia/Kolkata",
+            isQueueOpen: true,
+            notifyThreshold: 2,
+            createdAt: new Date("2026-12-04T09:00:00.000Z"),
+          },
+        ]),
+      },
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+
+    const orgRes = await locationsGet(
+      new Request("http://localhost/api/v1/queue/locations", {
+        headers: { Authorization: `Bearer ${orgToken}` },
+      }),
+    );
+    expect(orgRes.status).toBe(200);
+    expect((await orgRes.json()).locations).toHaveLength(1);
+  });
+
+  it("blocks cross-org SERVICE_PROVIDER IDOR and unassigned OPERATOR on live & walk-in", async () => {
+    const { token: otherSpToken } = await signAccessToken({
+      sub: "sp_other",
+      email: "other@clinic.example",
+      role: "SERVICE_PROVIDER",
+      organizationId: "org_other",
+    });
+
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      serviceLocation: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: "loc_1",
+          organizationId: "org_1",
+          deletedAt: null,
+        }),
+      },
+      locationOperator: {
+        findFirst: vi.fn().mockResolvedValue(null),
+      },
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+
+    const idorWalkIn = await walkInPost(
+      new Request("http://localhost/api/v1/queue/walk-in", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${otherSpToken}`,
+        },
+        body: JSON.stringify({
+          locationId: "loc_1",
+          patientName: "Meera",
+          phoneNumber: "+919876543210",
+        }),
+      }),
+    );
+    expect(idorWalkIn.status).toBe(403);
+
+    const idorLive = await liveGet(
+      new Request("http://localhost/api/v1/queue/live?locationId=loc_1", {
+        headers: { Authorization: `Bearer ${otherSpToken}` },
+      }),
+    );
+    expect(idorLive.status).toBe(403);
+
+    const { token: unassignedOpToken } = await signAccessToken({
+      sub: "op_other",
+      email: "opother@clinic.example",
+      role: "OPERATOR",
+    });
+    const unassignedLive = await liveGet(
+      new Request("http://localhost/api/v1/queue/live?locationId=loc_1", {
+        headers: { Authorization: `Bearer ${unassignedOpToken}` },
+      }),
+    );
+    expect(unassignedLive.status).toBe(403);
+  });
+
+  it("returns 400 validation error, 404 location not found, and 429 rate limited on walk-in", async () => {
+    const { token } = await signAccessToken({
+      sub: "sp_1",
+      email: "owner@clinic.example",
+      role: "SERVICE_PROVIDER",
+      organizationId: "org_1",
+    });
+
+    const badBody = await walkInPost(
+      new Request("http://localhost/api/v1/queue/walk-in", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ locationId: "loc_1", patientName: "" }),
+      }),
+    );
+    expect(badBody.status).toBe(400);
+
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      serviceLocation: {
+        findFirst: vi.fn().mockResolvedValue(null),
+      },
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+
+    const missingLoc = await liveGet(
+      new Request("http://localhost/api/v1/queue/live?locationId=loc_missing", {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+    );
+    expect(missingLoc.status).toBe(404);
+
+    // Exhaust walk-in rate limit (60 req/min)
+    for (let i = 0; i < 60; i++) {
+      await walkInPost(
+        new Request("http://localhost/api/v1/queue/walk-in", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            locationId: "loc_missing",
+            patientName: "Test",
+            phoneNumber: "+919876543210",
+          }),
+        }),
+      );
+    }
+    const rateLimited = await walkInPost(
+      new Request("http://localhost/api/v1/queue/walk-in", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          locationId: "loc_missing",
+          patientName: "Test",
+          phoneNumber: "+919876543210",
+        }),
+      }),
+    );
+    expect(rateLimited.status).toBe(429);
+  });
+});

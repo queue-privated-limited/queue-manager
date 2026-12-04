@@ -158,6 +158,8 @@ export const QueueEntryDtoSchema = z.object({
   locationId: z.string(),
   locationName: z.string().optional(),
   patientName: z.string(),
+  gender: GenderSchema.nullable().optional(),
+  age: z.number().int().nullable().optional(),
   tokenNumber: z.number().int().positive(),
   queueDate: z.string(),
   entryType: EntryTypeSchema,

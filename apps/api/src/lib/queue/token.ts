@@ -29,6 +29,8 @@ export type AllocateResult =
         locationId: string;
         locationName: string;
         patientName: string;
+        gender?: Gender | null;
+        age?: number | null;
         tokenNumber: number;
         queueDate: Date;
         entryType: EntryType;

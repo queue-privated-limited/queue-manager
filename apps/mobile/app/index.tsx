@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useAuth } from "../src/auth/AuthContext";
 import { getTabsForRole, type HomeTab } from "../src/auth/roles";
 import { QueueUserView } from "../src/queue/QueueUserView";
+import { OperatorQueueView } from "../src/queue/OperatorQueueView";
 
 export default function HomeScreen() {
   const { user, signOut } = useAuth();
@@ -71,6 +72,13 @@ export default function HomeScreen() {
       {activeTab === "Queue" && user.role === "USER" ? (
         <View style={styles.content}>
           <QueueUserView />
+        </View>
+      ) : null}
+
+      {activeTab === "Queue" &&
+      (user.role === "OPERATOR" || user.role === "SERVICE_PROVIDER") ? (
+        <View style={styles.content}>
+          <OperatorQueueView />
         </View>
       ) : null}
 
