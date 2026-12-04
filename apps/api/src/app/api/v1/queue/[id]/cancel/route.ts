@@ -3,6 +3,7 @@ import { requireRole } from "@/lib/auth/rbac";
 import { apiError } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
 import { ACTIVE_QUEUE_STATUSES } from "@/lib/queue/token";
+import { publishQueueUpdate } from "@/lib/queue/events";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 interface RouteContext {
@@ -72,6 +73,8 @@ export async function POST(request: Request, context: RouteContext) {
   if (!updated) {
     return apiError(409, "INVALID_TRANSITION", "Queue entry is no longer active");
   }
+
+  publishQueueUpdate(updated.locationId, "cancelled");
 
   return NextResponse.json(
     {

@@ -5,6 +5,7 @@ import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { allocateQueueEntry } from "@/lib/queue/token";
+import { publishQueueUpdate } from "@/lib/queue/events";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export async function POST(request: Request) {
@@ -43,6 +44,8 @@ export async function POST(request: Request) {
   if (!result.ok) {
     return apiError(result.status, result.code, result.message);
   }
+
+  publishQueueUpdate(result.entry.locationId, "walkin");
 
   return NextResponse.json(
     {

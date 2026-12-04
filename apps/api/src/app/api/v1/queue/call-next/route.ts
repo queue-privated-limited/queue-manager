@@ -5,6 +5,7 @@ import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { getLocationQueueDate } from "@/lib/queue/date";
+import { publishQueueUpdate } from "@/lib/queue/events";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export async function POST(request: Request) {
@@ -110,6 +111,8 @@ export async function POST(request: Request) {
   }
 
   const entry = called.entry;
+  publishQueueUpdate(entry.locationId, "call_next");
+
   return NextResponse.json(
     {
       entry: {

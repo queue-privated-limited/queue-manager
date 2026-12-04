@@ -9,6 +9,7 @@ import {
 } from "react-native";
 import type { QueueEntryDto, ServiceLocationDto } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
+import { useQueueLiveSync } from "./useQueueLiveSync";
 
 function createIdempotencyKey(locationId: string): string {
   return `qm-${locationId}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -64,6 +65,18 @@ export function QueueUserView() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  const activeLocationId =
+    entries.find((e) =>
+      ["WAITING", "NOTIFIED", "IN_PROGRESS"].includes(e.status),
+    )?.locationId ?? null;
+
+  useQueueLiveSync({
+    enabled: Boolean(tokens?.accessToken && activeLocationId),
+    accessToken: tokens?.accessToken,
+    locationId: activeLocationId,
+    onRefresh: loadData,
+  });
 
   async function handleJoin(locationId: string) {
     if (!tokens?.accessToken) return;

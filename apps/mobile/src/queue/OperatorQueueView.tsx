@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import type { Gender, QueueEntryDto, ServiceLocationDto } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
+import { useQueueLiveSync } from "./useQueueLiveSync";
 
 const GENDERS: Gender[] = ["MALE", "FEMALE", "OTHER"];
 
@@ -103,6 +104,19 @@ export function OperatorQueueView() {
       setEntries([]);
     }
   }, [selectedLocationId, loadLiveQueue]);
+
+  const refreshSelectedQueue = useCallback(() => {
+    if (selectedLocationId) {
+      return loadLiveQueue(selectedLocationId);
+    }
+  }, [selectedLocationId, loadLiveQueue]);
+
+  useQueueLiveSync({
+    enabled: Boolean(tokens?.accessToken && selectedLocationId),
+    accessToken: tokens?.accessToken,
+    locationId: selectedLocationId,
+    onRefresh: refreshSelectedQueue,
+  });
 
   async function handleRefresh() {
     setRefreshing(true);

@@ -190,6 +190,14 @@ export const CallNextRequestSchema = z.object({
 });
 export type CallNextRequest = z.infer<typeof CallNextRequestSchema>;
 
+export const QueueUpdateEventSchema = z.object({
+  type: z.literal("queue.updated"),
+  locationId: z.string(),
+  reason: z.enum(["joined", "walkin", "cancelled", "status", "call_next"]),
+  timestamp: z.string().datetime(),
+});
+export type QueueUpdateEvent = z.infer<typeof QueueUpdateEventSchema>;
+
 export const WalkInRequestSchema = z.object({
   locationId: z.string().min(1),
   patientName: z.string().trim().min(1).max(120),
