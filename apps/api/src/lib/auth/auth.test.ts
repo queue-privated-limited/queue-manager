@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { signAccessToken, verifyAccessToken } from "./jwt";
 import { generateOpaqueToken, hashPassword, hashToken, verifyPassword } from "./password";
 import { requireAuth, requireRole } from "./rbac";
@@ -33,6 +33,34 @@ describe("JWT & RBAC guards", () => {
     const verified = await verifyAccessToken(token);
     expect(verified.sub).toBe("user_1");
     expect(verified.role).toBe("USER");
+  });
+
+  describe("in production", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    // render.yaml, docker-compose and .env.example all provide JWT_SECRET.
+    it("signs with the JWT_SECRET env var that deploy configs provide", async () => {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("JWT_SECRET", "prod-secret-at-least-32-bytes-long!!");
+
+      const { token } = await signAccessToken({
+        sub: "user_1",
+        email: "rohit@example.com",
+        role: "USER",
+      });
+      expect((await verifyAccessToken(token)).sub).toBe("user_1");
+    });
+
+    it("refuses to sign when JWT_SECRET is missing", async () => {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("JWT_SECRET", "");
+
+      await expect(
+        signAccessToken({ sub: "user_1", email: "rohit@example.com", role: "USER" }),
+      ).rejects.toThrow("JWT_SECRET must be set in production");
+    });
   });
 
   it("rejects missing or invalid Bearer tokens with 401", async () => {
