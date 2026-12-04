@@ -3,6 +3,7 @@ import { Link } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useAuth } from "../src/auth/AuthContext";
 import { getTabsForRole, type HomeTab } from "../src/auth/roles";
+import { QueueUserView } from "../src/queue/QueueUserView";
 
 export default function HomeScreen() {
   const { user, signOut } = useAuth();
@@ -66,6 +67,12 @@ export default function HomeScreen() {
           </Pressable>
         ))}
       </View>
+
+      {activeTab === "Queue" && user.role === "USER" ? (
+        <View style={styles.content}>
+          <QueueUserView />
+        </View>
+      ) : null}
 
       <Pressable
         style={styles.secondaryBtn}
@@ -152,5 +159,10 @@ const styles = StyleSheet.create({
   },
   tabTextActive: {
     color: "#ffffff",
+  },
+  content: {
+    width: "100%",
+    maxHeight: 420,
+    marginBottom: 16,
   },
 });

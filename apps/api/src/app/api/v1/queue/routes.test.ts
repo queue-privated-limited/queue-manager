@@ -1,0 +1,340 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { signAccessToken } from "@/lib/auth/jwt";
+import * as prismaModule from "@/lib/prisma";
+import * as tokenModule from "@/lib/queue/token";
+import { resetRateLimiterForTests } from "@/lib/rate-limit";
+import { POST as joinPost } from "./join/route";
+import { GET as myGet } from "./my/route";
+import { POST as cancelPost } from "./[id]/cancel/route";
+
+describe("USER Queue API routes", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    resetRateLimiterForTests();
+  });
+
+  it("rejects POST /api/v1/queue/join for OPERATOR and SERVICE_PROVIDER", async () => {
+    for (const role of ["OPERATOR", "SERVICE_PROVIDER"] as const) {
+      const { token } = await signAccessToken({
+        sub: "u_1",
+        email: "staff@clinic.example",
+        role,
+      });
+
+      const res = await joinPost(
+        new Request("http://localhost/api/v1/queue/join", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            locationId: "loc_1",
+            idempotencyKey: "idem-12345678",
+          }),
+        }),
+      );
+      expect(res.status).toBe(403);
+    }
+  });
+
+  it("returns 201 on new queue join and 200 on idempotent replay", async () => {
+    const { token } = await signAccessToken({
+      sub: "u_1",
+      email: "rohit@example.com",
+      role: "USER",
+    });
+
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      user: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "u_1",
+          name: "Rohit",
+          phone: "+919876543210",
+          deletedAt: null,
+        }),
+      },
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+
+    const sampleEntry = {
+      id: "qe_1",
+      locationId: "loc_1",
+      locationName: "Andheri West OPD",
+      patientName: "Rohit",
+      tokenNumber: 4,
+      queueDate: new Date("2026-12-04T00:00:00.000Z"),
+      entryType: "ONLINE" as const,
+      status: "WAITING" as const,
+      notifiedAt: null,
+      createdAt: new Date("2026-12-04T12:00:00.000Z"),
+    };
+
+    vi.spyOn(tokenModule, "allocateQueueEntry")
+      .mockResolvedValueOnce({
+        ok: true,
+        replayed: false,
+        entry: sampleEntry,
+        positionAhead: 3,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        replayed: true,
+        entry: sampleEntry,
+        positionAhead: 3,
+      });
+
+    const makeReq = () =>
+      new Request("http://localhost/api/v1/queue/join", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          locationId: "loc_1",
+          smsConsent: true,
+          idempotencyKey: "idem-12345678",
+        }),
+      });
+
+    const first = await joinPost(makeReq());
+    expect(first.status).toBe(201);
+    const firstBody = await first.json();
+    expect(firstBody.entry.tokenNumber).toBe(4);
+    expect(firstBody.entry.positionAhead).toBe(3);
+
+    const replay = await joinPost(makeReq());
+    expect(replay.status).toBe(200);
+  });
+
+  it("returns 409 when queue is closed or duplicate active entry exists", async () => {
+    const { token } = await signAccessToken({
+      sub: "u_1",
+      email: "rohit@example.com",
+      role: "USER",
+    });
+
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      user: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "u_1",
+          name: "Rohit",
+          phone: "+919876543210",
+          deletedAt: null,
+        }),
+      },
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+
+    vi.spyOn(tokenModule, "allocateQueueEntry").mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      code: "QUEUE_CLOSED",
+      message: "Queue is currently closed",
+    });
+
+    const res = await joinPost(
+      new Request("http://localhost/api/v1/queue/join", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          locationId: "loc_1",
+          idempotencyKey: "idem-12345678",
+        }),
+      }),
+    );
+    expect(res.status).toBe(409);
+  });
+
+  it("lists user queue entries with live positionAhead on GET /api/v1/queue/my", async () => {
+    const { token } = await signAccessToken({
+      sub: "u_1",
+      email: "rohit@example.com",
+      role: "USER",
+    });
+
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      queueEntry: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "qe_1",
+            locationId: "loc_1",
+            patientName: "Rohit",
+            tokenNumber: 5,
+            queueDate: new Date("2026-12-04T00:00:00.000Z"),
+            entryType: "ONLINE",
+            status: "WAITING",
+            notifiedAt: null,
+            createdAt: new Date("2026-12-04T12:00:00.000Z"),
+            location: { name: "Andheri West OPD" },
+          },
+        ]),
+        count: vi.fn().mockResolvedValue(2),
+      },
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+
+    const res = await myGet(
+      new Request("http://localhost/api/v1/queue/my", {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.entries[0].positionAhead).toBe(2);
+    expect(body.entries[0].locationName).toBe("Andheri West OPD");
+  });
+
+  it("blocks cross-user cancel (IDOR) and allows owner cancel with AuditLog", async () => {
+    const { token } = await signAccessToken({
+      sub: "u_1",
+      email: "rohit@example.com",
+      role: "USER",
+    });
+
+    const auditCreate = vi.fn().mockResolvedValue({ id: "aud_1" });
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const findUnique = vi
+      .fn()
+      .mockResolvedValueOnce({
+        id: "qe_other",
+        userId: "u_other",
+        status: "WAITING",
+      })
+      .mockResolvedValueOnce({
+        id: "qe_1",
+        userId: "u_1",
+        status: "WAITING",
+      })
+      .mockResolvedValueOnce({
+        id: "qe_1",
+        locationId: "loc_1",
+        userId: "u_1",
+        queueDate: new Date("2026-12-04T00:00:00.000Z"),
+        tokenNumber: 4,
+        patientName: "Rohit",
+        entryType: "ONLINE",
+        status: "CANCELLED",
+        createdAt: new Date("2026-12-04T12:00:00.000Z"),
+        location: { name: "Andheri West OPD" },
+      });
+
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      queueEntry: { findUnique, updateMany },
+      $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn({
+          queueEntry: { updateMany, findUnique },
+          auditLog: { create: auditCreate },
+        }),
+      ),
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+
+    const idor = await cancelPost(
+      new Request("http://localhost/api/v1/queue/qe_other/cancel", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      { params: Promise.resolve({ id: "qe_other" }) },
+    );
+    expect(idor.status).toBe(403);
+
+    const ok = await cancelPost(
+      new Request("http://localhost/api/v1/queue/qe_1/cancel", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      { params: Promise.resolve({ id: "qe_1" }) },
+    );
+    expect(ok.status).toBe(200);
+    const okBody = await ok.json();
+    expect(okBody.entry).toEqual({
+      id: "qe_1",
+      locationId: "loc_1",
+      locationName: "Andheri West OPD",
+      queueDate: "2026-12-04",
+      tokenNumber: 4,
+      patientName: "Rohit",
+      entryType: "ONLINE",
+      status: "CANCELLED",
+      positionAhead: 0,
+      createdAt: "2026-12-04T12:00:00.000Z",
+    });
+    expect(auditCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns 400 PHONE_REQUIRED when user has no phone on file and none provided", async () => {
+    const { token } = await signAccessToken({
+      sub: "u_1",
+      email: "rohit@example.com",
+      role: "USER",
+    });
+
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      user: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "u_1",
+          name: "Rohit",
+          phone: null,
+          deletedAt: null,
+        }),
+      },
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+
+    const res = await joinPost(
+      new Request("http://localhost/api/v1/queue/join", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          locationId: "loc_1",
+          idempotencyKey: "idem-12345678",
+        }),
+      }),
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error.code).toBe("PHONE_REQUIRED");
+  });
+
+  it("returns 404 and 409 for missing or already-inactive entries on cancel", async () => {
+    const { token } = await signAccessToken({
+      sub: "u_1",
+      email: "rohit@example.com",
+      role: "USER",
+    });
+
+    const findUnique = vi
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        id: "qe_done",
+        userId: "u_1",
+        status: "COMPLETED",
+      });
+
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      queueEntry: { findUnique },
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+
+    const missing = await cancelPost(
+      new Request("http://localhost/api/v1/queue/qe_missing/cancel", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      { params: Promise.resolve({ id: "qe_missing" }) },
+    );
+    expect(missing.status).toBe(404);
+
+    const inactive = await cancelPost(
+      new Request("http://localhost/api/v1/queue/qe_done/cancel", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      { params: Promise.resolve({ id: "qe_done" }) },
+    );
+    expect(inactive.status).toBe(409);
+  });
+});

@@ -1,0 +1,198 @@
+import type { EntryType, Gender, PrismaClient, QueueStatus } from "../../../generated/prisma/client";
+import { getLocationQueueDate } from "./date";
+
+export const ACTIVE_QUEUE_STATUSES: QueueStatus[] = [
+  "WAITING",
+  "NOTIFIED",
+  "IN_PROGRESS",
+];
+
+export interface CreateQueueEntryInput {
+  locationId: string;
+  userId?: string | null;
+  patientName: string;
+  gender?: Gender | null;
+  age?: number | null;
+  phoneNumber: string;
+  smsConsent: boolean;
+  entryType: EntryType;
+  idempotencyKey?: string | null;
+  actorId?: string | null;
+}
+
+export type AllocateResult =
+  | {
+      ok: true;
+      replayed: boolean;
+      entry: {
+        id: string;
+        locationId: string;
+        locationName: string;
+        patientName: string;
+        tokenNumber: number;
+        queueDate: Date;
+        entryType: EntryType;
+        status: QueueStatus;
+        notifiedAt: Date | null;
+        createdAt: Date;
+      };
+      positionAhead: number;
+    }
+  | {
+      ok: false;
+      status: 404 | 409;
+      code: string;
+      message: string;
+    };
+
+/**
+ * Atomically allocate the next sequential `tokenNumber` for `(locationId, queueDate)`
+ * inside a transaction, locking the `ServiceLocation` row (`FOR UPDATE`).
+ */
+export async function allocateQueueEntry(
+  prisma: PrismaClient,
+  input: CreateQueueEntryInput,
+): Promise<AllocateResult> {
+  return prisma.$transaction(async (tx) => {
+    // Lock the location row to serialize concurrent tokenNumber allocations
+    const lockedRows = await tx.$queryRaw<
+      Array<{
+        id: string;
+        name: string;
+        timezone: string;
+        isQueueOpen: boolean;
+        deletedAt: Date | null;
+      }>
+    >`SELECT id, name, timezone, "isQueueOpen", "deletedAt" FROM "ServiceLocation" WHERE id = ${input.locationId} FOR UPDATE`;
+
+    const location = lockedRows[0];
+    if (!location || location.deletedAt) {
+      return {
+        ok: false,
+        status: 404,
+        code: "LOCATION_NOT_FOUND",
+        message: "Service location not found",
+      };
+    }
+
+    if (input.idempotencyKey) {
+      const existingByKey = await tx.queueEntry.findUnique({
+        where: { idempotencyKey: input.idempotencyKey },
+      });
+      if (existingByKey) {
+        if (
+          existingByKey.userId !== (input.userId ?? null) ||
+          existingByKey.locationId !== input.locationId
+        ) {
+          return {
+            ok: false,
+            status: 409,
+            code: "IDEMPOTENCY_KEY_CONFLICT",
+            message: "Idempotency key already used for a different request",
+          };
+        }
+
+        const positionAhead = ACTIVE_QUEUE_STATUSES.includes(existingByKey.status)
+          ? await tx.queueEntry.count({
+              where: {
+                locationId: existingByKey.locationId,
+                queueDate: existingByKey.queueDate,
+                status: { in: ACTIVE_QUEUE_STATUSES },
+                tokenNumber: { lt: existingByKey.tokenNumber },
+              },
+            })
+          : 0;
+        return {
+          ok: true,
+          replayed: true,
+          entry: { ...existingByKey, locationName: location.name },
+          positionAhead,
+        };
+      }
+    }
+
+    if (!location.isQueueOpen) {
+      return {
+        ok: false,
+        status: 409,
+        code: "QUEUE_CLOSED",
+        message: "Queue is currently closed for this location",
+      };
+    }
+
+    const queueDate = getLocationQueueDate(location.timezone);
+
+    if (input.userId) {
+      const duplicate = await tx.queueEntry.findFirst({
+        where: {
+          locationId: input.locationId,
+          queueDate,
+          userId: input.userId,
+          status: { in: ACTIVE_QUEUE_STATUSES },
+        },
+      });
+      if (duplicate) {
+        return {
+          ok: false,
+          status: 409,
+          code: "ALREADY_IN_QUEUE",
+          message: "You already have an active queue entry at this location today",
+        };
+      }
+    }
+
+    const maxAgg = await tx.queueEntry.aggregate({
+      where: { locationId: input.locationId, queueDate },
+      _max: { tokenNumber: true },
+    });
+    const nextToken = (maxAgg._max.tokenNumber ?? 0) + 1;
+
+    const created = await tx.queueEntry.create({
+      data: {
+        locationId: input.locationId,
+        userId: input.userId ?? null,
+        patientName: input.patientName,
+        gender: input.gender ?? null,
+        age: input.age ?? null,
+        phoneNumber: input.phoneNumber,
+        smsConsent: input.smsConsent,
+        idempotencyKey: input.idempotencyKey ?? null,
+        tokenNumber: nextToken,
+        queueDate,
+        entryType: input.entryType,
+        status: "WAITING",
+      },
+    });
+
+    const positionAhead = await tx.queueEntry.count({
+      where: {
+        locationId: created.locationId,
+        queueDate: created.queueDate,
+        status: { in: ACTIVE_QUEUE_STATUSES },
+        tokenNumber: { lt: created.tokenNumber },
+      },
+    });
+
+    await tx.auditLog.create({
+      data: {
+        actorId: input.actorId ?? input.userId ?? null,
+        action:
+          input.entryType === "WALK_IN" ? "WALKIN_CREATED" : "QUEUE_JOINED",
+        entityType: "QueueEntry",
+        entityId: created.id,
+        metadata: {
+          locationId: created.locationId,
+          tokenNumber: created.tokenNumber,
+          entryType: created.entryType,
+        },
+      },
+    });
+
+    return {
+      ok: true,
+      replayed: false,
+      entry: { ...created, locationName: location.name },
+      positionAhead,
+    };
+  });
+}
