@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Pressable,
   StyleSheet,
@@ -8,13 +8,20 @@ import {
 } from "react-native";
 import { ForgotPasswordRequestSchema } from "@qm/shared";
 import { API_BASE_URL } from "../src/auth/AuthContext";
+import { layout } from "../src/ui/layout";
+import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 
 export default function ForgotPasswordScreen() {
   const [email, setEmail] = useState("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  useDocumentTitle("Forgot Password");
+
+  // Enter (onSubmitEditing) bypasses the disabled button, so guard against double submits.
+  const inFlight = useRef(false);
 
   async function handleSubmit() {
+    if (inFlight.current) return;
     setStatusMessage(null);
     const parsed = ForgotPasswordRequestSchema.safeParse({ email });
     if (!parsed.success) {
@@ -22,6 +29,7 @@ export default function ForgotPasswordScreen() {
       return;
     }
 
+    inFlight.current = true;
     setSubmitting(true);
     try {
       await fetch(`${API_BASE_URL}/auth/forgot-password`, {
@@ -35,12 +43,13 @@ export default function ForgotPasswordScreen() {
     } catch {
       setStatusMessage("Unable to reach server. Please try again.");
     } finally {
+      inFlight.current = false;
       setSubmitting(false);
     }
   }
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, layout.formColumn]}>
       <Text style={styles.title} accessibilityRole="header">
         Forgot Password
       </Text>
@@ -53,6 +62,10 @@ export default function ForgotPasswordScreen() {
       <TextInput
         style={styles.input}
         placeholder="Email"
+        accessibilityLabel="Email"
+        autoComplete="email"
+        returnKeyType="send"
+        onSubmitEditing={handleSubmit}
         autoCapitalize="none"
         keyboardType="email-address"
         value={email}

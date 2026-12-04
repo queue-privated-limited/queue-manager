@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,6 +11,7 @@ import {
 import type { QueueEntryDto, ServiceLocationDto } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
 import { useQueueLiveSync } from "./useQueueLiveSync";
+import { LiveSyncBanner } from "./LiveSyncBanner";
 
 function createIdempotencyKey(locationId: string): string {
   return `qm-${locationId}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -71,7 +73,7 @@ export function QueueUserView() {
       ["WAITING", "NOTIFIED", "IN_PROGRESS"].includes(e.status),
     )?.locationId ?? null;
 
-  useQueueLiveSync({
+  const liveStatus = useQueueLiveSync({
     enabled: Boolean(tokens?.accessToken && activeLocationId),
     accessToken: tokens?.accessToken,
     locationId: activeLocationId,
@@ -148,13 +150,21 @@ export function QueueUserView() {
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
+      <LiveSyncBanner status={liveStatus} />
       {error ? (
         <Text style={styles.error} accessibilityLiveRegion="polite">
           {error}
         </Text>
       ) : null}
 
-      <Text style={styles.sectionTitle}>Your Active Queue</Text>
+      <Text style={styles.sectionTitle} accessibilityRole="header">
+        Your Active Queue
+      </Text>
+      {Platform.OS === "web" ? (
+        <Text style={styles.muted}>
+          On the web, turn alerts arrive by SMS or WhatsApp (no push notifications).
+        </Text>
+      ) : null}
       {activeEntries.length === 0 ? (
         <Text style={styles.muted}>No active appointments. Join a location below.</Text>
       ) : (
@@ -180,7 +190,9 @@ export function QueueUserView() {
         ))
       )}
 
-      <Text style={styles.sectionTitle}>Open Service Locations</Text>
+      <Text style={styles.sectionTitle} accessibilityRole="header">
+        Open Service Locations
+      </Text>
       {locations.length === 0 ? (
         <Text style={styles.muted}>No open queues right now.</Text>
       ) : (

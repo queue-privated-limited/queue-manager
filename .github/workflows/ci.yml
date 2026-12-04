@@ -50,3 +50,6 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Build web app (Expo for Web)
+        run: npm run build:web --workspace=@qm/mobile
