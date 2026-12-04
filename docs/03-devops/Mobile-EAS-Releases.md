@@ -19,4 +19,4 @@ From CLI:
 cd apps/mobile
 npx --yes eas-cli@latest build --platform android --profile preview
 ```
-Or from GitHub Actions: add `EXPO_TOKEN` to repository secrets and trigger **Actions → Mobile EAS Build**.
+Or from GitHub Actions: add `EXPO_TOKEN` to repository secrets and trigger **Actions → Mobile EAS Build**. The workflow queues the build with `--no-wait` and finishes in about a minute. The Expo build link is printed in the job log and the run summary. Free-tier builds can wait in Expo's queue for a long time, so follow progress on expo.dev.
