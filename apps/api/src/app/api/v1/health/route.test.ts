@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { HealthResponseSchema } from "@qm/shared";
+import pkg from "../../../../../package.json";
 import { GET } from "./route";
 
 describe("GET /api/v1/health", () => {
@@ -14,5 +15,10 @@ describe("GET /api/v1/health", () => {
       expect(parsed.data.status).toBe("ok");
       expect(parsed.data.service).toBe("queue-manager-api");
     }
+  });
+
+  it("reports the API package version so releases can be verified live", async () => {
+    const body = await (await GET()).json();
+    expect(body.version).toBe(pkg.version);
   });
 });
