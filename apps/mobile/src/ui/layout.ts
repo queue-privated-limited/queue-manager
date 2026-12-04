@@ -8,13 +8,6 @@ export const FORM_MAX_WIDTH = 420;
 export const WIDE_MAX_WIDTH = 1120;
 
 export const layout = StyleSheet.create({
-  /** Centers a full-height column, capped at CONTENT_MAX_WIDTH. */
-  contentColumn: {
-    flex: 1,
-    width: "100%",
-    maxWidth: CONTENT_MAX_WIDTH,
-    alignSelf: "center",
-  },
   /** Caps a form at FORM_MAX_WIDTH while filling narrow screens. */
   formColumn: {
     width: "100%",

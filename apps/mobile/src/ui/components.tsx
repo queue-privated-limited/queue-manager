@@ -53,6 +53,7 @@ export function Button({
   loadingLabel,
   disabled = false,
   style,
+  accessibilityLabel,
 }: {
   label: string;
   onPress: () => void;
@@ -62,6 +63,8 @@ export function Button({
   loadingLabel?: string;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
+  /** Spoken name when the visible label is ambiguous, e.g. per-row "Start token 3". */
+  accessibilityLabel?: string;
 }) {
   const inactive = disabled || loading;
   return (
@@ -69,6 +72,7 @@ export function Button({
       onPress={onPress}
       disabled={inactive}
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       aria-disabled={inactive}
       aria-busy={loading}
       style={({ pressed }) => [

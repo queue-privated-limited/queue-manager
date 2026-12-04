@@ -31,7 +31,7 @@ Every text/background pair the components use is listed in `textPairs` and check
 
 | Component | Use |
 | :--- | :--- |
-| `Screen` | Page scaffold: paper ground, a centred 720px column, scrolls when tall |
+| `Screen` | Page scaffold: paper ground, a centred column (720px; `wide` gives 1120px for the staff desk and insights), scrolls when tall |
 | `Button` | `primary` (ink), `secondary` (outlined), `danger` (rose). Has `loading` + `loadingLabel` (spinner, `aria-busy`, full-contrast text) and `disabled` (dimmed) |
 | `TextField` | **Visible label** above the input (labels are never placeholders), plus optional `hint`, and an `error` announced as an alert. The hint or error is also the input's accessibility hint. The focus ring is a 2px ink border; `containerStyle` styles the wrapper |
 | `StatusPill` | Queue status as a sentence-case pill (`statusPill()`): Waiting, Turn is near (teal, the only live state), In progress (amber), Done, Left queue, No-show (rose) |

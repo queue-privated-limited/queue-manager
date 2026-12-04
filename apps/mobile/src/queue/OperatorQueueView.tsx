@@ -8,6 +8,7 @@ import { useQueueLiveSync } from "./useQueueLiveSync";
 import { LiveSyncBanner } from "./LiveSyncBanner";
 import { createLatestRequestGuard } from "./latestRequest";
 import { liveQueueState } from "./liveQueueState";
+import { boardEntry } from "./boardEntry";
 
 const GENDERS: Gender[] = ["MALE", "FEMALE", "OTHER"];
 
@@ -286,26 +287,24 @@ export function OperatorQueueView() {
     );
   }
 
-  const serving = entries.find((e) => e.status === "IN_PROGRESS");
-  const upNext = entries.find((e) => e.status === "WAITING" || e.status === "NOTIFIED");
-  const boardEntry = serving ?? upNext;
+  const { entry: shown, serving } = boardEntry(entries);
   const waitingCount = entries.filter((e) => e.status === "WAITING" || e.status === "NOTIFIED").length;
 
   const board = (
     <View style={styles.board} accessibilityRole="summary">
       <View style={styles.boardMain}>
         <Text style={styles.boardLabel}>{serving ? "Now serving" : "Up next"}</Text>
-        {boardEntry ? (
+        {shown ? (
           <>
             <Numeral size={type.display.m} color={colors.onInk}>
-              {boardEntry.tokenNumber}
+              {shown.tokenNumber}
             </Numeral>
             <Text style={styles.boardName} numberOfLines={1}>
-              {boardEntry.patientName}
+              {shown.patientName}
             </Text>
           </>
         ) : (
-          <Text style={styles.boardName}>{queueLoaded ? "No one waiting" : "Loading..."}</Text>
+          <Text style={styles.boardName}>{queueState === "error" ? "Queue unavailable" : queueState === "loading" ? "Loading..." : "No one waiting"}</Text>
         )}
       </View>
       {/* Right-aligned beside the token on wide screens; left-aligned when the board stacks. */}
@@ -399,6 +398,7 @@ export function OperatorQueueView() {
                   {entry.status === "WAITING" || entry.status === "NOTIFIED" ? (
                     <Button
                       label="Start"
+                      accessibilityLabel={`Start token ${entry.tokenNumber}`}
                       loading={isUpdating}
                       onPress={() => void handleStatusUpdate(entry.id, "IN_PROGRESS")}
                     />
@@ -406,12 +406,14 @@ export function OperatorQueueView() {
                   {entry.status === "IN_PROGRESS" ? (
                     <Button
                       label="Complete"
+                      accessibilityLabel={`Complete token ${entry.tokenNumber}`}
                       loading={isUpdating}
                       onPress={() => void handleStatusUpdate(entry.id, "COMPLETED")}
                     />
                   ) : null}
                   <Button
                     label="No-show"
+                    accessibilityLabel={`Mark token ${entry.tokenNumber} as no-show`}
                     variant="secondary"
                     disabled={isUpdating}
                     onPress={() => void handleStatusUpdate(entry.id, "NO_SHOW")}
