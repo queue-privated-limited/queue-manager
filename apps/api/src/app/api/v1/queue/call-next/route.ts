@@ -6,6 +6,7 @@ import { getPrisma } from "@/lib/prisma";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { getLocationQueueDate } from "@/lib/queue/date";
 import { publishQueueUpdate } from "@/lib/queue/events";
+import { dispatchTurnApproachingNotifications } from "@/lib/notifications/dispatcher";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export async function POST(request: Request) {
@@ -112,6 +113,11 @@ export async function POST(request: Request) {
 
   const entry = called.entry;
   publishQueueUpdate(entry.locationId, "call_next");
+  await dispatchTurnApproachingNotifications(
+    prisma,
+    entry.locationId,
+    entry.queueDate,
+  ).catch(() => undefined);
 
   return NextResponse.json(
     {

@@ -6,6 +6,7 @@ import { getPrisma } from "@/lib/prisma";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { canTransitionDeskStatus } from "@/lib/queue/transitions";
 import { publishQueueUpdate } from "@/lib/queue/events";
+import { dispatchTurnApproachingNotifications } from "@/lib/notifications/dispatcher";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 interface RouteContext {
@@ -124,6 +125,11 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
 
   publishQueueUpdate(updated.locationId, "status");
+  await dispatchTurnApproachingNotifications(
+    prisma,
+    updated.locationId,
+    updated.queueDate,
+  ).catch(() => undefined);
 
   return NextResponse.json(
     {

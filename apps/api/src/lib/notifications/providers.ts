@@ -1,0 +1,126 @@
+export interface NotificationPayload {
+  queueEntryId: string;
+  locationName: string;
+  patientName: string;
+  tokenNumber: number;
+  positionAhead: number;
+  phoneNumber: string;
+  userId: string | null;
+}
+
+export interface ProviderDeliveryResult {
+  ok: boolean;
+  providerMessageId?: string;
+  errorMessage?: string;
+}
+
+export interface NotificationProviders {
+  sendPush: (payload: NotificationPayload) => Promise<ProviderDeliveryResult>;
+  sendSms: (payload: NotificationPayload) => Promise<ProviderDeliveryResult>;
+  sendWhatsApp: (payload: NotificationPayload) => Promise<ProviderDeliveryResult>;
+}
+
+function buildTurnMessage(payload: NotificationPayload): string {
+  if (payload.positionAhead === 0) {
+    return `Hi ${payload.patientName}, your token #${payload.tokenNumber} at ${payload.locationName} is next! Please proceed to the counter.`;
+  }
+  return `Hi ${payload.patientName}, your token #${payload.tokenNumber} at ${payload.locationName} is approaching (${payload.positionAhead} ahead).`;
+}
+
+async function sendViaTwilio(
+  channel: "SMS" | "WHATSAPP",
+  payload: NotificationPayload,
+): Promise<ProviderDeliveryResult> {
+  const sid = process.env.TWILIO_ACCOUNT_SID;
+  const token = process.env.TWILIO_AUTH_TOKEN;
+  const from =
+    channel === "WHATSAPP"
+      ? process.env.TWILIO_WHATSAPP_FROM
+      : process.env.TWILIO_SMS_FROM;
+
+  if (!sid || !token || !from) {
+    if (process.env.NODE_ENV === "production") {
+      return { ok: false, errorMessage: `${channel}_PROVIDER_NOT_CONFIGURED` };
+    }
+    return {
+      ok: true,
+      providerMessageId: `dev-${channel.toLowerCase()}-${payload.queueEntryId}`,
+    };
+  }
+
+  const toValue =
+    channel === "WHATSAPP" ? `whatsapp:${payload.phoneNumber}` : payload.phoneNumber;
+  const fromValue =
+    channel === "WHATSAPP" && !from.startsWith("whatsapp:")
+      ? `whatsapp:${from}`
+      : from;
+
+  const form = new URLSearchParams({
+    To: toValue,
+    From: fromValue,
+    Body: buildTurnMessage(payload),
+  });
+
+  const authHeader = Buffer.from(`${sid}:${token}`).toString("base64");
+  const res = await fetch(
+    `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${authHeader}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: form.toString(),
+      signal: AbortSignal.timeout(5000),
+    },
+  );
+
+  if (!res.ok) {
+    return { ok: false, errorMessage: `TWILIO_HTTP_${res.status}` };
+  }
+  const json = (await res.json()) as { sid?: string };
+  return { ok: true, providerMessageId: json.sid };
+}
+
+export const defaultNotificationProviders: NotificationProviders = {
+  async sendPush(payload) {
+    const webhookUrl = process.env.PUSH_DISPATCH_WEBHOOK_URL;
+    if (!webhookUrl) {
+      if (process.env.NODE_ENV === "production") {
+        return { ok: false, errorMessage: "PUSH_PROVIDER_NOT_CONFIGURED" };
+      }
+      return {
+        ok: true,
+        providerMessageId: `dev-push-${payload.queueEntryId}`,
+      };
+    }
+
+    const webhookSecret = process.env.PUSH_DISPATCH_WEBHOOK_SECRET;
+    const res = await fetch(webhookUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(webhookSecret ? { Authorization: `Bearer ${webhookSecret}` } : {}),
+      },
+      body: JSON.stringify({
+        userId: payload.userId,
+        title: `Token #${payload.tokenNumber} approaching`,
+        body: buildTurnMessage(payload),
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+
+    if (!res.ok) {
+      return { ok: false, errorMessage: `PUSH_HTTP_${res.status}` };
+    }
+    return { ok: true, providerMessageId: `push-${payload.queueEntryId}` };
+  },
+
+  sendSms(payload) {
+    return sendViaTwilio("SMS", payload);
+  },
+
+  sendWhatsApp(payload) {
+    return sendViaTwilio("WHATSAPP", payload);
+  },
+};

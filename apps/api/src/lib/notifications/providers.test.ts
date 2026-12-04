@@ -1,0 +1,86 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  defaultNotificationProviders,
+  type NotificationPayload,
+} from "./providers";
+
+const samplePayload: NotificationPayload = {
+  queueEntryId: "qe_1",
+  locationName: "OPD Counter 1",
+  patientName: "Rohit",
+  tokenNumber: 4,
+  positionAhead: 1,
+  phoneNumber: "+919876543210",
+  userId: "u_1",
+};
+
+describe("defaultNotificationProviders", () => {
+  const origEnv = { ...process.env };
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    process.env = { ...origEnv };
+    delete process.env.TWILIO_ACCOUNT_SID;
+    delete process.env.TWILIO_AUTH_TOKEN;
+    delete process.env.TWILIO_SMS_FROM;
+    delete process.env.TWILIO_WHATSAPP_FROM;
+    delete process.env.PUSH_DISPATCH_WEBHOOK_URL;
+    delete process.env.PUSH_DISPATCH_WEBHOOK_SECRET;
+  });
+
+  afterEach(() => {
+    process.env = origEnv;
+  });
+
+  it("returns dev-* message IDs in non-production when credentials are absent", async () => {
+    vi.stubEnv("NODE_ENV", "test");
+
+    const sms = await defaultNotificationProviders.sendSms(samplePayload);
+    const wa = await defaultNotificationProviders.sendWhatsApp(samplePayload);
+    const push = await defaultNotificationProviders.sendPush(samplePayload);
+
+    expect(sms).toEqual({ ok: true, providerMessageId: "dev-sms-qe_1" });
+    expect(wa).toEqual({ ok: true, providerMessageId: "dev-whatsapp-qe_1" });
+    expect(push).toEqual({ ok: true, providerMessageId: "dev-push-qe_1" });
+  });
+
+  it("returns *_PROVIDER_NOT_CONFIGURED in production when credentials are missing", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+
+    const sms = await defaultNotificationProviders.sendSms(samplePayload);
+    const wa = await defaultNotificationProviders.sendWhatsApp(samplePayload);
+    const push = await defaultNotificationProviders.sendPush(samplePayload);
+
+    expect(sms).toEqual({ ok: false, errorMessage: "SMS_PROVIDER_NOT_CONFIGURED" });
+    expect(wa).toEqual({
+      ok: false,
+      errorMessage: "WHATSAPP_PROVIDER_NOT_CONFIGURED",
+    });
+    expect(push).toEqual({
+      ok: false,
+      errorMessage: "PUSH_PROVIDER_NOT_CONFIGURED",
+    });
+  });
+
+  it("calls Twilio and Push webhook with timeout signal and handles HTTP errors", async () => {
+    process.env.TWILIO_ACCOUNT_SID = "AC123";
+    process.env.TWILIO_AUTH_TOKEN = "secret";
+    process.env.TWILIO_SMS_FROM = "+15005550006";
+    process.env.PUSH_DISPATCH_WEBHOOK_URL = "https://push.example/send";
+    process.env.PUSH_DISPATCH_WEBHOOK_SECRET = "push-secret";
+
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ sid: "SM999" }), { status: 201 }),
+      )
+      .mockResolvedValueOnce(new Response("bad gateway", { status: 502 }));
+
+    const sms = await defaultNotificationProviders.sendSms(samplePayload);
+    expect(sms).toEqual({ ok: true, providerMessageId: "SM999" });
+
+    const push = await defaultNotificationProviders.sendPush(samplePayload);
+    expect(push).toEqual({ ok: false, errorMessage: "PUSH_HTTP_502" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
