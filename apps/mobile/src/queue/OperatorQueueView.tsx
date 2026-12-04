@@ -13,6 +13,7 @@ import {
 import type { Gender, QueueEntryDto, ServiceLocationDto } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
 import { useQueueLiveSync } from "./useQueueLiveSync";
+import { LiveSyncBanner } from "./LiveSyncBanner";
 
 const GENDERS: Gender[] = ["MALE", "FEMALE", "OTHER"];
 
@@ -111,7 +112,7 @@ export function OperatorQueueView() {
     }
   }, [selectedLocationId, loadLiveQueue]);
 
-  useQueueLiveSync({
+  const liveStatus = useQueueLiveSync({
     enabled: Boolean(tokens?.accessToken && selectedLocationId),
     accessToken: tokens?.accessToken,
     locationId: selectedLocationId,
@@ -281,6 +282,7 @@ export function OperatorQueueView() {
         <RefreshControl refreshing={refreshing} onRefresh={() => void handleRefresh()} />
       }
     >
+      <LiveSyncBanner status={liveStatus} />
       {error ? (
         <Text style={styles.error} accessibilityLiveRegion="polite">
           {error}

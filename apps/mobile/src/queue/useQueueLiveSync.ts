@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import { AppState, type AppStateStatus } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { AppState, Platform, type AppStateStatus } from "react-native";
 import { API_BASE_URL } from "../auth/AuthContext";
 
 interface UseQueueLiveSyncOptions {
@@ -13,6 +13,26 @@ interface UseQueueLiveSyncOptions {
 const MAX_BACKOFF_MS = 60_000;
 
 /**
+ * - `idle`: sync disabled (no session or location).
+ * - `live`: the event stream is connected.
+ * - `polling`: this runtime can't read streams, so the hook polls steadily (not an error).
+ * - `reconnecting`: the stream failed or dropped; polling with backoff until it reconnects.
+ */
+export type QueueLiveSyncStatus = "idle" | "live" | "polling" | "reconnecting";
+
+/**
+ * A dropped stream only counts as "reconnecting" where streaming works at all.
+ * React Native's native fetch can't read response streams, so it only ever polls,
+ * and its failures must not show a reconnecting banner.
+ */
+export function resolveLiveSyncStatus(
+  next: QueueLiveSyncStatus,
+  streamSupported: boolean,
+): QueueLiveSyncStatus {
+  return next === "reconnecting" && !streamSupported ? "polling" : next;
+}
+
+/**
  * Subscribes to `GET /api/v1/queue/stream?locationId=...` via authenticated
  * fetch streaming when `ReadableStream` is supported, falling back to bounded
  * polling + AppState foreground refresh on disconnect or unsupported runtimes.
@@ -23,14 +43,22 @@ export function useQueueLiveSync({
   locationId,
   onRefresh,
   pollIntervalMs = 15_000,
-}: UseQueueLiveSyncOptions): void {
+}: UseQueueLiveSyncOptions): QueueLiveSyncStatus {
   const onRefreshRef = useRef(onRefresh);
   onRefreshRef.current = onRefresh;
+  const [status, setStatus] = useState<QueueLiveSyncStatus>("idle");
 
   useEffect(() => {
+    // Reset on every (re)subscription so a previous location's state never lingers.
+    setStatus("idle");
     if (!enabled || !accessToken || !locationId) return;
 
     let cancelled = false;
+    // Web fetch exposes readable streams; native fetch doesn't. Corrected below once a response shows.
+    let streamSupported = Platform.OS === "web";
+    const report = (next: QueueLiveSyncStatus) => {
+      if (!cancelled) setStatus(resolveLiveSyncStatus(next, streamSupported));
+    };
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
     let controller: AbortController | null = null;
     let attempt = 0;
@@ -74,6 +102,8 @@ export function useQueueLiveSync({
 
         if (!res.ok || !res.body || typeof res.body.getReader !== "function") {
           controller.abort();
+          if (res.ok) streamSupported = false;
+          report(res.ok ? "polling" : "reconnecting");
           attempt = Math.min(attempt + 1, 4);
           const backoff = Math.min(pollIntervalMs * attempt, MAX_BACKOFF_MS);
           schedulePoll(backoff);
@@ -81,6 +111,8 @@ export function useQueueLiveSync({
         }
 
         attempt = 0;
+        streamSupported = true;
+        report("live");
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
@@ -99,10 +131,12 @@ export function useQueueLiveSync({
         }
 
         if (!cancelled) {
+          report("reconnecting");
           schedulePoll(pollIntervalMs);
         }
       } catch {
         if (!cancelled) {
+          report("reconnecting");
           attempt = Math.min(attempt + 1, 4);
           const backoff = Math.min(pollIntervalMs * attempt, MAX_BACKOFF_MS);
           schedulePoll(backoff);
@@ -125,4 +159,6 @@ export function useQueueLiveSync({
       sub.remove();
     };
   }, [enabled, accessToken, locationId, pollIntervalMs]);
+
+  return status;
 }

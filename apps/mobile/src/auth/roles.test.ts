@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { RoleSchema } from "@qm/shared";
-import { getTabsForRole } from "../src/auth/roles";
+import { getTabsForRole } from "./roles";
 
 describe("@qm/mobile shared role & navigation", () => {
   it("exposes all 3 Queue Manager roles", () => {

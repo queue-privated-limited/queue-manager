@@ -3,6 +3,7 @@ import { Link } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useAuth } from "../src/auth/AuthContext";
 import { getTabsForRole, type HomeTab } from "../src/auth/roles";
+import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { QueueUserView } from "../src/queue/QueueUserView";
 import { OperatorQueueView } from "../src/queue/OperatorQueueView";
 import { InsightsView } from "../src/insights/InsightsView";
@@ -10,6 +11,7 @@ import { InsightsView } from "../src/insights/InsightsView";
 export default function HomeScreen() {
   const { user, signOut } = useAuth();
   const [activeTab, setActiveTab] = useState<HomeTab>("Queue");
+  useDocumentTitle(user ? activeTab : null);
 
   if (!user) {
     return (
@@ -47,7 +49,7 @@ export default function HomeScreen() {
         Signed in as {user.name} ({user.role})
       </Text>
 
-      <View style={styles.tabRow}>
+      <View style={styles.tabRow} accessibilityRole="tablist">
         {tabs.map((tab) => (
           <Pressable
             key={tab}
@@ -57,6 +59,7 @@ export default function HomeScreen() {
             ]}
             onPress={() => setActiveTab(tab)}
             accessibilityRole="tab"
+            aria-selected={activeTab === tab}
           >
             <Text
               style={[

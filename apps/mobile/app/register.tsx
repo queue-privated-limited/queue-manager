@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "expo-router";
 import {
   Pressable,
@@ -13,6 +13,8 @@ import {
   type SelfRegisterRole,
 } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../src/auth/AuthContext";
+import { layout } from "../src/ui/layout";
+import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 
 export default function RegisterScreen() {
   const router = useRouter();
@@ -24,8 +26,13 @@ export default function RegisterScreen() {
   const [organizationName, setOrganizationName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  useDocumentTitle("Create Account");
+
+  // Enter (onSubmitEditing) bypasses the disabled button, so guard against double submits.
+  const inFlight = useRef(false);
 
   async function handleSubmit() {
+    if (inFlight.current) return;
     setError(null);
     const parsed = RegisterRequestSchema.safeParse({
       name,
@@ -40,6 +47,7 @@ export default function RegisterScreen() {
       return;
     }
 
+    inFlight.current = true;
     setSubmitting(true);
     try {
       const res = await fetch(`${API_BASE_URL}/auth/register`, {
@@ -58,12 +66,13 @@ export default function RegisterScreen() {
     } catch {
       setError("Unable to reach server. Please try again.");
     } finally {
+      inFlight.current = false;
       setSubmitting(false);
     }
   }
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, layout.formColumn]}>
       <Text style={styles.title} accessibilityRole="header">
         Create Account
       </Text>
@@ -73,13 +82,14 @@ export default function RegisterScreen() {
         </Text>
       ) : null}
 
-      <View style={styles.roleRow}>
+      <View style={styles.roleRow} accessibilityRole="radiogroup" accessibilityLabel="Account type">
         {(["USER", "SERVICE_PROVIDER"] as const).map((option) => (
           <Pressable
             key={option}
             style={[styles.roleBtn, role === option && styles.roleBtnActive]}
             onPress={() => setRole(option)}
-            accessibilityRole="button"
+            accessibilityRole="radio"
+            aria-checked={role === option}
           >
             <Text
               style={[
@@ -96,12 +106,18 @@ export default function RegisterScreen() {
       <TextInput
         style={styles.input}
         placeholder="Full Name"
+        accessibilityLabel="Full Name"
+        autoComplete="name"
+        onSubmitEditing={handleSubmit}
         value={name}
         onChangeText={setName}
       />
       <TextInput
         style={styles.input}
         placeholder="Email"
+        accessibilityLabel="Email"
+        autoComplete="email"
+        onSubmitEditing={handleSubmit}
         autoCapitalize="none"
         keyboardType="email-address"
         value={email}
@@ -110,6 +126,9 @@ export default function RegisterScreen() {
       <TextInput
         style={styles.input}
         placeholder="Password (min 8 chars)"
+        accessibilityLabel="Password, minimum 8 characters"
+        autoComplete="new-password"
+        onSubmitEditing={handleSubmit}
         secureTextEntry
         value={password}
         onChangeText={setPassword}
@@ -118,6 +137,8 @@ export default function RegisterScreen() {
         <TextInput
           style={styles.input}
           placeholder="Clinic / Organization Name"
+          accessibilityLabel="Clinic or Organization Name"
+          onSubmitEditing={handleSubmit}
           value={organizationName}
           onChangeText={setOrganizationName}
         />
