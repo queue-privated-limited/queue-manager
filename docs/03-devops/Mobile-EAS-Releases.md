@@ -20,3 +20,8 @@ cd apps/mobile
 npx --yes eas-cli@latest build --platform android --profile preview
 ```
 Or from GitHub Actions: add `EXPO_TOKEN` to repository secrets and trigger **Actions → Mobile EAS Build**. The workflow queues the build with `--no-wait` and finishes in about a minute. The Expo build link is printed in the job log and the run summary. Free-tier builds can wait in Expo's queue for a long time, so follow progress on expo.dev.
+
+
+## Google Play Submission (`QM-46`)
+
+The `production` profile builds an `.aab`. With the **submit** input of **Actions → Mobile EAS Build** set to `true`, the workflow passes `--auto-submit`. EAS then uploads the `.aab` to the Play **internal** track as a **draft**, using `eas.json` → `submit.production` and the Google service-account key stored in EAS credentials. Setup steps, the manual first upload and the closed-test rule are in [Play-Store-Listing.md](Play-Store-Listing.md).

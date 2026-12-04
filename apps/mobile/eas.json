@@ -29,5 +29,13 @@
         "EXPO_PUBLIC_API_URL": "https://queue-manager-api-q4co.onrender.com/api/v1"
       }
     }
+  },
+  "submit": {
+    "production": {
+      "android": {
+        "track": "internal",
+        "releaseStatus": "draft"
+      }
+    }
   }
 }

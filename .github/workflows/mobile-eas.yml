@@ -18,6 +18,10 @@ on:
           - ios
           - all
         default: android
+      submit:
+        description: "Also submit to Google Play (production profile only; needs the Play service-account key stored in EAS)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -54,11 +58,22 @@ jobs:
           fi
           # --no-wait: EAS free-tier queues can take hours; don't hold a runner.
           # The build continues on Expo; its link is in the log and the job summary.
+          SUBMIT_FLAG=""
+          if [ "${{ inputs.submit }}" = "true" ]; then
+            if [ "${{ inputs.profile }}" != "production" ]; then
+              echo "::error::Store submission is only allowed for the production profile."
+              exit 1
+            fi
+            # Uses eas.json submit.production (Play internal track, draft release) and the
+            # Google service-account key stored in EAS credentials (see Play-Store-Listing.md).
+            SUBMIT_FLAG="--auto-submit"
+          fi
           npx --yes eas-cli@latest build \
             --platform "${{ inputs.platform }}" \
             --profile "${{ inputs.profile }}" \
             --non-interactive \
             --no-wait \
+            ${SUBMIT_FLAG} \
             --json > eas-build.json
           node -e '
             const builds = JSON.parse(require("fs").readFileSync("eas-build.json", "utf8"));
