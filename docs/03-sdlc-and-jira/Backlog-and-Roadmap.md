@@ -30,17 +30,33 @@
 - **`QM-12`**: Implement operator fast walk-in intake and live queue list
 - **`QM-13`**: Implement service provider desk, completion notes, and operator-absent fallback
 
-### Sprint 3 — Real-Time, Notifications & Insights *(`QM-4`, `QM-5`)*
+### Sprint 3 — Real-Time, Notifications, Insights & `v0.1.0` *(`QM-4`, `QM-5`, Done)*
 - **`QM-14`**: Implement live queue position updates via SSE and polling
 - **`QM-15`**: Implement Push, SMS, and WhatsApp turn-approaching notifications
 - **`QM-16`**: Build service provider `Insights` tab and event tracking
+- **`QM-17`**: Add E2E test suite, demo seed data, staging smoke test, and `v0.1.0` release
+- **`QM-21`** *(unplanned)*: Containerize API, PostgreSQL, and mobile stack with Node 26 LTS
 
-### Sprint 4 — QA, Hardening & `v0.1.0` Release *(`QM-5`)*
-- **`QM-17`**: Add E2E test suite (RNTL/Maestro + Vitest), demo seed data, staging smoke test, and `v0.1.0` release
+### Sprint 4 — Production Deployment & `v0.2.0` *(Epic `QM-22`, Done)*
+- **`QM-23`**: Release pipeline: GHCR image and GitHub Release deliverables on `v*` tags
+- **`QM-24`**: Deploy `apps/api` to Render Free Tier with Neon PostgreSQL (Singapore)
+- **`QM-25`**: Expo EAS build profiles and workflow for Android `.apk`/`.aab`
 
-### Sprint 5 — Web App *(Epic `QM-26`, Active)*
-- **`QM-27`**: Enable Expo web build with responsive, keyboard-accessible layout *(M)*
-- **`QM-28`**: Allow the web origin through an API CORS allowlist *(S)*
-- **`QM-29`**: Deploy the web app to Render Static Site and smoke test *(S, depends on `QM-27`, `QM-28`)*
+### Sprint 5 — Web App & `v0.3.0` *(Epic `QM-26`, Done)*
+- **`QM-27`**: Enable Expo web build with responsive, keyboard-accessible layout
+- **`QM-28`**: Allow the web origin through an API CORS allowlist
+- **`QM-29`**: Deploy the web app to Render Static Site and smoke test, live at https://queue-manager-web-q4co.onrender.com
+- **`QM-30`** *(bug)*: Require a phone number at `USER` registration so self-registered users can join queues
 
 Refs: [ADR-002](../02-architecture/ADR-002-Web-Client-Expo-Web.md), [Web UX Spec](../01-product/Web-UX-Spec.md)
+
+### Sprint 6 — Post-Launch Polish *(Active)*
+- **`QM-31`**: Profile tab: account details and self-service phone update *(Done)*
+- **`QM-32`** *(bug)*: Operator queue shows the empty state while loading or after a failed refresh
+- **`QM-33`**: Validate phone numbers as E.164 across registration, profile, walk-in and queue join
+
+---
+
+## Platform Decisions
+
+- **iPhone users use the web app (2026-12-04).** There's no App Store / TestFlight build for now, which avoids the $99/yr Apple Developer membership. Android ships via EAS (`.apk`/`.aab`). Revisit native iOS when there's demand or a need for native push.
