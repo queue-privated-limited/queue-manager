@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { JoinQueueRequestSchema } from "@qm/shared";
+import { JoinQueueRequestSchema, normalizePhone } from "@qm/shared";
 import { requireRole } from "@/lib/auth/rbac";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
@@ -31,12 +31,21 @@ export async function POST(request: Request) {
     return apiError(401, "UNAUTHORIZED", "User account not found");
   }
 
-  const phoneNumber = body.data.phoneNumber ?? user.phone;
-  if (!phoneNumber) {
+  // body.data.phoneNumber is already E.164 (PhoneSchema). A stored phone may predate E.164
+  // validation (QM-33), so normalize it too, and never send an invalid one to the SMS provider.
+  if (!body.data.phoneNumber && !user.phone) {
     return apiError(
       400,
       "PHONE_REQUIRED",
       "A phone number is required to join a queue",
+    );
+  }
+  const phoneNumber = body.data.phoneNumber ?? normalizePhone(user.phone ?? "");
+  if (!phoneNumber) {
+    return apiError(
+      400,
+      "PHONE_INVALID",
+      "Your saved phone number isn't valid. Update it on the Profile tab, then join again.",
     );
   }
 

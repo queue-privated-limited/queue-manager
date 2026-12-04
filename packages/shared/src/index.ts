@@ -24,12 +24,33 @@ export type QueueStatus = z.infer<typeof QueueStatusSchema>;
 export const EntryTypeSchema = z.enum(["ONLINE", "WALK_IN"]);
 export type EntryType = z.infer<typeof EntryTypeSchema>;
 
-/** Phone rule shared by registration and profile updates (7–20 characters, trimmed). */
-export const PhoneSchema = z
-  .string()
-  .trim()
-  .min(7, "Enter a valid phone number (7–20 characters)")
-  .max(20, "Enter a valid phone number (7–20 characters)");
+const PHONE_MESSAGE = "Enter a valid phone number, e.g. 98765 43210 or +14155551234";
+
+/**
+ * Normalizes a phone number to E.164, or returns null if it isn't valid (QM-33).
+ * Product decision: a 10-digit Indian mobile (6–9 first digit), written with or without
+ * spaces, dashes, brackets, a leading 0 or a bare 91 prefix, gets +91 added automatically.
+ * Any other number must already include "+" and its country code. +91 numbers must be valid
+ * Indian mobiles (10 digits starting 6–9).
+ */
+export function normalizePhone(input: string): string | null {
+  // "(0)" is a national trunk prefix that must not survive into E.164 (e.g. +44 (0) 20 ...).
+  const compact = input.trim().replace(/\(0\)/g, "").replace(/[\s\-().]/g, "");
+  const indian = /^(?:\+?91|0)?([6-9]\d{9})$/.exec(compact);
+  if (indian) return `+91${indian[1]}`;
+  if (!/^\+[1-9]\d{6,14}$/.test(compact) || compact.startsWith("+91")) return null;
+  return compact;
+}
+
+/** Phone rule shared by registration, profile, walk-in and queue join; outputs E.164. */
+export const PhoneSchema = z.string().transform((value, ctx) => {
+  const normalized = normalizePhone(value);
+  if (!normalized) {
+    ctx.addIssue({ code: "custom", message: PHONE_MESSAGE });
+    return z.NEVER;
+  }
+  return normalized;
+});
 
 export const RegisterRequestSchema = z
   .object({
@@ -269,14 +290,14 @@ export const WalkInRequestSchema = z.object({
   patientName: z.string().trim().min(1).max(120),
   gender: GenderSchema.optional(),
   age: z.number().int().min(0).max(130).optional(),
-  phoneNumber: z.string().trim().min(7).max(20),
+  phoneNumber: PhoneSchema,
   smsConsent: z.boolean().default(false),
 });
 export type WalkInRequest = z.infer<typeof WalkInRequestSchema>;
 
 export const JoinQueueRequestSchema = z.object({
   locationId: z.string().min(1),
-  phoneNumber: z.string().trim().min(7).max(20).optional(),
+  phoneNumber: PhoneSchema.optional(),
   smsConsent: z.boolean().default(false),
   idempotencyKey: z.string().min(8).max(128),
 });

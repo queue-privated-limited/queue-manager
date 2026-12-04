@@ -128,7 +128,7 @@ export default function RegisterScreen() {
       {role === "USER" ? (
         <TextInput
           style={styles.input}
-          placeholder="Phone (e.g. +919876543210)"
+          placeholder="Phone (e.g. 98765 43210)"
           accessibilityLabel="Phone number, for queue turn alerts"
           autoComplete="tel"
           keyboardType="phone-pad"

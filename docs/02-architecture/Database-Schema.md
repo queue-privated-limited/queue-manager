@@ -74,7 +74,7 @@ model User {
   email        String    @unique
   passwordHash String
   dob          DateTime?
-  phone        String?   // Required at USER self-registration (QM-30); optional for providers/operators
+  phone        String?   // E.164 (QM-33). Required at USER self-registration (QM-30); optional for providers/operators
   role         Role      @default(USER)
   isVerified   Boolean   @default(false)
   createdAt    DateTime  @default(now())
