@@ -22,3 +22,9 @@
    - Confirm `GET /api/v1/queue/:id/notifications` returns `NotificationLog` entries without PII.
 4. **SSE Stream**
    - `GET /api/v1/queue/stream?locationId=seed-loc-rohikar-main` emits `event: connected` and `event: queue.updated` on queue mutations.
+5. **Web App (QM-29, [ADR-002](../02-architecture/ADR-002-Web-Client-Expo-Web.md))**
+   - Open the web URL at 360px, 768px and 1280px: no horizontal scrolling, and content is centered and capped at 720px.
+   - Load `/login` and `/register` directly, then refresh each: the app renders (SPA rewrite), not a 404.
+   - Sign in as each seeded role: login succeeds with no CORS errors in the console, the role tabs render, and the queue loads.
+   - `curl -sI <web-url>` shows `x-content-type-options: nosniff`, `referrer-policy`, and `content-security-policy: frame-ancestors 'none'`.
+   - A preflight from the web origin to `/api/v1/auth/login` returns `204` with `access-control-allow-origin: <web-url>`; one from any other origin returns no allow headers.
