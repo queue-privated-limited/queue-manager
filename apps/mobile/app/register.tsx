@@ -14,6 +14,7 @@ import {
 } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../src/auth/AuthContext";
 import { layout } from "../src/ui/layout";
+import { goHomeAfterAuth } from "../src/auth/goHomeAfterAuth";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 
 export default function RegisterScreen() {
@@ -64,7 +65,7 @@ export default function RegisterScreen() {
       }
       const session = AuthResponseSchema.parse(data);
       signIn(session);
-      router.replace("/");
+      goHomeAfterAuth(router);
     } catch {
       setError("Unable to reach server. Please try again.");
     } finally {
