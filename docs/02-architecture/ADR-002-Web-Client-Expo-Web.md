@@ -1,6 +1,6 @@
 # ADR-002: Web Client via Expo for Web (`QM-26`)
 
-> **Status**: Proposed
+> **Status**: Accepted
 > **Date**: 2026-12-04
 > **Extends**: [ADR-001 Tech Stack](Tech-Stack-ADR.md) (native Expo apps stay the primary client)
 

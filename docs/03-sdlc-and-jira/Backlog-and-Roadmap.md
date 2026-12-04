@@ -38,7 +38,7 @@
 ### Sprint 4 — QA, Hardening & `v0.1.0` Release *(`QM-5`)*
 - **`QM-17`**: Add E2E test suite (RNTL/Maestro + Vitest), demo seed data, staging smoke test, and `v0.1.0` release
 
-### Web App — Epic `QM-26` *(Proposed, pending ADR-002 approval)*
+### Sprint 5 — Web App *(Epic `QM-26`, Active)*
 - **`QM-27`**: Enable Expo web build with responsive, keyboard-accessible layout *(M)*
 - **`QM-28`**: Allow the web origin through an API CORS allowlist *(S)*
 - **`QM-29`**: Deploy the web app to Render Static Site and smoke test *(S, depends on `QM-27`, `QM-28`)*
