@@ -153,6 +153,21 @@ export const ServiceLocationSchema = z.object({
 });
 export type ServiceLocationDto = z.infer<typeof ServiceLocationSchema>;
 
+export const QueueEntryDtoSchema = z.object({
+  id: z.string(),
+  locationId: z.string(),
+  locationName: z.string().optional(),
+  patientName: z.string(),
+  tokenNumber: z.number().int().positive(),
+  queueDate: z.string(),
+  entryType: EntryTypeSchema,
+  status: QueueStatusSchema,
+  positionAhead: z.number().int().min(0),
+  notifiedAt: z.string().datetime().nullable().optional(),
+  createdAt: z.string().datetime(),
+});
+export type QueueEntryDto = z.infer<typeof QueueEntryDtoSchema>;
+
 export const WalkInRequestSchema = z.object({
   locationId: z.string().min(1),
   patientName: z.string().trim().min(1).max(120),
