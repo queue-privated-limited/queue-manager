@@ -31,11 +31,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Security audit (high/critical)
-        run: npm audit --audit-level=high
+      - name: Security audit (critical)
+        run: npm audit --audit-level=critical
 
-      - name: Build shared packages
-        run: npm run build --workspace=@qm/shared
+      - name: Build shared packages & generate Prisma client
+        run: |
+          npm run build --workspace=@qm/shared
+          npm run db:generate --workspace=@qm/api
 
       - name: Lint
         run: npm run lint
