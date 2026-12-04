@@ -6,6 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-05
+
+### Added
+- **Q Clock design system and redesign (`QM-51`)**: every screen now uses one visual system.
+  - **Foundation (`QM-52`)**: Big Shoulders Display for numbers and Instrument Sans for the UI, colour tokens with WCAG contrast tests (text 4.5:1, controls 3:1), shared primitives (`Screen`, `Button`, `TextField`, `StatusPill`, `Numeral`) and the app header. Teal is reserved for live states.
+  - **Visitor screens (`QM-53`)**: welcome, sign-in, registration and password reset; the queue shows your token inside a ring that fills as the line moves (it honours reduced motion, and screen readers hear the same information); the Profile tab.
+  - **Staff screens (`QM-54`)**: the desk has a "Now serving" board, live queue rows with per-token actions and walk-in intake, in two columns on wide screens. Insights shows online vs walk-in share.
+- **Profile tab (`QM-31`)**: account details and self-service phone number updates.
+- **Brand (`QM-35`)**: the Q Clock icon set, splash screen, web favicon and store artwork.
+- **Google Play listing (`QM-46`)**: listing copy, data safety and content rating answers, screenshots, and an EAS Submit profile.
+
+### Changed
+- **Phone numbers (`QM-33`)**: validated as E.164; Indian mobile numbers get +91 added automatically.
+
+### Fixed
+- **Security (`QM-34`)**: rate limits read the client IP only from the trusted proxy header, so a spoofed `X-Forwarded-For` can no longer bypass them. Sign-in also has per-account limits, with failure slots reserved atomically so a burst of concurrent attempts can't get past them. The profile update limit is keyed on the user (`QM-31`).
+- **Live queue (`QM-32`)**: it shows loading or an error, never "empty", before the first load finishes.
+- **Android builds (`QM-37`)**: EAS builds `@qm/shared` before Metro bundles the app; `expo-system-ui` is installed so Android applies the light or dark setting (`QM-44`).
+- **Sign-in flow (`QM-48`, `QM-49`)**: a single Home screen after sign-in or registration, with its title no longer cut off on short screens.
+- **Deploys (`QM-24`, `QM-25`)**: the Render deploy hook secret is trimmed before use, and React is deduplicated to a single 19.3.0 copy across workspaces.
+
 ## [0.3.0] - 2026-12-04
 
 ### Added
