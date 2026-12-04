@@ -52,7 +52,17 @@ jobs:
             echo "EXPO_TOKEN secret is not set. Add EXPO_TOKEN in GitHub repo secrets to run EAS builds."
             exit 1
           fi
+          # --no-wait: EAS free-tier queues can take hours; don't hold a runner.
+          # The build continues on Expo; its link is in the log and the job summary.
           npx --yes eas-cli@latest build \
             --platform "${{ inputs.platform }}" \
             --profile "${{ inputs.profile }}" \
-            --non-interactive
+            --non-interactive \
+            --no-wait \
+            --json > eas-build.json
+          node -e '
+            const builds = JSON.parse(require("fs").readFileSync("eas-build.json", "utf8"));
+            const lines = builds.map((b) => `- ${b.platform} (${b.buildProfile}): https://expo.dev/accounts/${b.app.ownerAccount.name}/projects/${b.app.slug}/builds/${b.id}`);
+            console.log(lines.join("\n"));
+            require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, "### EAS builds queued\n" + lines.join("\n") + "\n");
+          '
