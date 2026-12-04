@@ -43,12 +43,6 @@ jobs:
       - name: Build shared workspace
         run: npm run build --workspace=@qm/shared
 
-      - name: Setup EAS CLI
-        uses: expo/expo-github-action@v8
-        with:
-          eas-version: latest
-          token: ${{ secrets.EXPO_TOKEN }}
-
       - name: Trigger EAS Build
         working-directory: apps/mobile
         env:
