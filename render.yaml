@@ -19,6 +19,9 @@ services:
         generateValue: true
       - key: JWT_REFRESH_SECRET
         generateValue: true
+      # Browser origins allowed to call /api/v1 (QM-28/QM-29). Comma-separated, never "*".
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://queue-manager-web-q4co.onrender.com
       - key: TWILIO_ACCOUNT_SID
         sync: false
       - key: TWILIO_AUTH_TOKEN

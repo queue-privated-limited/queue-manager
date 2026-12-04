@@ -16,7 +16,7 @@ Queue Manager (`apps/api`) deploys to **Render Free Tier** (Docker runtime, supp
 The same Blueprint ([render.yaml](../../render.yaml)) defines `queue-manager-web`, a free **Static Site** built from `apps/mobile` with Expo for Web ([ADR-002](../02-architecture/ADR-002-Web-Client-Expo-Web.md)):
 1. Render builds `@qm/shared`, then runs `npm run build:web --workspace=@qm/mobile` with `EXPO_PUBLIC_API_URL` pointing at the API, and serves `apps/mobile/dist`.
 2. A `/* → /index.html` rewrite makes deep links like `/login` work, and security headers (`nosniff`, `Referrer-Policy`, `frame-ancestors 'none'`) apply to every path.
-3. Add the site's URL (e.g. `https://queue-manager-web-xxxx.onrender.com`) to the API's `CORS_ALLOWED_ORIGINS` in `render.yaml`; otherwise browsers can't call the API.
+3. The site's URL (`https://queue-manager-web-q4co.onrender.com`; Render adds a random suffix) is set in the API's `CORS_ALLOWED_ORIGINS` in `render.yaml`; browsers on any other origin can't call the API.
 
 ## 3. Run Migrations & Seed
 Add `DATABASE_URL` (and optionally `RENDER_DEPLOY_HOOK_URL`, plus `SEED_DEMO_PASSWORD` if seeding) as GitHub Actions secrets, then run **Actions → Production Migrate & Deploy** (`seed: true` for initial demo data), or run locally:
