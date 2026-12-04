@@ -3,7 +3,7 @@ import {
   bucketCountForTests,
   checkRateLimit,
   getClientIp,
-  isRateLimited,
+  refundRateLimit,
   resetRateLimiterForTests,
 } from "./rate-limit";
 
@@ -59,16 +59,18 @@ describe("getClientIp IPv6 handling (QM-34)", () => {
   });
 });
 
-describe("checkRateLimit peek and failure-only counting (QM-34)", () => {
+describe("refundRateLimit (QM-34)", () => {
   afterEach(() => {
     resetRateLimiterForTests();
   });
 
-  it("peek reports the state without consuming the budget", () => {
+  it("gives back a reserved slot so outcomes that shouldn't count don't use the budget", () => {
     resetRateLimiterForTests();
-    for (let i = 0; i < 3; i++) expect(isRateLimited("p", 3)).toBe(false);
-    for (let i = 0; i < 3; i++) checkRateLimit("p", 3, 60_000);
-    expect(isRateLimited("p", 3)).toBe(true);
+    for (let i = 0; i < 3; i++) expect(checkRateLimit("r", 3, 60_000).allowed).toBe(true);
+    expect(checkRateLimit("r", 3, 60_000).allowed).toBe(false);
+    refundRateLimit("r");
+    expect(checkRateLimit("r", 3, 60_000).allowed).toBe(true);
+    refundRateLimit("missing"); // no-op for unknown keys
   });
 });
 

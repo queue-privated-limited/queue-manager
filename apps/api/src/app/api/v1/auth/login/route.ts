@@ -4,7 +4,7 @@ import { verifyPassword } from "@/lib/auth/password";
 import { issueAuthSession } from "@/lib/auth/session";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
-import { checkRateLimit, getClientIp, isRateLimited } from "@/lib/rate-limit";
+import { checkRateLimit, getClientIp, refundRateLimit } from "@/lib/rate-limit";
 
 export async function POST(request: Request) {
   const ip = getClientIp(request);
@@ -17,20 +17,23 @@ export async function POST(request: Request) {
   if (!body.ok) return body.response;
 
   const { email, password } = body.data;
-  // Per-account limits (QM-34). Only failed attempts count, so a correct password never uses
-  // the budget. The strict cap is per (account, client IP): it stops brute force without
-  // letting an attacker lock the owner out. The account-wide backstop slows guessing spread
-  // across many IPs. Both answer the same way for unknown emails (no account discovery).
+  // Per-account limits (QM-34). The strict cap is per (account, client IP): it stops brute
+  // force without letting an attacker lock the owner out. The account-wide backstop slows
+  // guessing spread across many IPs. A slot is reserved up front (atomically, so concurrent
+  // bursts can't all slip under the cap during the slow password check) and refunded on a
+  // successful login, so only failures count. Unknown emails get the same 429 (no discovery).
   const failKeys = [
     { key: `auth:login:fail:${email}:${ip}`, limit: 10, windowMs: 15 * 60_000 },
     { key: `auth:login:fail:${email}`, limit: 100, windowMs: 60 * 60_000 },
   ];
-  if (failKeys.some(({ key, limit }) => isRateLimited(key, limit))) {
-    return apiError(429, "RATE_LIMITED", "Too many failed login attempts. Try again later.");
+  const reserved: string[] = [];
+  for (const { key, limit, windowMs } of failKeys) {
+    if (!checkRateLimit(key, limit, windowMs).allowed) {
+      reserved.forEach(refundRateLimit);
+      return apiError(429, "RATE_LIMITED", "Too many failed login attempts. Try again later.");
+    }
+    reserved.push(key);
   }
-  const recordFailure = () => {
-    for (const { key, limit, windowMs } of failKeys) checkRateLimit(key, limit, windowMs);
-  };
 
   const prisma = getPrisma();
 
@@ -40,15 +43,16 @@ export async function POST(request: Request) {
   });
 
   if (!user || user.deletedAt) {
-    recordFailure();
     return apiError(401, "INVALID_CREDENTIALS", "Invalid email or password");
   }
 
   const valid = await verifyPassword(password, user.passwordHash);
   if (!valid) {
-    recordFailure();
     return apiError(401, "INVALID_CREDENTIALS", "Invalid email or password");
   }
+
+  // Successful login: give back the reserved slots so only failures count.
+  reserved.forEach(refundRateLimit);
 
   const session = await issueAuthSession(prisma, {
     id: user.id,
