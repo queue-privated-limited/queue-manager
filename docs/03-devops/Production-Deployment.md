@@ -3,7 +3,7 @@
 Queue Manager (`apps/api`) deploys to **Render Free Tier** (Docker runtime, supporting long-lived HTTP & SSE `/api/v1/queue/stream`) backed by **Neon Free Tier PostgreSQL**.
 
 ## 1. Provision Neon PostgreSQL (Free)
-1. Create a free project at [neon.tech](https://neon.tech) (no credit card required).
+1. Create a free project at [neon.tech](https://neon.tech) (no credit card required) in **AWS Asia Pacific (Singapore)** (`aws-ap-southeast-1`), matching `region: singapore` in [render.yaml](../../render.yaml).
 2. Copy the PostgreSQL connection string (`postgresql://...?sslmode=require`).
 
 ## 2. Deploy `apps/api` to Render (Free)
@@ -12,11 +12,12 @@ Queue Manager (`apps/api`) deploys to **Render Free Tier** (Docker runtime, supp
 3. Set `DATABASE_URL` in Render's Blueprint prompt (auto-generated `JWT_SECRET` and `JWT_REFRESH_SECRET` are created automatically).
 
 ## 3. Run Migrations & Seed
-Add `DATABASE_URL` (and optionally `RENDER_DEPLOY_HOOK_URL`) as GitHub Actions secrets, then run **Actions → Production Migrate & Deploy** (`seed: true` for initial demo data), or run locally:
+Add `DATABASE_URL` (and optionally `RENDER_DEPLOY_HOOK_URL`, plus `SEED_DEMO_PASSWORD` if seeding) as GitHub Actions secrets, then run **Actions → Production Migrate & Deploy** (`seed: true` for initial demo data), or run locally:
 ```bash
 DATABASE_URL="postgresql://..." npm run db:deploy --workspace=@qm/api
-DATABASE_URL="postgresql://..." npm run db:seed --workspace=@qm/api
+DATABASE_URL="postgresql://..." SEED_DEMO_PASSWORD="<random-strong-password>" npm run db:seed --workspace=@qm/api
 ```
+> The repo is public, so never seed production with the default `SEED_DEMO_PASSWORD` (`DemoPass123!`) — it would expose working demo `OPERATOR` / `SERVICE_PROVIDER` logins.
 
 ## 4. Verify Live Deployment
 ```bash

@@ -3,6 +3,7 @@ services:
     name: queue-manager-api
     runtime: docker
     plan: free
+    region: singapore # co-locate with Neon aws-ap-southeast-1
     dockerfilePath: ./apps/api/Dockerfile
     dockerContext: .
     healthCheckPath: /api/v1/health

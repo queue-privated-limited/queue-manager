@@ -32,10 +32,17 @@ jobs:
       - name: Run Prisma migrations against Neon PostgreSQL
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SEED_DEMO_PASSWORD: ${{ secrets.SEED_DEMO_PASSWORD }}
         run: |
           if [ -z "${DATABASE_URL}" ]; then
             echo "DATABASE_URL secret is not set; skipping migration."
             exit 0
+          fi
+          # Public repo: never seed production with the default demo password.
+          # Checked before migrating so a refused seed leaves no partial run.
+          if [ "${{ inputs.seed }}" = "true" ] && [ -z "${SEED_DEMO_PASSWORD}" ]; then
+            echo "::error::SEED_DEMO_PASSWORD secret is required to seed production."
+            exit 1
           fi
           npm run db:deploy --workspace=@qm/api
           if [ "${{ inputs.seed }}" = "true" ]; then
