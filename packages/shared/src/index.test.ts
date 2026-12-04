@@ -69,6 +69,7 @@ describe("@qm/shared schemas", () => {
       role: "SERVICE_PROVIDER",
       organizationName: "Dr. Rohikar Clinic",
     });
+    // Providers don't join queues, so no phone is required (QM-30 applies to USER only).
     expect(validProvider.success).toBe(true);
   });
 

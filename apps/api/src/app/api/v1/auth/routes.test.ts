@@ -46,6 +46,10 @@ describe("Auth & RBAC API routes", () => {
       }),
     );
     expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error.details.fieldErrors.phone).toContain(
+      "Phone number is required to join queues",
+    );
   });
 
   it("rejects invite-operator for non-SERVICE_PROVIDER roles", async () => {

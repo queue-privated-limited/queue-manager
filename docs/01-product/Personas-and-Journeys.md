@@ -58,7 +58,7 @@ Mapped directly from `UX-flow.drawio`:
 ### A. Registration & Login (`register-flow`, `login-flow`)
 1. **Login**: Check if registered → enter `login id` + `password` → validate credentials (with `Forgot Password?` recovery) → route to role-specific Home Page.
 2. **Register**:
-   - `USER` & `SERVICE_PROVIDER`: Self-register with `name, email, password, DOB` (+ `service related info` & `Organization` for service providers).
+   - `USER` & `SERVICE_PROVIDER`: Self-register with `name, email, password, DOB`. `USER` also gives a **phone number** (required, used for SMS/WhatsApp turn alerts and queue join; `QM-30`). Service providers add `service related info` & `Organization`.
    - `OPERATOR`: Invited by an `Organization` `SERVICE_PROVIDER` and bound to a `ServiceLocation` (no open public `OPERATOR` self-signup).
 
 ### B. User Journey (`user` diagram)
