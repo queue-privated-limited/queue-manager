@@ -3,7 +3,7 @@
     "name": "Queue Manager",
     "slug": "queue-manager",
     "owner": "q-private-limited",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "scheme": "queue-manager",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
