@@ -59,6 +59,10 @@ The current mobile code is web-compatible as it stands:
   - `CORS_ALLOWED_ORIGINS` on the API.
   - `EXPO_PUBLIC_API_URL` on the static-site build.
 
+## Follow-up Decision (2026-12-04)
+
+- **iPhone users use the web app.** There's no native iOS distribution for now, because App Store / TestFlight needs a paid Apple Developer membership. Android keeps native EAS builds. See [Backlog-and-Roadmap.md](../03-sdlc-and-jira/Backlog-and-Roadmap.md#platform-decisions).
+
 ## Implementation Stories
 
 - `QM-27`: Enable Expo web build with a responsive, keyboard-accessible layout
