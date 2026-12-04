@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Platform, StyleSheet, Text, View } from "react-native";
 import type { QueueEntryDto, ServiceLocationDto } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
@@ -24,6 +24,12 @@ async function readApiErrorMessage(res: Response, fallback: string): Promise<str
   }
 }
 
+/**
+ * First "people ahead" seen per entry: the ring's starting point (see ringProgress). Kept at
+ * module level so it survives tab switches (the view unmounts); it resets on a full reload.
+ */
+const firstSeenAhead = new Map<string, number>();
+
 /** Visitor's queue (QM-53): the token ring for an active entry, then open locations as rows. */
 export function QueueUserView() {
   const { tokens } = useAuth();
@@ -33,8 +39,6 @@ export function QueueUserView() {
   const [error, setError] = useState<string | null>(null);
   const [joiningId, setJoiningId] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
-  // First "people ahead" this screen saw per entry: the ring's starting point (see ringProgress).
-  const firstSeenAhead = useRef<Record<string, number>>({});
 
   const loadData = useCallback(async () => {
     if (!tokens?.accessToken) {
@@ -57,7 +61,7 @@ export function QueueUserView() {
       const locData = (await locRes.json()) as { locations: ServiceLocationDto[] };
       const myData = (await myRes.json()) as { entries: QueueEntryDto[] };
       for (const e of myData.entries ?? []) {
-        if (firstSeenAhead.current[e.id] === undefined) firstSeenAhead.current[e.id] = e.positionAhead;
+        if (!firstSeenAhead.has(e.id)) firstSeenAhead.set(e.id, e.positionAhead);
       }
       setLocations(locData.locations ?? []);
       setEntries(myData.entries ?? []);
@@ -146,9 +150,12 @@ export function QueueUserView() {
     <View style={styles.container}>
       <LiveSyncBanner status={liveStatus} />
       {error ? (
-        <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
-          {error}
-        </Text>
+        <View style={styles.errorBox}>
+          <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
+            {error}
+          </Text>
+          <Button label="Try again" variant="secondary" onPress={() => void loadData()} />
+        </View>
       ) : null}
 
       {activeEntries.map((entry) => (
@@ -160,18 +167,19 @@ export function QueueUserView() {
             tokenNumber={entry.tokenNumber}
             aheadNow={entry.positionAhead}
             progress={ringProgress({
-              firstSeenAhead: firstSeenAhead.current[entry.id] ?? entry.positionAhead,
+              firstSeenAhead: firstSeenAhead.get(entry.id) ?? entry.positionAhead,
               aheadNow: entry.positionAhead,
               status: entry.status,
             })}
           />
-          <View style={styles.aheadRow}>
+          {/* Live region on the visible count, so position changes are announced on web too. */}
+          <View style={styles.aheadRow} accessibilityLiveRegion="polite" aria-live="polite">
             <Numeral size={type.display.s}>{entry.positionAhead}</Numeral>
             <Text style={styles.aheadLabel}>
               {entry.positionAhead === 1 ? "person ahead of you" : "people ahead of you"}
             </Text>
           </View>
-          <StatusPill status={entry.status} />
+          <StatusPill status={entry.status} style={styles.centered} />
           <Text style={styles.muted}>
             {Platform.OS === "web"
               ? "We'll send an SMS or WhatsApp when your turn is near."
@@ -191,7 +199,7 @@ export function QueueUserView() {
       <Text style={styles.sectionTitle} accessibilityRole="header">
         {activeEntries.length === 0 ? "Join a queue" : "Other open queues"}
       </Text>
-      {locations.length === 0 ? (
+      {error ? null : locations.length === 0 ? (
         <Text style={styles.muted}>No queues are open right now. Check back later.</Text>
       ) : (
         <View style={styles.list}>
@@ -199,7 +207,7 @@ export function QueueUserView() {
             <View key={loc.id} style={[styles.row, i > 0 && styles.rowDivider]}>
               <View style={styles.rowText}>
                 <Text style={styles.rowTitle}>{loc.name}</Text>
-                {loc.address ? <Text style={styles.muted}>{loc.address}</Text> : null}
+                {loc.address ? <Text style={styles.rowMuted}>{loc.address}</Text> : null}
               </View>
               <Button
                 label="Join queue"
@@ -236,5 +244,8 @@ const styles = StyleSheet.create({
   rowText: { flex: 1, minWidth: 160, gap: 2 },
   rowTitle: { fontFamily: fonts.semibold, fontSize: type.body, color: colors.ink },
   muted: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted, textAlign: "center" },
+  rowMuted: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
+  centered: { alignSelf: "center" },
+  errorBox: { gap: space.s, alignItems: "flex-start" },
   error: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose },
 });

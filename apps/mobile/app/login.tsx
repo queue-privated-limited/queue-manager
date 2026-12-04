@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ComponentRef } from "react";
 import { Link, useRouter } from "expo-router";
-import { Platform, StyleSheet, Text, View } from "react-native";
+import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import { AuthResponseSchema, LoginRequestSchema } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../src/auth/AuthContext";
 import { goHomeAfterAuth } from "../src/auth/goHomeAfterAuth";
@@ -21,6 +21,7 @@ export default function LoginScreen() {
 
   // Enter (onSubmitEditing) bypasses the disabled button, so guard against double submits.
   const inFlight = useRef(false);
+  const passwordRef = useRef<ComponentRef<typeof TextInput>>(null);
 
   async function handleSubmit() {
     if (inFlight.current) return;
@@ -83,9 +84,11 @@ export default function LoginScreen() {
           autoComplete="email"
           keyboardType="email-address"
           returnKeyType="next"
-          onSubmitEditing={handleSubmit}
+          // Web: Enter submits the form. Native: "Next" moves to the password field.
+          onSubmitEditing={Platform.OS === "web" ? handleSubmit : () => passwordRef.current?.focus()}
         />
         <TextField
+          ref={passwordRef}
           label="Password"
           value={password}
           onChangeText={setPassword}
@@ -112,6 +115,7 @@ const styles = StyleSheet.create({
   form: { gap: space.l },
   title: { fontFamily: fonts.semibold, fontSize: type.heading, color: colors.ink },
   formError: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose },
-  link: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink, textDecorationLine: "underline", alignSelf: "center", paddingVertical: space.s },
+  // 20px line + 2 × 12px padding = 44px touch target.
+  link: { fontFamily: fonts.medium, fontSize: type.small, lineHeight: 20, color: colors.ink, textDecorationLine: "underline", alignSelf: "center", paddingVertical: space.m, paddingHorizontal: space.s },
   note: { fontFamily: fonts.body, fontSize: type.caption, color: colors.muted, textAlign: "center" },
 });

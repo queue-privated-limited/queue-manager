@@ -161,5 +161,5 @@ const styles = StyleSheet.create({
   value: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink, flexShrink: 1, textAlign: "right" },
   muted: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
   error: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose, textAlign: "center" },
-  success: { fontFamily: fonts.medium, fontSize: type.small, color: colors.tealText },
+  success: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink }, // teal is reserved for live states
 });

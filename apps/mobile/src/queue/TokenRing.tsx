@@ -67,7 +67,6 @@ export function TokenRing({
       accessibilityRole="progressbar"
       accessibilityLabel={spoken}
       accessibilityValue={{ min: 0, max: 100, now: percent }}
-      accessibilityLiveRegion="polite"
     >
       <Svg width={size} height={size} style={StyleSheet.absoluteFill}>
         <Circle cx={size / 2} cy={size / 2} r={r} stroke={colors.line} strokeWidth={stroke} fill="none" />

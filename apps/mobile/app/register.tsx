@@ -43,7 +43,15 @@ export default function RegisterScreen() {
       ...(role === "SERVICE_PROVIDER" ? { organizationName } : {}),
     });
     if (!parsed.success) {
-      setErrors(fieldErrors(parsed.error.issues));
+      // Show app copy, not raw schema messages (the phone message is already written for users).
+      const byField = fieldErrors(parsed.error.issues);
+      setErrors({
+        ...(byField.name ? { name: "Enter your full name (at least 2 characters)." } : {}),
+        ...(byField.email ? { email: "Enter a valid email address, like name@example.com." } : {}),
+        ...(byField.phone ? { phone: byField.phone } : {}),
+        ...(byField.password ? { password: "Use at least 8 characters." } : {}),
+        ...(byField.organizationName ? { organizationName: "Enter your clinic or organization name." } : {}),
+      });
       return;
     }
 
@@ -98,6 +106,7 @@ export default function RegisterScreen() {
                 accessibilityRole="radio"
                 aria-checked={selected}
                 accessibilityLabel={option.label}
+                accessibilityHint={option.hint}
               >
                 <Text style={styles.roleLabel}>{option.label}</Text>
                 <Text style={styles.roleHint}>{option.hint}</Text>

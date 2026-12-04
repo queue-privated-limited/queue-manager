@@ -82,6 +82,6 @@ const styles = StyleSheet.create({
   form: { gap: space.l },
   title: { fontFamily: fonts.semibold, fontSize: type.heading, color: colors.ink },
   lead: { fontFamily: fonts.body, fontSize: type.body, lineHeight: 24, color: colors.muted },
-  ok: { fontFamily: fonts.medium, fontSize: type.small, color: colors.tealText },
+  ok: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink }, // teal is reserved for live states
   error: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose },
 });
