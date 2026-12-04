@@ -10,6 +10,7 @@ Queue Manager (`apps/api`) deploys to **Render Free Tier** (Docker runtime, supp
 1. In [Render](https://render.com), click **New + → Blueprint** and connect `queue-privated-limited/queue-manager`.
 2. Render automatically reads [render.yaml](../../render.yaml) (`plan: free`, `apps/api/Dockerfile`, health check `/api/v1/health`).
 3. Set `DATABASE_URL` in Render's Blueprint prompt (auto-generated `JWT_SECRET` and `JWT_REFRESH_SECRET` are created automatically).
+4. Set `CORS_ALLOWED_ORIGINS` to the comma-separated browser origins allowed to call the API (the web app's URL, e.g. `https://<web-service>.onrender.com`). Never use `*`. Requests without an `Origin` header (native apps, curl) are unaffected. See [ADR-002](../02-architecture/ADR-002-Web-Client-Expo-Web.md).
 
 ## 3. Run Migrations & Seed
 Add `DATABASE_URL` (and optionally `RENDER_DEPLOY_HOOK_URL`, plus `SEED_DEMO_PASSWORD` if seeding) as GitHub Actions secrets, then run **Actions → Production Migrate & Deploy** (`seed: true` for initial demo data), or run locally:
