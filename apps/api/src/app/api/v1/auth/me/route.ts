@@ -53,8 +53,8 @@ export async function PATCH(request: Request) {
   const auth = await requireAuth(request);
   if (!auth.ok) return auth.response;
 
-  // /auth/* writes are rate limited (System-Architecture.md). Key on the verified user only:
-  // the client IP comes from X-Forwarded-For, which the client can spoof to get fresh buckets (QM-34).
+  // /auth/* writes are rate limited (System-Architecture.md). Keyed on the verified user,
+  // so the limit follows the account rather than the network (QM-34).
   const limit = checkRateLimit(`auth:me:patch:${auth.user.sub}`, 10, 60_000);
   if (!limit.allowed) {
     return apiError(429, "RATE_LIMITED", "Too many profile updates. Try again in a minute.");
