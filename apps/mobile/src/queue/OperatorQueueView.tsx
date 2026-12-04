@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import type { Gender, QueueEntryDto, ServiceLocationDto } from "@qm/shared";
+import { PhoneSchema, type Gender, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
 import { useQueueLiveSync } from "./useQueueLiveSync";
 import { LiveSyncBanner } from "./LiveSyncBanner";
@@ -148,6 +148,13 @@ export function OperatorQueueView() {
       return;
     }
 
+    // Same E.164 rule as the API (QM-33), so operators see the clear message, not a 400.
+    const phone = PhoneSchema.safeParse(phoneNumber);
+    if (!phone.success) {
+      setError(phone.error.issues[0]?.message ?? "Enter a valid phone number.");
+      return;
+    }
+
     setError(null);
     setSubmitting(true);
     try {
@@ -160,7 +167,7 @@ export function OperatorQueueView() {
         body: JSON.stringify({
           locationId: selectedLocationId,
           patientName: patientName.trim(),
-          phoneNumber: phoneNumber.trim(),
+          phoneNumber: phone.data,
           gender: gender ?? undefined,
           age: parsedAge,
           smsConsent,

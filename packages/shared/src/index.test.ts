@@ -115,6 +115,7 @@ describe("@qm/shared schemas", () => {
     ["+91 98765 43210", "+919876543210"],
     [" +14155551234 ", "+14155551234"],
     ["+44 20 7946 0958", "+442079460958"],
+    ["+44 (0) 20 7946 0958", "+442079460958"],
   ])("normalizes %j to E.164 %s", (input, expected) => {
     expect(PhoneSchema.parse(input)).toBe(expected);
   });

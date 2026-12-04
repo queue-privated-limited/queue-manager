@@ -299,6 +299,48 @@ describe("USER Queue API routes", () => {
     expect(body.error.code).toBe("PHONE_REQUIRED");
   });
 
+  // QM-33: phones stored before E.164 validation are normalized at join, and an invalid one
+  // gets a clear "update your phone" error instead of being sent to the SMS provider.
+  async function joinWithStoredPhone(phone: string) {
+    const { token } = await signAccessToken({ sub: "u_1", email: "rohit@example.com", role: "USER" });
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      user: { findUnique: vi.fn().mockResolvedValue({ id: "u_1", name: "Rohit", phone, deletedAt: null }) },
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    const allocate = vi.spyOn(tokenModule, "allocateQueueEntry").mockResolvedValue({
+      ok: true,
+      replayed: false,
+      entry: {
+        id: "qe_9", locationId: "loc_1", locationName: "Andheri West OPD", patientName: "Rohit", tokenNumber: 9,
+        queueDate: new Date("2026-12-05T00:00:00.000Z"), entryType: "ONLINE" as const, status: "WAITING" as const,
+        notifiedAt: null, createdAt: new Date("2026-12-05T10:00:00.000Z"),
+      },
+      positionAhead: 0,
+    });
+    const res = await joinPost(
+      new Request("http://localhost/api/v1/queue/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ locationId: "loc_1", idempotencyKey: "idem-legacy-1" }),
+      }),
+    );
+    return { res, allocate };
+  }
+
+  it("normalizes a legacy stored phone to E.164 before allocating (QM-33)", async () => {
+    const { res, allocate } = await joinWithStoredPhone("78788 98989");
+    expect(res.status).toBe(201);
+    expect(allocate.mock.calls[0]?.[1]).toMatchObject({ phoneNumber: "+917878898989" });
+  });
+
+  it("asks the user to update an invalid stored phone instead of using it (QM-33)", async () => {
+    const { res, allocate } = await joinWithStoredPhone("abc-defg");
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error.code).toBe("PHONE_INVALID");
+    expect(body.error.message).toMatch(/Profile/);
+    expect(allocate).not.toHaveBeenCalled();
+  });
+
   it("returns 404 and 409 for missing or already-inactive entries on cancel", async () => {
     const { token } = await signAccessToken({
       sub: "u_1",

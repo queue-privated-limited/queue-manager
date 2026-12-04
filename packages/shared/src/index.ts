@@ -34,7 +34,8 @@ const PHONE_MESSAGE = "Enter a valid phone number, e.g. 98765 43210 or +14155551
  * Indian mobiles (10 digits starting 6–9).
  */
 export function normalizePhone(input: string): string | null {
-  const compact = input.trim().replace(/[\s\-().]/g, "");
+  // "(0)" is a national trunk prefix that must not survive into E.164 (e.g. +44 (0) 20 ...).
+  const compact = input.trim().replace(/\(0\)/g, "").replace(/[\s\-().]/g, "");
   const indian = /^(?:\+?91|0)?([6-9]\d{9})$/.exec(compact);
   if (indian) return `+91${indian[1]}`;
   if (!/^\+[1-9]\d{6,14}$/.test(compact) || compact.startsWith("+91")) return null;
