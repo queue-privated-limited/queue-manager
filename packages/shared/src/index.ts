@@ -215,6 +215,23 @@ export const NotificationLogDtoSchema = z.object({
 });
 export type NotificationLogDto = z.infer<typeof NotificationLogDtoSchema>;
 
+export const InsightsRangeSchema = z.enum(["7d", "30d"]);
+export type InsightsRange = z.infer<typeof InsightsRangeSchema>;
+
+export const InsightsSummaryDtoSchema = z.object({
+  range: InsightsRangeSchema,
+  locationId: z.string().nullable(),
+  totalEntries: z.number().int().min(0),
+  totalServed: z.number().int().min(0),
+  walkInCount: z.number().int().min(0),
+  onlineCount: z.number().int().min(0),
+  noShowCount: z.number().int().min(0),
+  cancelledCount: z.number().int().min(0),
+  noShowRate: z.number().min(0).max(1),
+  avgWaitMinutes: z.number().min(0).nullable(),
+});
+export type InsightsSummaryDto = z.infer<typeof InsightsSummaryDtoSchema>;
+
 export const WalkInRequestSchema = z.object({
   locationId: z.string().min(1),
   patientName: z.string().trim().min(1).max(120),
