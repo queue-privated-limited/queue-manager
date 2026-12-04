@@ -18,15 +18,14 @@ export async function POST(request: Request) {
   if (!body.ok) return body.response;
 
   // Per-account cap (QM-34): stops reset-email/SMS pumping at one address from many IPs.
-  const accountLimit = checkRateLimit(`auth:forgot:account:${body.data.email}`, 5, 60 * 60_000);
-  if (!accountLimit.allowed) {
-    return apiError(429, "RATE_LIMITED", "Too many password reset requests for this account. Try again later.");
-  }
+  // Over the cap we silently skip sending and still return the generic 200, so an attacker
+  // can't block the owner's recovery or learn that a limit was hit; earlier links stay valid.
+  const withinAccountCap = checkRateLimit(`auth:forgot:account:${body.data.email}`, 5, 60 * 60_000).allowed;
 
   const prisma = getPrisma();
-  const user = await prisma.user.findUnique({
-    where: { email: body.data.email },
-  });
+  const user = withinAccountCap
+    ? await prisma.user.findUnique({ where: { email: body.data.email } })
+    : null;
 
   if (user && !user.deletedAt) {
     const rawToken = generateOpaqueToken(32);

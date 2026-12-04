@@ -3,6 +3,7 @@ import {
   bucketCountForTests,
   checkRateLimit,
   getClientIp,
+  isRateLimited,
   resetRateLimiterForTests,
 } from "./rate-limit";
 
@@ -39,7 +40,35 @@ describe("getClientIp (QM-34)", () => {
   it("rejects a malformed trusted value instead of using it", () => {
     expect(getClientIp(req({ "cf-connecting-ip": "6.6.6.6, 7.7.7.7" }))).toBe("unknown");
     expect(getClientIp(req({ "cf-connecting-ip": "not-an-ip" }))).toBe("unknown");
-    expect(getClientIp(req({ "cf-connecting-ip": "2001:db8::1" }))).toBe("2001:db8::1");
+    expect(getClientIp(req({ "cf-connecting-ip": "2001:db8::1" }))).toBe("2001:db8:0:0::/64");
+  });
+});
+
+describe("getClientIp IPv6 handling (QM-34)", () => {
+  it("keys IPv6 clients on their /64, since one host usually controls the whole prefix", () => {
+    const a = getClientIp(req({ "cf-connecting-ip": "2001:db8:abcd:12:1::1" }));
+    const b = getClientIp(req({ "cf-connecting-ip": "2001:0db8:abcd:0012:ffff:ffff:ffff:fffe" }));
+    expect(a).toBe("2001:db8:abcd:12::/64");
+    expect(b).toBe(a);
+    expect(getClientIp(req({ "cf-connecting-ip": "2001:db8:abcd:13::1" }))).not.toBe(a);
+    expect(getClientIp(req({ "cf-connecting-ip": "::1" }))).toBe("0:0:0:0::/64");
+  });
+
+  it("treats IPv4-mapped IPv6 as the IPv4 address", () => {
+    expect(getClientIp(req({ "cf-connecting-ip": "::ffff:203.0.113.9" }))).toBe("203.0.113.9");
+  });
+});
+
+describe("checkRateLimit peek and failure-only counting (QM-34)", () => {
+  afterEach(() => {
+    resetRateLimiterForTests();
+  });
+
+  it("peek reports the state without consuming the budget", () => {
+    resetRateLimiterForTests();
+    for (let i = 0; i < 3; i++) expect(isRateLimited("p", 3)).toBe(false);
+    for (let i = 0; i < 3; i++) checkRateLimit("p", 3, 60_000);
+    expect(isRateLimited("p", 3)).toBe(true);
   });
 });
 

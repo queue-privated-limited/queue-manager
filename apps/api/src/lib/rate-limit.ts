@@ -50,6 +50,15 @@ export function checkRateLimit(
 }
 
 /**
+ * Reports whether `key` has used up `limit` in its current window, without consuming anything.
+ * Pair with checkRateLimit() to count only some outcomes (e.g. failed logins).
+ */
+export function isRateLimited(key: string, limit: number): boolean {
+  const bucket = buckets.get(key);
+  return Boolean(bucket && bucket.resetAt > Date.now() && bucket.count >= limit);
+}
+
+/**
  * Header set by the trusted edge proxy with the real client IP.
  *
  * Render sits behind Cloudflare, which sets `CF-Connecting-IP` to the real client and rejects
@@ -63,7 +72,28 @@ export function getClientIp(request: Request): string {
   const header = (process.env.TRUSTED_CLIENT_IP_HEADER || DEFAULT_TRUSTED_CLIENT_IP_HEADER).toLowerCase();
   const value = request.headers.get(header)?.trim();
   // A single, well-formed IP only; anything else (lists, junk) is not trusted.
-  return value && isIP(value) ? value : "unknown";
+  if (!value) return "unknown";
+  const version = isIP(value);
+  if (version === 4) return value;
+  if (version === 6) return ipv6RateLimitKey(value);
+  return "unknown";
+}
+
+/**
+ * IPv6 clients are keyed on their /64: one host or VPS usually controls the whole prefix,
+ * so full addresses would let it rotate through 2^64 fresh buckets (QM-34).
+ * IPv4-mapped addresses (::ffff:a.b.c.d) are keyed as plain IPv4.
+ */
+function ipv6RateLimitKey(address: string): string {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
+  if (mapped?.[1] && isIP(mapped[1]) === 4) return mapped[1];
+  const [head = "", tail] = address.toLowerCase().split("::");
+  const headParts = head ? head.split(":") : [];
+  const tailParts = tail ? tail.split(":") : [];
+  const zeros = Array(8 - headParts.length - tailParts.length).fill("0");
+  const hextets = tail === undefined ? headParts : [...headParts, ...zeros, ...tailParts];
+  // Normalise each hextet (drop leading zeros) so equivalent spellings share a key.
+  return `${hextets.slice(0, 4).map((h) => parseInt(h || "0", 16).toString(16)).join(":")}::/64`;
 }
 
 export function resetRateLimiterForTests(): void {

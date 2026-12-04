@@ -53,29 +53,66 @@ describe("Auth & RBAC API routes", () => {
     );
   });
 
-  // QM-34: brute force against one account is capped no matter how many IPs are used.
-  it("limits login attempts per account across rotating client IPs", async () => {
+  // QM-34: per-account login limits must stop brute force without letting an attacker lock
+  // a victim out. Only failures count, keyed on (account, client IP), plus a looser
+  // account-wide backstop for guessing spread across many IPs.
+  const loginAs = (email: string, password: string, ip: string) =>
+    loginPost(
+      new Request("http://localhost/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
+        body: JSON.stringify({ email, password }),
+      }),
+    );
+
+  async function mockLoginUser() {
+    const passwordHash = await hashPassword("Password123!");
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
-      user: { findUnique: vi.fn().mockResolvedValue(null) },
+      user: {
+        findUnique: vi.fn(async ({ where }: { where: { email: string } }) =>
+          where.email === "victim@example.com"
+            ? { id: "u_v", name: "Victim", email: "victim@example.com", passwordHash, role: "USER", deletedAt: null, serviceProfile: null }
+            : null,
+        ),
+      },
+      refreshToken: { create: vi.fn().mockResolvedValue({ id: "rt_1" }) },
     } as never);
-    const statuses: number[] = [];
-    for (let i = 0; i < 11; i++) {
-      const res = await loginPost(
-        new Request("http://localhost/api/v1/auth/login", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "CF-Connecting-IP": `203.0.113.${i + 1}` },
-          body: JSON.stringify({ email: "victim@example.com", password: `guess-${i}` }),
-        }),
-      );
-      statuses.push(res.status);
-    }
-    expect(statuses.slice(0, 10).every((s) => s === 401)).toBe(true);
-    expect(statuses[10]).toBe(429);
+  }
+
+  it("locks an attacker's IP after 10 failed logins for an account, but not the victim's", async () => {
+    await mockLoginUser();
+    const attacker: number[] = [];
+    for (let i = 0; i < 11; i++) attacker.push((await loginAs("victim@example.com", `guess-${i}`, "203.0.113.66")).status);
+    expect(attacker.slice(0, 10).every((s) => s === 401)).toBe(true);
+    expect(attacker[10]).toBe(429);
+    // The real owner, from their own IP, still logs in.
+    expect((await loginAs("victim@example.com", "Password123!", "198.51.100.7")).status).toBe(200);
   });
 
-  it("limits password reset requests per account across rotating client IPs", async () => {
+  it("does not count successful logins against the account", async () => {
+    await mockLoginUser();
+    for (let i = 0; i < 12; i++) {
+      expect((await loginAs("victim@example.com", "Password123!", "198.51.100.7")).status).toBe(200);
+    }
+  });
+
+  it("caps distributed guessing at the account-wide backstop, the same for unknown emails", async () => {
+    await mockLoginUser();
+    for (const email of ["victim@example.com", "nobody@example.com"]) {
+      const statuses: number[] = [];
+      for (let i = 0; i < 101; i++) {
+        statuses.push((await loginAs(email, `guess-${i}`, `203.0.${Math.floor(i / 250)}.${(i % 250) + 1}`)).status);
+      }
+      expect(statuses.slice(0, 100).every((s) => s === 401)).toBe(true);
+      expect(statuses[100]).toBe(429);
+    }
+  }, 30_000); // ~200 real scrypt password checks
+
+  it("silently stops sending resets past the per-account cap (same generic 200, no lockout signal)", async () => {
+    const create = vi.fn().mockResolvedValue({});
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
-      user: { findUnique: vi.fn().mockResolvedValue(null) },
+      user: { findUnique: vi.fn().mockResolvedValue({ id: "u_v", deletedAt: null }) },
+      passwordResetToken: { create },
     } as never);
     const statuses: number[] = [];
     for (let i = 0; i < 6; i++) {
@@ -83,13 +120,13 @@ describe("Auth & RBAC API routes", () => {
         new Request("http://localhost/api/v1/auth/forgot-password", {
           method: "POST",
           headers: { "Content-Type": "application/json", "CF-Connecting-IP": `203.0.113.${i + 1}` },
-          body: JSON.stringify({ email: "victim@example.com" }),
+          body: JSON.stringify({ email: "  Victim@Example.com " }),
         }),
       );
       statuses.push(res.status);
     }
-    expect(statuses.slice(0, 5).every((s) => s !== 429)).toBe(true);
-    expect(statuses[5]).toBe(429);
+    expect(statuses.every((s) => s === 200)).toBe(true);
+    expect(create).toHaveBeenCalledTimes(5);
   });
 
   it("rejects invite-operator for non-SERVICE_PROVIDER roles", async () => {
