@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
-import { ProfileDtoSchema, UpdateProfileRequestSchema, type ProfileDto } from "@qm/shared";
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
+import { useRouter } from "expo-router";
+import { ActivityIndicator, StyleSheet, Text, TextInput, View } from "react-native";
+import { DeleteAccountRequestSchema, ProfileDtoSchema, UpdateProfileRequestSchema, type ProfileDto } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
 import { Button, TextField } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
+import { PRIVACY_CONTACT_EMAIL } from "../legal/privacyPolicy";
+import { canSelfDelete, deleteAccountError } from "./deleteAccount";
 
 const ROLE_LABELS: Record<ProfileDto["role"], string> = {
   USER: "Visitor",
@@ -13,7 +16,8 @@ const ROLE_LABELS: Record<ProfileDto["role"], string> = {
 
 /** Profile tab (QM-31): account details plus a self-service phone update. */
 export function ProfileView() {
-  const { tokens } = useAuth();
+  const { tokens, signOut } = useAuth();
+  const router = useRouter();
   const [profile, setProfile] = useState<ProfileDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -22,6 +26,18 @@ export function ProfileView() {
   const [saving, setSaving] = useState(false);
   // Enter (onSubmitEditing) bypasses the disabled button, so guard against double saves.
   const inFlight = useRef(false);
+  // Account deletion (QM-50): a second step that asks for the password again.
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const deleteInFlight = useRef(false);
+  const deletePasswordRef = useRef<ComponentRef<typeof TextInput>>(null);
+
+  // Opening the delete step moves focus to the password it asks for.
+  useEffect(() => {
+    if (deleteOpen) deletePasswordRef.current?.focus();
+  }, [deleteOpen]);
 
   const load = useCallback(async () => {
     if (!tokens?.accessToken) return;
@@ -82,6 +98,40 @@ export function ProfileView() {
       inFlight.current = false;
       setSaving(false);
     }
+  }
+
+  async function handleDelete() {
+    if (deleteInFlight.current || !tokens?.accessToken) return;
+    setDeleteError(null);
+    const parsed = DeleteAccountRequestSchema.safeParse({ password: deletePassword });
+    if (!parsed.success) {
+      setDeleteError("Enter your password to confirm.");
+      return;
+    }
+    deleteInFlight.current = true;
+    setDeleting(true);
+    let failure: string;
+    try {
+      const res = await fetch(`${API_BASE_URL}/auth/me`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokens.accessToken}` },
+        body: JSON.stringify(parsed.data),
+      });
+      if (res.ok) {
+        // Leave the screen first, then drop the session. This view is gone after this, so
+        // there's no state to reset.
+        router.replace({ pathname: "/delete-account", params: { done: "1" } });
+        signOut();
+        return;
+      }
+      const body = (await res.json().catch(() => null)) as { error?: { code?: string } } | null;
+      failure = deleteAccountError(res.status, body?.error?.code);
+    } catch {
+      failure = "No connection. Check your internet and try again.";
+    }
+    deleteInFlight.current = false;
+    setDeleting(false);
+    setDeleteError(failure);
   }
 
   if (loading && !profile) {
@@ -146,6 +196,54 @@ export function ProfileView() {
         </Text>
       ) : null}
       <Button label="Save phone" loadingLabel="Saving..." loading={saving} onPress={() => void handleSave()} />
+
+      <Text style={styles.sectionTitle} accessibilityRole="header">
+        Delete account
+      </Text>
+      {!canSelfDelete(profile.role) ? (
+        <Text style={styles.body}>
+          Clinic owner accounts are deleted by request, so your clinic and staff aren't cut off. Email{" "}
+          {PRIVACY_CONTACT_EMAIL} from this account's address.
+        </Text>
+      ) : !deleteOpen ? (
+        <Button label="Delete account" variant="secondary" onPress={() => setDeleteOpen(true)} />
+      ) : (
+        <View style={styles.deleteBox}>
+          <Text style={styles.body}>
+            This permanently deletes your account and signs you out. Any queue you're in is cancelled. Your past
+            visits stay in the clinic's totals without your name or phone number. This can't be undone.
+          </Text>
+          <TextField
+            ref={deletePasswordRef}
+            label="Password"
+            hint="Enter your password to confirm"
+            value={deletePassword}
+            onChangeText={setDeletePassword}
+            error={deleteError}
+            secureTextEntry
+            autoComplete="current-password"
+            returnKeyType="done"
+            onSubmitEditing={() => void handleDelete()}
+          />
+          <Button
+            label="Delete my account permanently"
+            loadingLabel="Deleting..."
+            variant="danger"
+            loading={deleting}
+            onPress={() => void handleDelete()}
+          />
+          <Button
+            label="Cancel"
+            variant="secondary"
+            disabled={deleting}
+            onPress={() => {
+              setDeleteOpen(false);
+              setDeletePassword("");
+              setDeleteError(null);
+            }}
+          />
+        </View>
+      )}
     </View>
   );
 }
@@ -162,4 +260,6 @@ const styles = StyleSheet.create({
   muted: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
   error: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose, textAlign: "center" },
   success: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink }, // teal is reserved for live states
+  body: { fontFamily: fonts.body, fontSize: type.small, lineHeight: 20, color: colors.ink },
+  deleteBox: { gap: space.m, backgroundColor: colors.surface, borderRadius: radius.row, padding: space.l },
 });

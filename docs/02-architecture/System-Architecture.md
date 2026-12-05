@@ -35,6 +35,7 @@
   - **Login**: only failed attempts count. There are 10 per (account, IP) per 15 min, plus an account-wide backstop of 100 per hour. A correct password never uses the budget, and the 429 is the same for unknown emails. This stops brute force without letting an attacker lock the owner out from their own IP.
   - **Forgot-password**: past 5 per email per hour, no new reset is sent, but the same generic 200 is returned. The owner's earlier link keeps working and no lockout is revealed. Authenticated writes key on the user ID.
   - **Memory**: expired limiter buckets are swept every minute.
+- **Account Deletion (QM-50)**: `DELETE /api/v1/auth/me` with `{ password }`, 5 attempts per user per 15 min. In one transaction it cancels active entries, wipes name, phone, notes, age and gender from the user's queue entries (`anonymizedAt` set, `patientName` = "Deleted user"), clears alert-log error text and provider IDs, deletes the `User` (tokens, `LocationOperator` rows and provider profile cascade; entries and audit rows keep their row with the link set to null), and writes an `ACCOUNT_DELETED` audit row with no personal data. The public `/delete-account` page is the Play account-deletion URL.
 - **Idempotency & Duplicate Guard**: Online queue joins accept an `idempotencyKey` and reject duplicate active entries (`WAITING | NOTIFIED | IN_PROGRESS`) for the same `(userId, locationId, queueDate)`.
 
 ### RBAC Matrix
@@ -49,6 +50,7 @@
 | Add Walk-in User (`name, gender, age, number`) | ❌ | ✅ | ✅ *(when operator absent)* |
 | Call Next / Complete Appointment / Add Operational Notes | ❌ | ❌ | ✅ |
 | View `Insights` Tab | ❌ | ❌ | ✅ |
+| Delete Own Account (`DELETE /api/v1/auth/me`, password re-entered) | ✅ | ✅ | ❌ *(by email, so the clinic isn't orphaned)* |
 
 ---
 

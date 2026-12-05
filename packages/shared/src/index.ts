@@ -151,6 +151,12 @@ export const UpdateProfileRequestSchema = z.object({
 });
 export type UpdateProfileRequest = z.infer<typeof UpdateProfileRequestSchema>;
 
+/** Self-service account deletion (QM-50): the caller re-enters their password to confirm. */
+export const DeleteAccountRequestSchema = z.object({
+  password: z.string().min(1).max(200),
+});
+export type DeleteAccountRequest = z.infer<typeof DeleteAccountRequestSchema>;
+
 function isValidIanaTimeZone(tz: string): boolean {
   try {
     Intl.DateTimeFormat(undefined, { timeZone: tz });
