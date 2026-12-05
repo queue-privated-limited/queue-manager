@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AppState, Platform, type AppStateStatus } from "react-native";
 import { API_BASE_URL } from "../auth/AuthContext";
+import { openTextStream } from "./streamReader";
 
 interface UseQueueLiveSyncOptions {
   enabled: boolean;
@@ -100,7 +101,8 @@ export function useQueueLiveSync({
           },
         );
 
-        if (!res.ok || !res.body || typeof res.body.getReader !== "function") {
+        const stream = res.ok ? openTextStream(res) : null;
+        if (!stream) {
           controller.abort();
           if (res.ok) streamSupported = false;
           report(res.ok ? "polling" : "reconnecting");
@@ -113,14 +115,12 @@ export function useQueueLiveSync({
         attempt = 0;
         streamSupported = true;
         report("live");
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
         let buffer = "";
 
         while (!cancelled) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
+          const chunk = await stream.read();
+          if (chunk === null) break;
+          buffer += chunk;
           const frames = buffer.split("\n\n");
           buffer = frames.pop() ?? "";
           for (const frame of frames) {
