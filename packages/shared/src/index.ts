@@ -218,6 +218,8 @@ export const QueueEntryDtoSchema = z.object({
   entryType: EntryTypeSchema,
   status: QueueStatusSchema,
   positionAhead: z.number().int().min(0),
+  /** The visitor's own SMS/WhatsApp consent; only returned on their own entries (QM-57). */
+  smsConsent: z.boolean().optional(),
   notes: z.string().nullable().optional(),
   notifiedAt: z.string().datetime().nullable().optional(),
   completedAt: z.string().datetime().nullable().optional(),

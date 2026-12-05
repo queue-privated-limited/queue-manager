@@ -10,6 +10,7 @@
 2. **Timezone-Safe Queue Dates**: `queueDate` is computed using `ServiceLocation.timezone` (e.g., `Asia/Kolkata`), never server-local/UTC midnight.
 3. **PII & Non-PHI Policy (GDPR / India DPDP Act 2023)**:
    - Walk-in intake captures `smsConsent` before dispatching SMS/WhatsApp.
+   - Online joins send the visitor's own choice from the "Text me when my turn is near" switch, which starts off (QM-57). `GET /api/v1/queue/my` returns `smsConsent` on the visitor's own entries only; staff endpoints never return it.
    - `QueueEntry.notes` is strictly for **non-clinical operational notes** (e.g., *"requested callback"*, *"wheelchair needed"*), never medical diagnoses/PHI.
    - Support soft-delete (`deletedAt`) and PII anonymization (`anonymizedAt`) for retention compliance.
 

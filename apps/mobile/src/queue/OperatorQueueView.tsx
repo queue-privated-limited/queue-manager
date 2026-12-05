@@ -461,11 +461,11 @@ export function OperatorQueueView() {
         </View>
       </View>
       <View style={styles.switchRow}>
-        <Text style={styles.switchLabel}>Visitor agrees to SMS turn alerts</Text>
+        <Text style={styles.switchLabel}>Visitor agrees to SMS and WhatsApp turn alerts</Text>
         <Switch
           value={smsConsent}
           onValueChange={setSmsConsent}
-          accessibilityLabel="Visitor agrees to SMS turn alerts"
+          accessibilityLabel="Visitor agrees to SMS and WhatsApp turn alerts"
           trackColor={{ true: colors.ink, false: colors.controlBorder }}
         />
       </View>

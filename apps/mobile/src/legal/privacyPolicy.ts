@@ -17,7 +17,7 @@ export const privacyPolicy: { effectiveDate: string; intro: string; sections: Po
       paragraphs: ["We collect only what the queue needs to work:"],
       bullets: [
         "Account details: your name, email address, and a password, which we store only as a one-way hash. Organisation name for clinics and counters.",
-        "Phone number: required for visitors, so we can send turn alerts.",
+        "Phone number: needed to join a queue. We use it only for turn alerts, and only if you turn them on.",
         "Queue details: the queues you join, your token number, status and times (joined, called, completed).",
         "Walk-in details entered by front-desk staff: the visitor's name and phone number, and optionally age and gender.",
         "Visit notes: short notes staff may add to a visit. The notes field asks staff to keep them non-clinical.",
@@ -43,7 +43,7 @@ export const privacyPolicy: { effectiveDate: string; intro: string; sections: Po
     {
       heading: "SMS and WhatsApp alerts",
       paragraphs: [
-        "When your turn is near, we send an SMS and a WhatsApp message to your phone number. Visitors who join a queue in the app get these alerts automatically; walk-in visitors get them only if they agree at the desk. Each message contains your name, token number and the location. We send them through our messaging provider, Twilio, which uses this information only to deliver the messages. We keep a delivery log (channel, status, time and any error) to check that alerts arrive.",
+        "When your turn is near, we can send an SMS and a WhatsApp message to your phone number. We send them only if you agree: in the app, you turn on “Text me when my turn is near” before joining; walk-in visitors agree at the desk. You choose each time you join; to stop alerts for a visit already in progress, email us. Each message contains your name, token number and the location. We send them through our messaging provider, Twilio, which uses this information only to deliver the messages. We keep a delivery log (channel, status, time and any error) to check that alerts arrive.",
       ],
     },
     {
