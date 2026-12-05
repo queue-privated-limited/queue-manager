@@ -315,6 +315,8 @@ export const HealthResponseSchema = z.object({
   status: z.enum(["ok", "degraded"]),
   service: z.string(),
   version: z.string(),
+  /** Git commit being served, from Render's RENDER_GIT_COMMIT (QM-61); absent off Render. */
+  commit: z.string().optional(),
   timestamp: z.string().datetime(),
 });
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;
