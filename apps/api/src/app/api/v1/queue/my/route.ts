@@ -41,6 +41,7 @@ export async function GET(request: Request) {
         entryType: entry.entryType,
         status: entry.status,
         positionAhead,
+        smsConsent: entry.smsConsent,
         notifiedAt: entry.notifiedAt?.toISOString() ?? null,
         createdAt: entry.createdAt.toISOString(),
       };

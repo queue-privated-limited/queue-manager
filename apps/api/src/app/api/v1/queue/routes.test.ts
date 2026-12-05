@@ -166,6 +166,7 @@ describe("USER Queue API routes", () => {
             queueDate: new Date("2026-12-04T00:00:00.000Z"),
             entryType: "ONLINE",
             status: "WAITING",
+            smsConsent: false,
             notifiedAt: null,
             createdAt: new Date("2026-12-04T12:00:00.000Z"),
             location: { name: "Andheri West OPD" },
@@ -184,6 +185,8 @@ describe("USER Queue API routes", () => {
     const body = await res.json();
     expect(body.entries[0].positionAhead).toBe(2);
     expect(body.entries[0].locationName).toBe("Andheri West OPD");
+    // QM-57: the visitor's own consent choice, so the ticket can say whether alerts are on.
+    expect(body.entries[0].smsConsent).toBe(false);
   });
 
   it("blocks cross-user cancel (IDOR) and allows owner cancel with AuditLog", async () => {

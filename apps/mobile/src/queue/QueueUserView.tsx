@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Platform, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, StyleSheet, Switch, Text, View } from "react-native";
 import type { QueueEntryDto, ServiceLocationDto } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
 import { Button, Numeral, StatusPill } from "../ui/components";
@@ -8,6 +8,7 @@ import { useQueueLiveSync } from "./useQueueLiveSync";
 import { LiveSyncBanner } from "./LiveSyncBanner";
 import { ringProgress } from "./ringProgress";
 import { TokenRing } from "./TokenRing";
+import { alertNote, buildJoinRequest, DEFAULT_ALERTS_ON } from "./joinRequest";
 
 const ACTIVE = ["WAITING", "NOTIFIED", "IN_PROGRESS"];
 
@@ -39,6 +40,7 @@ export function QueueUserView() {
   const [error, setError] = useState<string | null>(null);
   const [joiningId, setJoiningId] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [alertsOn, setAlertsOn] = useState(DEFAULT_ALERTS_ON);
 
   const loadData = useCallback(async () => {
     if (!tokens?.accessToken) {
@@ -96,11 +98,7 @@ export function QueueUserView() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${tokens.accessToken}`,
         },
-        body: JSON.stringify({
-          locationId,
-          smsConsent: true,
-          idempotencyKey: createIdempotencyKey(locationId),
-        }),
+        body: JSON.stringify(buildJoinRequest(locationId, alertsOn, createIdempotencyKey(locationId))),
       });
       if (!res.ok) {
         setError(await readApiErrorMessage(res, "Couldn't join the queue. You may already have an active token."));
@@ -180,11 +178,7 @@ export function QueueUserView() {
             </Text>
           </View>
           <StatusPill status={entry.status} style={styles.centered} />
-          <Text style={styles.muted}>
-            {Platform.OS === "web"
-              ? "We'll send an SMS or WhatsApp when your turn is near."
-              : "We'll alert you when your turn is near."}
-          </Text>
+          <Text style={styles.muted}>{alertNote(entry.smsConsent)}</Text>
           <Button
             label="Leave queue"
             loadingLabel="Leaving..."
@@ -199,6 +193,22 @@ export function QueueUserView() {
       <Text style={styles.sectionTitle} accessibilityRole="header">
         {activeEntries.length === 0 ? "Join a queue" : "Other open queues"}
       </Text>
+      {error || locations.length === 0 ? null : (
+        <View style={styles.switchRow}>
+          <View style={styles.rowText}>
+            <Text style={styles.rowTitle}>Text me when my turn is near</Text>
+            <Text style={styles.rowMuted}>
+              SMS and WhatsApp to the phone number on your profile, for the next queue you join
+            </Text>
+          </View>
+          <Switch
+            value={alertsOn}
+            onValueChange={setAlertsOn}
+            accessibilityLabel="Text me on SMS and WhatsApp when my turn is near"
+            trackColor={{ true: colors.ink, false: colors.controlBorder }}
+          />
+        </View>
+      )}
       {error ? null : locations.length === 0 ? (
         <Text style={styles.muted}>No queues are open right now. Check back later.</Text>
       ) : (
@@ -241,6 +251,16 @@ const styles = StyleSheet.create({
   list: { backgroundColor: colors.surface, borderRadius: radius.row, paddingHorizontal: space.l },
   row: { flexDirection: "row", alignItems: "center", gap: space.m, paddingVertical: space.l, flexWrap: "wrap" },
   rowDivider: { borderTopWidth: 1, borderTopColor: colors.line },
+  switchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.m,
+    backgroundColor: colors.surface,
+    borderRadius: radius.row,
+    paddingHorizontal: space.l,
+    paddingVertical: space.m,
+    minHeight: 56,
+  },
   rowText: { flex: 1, minWidth: 160, gap: 2 },
   rowTitle: { fontFamily: fonts.semibold, fontSize: type.body, color: colors.ink },
   muted: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted, textAlign: "center" },
