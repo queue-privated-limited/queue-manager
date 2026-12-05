@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Switch, Text, View, useWindowDimensions } from "react-native";
 import { PhoneSchema, type Gender, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
-import { API_BASE_URL, useAuth } from "../auth/AuthContext";
+import { useAuth } from "../auth/AuthContext";
 import { Button, Numeral, StatusPill, TextField } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { useQueueLiveSync } from "./useQueueLiveSync";
@@ -23,7 +23,8 @@ async function readApiErrorMessage(res: Response, fallback: string): Promise<str
 
 /** Staff desk (QM-54): Now serving board, live queue rows, walk-in intake (two columns ≥900px). */
 export function OperatorQueueView() {
-  const { tokens } = useAuth();
+  const { user, authFetch } = useAuth();
+  const signedIn = Boolean(user);
   const wide = useWindowDimensions().width >= 900;
   const [locations, setLocations] = useState<ServiceLocationDto[]>([]);
   const [selectedLocationId, setSelectedLocationId] = useState<string | null>(null);
@@ -49,15 +50,13 @@ export function OperatorQueueView() {
   const [smsConsent, setSmsConsent] = useState(false);
 
   const loadLocations = useCallback(async () => {
-    if (!tokens?.accessToken) {
+    if (!signedIn) {
       setLoading(false);
       return;
     }
     setError(null);
     try {
-      const locRes = await fetch(`${API_BASE_URL}/queue/locations`, {
-        headers: { Authorization: `Bearer ${tokens.accessToken}` },
-      });
+      const locRes = await authFetch(`/queue/locations`);
       if (!locRes.ok) {
         setError(await readApiErrorMessage(locRes, "Unable to load assigned locations."));
         return;
@@ -73,18 +72,17 @@ export function OperatorQueueView() {
     } finally {
       setLoading(false);
     }
-  }, [tokens?.accessToken]);
+  }, [signedIn]);
 
   const loadLiveQueue = useCallback(
     async (locationId: string) => {
-      if (!tokens?.accessToken) return;
+      if (!signedIn) return;
       const request = queueRequests.start();
       // queueError is cleared only on success, so a persistent failure doesn't flash a
       // spinner or re-announce the alert on every poll.
       try {
-        const liveRes = await fetch(
-          `${API_BASE_URL}/queue/live?locationId=${encodeURIComponent(locationId)}`,
-          { headers: { Authorization: `Bearer ${tokens.accessToken}` } },
+        const liveRes = await authFetch(
+          `/queue/live?locationId=${encodeURIComponent(locationId)}`,
         );
         if (!liveRes.ok) {
           const message = await readApiErrorMessage(liveRes, "Unable to load live queue.");
@@ -100,7 +98,7 @@ export function OperatorQueueView() {
         if (queueRequests.isCurrent(request)) setQueueError("Network error while loading live queue.");
       }
     },
-    [tokens?.accessToken, queueRequests],
+    [signedIn, queueRequests],
   );
 
   useEffect(() => {
@@ -126,8 +124,8 @@ export function OperatorQueueView() {
   }, [selectedLocationId, loadLiveQueue]);
 
   const liveStatus = useQueueLiveSync({
-    enabled: Boolean(tokens?.accessToken && selectedLocationId),
-    accessToken: tokens?.accessToken,
+    enabled: Boolean(signedIn && selectedLocationId),
+    authFetch,
     locationId: selectedLocationId,
     onRefresh: refreshSelectedQueue,
   });
@@ -146,7 +144,7 @@ export function OperatorQueueView() {
   }
 
   async function handleWalkInSubmit() {
-    if (!tokens?.accessToken || !selectedLocationId) return;
+    if (!signedIn || !selectedLocationId) return;
     if (!patientName.trim() || !phoneNumber.trim()) {
       setError("Patient name and phone number are required.");
       return;
@@ -171,11 +169,10 @@ export function OperatorQueueView() {
     setError(null);
     setSubmitting(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/queue/walk-in`, {
+      const res = await authFetch(`/queue/walk-in`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${tokens.accessToken}`,
         },
         body: JSON.stringify({
           locationId: selectedLocationId,
@@ -204,15 +201,14 @@ export function OperatorQueueView() {
   }
 
   async function handleCallNext() {
-    if (!tokens?.accessToken || !selectedLocationId) return;
+    if (!signedIn || !selectedLocationId) return;
     setError(null);
     setCallingNext(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/queue/call-next`, {
+      const res = await authFetch(`/queue/call-next`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${tokens.accessToken}`,
         },
         body: JSON.stringify({ locationId: selectedLocationId }),
       });
@@ -232,16 +228,15 @@ export function OperatorQueueView() {
     entryId: string,
     status: "IN_PROGRESS" | "COMPLETED" | "NO_SHOW",
   ) {
-    if (!tokens?.accessToken || !selectedLocationId) return;
+    if (!signedIn || !selectedLocationId) return;
     setError(null);
     setUpdatingEntryId(entryId);
     try {
       const note = notesByEntryId[entryId]?.trim();
-      const res = await fetch(`${API_BASE_URL}/queue/${entryId}/status`, {
+      const res = await authFetch(`/queue/${entryId}/status`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${tokens.accessToken}`,
         },
         body: JSON.stringify({
           status,

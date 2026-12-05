@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { AppState, Platform, type AppStateStatus } from "react-native";
-import { API_BASE_URL } from "../auth/AuthContext";
 import { openTextStream } from "./streamReader";
 
 interface UseQueueLiveSyncOptions {
   enabled: boolean;
-  accessToken: string | null | undefined;
+  /** Authenticated fetch from useAuth: refreshes the session on 401 (QM-60). */
+  authFetch: (path: string, init?: RequestInit) => Promise<Response>;
   locationId: string | null | undefined;
   onRefresh: () => void | Promise<void>;
   pollIntervalMs?: number;
@@ -40,7 +40,7 @@ export function resolveLiveSyncStatus(
  */
 export function useQueueLiveSync({
   enabled,
-  accessToken,
+  authFetch,
   locationId,
   onRefresh,
   pollIntervalMs = 15_000,
@@ -52,7 +52,7 @@ export function useQueueLiveSync({
   useEffect(() => {
     // Reset on every (re)subscription so a previous location's state never lingers.
     setStatus("idle");
-    if (!enabled || !accessToken || !locationId) return;
+    if (!enabled || !locationId) return;
 
     let cancelled = false;
     // Web fetch exposes readable streams; native fetch doesn't. Corrected below once a response shows.
@@ -90,12 +90,11 @@ export function useQueueLiveSync({
       controller = new AbortController();
 
       try {
-        const res = await fetch(
-          `${API_BASE_URL}/queue/stream?locationId=${encodeURIComponent(locationId!)}`,
+        const res = await authFetch(
+          `/queue/stream?locationId=${encodeURIComponent(locationId!)}`,
           {
             headers: {
               Accept: "text/event-stream",
-              Authorization: `Bearer ${accessToken}`,
             },
             signal: controller.signal,
           },
@@ -158,7 +157,7 @@ export function useQueueLiveSync({
       controller?.abort();
       sub.remove();
     };
-  }, [enabled, accessToken, locationId, pollIntervalMs]);
+  }, [enabled, authFetch, locationId, pollIntervalMs]);
 
   return status;
 }

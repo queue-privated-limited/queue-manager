@@ -38,7 +38,8 @@
           "backgroundColor": "#0f172a"
         }
       ],
-      "expo-font"
+      "expo-font",
+      "expo-secure-store"
     ],
     "extra": {
       "eas": {

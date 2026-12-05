@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "expo-router";
-import { Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from "react-native";
 import type { Role } from "@qm/shared";
 import { useAuth } from "../src/auth/AuthContext";
 import { getTabsForRole, type HomeTab } from "../src/auth/roles";
@@ -19,9 +19,21 @@ const ROLE_NAMES: Record<Role, string> = {
 };
 
 export default function HomeScreen() {
-  const { user, signOut } = useAuth();
+  const { user, signOut, restoring, sessionEnded } = useAuth();
   const [activeTab, setActiveTab] = useState<HomeTab>("Queue");
   useDocumentTitle(user ? activeTab : null);
+
+  if (restoring) {
+    // Resuming a saved session (QM-60): don't flash the welcome screen at signed-in users.
+    return (
+      <Screen style={styles.welcome}>
+        <ActivityIndicator size="large" color={colors.ink} />
+        <Text style={styles.welcomeLead} accessibilityLiveRegion="polite">
+          Signing you in...
+        </Text>
+      </Screen>
+    );
+  }
 
   if (!user) {
     return (
@@ -38,6 +50,11 @@ export default function HomeScreen() {
         <Text style={styles.welcomeLead}>
           Join a queue from your phone and see your place in line, live.
         </Text>
+        {sessionEnded ? (
+          <Text style={styles.welcomeLead} accessibilityRole="alert">
+            Your session ended. Sign in again to continue.
+          </Text>
+        ) : null}
         <View style={styles.welcomeActions}>
           {/* Link asChild merges styles onto the DOM element on web; pass a flat object, not an array. */}
           <Link href="/login" asChild>

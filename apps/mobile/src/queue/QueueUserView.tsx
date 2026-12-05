@@ -33,7 +33,8 @@ const firstSeenAhead = new Map<string, number>();
 
 /** Visitor's queue (QM-53): the token ring for an active entry, then open locations as rows. */
 export function QueueUserView() {
-  const { tokens } = useAuth();
+  const { user, authFetch } = useAuth();
+  const signedIn = Boolean(user);
   const [locations, setLocations] = useState<ServiceLocationDto[]>([]);
   const [entries, setEntries] = useState<QueueEntryDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -43,7 +44,7 @@ export function QueueUserView() {
   const [alertsOn, setAlertsOn] = useState(DEFAULT_ALERTS_ON);
 
   const loadData = useCallback(async () => {
-    if (!tokens?.accessToken) {
+    if (!signedIn) {
       setLoading(false);
       return;
     }
@@ -51,9 +52,7 @@ export function QueueUserView() {
     try {
       const [locRes, myRes] = await Promise.all([
         fetch(`${API_BASE_URL}/locations?openOnly=true`),
-        fetch(`${API_BASE_URL}/queue/my`, {
-          headers: { Authorization: `Bearer ${tokens.accessToken}` },
-        }),
+        authFetch(`/queue/my`),
       ]);
 
       if (!locRes.ok || !myRes.ok) {
@@ -72,7 +71,7 @@ export function QueueUserView() {
     } finally {
       setLoading(false);
     }
-  }, [tokens?.accessToken]);
+  }, [signedIn]);
 
   useEffect(() => {
     void loadData();
@@ -81,22 +80,21 @@ export function QueueUserView() {
   const activeLocationId = entries.find((e) => ACTIVE.includes(e.status))?.locationId ?? null;
 
   const liveStatus = useQueueLiveSync({
-    enabled: Boolean(tokens?.accessToken && activeLocationId),
-    accessToken: tokens?.accessToken,
+    enabled: Boolean(signedIn && activeLocationId),
+    authFetch,
     locationId: activeLocationId,
     onRefresh: loadData,
   });
 
   async function handleJoin(locationId: string) {
-    if (!tokens?.accessToken) return;
+    if (!signedIn) return;
     setError(null);
     setJoiningId(locationId);
     try {
-      const res = await fetch(`${API_BASE_URL}/queue/join`, {
+      const res = await authFetch(`/queue/join`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${tokens.accessToken}`,
         },
         body: JSON.stringify(buildJoinRequest(locationId, alertsOn, createIdempotencyKey(locationId))),
       });
@@ -113,13 +111,12 @@ export function QueueUserView() {
   }
 
   async function handleCancel(entryId: string) {
-    if (!tokens?.accessToken) return;
+    if (!signedIn) return;
     setError(null);
     setCancellingId(entryId);
     try {
-      const res = await fetch(`${API_BASE_URL}/queue/${entryId}/cancel`, {
+      const res = await authFetch(`/queue/${entryId}/cancel`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${tokens.accessToken}` },
       });
       if (!res.ok) {
         setError(await readApiErrorMessage(res, "Couldn't leave the queue."));

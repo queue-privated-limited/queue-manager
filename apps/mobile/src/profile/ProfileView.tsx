@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ComponentRef } from "rea
 import { useRouter } from "expo-router";
 import { ActivityIndicator, StyleSheet, Text, TextInput, View } from "react-native";
 import { DeleteAccountRequestSchema, ProfileDtoSchema, UpdateProfileRequestSchema, type ProfileDto } from "@qm/shared";
-import { API_BASE_URL, useAuth } from "../auth/AuthContext";
+import { useAuth } from "../auth/AuthContext";
 import { Button, TextField } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { PRIVACY_CONTACT_EMAIL } from "../legal/privacyPolicy";
@@ -16,7 +16,8 @@ const ROLE_LABELS: Record<ProfileDto["role"], string> = {
 
 /** Profile tab (QM-31): account details plus a self-service phone update. */
 export function ProfileView() {
-  const { tokens, signOut } = useAuth();
+  const { user, signOut, authFetch } = useAuth();
+  const signedIn = Boolean(user);
   const router = useRouter();
   const [profile, setProfile] = useState<ProfileDto | null>(null);
   const [loading, setLoading] = useState(true);
@@ -40,13 +41,11 @@ export function ProfileView() {
   }, [deleteOpen]);
 
   const load = useCallback(async () => {
-    if (!tokens?.accessToken) return;
+    if (!signedIn) return;
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await fetch(`${API_BASE_URL}/auth/me`, {
-        headers: { Authorization: `Bearer ${tokens.accessToken}` },
-      });
+      const res = await authFetch(`/auth/me`);
       if (!res.ok) {
         setLoadError("Unable to load your profile.");
         return;
@@ -59,14 +58,14 @@ export function ProfileView() {
     } finally {
       setLoading(false);
     }
-  }, [tokens?.accessToken]);
+  }, [signedIn]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   async function handleSave() {
-    if (inFlight.current || !tokens?.accessToken) return;
+    if (inFlight.current || !signedIn) return;
     setSaveMessage(null);
     const parsed = UpdateProfileRequestSchema.safeParse({ phone });
     if (!parsed.success) {
@@ -76,11 +75,10 @@ export function ProfileView() {
     inFlight.current = true;
     setSaving(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/auth/me`, {
+      const res = await authFetch(`/auth/me`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${tokens.accessToken}`,
         },
         body: JSON.stringify(parsed.data),
       });
@@ -101,7 +99,7 @@ export function ProfileView() {
   }
 
   async function handleDelete() {
-    if (deleteInFlight.current || !tokens?.accessToken) return;
+    if (deleteInFlight.current || !signedIn) return;
     setDeleteError(null);
     const parsed = DeleteAccountRequestSchema.safeParse({ password: deletePassword });
     if (!parsed.success) {
@@ -112,9 +110,9 @@ export function ProfileView() {
     setDeleting(true);
     let failure: string;
     try {
-      const res = await fetch(`${API_BASE_URL}/auth/me`, {
+      const res = await authFetch(`/auth/me`, {
         method: "DELETE",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokens.accessToken}` },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(parsed.data),
       });
       if (res.ok) {

@@ -5,7 +5,7 @@ import type {
   InsightsSummaryDto,
   ServiceLocationDto,
 } from "@qm/shared";
-import { API_BASE_URL, useAuth } from "../auth/AuthContext";
+import { useAuth } from "../auth/AuthContext";
 import { Button, Numeral } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { entryMix } from "./entryMix";
@@ -20,7 +20,8 @@ async function readApiErrorMessage(res: Response, fallback: string): Promise<str
 }
 
 export function InsightsView() {
-  const { tokens } = useAuth();
+  const { user, authFetch } = useAuth();
+  const signedIn = Boolean(user);
   const [range, setRange] = useState<InsightsRange>("7d");
   const [locations, setLocations] = useState<ServiceLocationDto[]>([]);
   const [selectedLocationId, setSelectedLocationId] = useState<string | null>(null);
@@ -30,11 +31,9 @@ export function InsightsView() {
   const [error, setError] = useState<string | null>(null);
 
   const loadLocations = useCallback(async () => {
-    if (!tokens?.accessToken) return;
+    if (!signedIn) return;
     try {
-      const res = await fetch(`${API_BASE_URL}/queue/locations`, {
-        headers: { Authorization: `Bearer ${tokens.accessToken}` },
-      });
+      const res = await authFetch(`/queue/locations`);
       if (res.ok) {
         const data = (await res.json()) as { locations: ServiceLocationDto[] };
         setLocations(data.locations ?? []);
@@ -42,10 +41,10 @@ export function InsightsView() {
     } catch {
       // Non-fatal: insights can still load for all locations
     }
-  }, [tokens?.accessToken]);
+  }, [signedIn]);
 
   const loadInsights = useCallback(async () => {
-    if (!tokens?.accessToken) {
+    if (!signedIn) {
       setLoading(false);
       return;
     }
@@ -55,9 +54,7 @@ export function InsightsView() {
       if (selectedLocationId) {
         params.set("locationId", selectedLocationId);
       }
-      const res = await fetch(`${API_BASE_URL}/insights?${params.toString()}`, {
-        headers: { Authorization: `Bearer ${tokens.accessToken}` },
-      });
+      const res = await authFetch(`/insights?${params.toString()}`);
       if (!res.ok) {
         setError(await readApiErrorMessage(res, "Unable to load insights."));
         return;
@@ -69,7 +66,7 @@ export function InsightsView() {
     } finally {
       setLoading(false);
     }
-  }, [tokens?.accessToken, range, selectedLocationId]);
+  }, [signedIn, range, selectedLocationId]);
 
   useEffect(() => {
     void loadLocations();

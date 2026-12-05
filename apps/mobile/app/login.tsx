@@ -54,7 +54,7 @@ export default function LoginScreen() {
         });
         return;
       }
-      signIn(AuthResponseSchema.parse(data));
+      await signIn(AuthResponseSchema.parse(data));
       goHomeAfterAuth(router);
     } catch {
       setErrors({ _form: "No connection. Check your internet and try again." });
@@ -102,9 +102,6 @@ export default function LoginScreen() {
         <Link href="/forgot-password" style={styles.link}>
           Forgot your password?
         </Link>
-        {Platform.OS === "web" ? (
-          <Text style={styles.note}>For your security, refreshing the page signs you out.</Text>
-        ) : null}
         <Link href="/privacy" style={styles.link}>
           Privacy policy
         </Link>
@@ -120,5 +117,4 @@ const styles = StyleSheet.create({
   formError: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose },
   // 20px line + 2 × 12px padding = 44px touch target.
   link: { fontFamily: fonts.medium, fontSize: type.small, lineHeight: 20, color: colors.ink, textDecorationLine: "underline", alignSelf: "center", paddingVertical: space.m, paddingHorizontal: space.s },
-  note: { fontFamily: fonts.body, fontSize: type.caption, color: colors.muted, textAlign: "center" },
 });
