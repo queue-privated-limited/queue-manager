@@ -6,6 +6,7 @@ import * as prismaModule from "@/lib/prisma";
 import { POST as registerPost } from "./register/route";
 import { POST as loginPost } from "./login/route";
 import { POST as forgotPost } from "./forgot-password/route";
+import * as resendModule from "@/lib/email/resend";
 import { POST as refreshPost } from "./refresh/route";
 import { POST as resetPost } from "./reset-password/route";
 import { POST as inviteOperatorPost } from "./invite-operator/route";
@@ -120,9 +121,16 @@ describe("Auth & RBAC API routes", () => {
   it("silently stops sending resets past the per-account cap (same generic 200, no lockout signal)", async () => {
     const create = vi.fn().mockResolvedValue({});
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
-      user: { findUnique: vi.fn().mockResolvedValue({ id: "u_v", deletedAt: null }) },
+      user: {
+        findUnique: vi
+          .fn()
+          .mockResolvedValue({ id: "u_v", name: "Victim", email: "victim@example.com", deletedAt: null }),
+      },
       passwordResetToken: { create },
     } as never);
+    const previousWebAppUrl = process.env.WEB_APP_URL;
+    process.env.WEB_APP_URL = "https://app.example.com";
+    const send = vi.spyOn(resendModule, "sendEmail").mockResolvedValue({ ok: true });
     const statuses: number[] = [];
     for (let i = 0; i < 6; i++) {
       const res = await forgotPost(
@@ -136,6 +144,10 @@ describe("Auth & RBAC API routes", () => {
     }
     expect(statuses.every((s) => s === 200)).toBe(true);
     expect(create).toHaveBeenCalledTimes(5);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(send).toHaveBeenCalledTimes(5);
+    if (previousWebAppUrl === undefined) delete process.env.WEB_APP_URL;
+    else process.env.WEB_APP_URL = previousWebAppUrl;
   });
 
   it("rejects invite-operator for non-SERVICE_PROVIDER roles", async () => {
@@ -314,5 +326,47 @@ describe("Auth & RBAC API routes", () => {
 
     const res = await resetPost(req);
     expect(res.status).toBe(400);
+  });
+
+  // QM-56 review: once a reset succeeds, every other outstanding link for the account dies too.
+  it("invalidates the user's other reset links and revokes sessions on a successful reset", async () => {
+    const tokenUpdateMany = vi
+      .fn()
+      .mockResolvedValueOnce({ count: 1 }) // claim this link
+      .mockResolvedValueOnce({ count: 2 }); // retire the rest
+    const tx = {
+      passwordResetToken: { updateMany: tokenUpdateMany },
+      user: { update: vi.fn().mockResolvedValue({}) },
+      refreshToken: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    };
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      passwordResetToken: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "prt_1",
+          userId: "u_1",
+          usedAt: null,
+          expiresAt: new Date(Date.now() + 60_000),
+          user: { id: "u_1", deletedAt: null },
+        }),
+      },
+      $transaction: vi.fn(async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx)),
+    } as never);
+
+    const res = await resetPost(
+      new Request("http://localhost/api/v1/auth/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: "c".repeat(32), newPassword: "NewSecurePassword123!" }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(tokenUpdateMany).toHaveBeenNthCalledWith(2, {
+      where: { userId: "u_1", usedAt: null },
+      data: { usedAt: expect.any(Date) },
+    });
+    expect(tx.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: { userId: "u_1", revokedAt: null },
+      data: { revokedAt: expect.any(Date) },
+    });
   });
 });
