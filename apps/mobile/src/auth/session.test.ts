@@ -160,8 +160,10 @@ describe("session", () => {
     api.expireAccessToken();
     const pending = s.authFetch("/queue/my");
     await new Promise<void>((r) => setTimeout(() => r(), 0));
-    await s.signOut();
+    const signingOut = s.signOut(); // the UI updates at once; sign-out then waits for the refresh
+    expect(s.current()).toBeNull();
     release();
+    await signingOut;
     await pending;
     expect(s.current()).toBeNull();
     expect(storage.data).toEqual({});
@@ -288,5 +290,74 @@ describe("session", () => {
     await signingIn;
     expect(s.current()).toBeNull();
     expect(storage.data).toEqual({});
+  });
+
+  // QM-82: sign-out also revokes the refresh token on the server, best effort.
+  it("signOut asks the server to revoke the refresh token after clearing the device", async () => {
+    const api = fakeApi();
+    const storage = memoryStorage();
+    const s = createSession({ baseUrl: BASE, storage, fetchImpl: api.fetchImpl });
+    await s.signIn(authResponse(1));
+    await s.signOut();
+    expect(storage.data).toEqual({});
+    const logoutCall = api.fetchImpl.mock.calls.find((c) => String(c[0]).endsWith("/auth/logout"));
+    expect(logoutCall).toBeDefined();
+    expect(JSON.parse(String(logoutCall![1]?.body))).toEqual({ refreshToken: "refresh-1-xxxxxxxxxxxx" });
+  });
+
+  it("signOut still signs out on the device when the server can't be reached", async () => {
+    const storage = memoryStorage();
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.endsWith("/auth/logout")) throw new TypeError("Network request failed");
+      return json(200, {});
+    });
+    const s = createSession({ baseUrl: BASE, storage, fetchImpl });
+    await s.signIn(authResponse(1));
+    await expect(s.signOut()).resolves.toBeUndefined();
+    expect(s.current()).toBeNull();
+    expect(storage.data).toEqual({});
+  });
+
+  // QM-82 review: never post a token whose rotation is pending; revoke the rotated one instead.
+  it("signing out during a refresh revokes the rotated token, never the one being rotated", async () => {
+    let release!: () => void;
+    const api = fakeApi({ holdRefresh: new Promise<void>((r) => (release = () => r())) });
+    const s = createSession({ baseUrl: BASE, storage: memoryStorage(), fetchImpl: api.fetchImpl });
+    await s.signIn(authResponse(1));
+    api.expireAccessToken();
+    const pending = s.authFetch("/queue/my");
+    await new Promise<void>((r) => setTimeout(() => r(), 0));
+    const signingOut = s.signOut();
+    // While the refresh is pending, nothing has been posted to logout yet.
+    expect(api.fetchImpl.mock.calls.some((c) => String(c[0]).endsWith("/auth/logout"))).toBe(false);
+    release();
+    await signingOut;
+    await pending;
+    const logoutBodies = api.fetchImpl.mock.calls
+      .filter((c) => String(c[0]).endsWith("/auth/logout"))
+      .map((c) => JSON.parse(String(c[1]?.body)).refreshToken);
+    expect(logoutBodies).toEqual(["refresh-2-xxxxxxxxxxxx"]);
+    expect(s.current()).toBeNull();
+  });
+
+  it("clears the device before calling the server on sign-out", async () => {
+    const storage = memoryStorage();
+    let stateAtLogout: unknown = "unset";
+    let storedAtLogout: unknown = "unset";
+    const s = createSession({
+      baseUrl: BASE,
+      storage,
+      fetchImpl: async (url: string) => {
+        if (url.endsWith("/auth/logout")) {
+          stateAtLogout = s.current();
+          storedAtLogout = { ...storage.data };
+        }
+        return new Response(null, { status: 204 });
+      },
+    });
+    await s.signIn(authResponse(1));
+    await s.signOut();
+    expect(stateAtLogout).toBeNull();
+    expect(storedAtLogout).toEqual({});
   });
 });

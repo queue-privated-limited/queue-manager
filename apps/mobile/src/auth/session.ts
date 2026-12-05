@@ -84,6 +84,19 @@ export function createSession({
     await forget();
   }
 
+  /** Ask the server to revoke a refresh token (QM-82). Best effort: failures leave it to expire. */
+  async function revoke(refreshToken: string) {
+    try {
+      await fetchImpl(`${baseUrl}/auth/logout`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken }),
+      });
+    } catch {
+      // the token expires on its own
+    }
+  }
+
   async function doRefresh(refreshToken: string, gen: number): Promise<RefreshOutcome> {
     let res: Response;
     try {
@@ -102,7 +115,12 @@ export function createSession({
       return "invalid";
     }
     const parsed = AuthResponseSchema.safeParse(await res.json().catch(() => null));
-    if (gen !== generation) return "invalid";
+    if (gen !== generation) {
+      // Signed out (or in again) while this refresh was running: the server just issued a token
+      // nobody will use, so revoke it rather than leave it valid until it expires (QM-82).
+      if (parsed.success) await revoke(parsed.data.tokens.refreshToken);
+      return "invalid";
+    }
     if (!parsed.success) {
       // A 200 means the old token is already spent, so keeping it would trip reuse detection.
       await clear("expired");
@@ -154,7 +172,21 @@ export function createSession({
       generation += 1;
       await apply(session);
     },
-    signOut: () => clear("user"),
+    /** Clears the device first (instant, works offline), then asks the server to revoke the token (QM-82). */
+    async signOut() {
+      const refreshToken = state?.refreshToken;
+      // A refresh may be rotating this very token. Posting it now could look like token reuse to
+      // the server and revoke every session on every device, so let the refresh finish first.
+      const pending = inFlight?.generation === generation ? inFlight.promise : null;
+      await clear("user");
+      if (!refreshToken) return;
+      if (pending) {
+        // If it landed, doRefresh already revoked the token it was given. If it never reached
+        // the server ("network"), the old token is still live: revoke that.
+        if ((await pending) !== "network") return;
+      }
+      await revoke(refreshToken);
+    },
     authFetch,
     /** On launch: resume a stored session. True when the user is signed in afterwards. */
     async restore(): Promise<boolean> {
