@@ -7,7 +7,9 @@ services:
     dockerfilePath: ./apps/api/Dockerfile
     dockerContext: .
     healthCheckPath: /api/v1/health
-    autoDeploy: true
+    # QM-61: deploys come from .github/workflows/deploy-migrate.yml, which migrates the database
+    # first and then calls the deploy hook for that exact commit. Auto-deploy would race it.
+    autoDeployTrigger: "off"
     envVars:
       - key: NODE_ENV
         value: production
@@ -48,7 +50,7 @@ services:
     runtime: static
     buildCommand: npm ci && npm run build --workspace=@qm/shared && npm run build:web --workspace=@qm/mobile
     staticPublishPath: ./apps/mobile/dist
-    autoDeploy: true
+    autoDeployTrigger: commit # static web app: no migrations, so it deploys on every push
     previews:
       generation: "off"
     envVars:

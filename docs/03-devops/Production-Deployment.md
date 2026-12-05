@@ -18,13 +18,33 @@ The same Blueprint ([render.yaml](../../render.yaml)) defines `queue-manager-web
 2. A `/* → /index.html` rewrite makes deep links like `/login` work, and security headers (`nosniff`, `Referrer-Policy`, `frame-ancestors 'none'`) apply to every path.
 3. The site's URL (`https://queue-manager-web-q4co.onrender.com`; Render adds a random suffix) is set in the API's `CORS_ALLOWED_ORIGINS` in `render.yaml`; browsers on any other origin can't call the API.
 
-## 3. Run Migrations & Seed
-Add `DATABASE_URL` (and optionally `RENDER_DEPLOY_HOOK_URL`, plus `SEED_DEMO_PASSWORD` if seeding) as GitHub Actions secrets, then run **Actions → Production Migrate & Deploy** (`seed: true` for initial demo data), or run locally:
+## 3. Migrations & Deploys (`QM-61`)
+
+The API **never auto-deploys** (`autoDeployTrigger: "off"` in `render.yaml`). Instead, **Actions → Production Migrate & Deploy** (`.github/workflows/deploy-migrate.yml`) runs on every push to `main` that can change the API image or schema (`apps/api`, `packages/shared`, `package.json`, `package-lock.json`, `tsconfig.base.json`, `.dockerignore`, `render.yaml`, or the workflow itself). Each run does four things:
+
+1. **Preflight.** Checks the `DATABASE_URL` and `RENDER_DEPLOY_HOOK_URL` secrets *before* touching the database. If `main` has since moved on with newer API changes, it skips: the newer commit's run deploys them, so an old run can never roll the API back.
+2. **Migrate.** Runs `prisma migrate deploy` against Neon.
+3. **Deploy.** Calls the Render deploy hook with `&ref=<that commit>`, so exactly the migrated commit goes live.
+4. **Wait.** Polls `/api/v1/health` until it reports that commit (from Render's `RENDER_GIT_COMMIT`). If the build or health check fails, the run turns red within 30 minutes instead of passing silently.
+
+Only one run executes at a time, and none is cancelled mid-migration. A newer pending run may replace an older pending one, which is fine, because the newer commit contains the older one's changes. The static web app has no migrations and still deploys on every push (`autoDeployTrigger: commit`).
+
+**Migration rule (expand, then contract).** The previous API version keeps serving between the migration and the deploy, so every migration must work with both versions:
+- Add columns as nullable or with a default; add tables freely.
+- Never rename or drop a column the live code reads in the same release. First ship the code that stops using it, and wait for that run to finish green (deployed and serving). Only then drop the column in a later migration.
+
+**Operating notes:**
+- Don't use **Re-run** on an old run to roll back. The preflight skips it anyway. Roll back by reverting the commit on `main`, or use Render's rollback when it's safe for the current schema.
+- A red run *after* the migrate step means the schema is ahead of the code. Fix forward quickly: the old code is still serving against the new schema, which is fine only if the migration was backward-compatible.
+- After changing `render.yaml`, confirm in the Render dashboard that the API's Auto-Deploy is **Off** and the web app's is **On Commit** (Blueprint sync).
+
+To re-run, or to seed demo data (`seed: true`, needs `SEED_DEMO_PASSWORD`), start the workflow manually from the Actions tab, on `main`. Runs from other branches are skipped. A seed run fails, rather than silently skipping, if `main` moved on with API changes while it waited; dispatch it again from the latest `main`. To run migrations locally:
+
 ```bash
 DATABASE_URL="postgresql://..." npm run db:deploy --workspace=@qm/api
 DATABASE_URL="postgresql://..." SEED_DEMO_PASSWORD="<random-strong-password>" npm run db:seed --workspace=@qm/api
 ```
-> The repo is public, so never seed production with the default `SEED_DEMO_PASSWORD` (`DemoPass123!`) — it would expose working demo `OPERATOR` / `SERVICE_PROVIDER` logins.
+> The repo is public, so never seed production with the default `SEED_DEMO_PASSWORD` (`DemoPass123!`): it would expose working demo `OPERATOR` / `SERVICE_PROVIDER` logins.
 
 ## 4. Verify Live Deployment
 ```bash

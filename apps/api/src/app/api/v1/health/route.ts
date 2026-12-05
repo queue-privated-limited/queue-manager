@@ -10,6 +10,8 @@ export async function GET() {
     status: "ok",
     service: "queue-manager-api",
     version,
+    // Lets the deploy workflow confirm production serves the commit it just migrated (QM-61).
+    commit: process.env.RENDER_GIT_COMMIT || undefined,
     timestamp: new Date().toISOString(),
   });
 
