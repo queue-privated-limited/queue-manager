@@ -34,6 +34,13 @@ services:
         sync: false
       - key: PUSH_DISPATCH_WEBHOOK_SECRET
         sync: false
+      # Password reset emails (QM-56) via Resend. Set both in the dashboard; until then no reset email is sent.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM # e.g. "Queue Manager <no-reply@yourdomain>", a sender on a domain verified in Resend
+        sync: false
+      - key: WEB_APP_URL # where the reset link points (the web app's /reset-password screen)
+        value: https://queue-manager-web-q4co.onrender.com
 
   # Web app (QM-29, ADR-002): Expo for Web static export on Render's free CDN.
   - type: web

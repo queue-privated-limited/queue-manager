@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { ForgotPasswordRequestSchema } from "@qm/shared";
 import { API_BASE_URL } from "../src/auth/AuthContext";
+import { forgotPasswordOutcome } from "../src/auth/resetPassword";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Button, Screen, TextField } from "../src/ui/components";
 import { layout } from "../src/ui/layout";
@@ -30,12 +31,12 @@ export default function ForgotPasswordScreen() {
     inFlight.current = true;
     setSubmitting(true);
     try {
-      await fetch(`${API_BASE_URL}/auth/forgot-password`, {
+      const res = await fetch(`${API_BASE_URL}/auth/forgot-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(parsed.data),
       });
-      setStatus({ ok: true, text: "If an account exists for that email, we've sent a reset link. Check your inbox." });
+      setStatus(forgotPasswordOutcome(res.status));
     } catch {
       setStatus({ ok: false, text: "No connection. Check your internet and try again." });
     } finally {

@@ -31,3 +31,19 @@ DATABASE_URL="postgresql://..." SEED_DEMO_PASSWORD="<random-strong-password>" np
 curl -sf https://queue-manager-api-q4co.onrender.com/api/v1/health  # live service (Blueprint adds a random suffix)
 ```
 Then execute the multi-role smoke checks in [Staging-Smoke-Test-v0.1.0.md](../05-qa/Staging-Smoke-Test-v0.1.0.md).
+
+## Password reset email (`QM-56`)
+
+Forgot-password emails a one-time link (valid 15 minutes) to the web app's `/reset-password` screen through [Resend](https://resend.com). Until `RESEND_API_KEY`, `EMAIL_FROM` and `WEB_APP_URL` are all set, no email is sent and the API logs `reset email not sent: EMAIL_NOT_CONFIGURED`.
+
+1. Create a Resend account and verify a sending domain (Resend → Domains, then add the DNS records it shows). Without a verified domain, Resend only delivers test emails to the account owner's own address.
+2. Create an API key with **Sending access** only.
+3. In Render → `queue-manager-api-q4co` → Environment, set:
+   - `RESEND_API_KEY`: the key. Never commit it or paste it into chats or agent sessions.
+   - `EMAIL_FROM`: e.g. `Queue Manager <no-reply@yourdomain>`, on the verified domain.
+   - `WEB_APP_URL` comes from `render.yaml` (`https://queue-manager-web-q4co.onrender.com`).
+4. Check it: on the web app, choose **Forgot your password?**, enter your own account's email, open the link, and set a new password.
+
+Notes:
+- Set both variables **before** a release that people rely on. The forgot-password screen always says "If an account exists… we've sent a reset link", because saying otherwise would reveal which emails have accounts, so the UI can't signal that email is unconfigured.
+- The link opens the web app (also from a phone), and the reset happens there. The native app has no app links configured. After a successful reset, every other outstanding reset link for the account stops working, and other devices are signed out within 15 minutes (access tokens expire; refresh tokens are revoked at once).

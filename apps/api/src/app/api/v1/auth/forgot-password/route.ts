@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { ForgotPasswordRequestSchema } from "@qm/shared";
 import { generateOpaqueToken, hashToken } from "@/lib/auth/password";
+import { buildPasswordResetEmail, RESET_LINK_MINUTES } from "@/lib/email/passwordReset";
+import { sendEmail } from "@/lib/email/resend";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
-const RESET_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const RESET_TTL_MS = RESET_LINK_MINUTES * 60 * 1000;
 
 export async function POST(request: Request) {
   const ip = getClientIp(request);
@@ -36,7 +38,16 @@ export async function POST(request: Request) {
         expiresAt: new Date(Date.now() + RESET_TTL_MS),
       },
     });
-    // Email/SMS delivery adapter is wired in QM-15; never return rawToken in HTTP response
+    // QM-56: email the one-time link. Not awaited, so the slow part (the call to Resend) doesn't
+    // make a real account answer noticeably slower than an unknown one. Never return or log rawToken.
+    const email = buildPasswordResetEmail({ to: user.email, token: rawToken });
+    if (!email) {
+      console.warn("[forgot-password] reset email not sent: EMAIL_NOT_CONFIGURED (WEB_APP_URL)");
+    } else {
+      void sendEmail(email).then((result) => {
+        if (!result.ok) console.warn(`[forgot-password] reset email not sent: ${result.error}`);
+      });
+    }
   }
 
   // Always return 200 to prevent account enumeration

@@ -34,7 +34,7 @@ export const privacyPolicy: { effectiveDate: string; intro: string; sections: Po
       heading: "How we use it",
       paragraphs: ["We use your information only to run Queue Manager:"],
       bullets: [
-        "to sign you in and keep your account secure;",
+        "to sign you in, keep your account secure and email you a link if you ask to reset your password;",
         "to show your place in the queue, and to show staff the live queue they manage;",
         "to send turn alerts (see below);",
         "to give clinics and counters totals for their own queues, such as people served, average wait and no-show rate.",
@@ -53,7 +53,7 @@ export const privacyPolicy: { effectiveDate: string; intro: string; sections: Po
       ],
       bullets: [
         "the clinic or counter whose queue you join, and its staff, who see your name, token, status and times, your age and gender if given, and any visit notes, so they can serve you. The clinic also sees totals for its own queues;",
-        "service providers that run Queue Manager for us: Render (hosting; our servers are in Singapore and the website is served through its global network), Neon (database, in Singapore) and Twilio (SMS and WhatsApp). They may only use the data to provide their service to us;",
+        "service providers that run Queue Manager for us: Render (hosting; our servers are in Singapore and the website is served through its global network), Neon (database, in Singapore), Twilio (SMS and WhatsApp) and Resend (password reset emails). They may only use the data to provide their service to us;",
         "authorities, if the law requires it.",
       ],
     },

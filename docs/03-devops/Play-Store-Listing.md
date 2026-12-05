@@ -61,7 +61,7 @@ Screenshots, in listing order:
 | Data type | Collected | Shared | Purpose | Optional? |
 | :--- | :--- | :--- | :--- | :--- |
 | Name | Yes | No¹ | Account management, app functionality (queue display) | Required |
-| Email address | Yes | No | Account management (sign-in) | Required |
+| Email address | Yes | No | Account management (sign-in, password reset emails via Resend) | Required |
 | Phone number | Yes | No¹ | App functionality (turn alerts via SMS/WhatsApp) | Required for visitors |
 | Other info (age, gender of walk-ins) | Yes | No | App functionality (operator intake) | Optional |
 | App activity: other actions (queue joins, timestamps) | Yes | No | App functionality, analytics (provider insights) | Required |

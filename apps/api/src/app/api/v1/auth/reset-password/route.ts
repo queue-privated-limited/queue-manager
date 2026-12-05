@@ -45,6 +45,11 @@ export async function POST(request: Request) {
       data: { usedAt: now },
     });
     if (claimed.count === 0) return false;
+    // QM-56: retire every other outstanding link for this account, so a second email can't be used.
+    await tx.passwordResetToken.updateMany({
+      where: { userId: resetRecord.userId, usedAt: null },
+      data: { usedAt: now },
+    });
 
     await tx.user.update({
       where: { id: resetRecord.userId },

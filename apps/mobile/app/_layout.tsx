@@ -48,6 +48,7 @@ export default function RootLayout() {
           <Stack.Screen name="login" options={{ title: "Sign in" }} />
           <Stack.Screen name="register" options={{ title: "Create account" }} />
           <Stack.Screen name="forgot-password" options={{ title: "Reset password" }} />
+          <Stack.Screen name="reset-password" options={{ title: "New password" }} />
           <Stack.Screen name="privacy" options={{ title: "Privacy policy" }} />
           <Stack.Screen name="delete-account" options={{ title: "Delete account" }} />
         </Stack>
