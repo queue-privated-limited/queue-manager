@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-05
+
+### Added
+- **Account deletion (`QM-50`)**: visitors and front-desk staff can delete their account from the Profile tab after re-entering their password. In one transaction it cancels active tickets, removes name, phone, notes, age and gender from past visits (clinic totals stay anonymous), clears alert-log details, deletes the account and its sign-ins, and writes an audit record with no personal data. Clinic owners delete by email, so their clinic isn't orphaned. The public `/delete-account` page is the account-deletion link that Google Play requires.
+- **Privacy policy (`QM-46`)**: a public `/privacy` page, linked from sign-in and registration, for Q Private Limited. It describes only what the app actually does.
+- **Password reset email (`QM-56`)**: forgot-password now emails a one-time link (15 minutes) through Resend from `no-reply@mail.shubham-yadav.in`, and a new `/reset-password` screen sets the new password. A successful reset retires every other outstanding link. The email holds no user-supplied text, and the response time doesn't reveal whether an account exists.
+
+### Fixed
+- **Alert consent (`QM-57`)**: online joins no longer send SMS or WhatsApp without asking. Visitors turn on "Text me when my turn is near", which is off by default, and their ticket shows whether alerts are on. A migration turned alerts off for tickets that were still active and had been opted in without asking. The walk-in switch now names both SMS and WhatsApp.
+- **Forgot-password copy (`QM-56`)**: the screen says a link was sent only when the request succeeded.
+
+### Changed
+- **TypeScript 6 (`QM-47`)**: `typescript ~6.0.3` everywhere, so `expo doctor` passes all 20 checks. `@qm/shared` uses `Node16` resolution and still outputs CommonJS. Live-sync streaming is now detected at runtime.
+
 ## [0.4.0] - 2026-12-05
 
 ### Added
