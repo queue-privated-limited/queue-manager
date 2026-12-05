@@ -17,7 +17,7 @@ ADR-001 rejected a **PWA-only** client because it has no store presence and no r
 
 The current mobile code is web-compatible as it stands:
 - **No native-only modules:** dependencies are only `expo-router`, `expo-constants`, `expo-linking` and `expo-status-bar`.
-- **In-memory auth:** tokens live only in React state (`AuthContext`).
+- **Auth:** tokens are managed by the session manager; see [ADR-003](ADR-003-Persistent-Sessions.md) (originally in-memory only).
 - **Browser-compatible live sync:** `useQueueLiveSync` uses `fetch` streaming with a polling fallback, and both work in browsers.
 
 ## Decision
@@ -33,7 +33,7 @@ The current mobile code is web-compatible as it stands:
    - It answers `OPTIONS` preflight with `204`.
    - **No wildcard and no cookies.** Auth stays as Bearer tokens, so `Allow-Credentials` isn't needed.
    - Requests without an `Origin` header (native apps, curl) are unaffected. CORS is a browser control, and server-side auth/RBAC remains the real enforcement.
-4. **Token storage on web: memory only** (same as native today). Tokens are never written to `localStorage` or `sessionStorage`, which limits what an XSS attack can steal. A page refresh returns the user to login. Persistent web sessions need a separate decision, such as an httpOnly refresh cookie, and are out of scope.
+4. **Token storage on web: memory only** (same as native today). *Superseded by [ADR-003](ADR-003-Persistent-Sessions.md) (`QM-60`): the refresh token now lives in the tab's `sessionStorage`, and sessions refresh automatically.* Tokens are never written to `localStorage` or `sessionStorage`, which limits what an XSS attack can steal. A page refresh returns the user to login. Persistent web sessions need a separate decision, such as an httpOnly refresh cookie, and are out of scope.
 5. **Notifications on web:** no Web Push or PWA install in this epic. Web users still receive SMS/WhatsApp turn alerts.
 
 ## Alternatives Considered
@@ -54,7 +54,7 @@ The current mobile code is web-compatible as it stands:
 - **Negative:**
   - Web-specific layout and accessibility work (max-width container, keyboard focus).
   - The API now needs a per-environment CORS allowlist (`CORS_ALLOWED_ORIGINS`) maintained in `render.yaml` and `.env.example`.
-  - A page refresh logs web users out until persistent sessions are decided.
+  - ~~A page refresh logs web users out until persistent sessions are decided.~~ Resolved by ADR-003: a reload keeps the session.
 - **New env vars:**
   - `CORS_ALLOWED_ORIGINS` on the API.
   - `EXPO_PUBLIC_API_URL` on the static-site build.

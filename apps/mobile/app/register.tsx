@@ -73,7 +73,7 @@ export default function RegisterScreen() {
         });
         return;
       }
-      signIn(AuthResponseSchema.parse(data));
+      await signIn(AuthResponseSchema.parse(data));
       goHomeAfterAuth(router);
     } catch {
       setErrors({ _form: "No connection. Check your internet and try again." });

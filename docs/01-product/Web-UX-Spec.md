@@ -64,5 +64,5 @@ The layout is mobile-first and stays usable from 360px up to wide desktop screen
 
 ## 5. Web-Specific Notes
 
-- **Refresh logs the user out:** a browser refresh returns to Login because tokens are memory-only (ADR-002). Login shows a one-line note: "For your security, refreshing signs you out."
+- **Sessions (ADR-003, `QM-60`):** a browser reload keeps the user signed in (refresh token in the tab's `sessionStorage`), while closing the tab ends the session. Sessions refresh automatically before the 15-minute access token runs out. If the session can't be renewed, the welcome screen says "Your session ended. Sign in again to continue."
 - **No push on web:** turn alerts arrive by SMS/WhatsApp, and the queue screen says so.
