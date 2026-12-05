@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { UpdateProfileRequestSchema, type ProfileDto } from "@qm/shared";
+import { DeleteAccountRequestSchema, UpdateProfileRequestSchema, type ProfileDto } from "@qm/shared";
+import { deleteAccountData } from "@/lib/account/deleteAccount";
+import { verifyPassword } from "@/lib/auth/password";
+import { dispatchTurnApproachingNotifications } from "@/lib/notifications/dispatcher";
+import { publishQueueUpdate } from "@/lib/queue/events";
 import { requireAuth } from "@/lib/auth/rbac";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
@@ -91,4 +95,53 @@ export async function PATCH(request: Request) {
   });
 
   return NextResponse.json({ user: toProfile(updated) }, { status: 200 });
+}
+
+/**
+ * Self-service account deletion (QM-50, Google Play policy). The caller re-enters their
+ * password. Visitors and front-desk staff can delete themselves; clinic owners are asked to
+ * email, because deleting an owner would orphan their clinic, its locations and staff.
+ */
+export async function DELETE(request: Request) {
+  const auth = await requireAuth(request);
+  if (!auth.ok) return auth.response;
+
+  // Keyed on the verified user (QM-34): caps password guesses on a stolen access token.
+  const limit = checkRateLimit(`auth:me:delete:${auth.user.sub}`, 5, 15 * 60_000);
+  if (!limit.allowed) {
+    return apiError(429, "RATE_LIMITED", "Too many attempts. Try again in 15 minutes.");
+  }
+
+  const body = await parseJsonBody(request, DeleteAccountRequestSchema);
+  if (!body.ok) return body.response;
+
+  const prisma = getPrisma();
+  const user = await prisma.user.findUnique({
+    where: { id: auth.user.sub },
+    select: { id: true, role: true, passwordHash: true, deletedAt: true },
+  });
+  if (!user || user.deletedAt) {
+    return apiError(401, "UNAUTHORIZED", "User account not found");
+  }
+
+  if (!(await verifyPassword(body.data.password, user.passwordHash))) {
+    return apiError(403, "PASSWORD_INCORRECT", "That password isn't right.");
+  }
+
+  if (user.role === "SERVICE_PROVIDER") {
+    return apiError(
+      403,
+      "OWNER_DELETION_BY_EMAIL",
+      "Clinic owner accounts are deleted by request, so your clinic and staff aren't cut off. Email us to delete it.",
+    );
+  }
+
+  const result = await prisma.$transaction((tx) => deleteAccountData(tx, user.id));
+
+  // Same as a normal cancel: refresh live views and alert whoever is now near the front.
+  for (const queue of result.affectedQueues) {
+    publishQueueUpdate(queue.locationId, "cancelled");
+    await dispatchTurnApproachingNotifications(prisma, queue.locationId, queue.queueDate).catch(() => undefined);
+  }
+  return NextResponse.json({ deleted: true }, { status: 200 });
 }

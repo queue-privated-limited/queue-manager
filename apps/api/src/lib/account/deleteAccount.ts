@@ -1,0 +1,83 @@
+import { Prisma } from "../../../generated/prisma/client";
+import { ACTIVE_QUEUE_STATUSES } from "../queue/token";
+
+/** Shown on anonymised queue history after an account is deleted (QM-50). */
+export const DELETED_PATIENT_NAME = "Deleted user";
+
+export type DeleteAccountResult = {
+  cancelledEntries: number;
+  anonymizedEntries: number;
+  /** Queues that lost an active ticket: the caller refreshes them after commit. */
+  affectedQueues: Array<{ locationId: string; queueDate: Date }>;
+};
+
+/**
+ * Delete an account and everything that identifies its owner (QM-50), inside the caller's
+ * transaction. Queue history is kept only as anonymous rows so clinics' totals stay right.
+ *
+ * The user row's own relations do the rest: refresh and reset tokens, staff assignments
+ * and the provider profile cascade; queue entries keep their row with userId set to null;
+ * audit entries keep their row with actorId set to null.
+ */
+export async function deleteAccountData(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  now: Date = new Date(),
+): Promise<DeleteAccountResult> {
+  // Lock the user row first. A concurrent queue join's foreign-key check waits on this lock,
+  // so it can't slip a new, un-anonymised entry in between the scrub and the delete.
+  await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+
+  const activeWhere = { userId, status: { in: ACTIVE_QUEUE_STATUSES } };
+  const active = await tx.queueEntry.findMany({
+    where: activeWhere,
+    select: { locationId: true, queueDate: true },
+  });
+  const cancelled = await tx.queueEntry.updateMany({ where: activeWhere, data: { status: "CANCELLED" } });
+
+  const history = await tx.queueEntry.findMany({ where: { userId }, select: { id: true } });
+  if (history.length > 0) {
+    // Provider error text can echo the phone number; message IDs can be looked up at Twilio.
+    await tx.notificationLog.updateMany({
+      where: { queueEntryId: { in: history.map((e) => e.id) } },
+      data: { errorMessage: null, providerMessageId: null },
+    });
+  }
+
+  const anonymized = await tx.queueEntry.updateMany({
+    where: { userId },
+    data: {
+      patientName: DELETED_PATIENT_NAME,
+      phoneNumber: "",
+      gender: null,
+      age: null,
+      notes: null,
+      smsConsent: false,
+      anonymizedAt: now,
+    },
+  });
+
+  // The clinic owner's invite record keeps an operator's email in metadata (entityId is
+  // "<locationId>:<userId>"). It isn't this user's own row, so actorId SetNull doesn't reach it.
+  await tx.auditLog.updateMany({
+    where: { action: "OPERATOR_INVITED", entityId: { endsWith: `:${userId}` } },
+    data: { metadata: Prisma.DbNull },
+  });
+
+  await tx.user.delete({ where: { id: userId } });
+
+  const counts = { cancelledEntries: cancelled.count, anonymizedEntries: anonymized.count };
+  // No actor (the account is gone) and no personal data: only the deleted row's ID and counts.
+  await tx.auditLog.create({
+    data: { actorId: null, action: "ACCOUNT_DELETED", entityType: "User", entityId: userId, metadata: counts },
+  });
+
+  const seen = new Set<string>();
+  const affectedQueues = active.filter((q) => {
+    const key = `${q.locationId}|${q.queueDate.toISOString()}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return { ...counts, affectedQueues };
+}

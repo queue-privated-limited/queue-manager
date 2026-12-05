@@ -66,13 +66,14 @@ export const privacyPolicy: { effectiveDate: string; intro: string; sections: Po
     {
       heading: "How long we keep it",
       paragraphs: [
-        "We keep your account details for as long as your account is open, and queue history so clinics and counters can see their own totals. When we process a request to delete your account, we delete your account details and remove your name and phone number from your past queue entries and alert logs, keeping only anonymous totals.",
+        "We keep your account details for as long as your account is open, and queue history so clinics and counters can see their own totals. When you delete your account, we delete your account details and sign-ins, cancel any queue you're in, remove your name, phone number, notes, age and gender from your past queue entries, and clear the details of alerts sent to you, keeping only anonymous records for those totals.",
       ],
     },
     {
       heading: "Deleting your account and your rights",
       paragraphs: [
-        `To delete your account and its data, or to see or correct what we hold about you, email ${PRIVACY_CONTACT_EMAIL} from the address you signed up with. We reply within 30 days. You can update your phone number at any time in the Profile tab.`,
+        "You can delete your account yourself, in the app or on the website: open the Profile tab and choose Delete account. Our account deletion page (/delete-account) explains the steps without signing in.",
+        `Clinic owner accounts are deleted by request, so the clinic's staff aren't cut off. To delete one, or to see or correct what we hold about you, email ${PRIVACY_CONTACT_EMAIL} from the address you signed up with. We reply within 30 days. You can update your phone number at any time in the Profile tab.`,
         "If you joined a queue as a walk-in, ask the clinic or counter, or email us with the phone number you gave.",
       ],
     },

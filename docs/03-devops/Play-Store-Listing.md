@@ -13,6 +13,7 @@ Everything needed for the Play Console listing. Steps that need the Play Console
 | **Contact email** | `qprivatelimitedcompany@gmail.com` |
 | **Privacy policy URL** | `https://queue-manager-web-q4co.onrender.com/privacy` (content: `apps/mobile/src/legal/privacyPolicy.ts`) |
 | **Developer / legal name** | Q Private Limited |
+| **Account deletion URL** (Data safety) | `https://queue-manager-web-q4co.onrender.com/delete-account` |
 
 **Full description** (≤4000):
 
@@ -55,7 +56,7 @@ Screenshots, in listing order:
 | :--- | :--- |
 | Does the app collect or share user data? | **Collects** |
 | Data encrypted in transit? | **Yes** (HTTPS / TLS only) |
-| Can users request deletion? | **Yes**. Today it's by email to the privacy contact (see `/privacy`). `QM-50` adds in-app and web deletion, which Play requires before submitting; update `/privacy` when it ships |
+| Can users request deletion? | **Yes**: in the app and on the web (Profile → Delete account, `QM-50`). Clinic owners by email |
 
 | Data type | Collected | Shared | Purpose | Optional? |
 | :--- | :--- | :--- | :--- | :--- |
