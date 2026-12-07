@@ -6,6 +6,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-07
+
+### Added
+- **Your turn and visit outcomes (`QM-63`)**:
+  - Visitors get a clear "It's your turn" screen when called.
+  - Every visit ends with an explanation: served, marked as missed, cancelled, or the day closed before their turn.
+  - Recent visits are listed. Screen readers announce being called and the outcome.
+- **Desk undo (`QM-64`)**:
+  - Undo for 10 seconds after Start, Complete (a visit can be reopened for up to 10 minutes) and No-show.
+  - Removing a token asks for confirmation first.
+  - "Missed today" brings a no-show back to their original token within 30 minutes, or adds them to the end of the line after that.
+  - Stale or conflicting changes are refused, no visitor ever holds two live tickets, and every reversal is audited.
+- **Readiness check and error tracking (`QM-66`)**:
+  - `GET /api/v1/health/ready` checks the database and returns 503 when it's unreachable.
+  - Sentry reports unhandled API errors when `SENTRY_DSN` is set, with patient data scrubbed.
+  - Database connections time out after 10 seconds.
+
+### Fixed
+- **Sessions last the clinic day (`QM-60`, `QM-82`)**:
+  - Access tokens refresh automatically, and sessions persist across reloads: SecureStore on Android, the browser tab on web.
+  - Signing out revokes the refresh token on the server.
+- **Safe deploys (`QM-61`)**: every API deploy migrates the database first, then deploys that exact commit and waits until it's live.
+- **Day close (`QM-62`)**: tickets left active from an earlier queue day (which runs 04:00 to 04:00) become `EXPIRED`, so they stop showing as live. `EXPIRED` was added in its own release first, so a rollback stays safe.
+- **Walk-ins (`QM-65`)**:
+  - Retrying an intake returns the same token.
+  - The phone is optional unless alerts are on.
+  - A phone already used today raises a warning, with an override for a shared family phone.
+  - The issued token is shown prominently.
+
 ## [0.5.0] - 2026-12-05
 
 ### Added
