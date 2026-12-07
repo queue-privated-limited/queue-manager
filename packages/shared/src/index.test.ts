@@ -4,6 +4,8 @@ import {
   HealthResponseSchema,
   InviteOperatorRequestSchema,
   JoinQueueRequestSchema,
+  LOCATION_SEARCH_MAX_LENGTH,
+  LocationListQuerySchema,
   PhoneSchema,
   ProfileDtoSchema,
   RegisterRequestSchema,
@@ -193,6 +195,51 @@ describe("@qm/shared schemas", () => {
       timezone: "Mars/Olympus",
     });
     expect(badTz.success).toBe(false);
+  });
+
+  // QM-86: the clinic list's query string is bounded before it reaches the database.
+  describe("LocationListQuerySchema", () => {
+    it("defaults to an unfiltered first page of 20", () => {
+      expect(LocationListQuerySchema.parse({})).toEqual({
+        q: [],
+        limit: 20,
+        cursor: undefined,
+        openOnly: false,
+        mine: false,
+        organizationId: undefined,
+      });
+    });
+
+    it("splits the search into distinct words, as typed", () => {
+      expect(LocationListQuerySchema.parse({ q: "  Dental   AAREY Dental " }).q).toEqual(["Dental", "AAREY"]);
+      expect(LocationListQuerySchema.parse({ q: "   " }).q).toEqual([]);
+    });
+
+    it("refuses a search longer than the cap", () => {
+      expect(LocationListQuerySchema.safeParse({ q: "a".repeat(LOCATION_SEARCH_MAX_LENGTH) }).success).toBe(true);
+      expect(LocationListQuerySchema.safeParse({ q: "a".repeat(LOCATION_SEARCH_MAX_LENGTH + 1) }).success).toBe(false);
+    });
+
+    it("refuses a NUL character, which the database cannot store or compare", () => {
+      expect(LocationListQuerySchema.safeParse({ q: "a\u0000b" }).success).toBe(false);
+      expect(LocationListQuerySchema.safeParse({ organizationId: "org\u0000" }).success).toBe(false);
+    });
+
+    it("brings the limit into 1..100 and falls back to 20 when unreadable", () => {
+      const limit = (value: string) => LocationListQuerySchema.parse({ limit: value }).limit;
+      expect(limit("10.7")).toBe(10);
+      expect(limit("1000")).toBe(100);
+      expect(limit("0")).toBe(1);
+      expect(limit("-5")).toBe(1);
+      expect(limit("")).toBe(20);
+      expect(limit("abc")).toBe(20);
+    });
+
+    it("treats only the string true as a set flag, and bounds the cursor", () => {
+      expect(LocationListQuerySchema.parse({ openOnly: "true", mine: "1" })).toMatchObject({ openOnly: true, mine: false });
+      expect(LocationListQuerySchema.safeParse({ cursor: "x".repeat(1025) }).success).toBe(false);
+      expect(LocationListQuerySchema.safeParse({ cursor: "" }).success).toBe(false);
+    });
   });
 
   it("validates health response contract", () => {

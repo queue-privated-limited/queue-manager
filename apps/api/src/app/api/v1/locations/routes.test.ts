@@ -41,45 +41,95 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
     );
 
     const res = await listLocations(
-      new Request("http://localhost/api/v1/locations?openOnly=true&limit=10.7"),
+      new Request("http://localhost/api/v1/locations?limit=10.7"),
     );
     expect(res.status).toBe(200);
+    // One row more than the page, to learn whether another page exists (QM-86).
     expect(findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ take: 10 }),
+      expect.objectContaining({ take: 11, orderBy: [{ name: "asc" }, { id: "asc" }] }),
     );
+    const body = (await res.json()) as { locations: unknown[]; hasMore: boolean; nextCursor: string | null };
+    expect(body.locations).toHaveLength(1);
+    expect(body).toMatchObject({ hasMore: false, nextCursor: null });
   });
 
-  // QM-67: a location closed with Close day is hidden from visitors until its next queue day.
-  it("openOnly leaves out locations closed for today and reports closedForToday", async () => {
+  // QM-67 and QM-86: the open filter is part of the query, so it is applied before the limit.
+  // What the filter lets through is covered in lib/locations/list.test.ts.
+  it("openOnly asks the database for open, not-closed-today rows only", async () => {
+    const today = getLocationQueueDate("Asia/Kolkata");
+    const findMany = vi
+      .fn()
+      .mockResolvedValueOnce([{ timezone: "Asia/Kolkata" }])
+      .mockResolvedValueOnce([]);
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      serviceLocation: { findMany },
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+
+    const res = await listLocations(new Request("http://localhost/api/v1/locations?openOnly=true"));
+    expect(res.status).toBe(200);
+    const where = findMany.mock.calls[1]![0].where;
+    expect(where).toMatchObject({ deletedAt: null, isQueueOpen: true });
+    expect(where.AND).toEqual([
+      {
+        OR: [
+          { closedOn: null },
+          { closedOn: { lt: expect.any(Date) } },
+          { timezone: "Asia/Kolkata", closedOn: { lt: today } },
+        ],
+      },
+    ]);
+  });
+
+  it("passes the search words and the cursor to the query, and returns the next cursor", async () => {
     const row = {
       organizationId: "org_1",
-      address: null,
+      address: "Aarey Road",
       timezone: "Asia/Kolkata",
       isQueueOpen: true,
       closedOn: null,
       notifyThreshold: 2,
       createdAt: new Date(),
     };
-    const today = getLocationQueueDate("Asia/Kolkata");
-    const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000);
     const findMany = vi.fn().mockResolvedValue([
-      { ...row, id: "loc_closed_today", name: "Closed today", closedOn: today },
-      { ...row, id: "loc_closed_yesterday", name: "Closed yesterday", closedOn: yesterday },
-      { ...row, id: "loc_open", name: "Open", closedOn: null },
+      { ...row, id: "loc_1", name: "Aarey Dental" },
+      { ...row, id: "loc_2", name: "Bright Dental" },
+      { ...row, id: "loc_3", name: "City Dental" },
     ]);
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
       serviceLocation: { findMany },
     } as unknown as ReturnType<typeof prismaModule.getPrisma>);
 
-    const open = await listLocations(new Request("http://localhost/api/v1/locations?openOnly=true"));
-    const openBody = (await open.json()) as { locations: Array<{ id: string; closedForToday: boolean }> };
-    expect(openBody.locations.map((l) => l.id)).toEqual(["loc_closed_yesterday", "loc_open"]);
-    expect(openBody.locations.every((l) => l.closedForToday === false)).toBe(true);
+    const first = await listLocations(new Request("http://localhost/api/v1/locations?q=Dental%20AAREY&limit=2"));
+    const firstBody = (await first.json()) as { locations: Array<{ id: string }>; hasMore: boolean; nextCursor: string };
+    expect(firstBody.locations.map((l) => l.id)).toEqual(["loc_1", "loc_2"]);
+    expect(firstBody.hasMore).toBe(true);
+    expect(findMany.mock.calls[0]![0].where.AND).toEqual([
+      { OR: [{ name: { contains: "Dental", mode: "insensitive" } }, { address: { contains: "Dental", mode: "insensitive" } }] },
+      { OR: [{ name: { contains: "AAREY", mode: "insensitive" } }, { address: { contains: "AAREY", mode: "insensitive" } }] },
+    ]);
 
-    const all = await listLocations(new Request("http://localhost/api/v1/locations"));
-    const allBody = (await all.json()) as { locations: Array<{ id: string; closedForToday: boolean }> };
-    expect(allBody.locations.map((l) => l.closedForToday)).toEqual([true, false, false]);
-    expect(allBody.locations[0]).not.toHaveProperty("closedOn");
+    await listLocations(
+      new Request(`http://localhost/api/v1/locations?limit=2&cursor=${encodeURIComponent(firstBody.nextCursor)}`),
+    );
+    expect(findMany.mock.calls[1]![0].where.AND).toEqual([
+      { OR: [{ name: { gt: "Bright Dental" } }, { name: "Bright Dental", id: { gt: "loc_2" } }] },
+    ]);
+  });
+
+  it("refuses an over-long search and a cursor it did not issue", async () => {
+    const findMany = vi.fn();
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      serviceLocation: { findMany },
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+
+    const longSearch = await listLocations(new Request(`http://localhost/api/v1/locations?q=${"a".repeat(81)}`));
+    expect(longSearch.status).toBe(400);
+    const nul = await listLocations(new Request("http://localhost/api/v1/locations?q=a%00b"));
+    expect(nul.status).toBe(400);
+    const badCursor = await listLocations(new Request("http://localhost/api/v1/locations?cursor=not-a-cursor"));
+    expect(badCursor.status).toBe(400);
+    expect(((await badCursor.json()) as { error: { code: string } }).error.code).toBe("VALIDATION_ERROR");
+    expect(findMany).not.toHaveBeenCalled();
   });
 
   it("enforces auth and tenant scoping for GET /api/v1/locations?mine=true", async () => {
