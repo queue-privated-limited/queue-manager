@@ -17,9 +17,9 @@ export type DevClinic = {
 
 export const DEV_CLINICS: readonly DevClinic[] = [
   { slug: "sai-prakash-clinic", name: "Sai Prakash Clinic", address: "2/109, Chaitanya, I. B. Patel Road, Opp. Universal Industrial Estate, Goregaon East, Mumbai", category: "Clinic", specialty: "Family Physician" },
-  // Named by the owner; no public listing found, so the address is the locality only.
-  { slug: "dr-milind-shirgaonkar-clinic", name: "Dr. Milind Shirgaonkar's Clinic", address: "Goregaon East, Mumbai", category: "Clinic", specialty: "Doctor" },
-  { slug: "dr-s-d-shirvaikar-clinic", name: "Dr. S. D. Shirvaikar's Clinic", address: "Goregaon East, Mumbai", category: "Clinic", specialty: "Doctor" },
+  // Named by the owner, with the locality from their Justdial listings.
+  { slug: "dr-milind-shirgaonkar-clinic", name: "Dr. Milind Shirgaonkar's Clinic", address: "Jay Prakash Nagar, Goregaon East, Mumbai", category: "Clinic", specialty: "Doctor" },
+  { slug: "dr-s-d-shirvaikar-clinic", name: "Dr. Shirvaikar's Clinic", address: "Opp. Datta Mandir, Goregaon East, Mumbai", category: "Clinic", specialty: "Doctor" },
   { slug: "happy-solutions-clinic", name: "Happy Solutions Clinic", address: "101, Rashi Tower, Krishna Vatika Marg, Near Ryan International School, Gokuldham, Goregaon East, Mumbai", category: "Clinic", specialty: "General Physician" },
   { slug: "anash-clinic", name: "Anash Clinic", address: "Nagri Niwara CHS, Gen. A.K. Vaidya Marg, Goregaon East, Mumbai", category: "Clinic", specialty: "General Physician" },
   { slug: "dattatray-clinic", name: "Dattatray Clinic", address: "BMC Colony, Gen. A.K. Vaidya Marg, Dindoshi, Goregaon East, Mumbai", category: "Clinic", specialty: "General Physician" },
