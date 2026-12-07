@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { expireLocationEntries } from "@/lib/queue/expire";
+import { publishQueueUpdate } from "@/lib/queue/events";
 import { UpdateLocationRequestSchema } from "@qm/shared";
 import { requireRole } from "@/lib/auth/rbac";
 import { apiError, parseJsonBody } from "@/lib/http";
@@ -133,20 +135,23 @@ export async function DELETE(request: Request, context: RouteContext) {
     );
   }
 
-  await prisma.$transaction([
-    prisma.serviceLocation.update({
+  const { expired } = await prisma.$transaction(async (tx) => {
+    await tx.serviceLocation.update({
       where: { id },
       data: { deletedAt: new Date(), isQueueOpen: false },
-    }),
-    prisma.auditLog.create({
+    });
+    await tx.auditLog.create({
       data: {
         actorId: auth.user.sub,
         action: "LOCATION_DELETED",
         entityType: "ServiceLocation",
         entityId: id,
       },
-    }),
-  ]);
+    });
+    // QM-62: nobody can be served at a deleted location; close out its active tickets atomically.
+    return expireLocationEntries(tx, id);
+  });
+  if (expired > 0) publishQueueUpdate(id, "status");
 
   return NextResponse.json({ deleted: true }, { status: 200 });
 }

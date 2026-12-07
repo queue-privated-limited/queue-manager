@@ -13,6 +13,12 @@ import { GET as liveGet } from "./queue/live/route";
 import { GET as myGet } from "./queue/my/route";
 import { POST as walkInPost } from "./queue/walk-in/route";
 
+// Day-close expiry (QM-62) has its own tests (lib/queue/expire.test.ts); stub it here.
+vi.mock("@/lib/queue/expire", () => ({
+  expireStaleEntries: vi.fn(async () => ({ expired: 0 })),
+  expireLocationEntries: vi.fn(async () => ({ expired: 0 })),
+}));
+
 function createInMemoryPrisma() {
   let idSeq = 1;
   const nextId = (prefix: string) => `${prefix}_${idSeq++}`;

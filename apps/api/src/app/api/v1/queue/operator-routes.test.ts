@@ -6,6 +6,13 @@ import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { GET as liveGet } from "./live/route";
 import { GET as locationsGet } from "./locations/route";
 import { POST as walkInPost } from "./walk-in/route";
+import { expireStaleEntries } from "@/lib/queue/expire";
+
+// Day-close expiry (QM-62) has its own tests (lib/queue/expire.test.ts); stub it here.
+vi.mock("@/lib/queue/expire", () => ({
+  expireStaleEntries: vi.fn(async () => ({ expired: 0 })),
+  expireLocationEntries: vi.fn(async () => ({ expired: 0 })),
+}));
 
 describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
   beforeEach(() => {
@@ -278,6 +285,8 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
     expect(body.entries[1].entryType).toBe("WALK_IN");
     expect(body.entries[0].phoneNumber).toBeUndefined();
     expect(body.entries[1].phoneNumber).toBeUndefined();
+    // QM-62: the desk view closes out earlier queue days first.
+    expect(expireStaleEntries).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "loc_1" }));
   });
 
   it("returns 401 when Bearer token is missing", async () => {

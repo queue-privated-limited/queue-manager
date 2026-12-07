@@ -1,5 +1,6 @@
 import type { EntryType, Gender, PrismaClient, QueueStatus } from "../../../generated/prisma/client";
 import { getLocationQueueDate } from "./date";
+import { expireStaleEntries } from "./expire";
 
 export const ACTIVE_QUEUE_STATUSES: QueueStatus[] = [
   "WAITING",
@@ -76,6 +77,10 @@ export async function allocateQueueEntry(
         message: "Service location not found",
       };
     }
+
+    // QM-62: the first join or walk-in of a new queue day closes out the previous days.
+    // Not published here: the join/walk-in route publishes after this transaction commits.
+    await expireStaleEntries(tx, location, { publish: false });
 
     if (input.idempotencyKey) {
       const existingByKey = await tx.queueEntry.findUnique({

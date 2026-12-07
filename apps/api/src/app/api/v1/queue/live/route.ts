@@ -4,6 +4,7 @@ import { apiError } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { getLocationQueueDate } from "@/lib/queue/date";
+import { expireStaleEntries } from "@/lib/queue/expire";
 import { ACTIVE_QUEUE_STATUSES } from "@/lib/queue/token";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
@@ -31,6 +32,8 @@ export async function GET(request: Request) {
   const access = await verifyLocationStaffAccess(prisma, auth.user, locationId);
   if (!access.ok) return access.response;
 
+  // QM-62: close out earlier queue days before showing today's desk.
+  await expireStaleEntries(prisma, access.location);
   const queueDate = getLocationQueueDate(access.location.timezone);
   const rows = await prisma.queueEntry.findMany({
     where: {

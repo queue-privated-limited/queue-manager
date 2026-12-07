@@ -5,6 +5,7 @@ import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { getLocationQueueDate } from "@/lib/queue/date";
+import { expireStaleEntries } from "@/lib/queue/expire";
 import { publishQueueUpdate } from "@/lib/queue/events";
 import { dispatchTurnApproachingNotifications } from "@/lib/notifications/dispatcher";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
@@ -30,6 +31,7 @@ export async function POST(request: Request) {
   );
   if (!access.ok) return access.response;
 
+  await expireStaleEntries(prisma, access.location); // QM-62
   const queueDate = getLocationQueueDate(access.location.timezone);
 
   const called = await prisma.$transaction(async (tx) => {

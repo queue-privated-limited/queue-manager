@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/auth/rbac";
 import { getPrisma } from "@/lib/prisma";
+import { getLocationQueueDate } from "@/lib/queue/date";
+import { expireStaleEntries } from "@/lib/queue/expire";
 import { ACTIVE_QUEUE_STATUSES } from "@/lib/queue/token";
 
 export async function GET(request: Request) {
@@ -13,9 +15,26 @@ export async function GET(request: Request) {
     orderBy: { createdAt: "desc" },
     take: 20,
     include: {
-      location: { select: { name: true } },
+      location: { select: { name: true, timezone: true } },
     },
   });
+
+  // QM-62: a ticket left over from an earlier queue day is closed out, not shown as live.
+  const stale = new Map<string, { id: string; timezone: string }>();
+  for (const e of entries) {
+    if (ACTIVE_QUEUE_STATUSES.includes(e.status) && e.queueDate < getLocationQueueDate(e.location.timezone)) {
+      stale.set(e.locationId, { id: e.locationId, timezone: e.location.timezone });
+    }
+  }
+  for (const location of stale.values()) {
+    await expireStaleEntries(prisma, location);
+    const today = getLocationQueueDate(location.timezone);
+    for (const e of entries) {
+      if (e.locationId === location.id && ACTIVE_QUEUE_STATUSES.includes(e.status) && e.queueDate < today) {
+        e.status = "EXPIRED";
+      }
+    }
+  }
 
   const enriched = await Promise.all(
     entries.map(async (entry) => {

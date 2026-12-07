@@ -9,6 +9,7 @@ import { LiveSyncBanner } from "./LiveSyncBanner";
 import { ringProgress } from "./ringProgress";
 import { TokenRing } from "./TokenRing";
 import { alertNote, buildJoinRequest, DEFAULT_ALERTS_ON } from "./joinRequest";
+import { dayClosedNotice } from "./dayClosed";
 
 const ACTIVE = ["WAITING", "NOTIFIED", "IN_PROGRESS"];
 
@@ -140,6 +141,7 @@ export function QueueUserView() {
   }
 
   const activeEntries = entries.filter((e) => ACTIVE.includes(e.status));
+  const closedNotice = dayClosedNotice(entries);
 
   return (
     <View style={styles.container}>
@@ -150,6 +152,12 @@ export function QueueUserView() {
             {error}
           </Text>
           <Button label="Try again" variant="secondary" onPress={() => void loadData()} />
+        </View>
+      ) : null}
+
+      {closedNotice ? (
+        <View style={styles.notice} accessibilityRole="alert">
+          <Text style={styles.noticeText}>{closedNotice}</Text>
         </View>
       ) : null}
 
@@ -264,5 +272,7 @@ const styles = StyleSheet.create({
   rowMuted: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
   centered: { alignSelf: "center" },
   errorBox: { gap: space.s, alignItems: "flex-start" },
+  notice: { backgroundColor: colors.surface, borderRadius: radius.row, padding: space.l, borderLeftWidth: 4, borderLeftColor: colors.controlBorder },
+  noticeText: { fontFamily: fonts.medium, fontSize: type.body, lineHeight: 22, color: colors.ink },
   error: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose },
 });

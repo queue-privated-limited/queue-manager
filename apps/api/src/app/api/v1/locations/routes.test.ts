@@ -7,6 +7,13 @@ import {
   GET as getLocationById,
   PATCH as updateLocation,
 } from "./[id]/route";
+import { expireLocationEntries } from "@/lib/queue/expire";
+
+// Day-close expiry (QM-62) has its own tests (lib/queue/expire.test.ts); stub it here.
+vi.mock("@/lib/queue/expire", () => ({
+  expireStaleEntries: vi.fn(async () => ({ expired: 0 })),
+  expireLocationEntries: vi.fn(async () => ({ expired: 0 })),
+}));
 
 describe("ServiceLocation CRUD & RBAC routes", () => {
   beforeEach(() => {
@@ -229,6 +236,10 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
     );
     expect(delRes.status).toBe(200);
     expect(auditCreate).toHaveBeenCalledTimes(2);
+    // QM-62: deleting a location expires its tickets inside the delete transaction (the tx client).
+    const [txArg, locArg] = vi.mocked(expireLocationEntries).mock.calls[0]!;
+    expect(locArg).toBe("loc_1");
+    expect(txArg).not.toHaveProperty("$transaction");
   });
 
   it("blocks cross-tenant PATCH and DELETE on ServiceLocation", async () => {
