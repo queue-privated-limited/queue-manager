@@ -5,12 +5,16 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # The Release workflow runs this same job on a version tag (QM-101), so there is one gate.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A fixed name, not github.workflow: when Release calls this workflow, github.workflow is the
+  # caller's name, and sharing the caller's group would make the two cancel or block each other.
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
