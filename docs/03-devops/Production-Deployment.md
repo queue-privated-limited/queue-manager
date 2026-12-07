@@ -41,8 +41,47 @@ The `dev` and `preview` APKs share the app id `com.queuemanager.app`, so install
 ## 2b. Deploy the Web App to Render (Free Static Site)
 The same Blueprint ([render.yaml](../../render.yaml)) defines `queue-manager-web`, a free **Static Site** built from `apps/mobile` with Expo for Web ([ADR-002](../02-architecture/ADR-002-Web-Client-Expo-Web.md)):
 1. Render builds `@qm/shared`, then runs `npm run build:web --workspace=@qm/mobile` with `EXPO_PUBLIC_API_URL` pointing at the API, and serves `apps/mobile/dist`.
-2. A `/* → /index.html` rewrite makes deep links like `/login` work, and security headers (`nosniff`, `Referrer-Policy`, `frame-ancestors 'none'`) apply to every path.
+2. A `/* → /index.html` rewrite makes deep links like `/login` work, and the security headers below apply to every path.
 3. The site's URL (`https://queue-manager-web-q4co.onrender.com`; Render adds a random suffix) is set in the API's `CORS_ALLOWED_ORIGINS` in `render.yaml`; browsers on any other origin can't call the API.
+
+### Web app security headers (`QM-78`)
+
+Both Blueprints ([render.yaml](../../render.yaml) for production, [render.dev.yaml](../../render.dev.yaml) for dev) send the same headers on every path. The only difference is the API origin in `connect-src` (dev also sends `X-Robots-Tag: noindex`).
+
+| Header | Value |
+| :--- | :--- |
+| `Content-Security-Policy` | `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src <API origin>; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` |
+| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` |
+| `X-Content-Type-Options` | `nosniff` |
+| `Referrer-Policy` | `strict-origin-when-cross-origin` |
+| `X-Frame-Options` | `DENY` |
+
+`<API origin>` is `https://queue-manager-api-q4co.onrender.com` in production and `https://api.dev.shubham-yadav.in` in dev.
+
+What each part of the policy is for:
+
+| Directive | Why |
+| :--- | :--- |
+| `default-src 'none'` | Anything not listed below is blocked (frames, plugins, media, workers from other origins, web manifests). |
+| `script-src 'self'` | Only the site's own bundles under `/_expo/static/js/` run. No inline scripts and no `eval`. |
+| `style-src 'self' 'unsafe-inline'` | react-native-web and expo-font create `<style>` elements at runtime, and the Expo page template has an inline reset style. Their content changes with the build, so hashes are not practical. |
+| `img-src 'self' data:` | The site's own icons, plus `data:` images that react-native-web embeds. |
+| `font-src 'self'` | The brand fonts are bundled under `/assets/`. Nothing is fetched from a font CDN. |
+| `connect-src <API origin>` | The app only calls its own environment's API (including the live queue stream). |
+| `base-uri 'none'`, `form-action 'self'` | An injected `<base>` or `<form>` can't redirect links or submissions elsewhere. |
+| `frame-ancestors 'none'` | The app can't be framed by another site (with `X-Frame-Options: DENY` for older browsers). |
+
+HSTS has no `preload`: that is a long-lived commitment for a whole registered domain. Render's edge already adds its own HSTS header on `*.onrender.com`.
+
+**Known remainder:** Zod (in `@qm/shared`) tests once per page load whether it may compile parsers with `new Function("")`. The policy blocks it and Zod falls back to its normal parser, so nothing breaks and the browser console stays clean, but the page fires one `securitypolicyviolation` event (`script-src`, `eval`). Calling `z.config({ jitless: true })` at web startup removes it. Do **not** add `'unsafe-eval'`.
+
+**Before changing the policy, or adding anything the browser loads from a new origin** (an error tracker, analytics, a font or image CDN, a second API host), check it against the real build, because Render applies Blueprint header changes on merge to `main`:
+
+1. Build the web app: `EXPO_PUBLIC_API_URL=<api>/api/v1 npm run build:web --workspace=@qm/mobile`.
+2. Serve `apps/mobile/dist` locally with the exact header values (any static server with an `index.html` fallback) and open `/`, `/login`, `/register`, `/forgot-password`, `/reset-password`, `/privacy`, `/delete-account`, then sign in as a visitor, an operator and a provider.
+3. The browser console must show no `Content Security Policy` errors, the brand fonts must load, and API calls must succeed.
+
+After a deploy, confirm with `curl -sI https://queue-manager-web-q4co.onrender.com/ | grep -i -E "content-security|strict-transport"`.
 
 ## 3. Migrations & Deploys (`QM-61`)
 
