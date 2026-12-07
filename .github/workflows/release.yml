@@ -2,8 +2,9 @@ name: Release
 
 on:
   push:
+    # Same pattern as deploy-migrate.yml, so a tag never publishes an image without also deploying.
     tags:
-      - "v*"
+      - "v[0-9]+.[0-9]+.[0-9]+"
 
 permissions:
   contents: read
@@ -13,37 +14,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The same checks as CI on main, including the database-backed tests (QM-101).
   verify:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version-file: ".nvmrc"
-          cache: "npm"
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Security audit (critical)
-        run: npm audit --audit-level=critical
-
-      - name: Build shared packages & generate Prisma client
-        run: |
-          npm run build --workspace=@qm/shared
-          npm run db:generate --workspace=@qm/api
-
-      - name: Lint, typecheck, test, build
-        run: |
-          npm run lint
-          npm run typecheck
-          npm test
-          npm run build
+    uses: ./.github/workflows/ci.yml
 
   publish:
     needs: verify
