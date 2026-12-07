@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { allocateQueueEntry } from "./token";
+import { expireStaleEntries } from "./expire";
+
+// Day-close expiry (QM-62) has its own tests (lib/queue/expire.test.ts); stub it here.
+vi.mock("./expire", () => ({
+  expireStaleEntries: vi.fn(async () => ({ expired: 0 })),
+  expireLocationEntries: vi.fn(async () => ({ expired: 0 })),
+}));
 
 interface MockTxOptions {
   lockedLocations?: Array<{
@@ -224,5 +231,11 @@ describe("allocateQueueEntry", () => {
         entityType: "QueueEntry",
       }),
     });
+    // QM-62: allocation expires earlier days inside its own transaction, publishing after commit.
+    expect(expireStaleEntries).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({ id: "loc-1", timezone: "UTC" }),
+      { publish: false },
+    );
   });
 });

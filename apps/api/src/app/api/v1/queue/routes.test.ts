@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getLocationQueueDate } from "@/lib/queue/date";
 import { signAccessToken } from "@/lib/auth/jwt";
 import * as prismaModule from "@/lib/prisma";
 import * as tokenModule from "@/lib/queue/token";
@@ -6,6 +7,12 @@ import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { POST as joinPost } from "./join/route";
 import { GET as myGet } from "./my/route";
 import { POST as cancelPost } from "./[id]/cancel/route";
+
+// Day-close expiry (QM-62) has its own tests (lib/queue/expire.test.ts); stub it here.
+vi.mock("@/lib/queue/expire", () => ({
+  expireStaleEntries: vi.fn(async () => ({ expired: 0 })),
+  expireLocationEntries: vi.fn(async () => ({ expired: 0 })),
+}));
 
 describe("USER Queue API routes", () => {
   beforeEach(() => {
@@ -163,13 +170,13 @@ describe("USER Queue API routes", () => {
             locationId: "loc_1",
             patientName: "Rohit",
             tokenNumber: 5,
-            queueDate: new Date("2026-12-04T00:00:00.000Z"),
+            queueDate: getLocationQueueDate("Asia/Kolkata"),
             entryType: "ONLINE",
             status: "WAITING",
             smsConsent: false,
             notifiedAt: null,
             createdAt: new Date("2026-12-04T12:00:00.000Z"),
-            location: { name: "Andheri West OPD" },
+            location: { name: "Andheri West OPD", timezone: "Asia/Kolkata" },
           },
         ]),
         count: vi.fn().mockResolvedValue(2),
@@ -187,6 +194,38 @@ describe("USER Queue API routes", () => {
     expect(body.entries[0].locationName).toBe("Andheri West OPD");
     // QM-57: the visitor's own consent choice, so the ticket can say whether alerts are on.
     expect(body.entries[0].smsConsent).toBe(false);
+  });
+
+  // QM-62: a ticket left over from an earlier queue day comes back closed, not live.
+  it("expires a visitor's ticket from an earlier queue day instead of showing it as active", async () => {
+    const { token } = await signAccessToken({ sub: "u_1", email: "rohit@example.com", role: "USER" });
+    const stale = new Date("2026-12-04T00:00:00.000Z");
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      queueEntry: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "qe_old",
+            locationId: "loc_1",
+            patientName: "Rohit",
+            tokenNumber: 7,
+            queueDate: stale,
+            entryType: "ONLINE",
+            status: "WAITING",
+            smsConsent: false,
+            notifiedAt: null,
+            createdAt: new Date("2026-12-04T12:00:00.000Z"),
+            location: { name: "Andheri West OPD", timezone: "Asia/Kolkata" },
+          },
+        ]),
+        count: vi.fn().mockResolvedValue(3),
+      },
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    const expireMod = await import("@/lib/queue/expire");
+    const res = await myGet(new Request("http://localhost/api/v1/queue/my", { headers: { Authorization: `Bearer ${token}` } }));
+    const body = await res.json();
+    expect(body.entries[0].status).toBe("EXPIRED");
+    expect(body.entries[0].positionAhead).toBe(0);
+    expect(expireMod.expireStaleEntries).toHaveBeenCalledWith(expect.anything(), { id: "loc_1", timezone: "Asia/Kolkata" });
   });
 
   it("blocks cross-user cancel (IDOR) and allows owner cancel with AuditLog", async () => {

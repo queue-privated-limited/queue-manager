@@ -4,6 +4,13 @@ import * as prismaModule from "@/lib/prisma";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { PATCH as statusPatch } from "./[id]/status/route";
 import { POST as callNextPost } from "./call-next/route";
+import { expireStaleEntries } from "@/lib/queue/expire";
+
+// Day-close expiry (QM-62) has its own tests (lib/queue/expire.test.ts); stub it here.
+vi.mock("@/lib/queue/expire", () => ({
+  expireStaleEntries: vi.fn(async () => ({ expired: 0 })),
+  expireLocationEntries: vi.fn(async () => ({ expired: 0 })),
+}));
 
 describe("SERVICE_PROVIDER / OPERATOR desk & fallback routes", () => {
   beforeEach(() => {
@@ -273,6 +280,8 @@ describe("SERVICE_PROVIDER / OPERATOR desk & fallback routes", () => {
       status: "IN_PROGRESS",
     });
     expect(auditCreate).toHaveBeenCalledTimes(1);
+    // QM-62: call-next closes out earlier queue days first.
+    expect(expireStaleEntries).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "loc_1" }));
   });
 
   it("returns 404 NO_WAITING_ENTRIES when queue has no waiting tokens", async () => {
