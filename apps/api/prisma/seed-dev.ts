@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { hashPassword } from "../src/lib/auth/password";
+import { hashPassword, verifyPassword } from "../src/lib/auth/password";
 import {
   DEV_CLINICS,
   DEV_VISITOR,
@@ -20,13 +20,25 @@ import { getLocationQueueDate } from "../src/lib/queue/date";
 type Prisma = ReturnType<typeof getPrisma>;
 
 /**
- * The demo addresses are guessable, so someone may have registered one as a visitor. The seed is
- * about to give that row a staff role and a new password: sign out whoever holds it first, so a
- * session opened under the old password can't ride along with the new role.
+ * The demo addresses are guessable, so someone may have registered one. The seed is about to give
+ * that row a staff role and the demo password. A row that does not already hold the demo role and
+ * the demo password is not ours yet: sign out whoever holds it first, so a session opened before
+ * the takeover can't ride along (QM-88). Accounts already on the demo password keep their
+ * sessions, so a deploy does not sign testers out.
  */
-async function signOutIfNotDemoRole(prisma: Prisma, email: string, role: "USER" | "OPERATOR" | "SERVICE_PROVIDER") {
-  const existing = await prisma.user.findUnique({ where: { email }, select: { id: true, role: true } });
-  if (existing && existing.role !== role) {
+async function signOutUnlessDemoAccount(
+  prisma: Prisma,
+  email: string,
+  role: "USER" | "OPERATOR" | "SERVICE_PROVIDER",
+  demoPassword: string,
+) {
+  const existing = await prisma.user.findUnique({
+    where: { email },
+    select: { id: true, role: true, passwordHash: true },
+  });
+  if (!existing) return;
+  const isDemoAccount = existing.role === role && (await verifyPassword(demoPassword, existing.passwordHash));
+  if (!isDemoAccount) {
     await prisma.refreshToken.updateMany({
       where: { userId: existing.id, revokedAt: null },
       data: { revokedAt: new Date() },
@@ -45,7 +57,7 @@ async function main() {
   const prisma = getPrisma();
   const passwordHash = await hashPassword(demoPassword);
 
-  await signOutIfNotDemoRole(prisma, DEV_VISITOR.email, "USER");
+  await signOutUnlessDemoAccount(prisma, DEV_VISITOR.email, "USER", demoPassword);
   await prisma.user.upsert({
     where: { email: DEV_VISITOR.email },
     update: { passwordHash, role: "USER", isVerified: true, deletedAt: null },
@@ -66,7 +78,7 @@ async function main() {
       create: { name: clinic.name, slug: clinic.slug },
     });
 
-    await signOutIfNotDemoRole(prisma, devOwnerEmail(clinic), "SERVICE_PROVIDER");
+    await signOutUnlessDemoAccount(prisma, devOwnerEmail(clinic), "SERVICE_PROVIDER", demoPassword);
     const owner = await prisma.user.upsert({
       where: { email: devOwnerEmail(clinic) },
       update: { passwordHash, role: "SERVICE_PROVIDER", isVerified: true, deletedAt: null },
@@ -109,7 +121,7 @@ async function main() {
       },
     });
 
-    await signOutIfNotDemoRole(prisma, devDeskEmail(clinic), "OPERATOR");
+    await signOutUnlessDemoAccount(prisma, devDeskEmail(clinic), "OPERATOR", demoPassword);
     const desk = await prisma.user.upsert({
       where: { email: devDeskEmail(clinic) },
       update: { passwordHash, role: "OPERATOR", isVerified: true, deletedAt: null },
