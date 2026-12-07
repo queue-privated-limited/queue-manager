@@ -18,6 +18,7 @@ export const QueueStatusSchema = z.enum([
   "COMPLETED",
   "CANCELLED",
   "NO_SHOW",
+  "EXPIRED", // not reached before the clinic day ended (QM-62)
 ]);
 export type QueueStatus = z.infer<typeof QueueStatusSchema>;
 
@@ -288,6 +289,8 @@ export const InsightsSummaryDtoSchema = z.object({
   onlineCount: z.number().int().min(0),
   noShowCount: z.number().int().min(0),
   cancelledCount: z.number().int().min(0),
+  /** Not reached before the clinic day ended (QM-62); optional for older API versions. */
+  expiredCount: z.number().int().min(0).optional(),
   noShowRate: z.number().min(0).max(1),
   avgWaitMinutes: z.number().min(0).nullable(),
 });

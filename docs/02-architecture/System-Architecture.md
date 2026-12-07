@@ -61,8 +61,11 @@ Each `QueueEntry` transitions through a deterministic lifecycle:
 ```text
 WAITING ──▶ NOTIFIED ──▶ IN_PROGRESS ──▶ COMPLETED
    │            │              │
-   └────────────┴──────────────┴──▶ CANCELLED / NO_SHOW
+   ├────────────┼──────────────┼──▶ CANCELLED / NO_SHOW
+   └────────────┴──────────────┴──▶ EXPIRED (the queue day ended first, QM-62)
 ```
+
+- **`EXPIRED` (QM-62)** is terminal and is not a no-show; insights count it separately (`expiredCount`). It was added in its own release *before* any code writes it, because the Prisma client of an older API version rejects enum values it doesn't know. That is expand/contract for enum values.
 
 - **Position Calculation**: Ordered by `(tokenNumber ASC)` per `(locationId, queueDate)` where `queueDate` uses `ServiceLocation.timezone`.
 - **Notification Trigger (`Should notify user?`)**: When a user's remaining position ahead drops to `<= notifyThreshold` and `notifiedAt IS NULL`, dispatch Push (if registered) and/or SMS/WhatsApp (if `smsConsent = true`), record in `NotificationLog`, and mark `NOTIFIED`.

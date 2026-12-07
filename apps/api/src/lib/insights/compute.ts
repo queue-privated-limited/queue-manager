@@ -19,6 +19,7 @@ export function computeInsightsSummary(
   let onlineCount = 0;
   let noShowCount = 0;
   let cancelledCount = 0;
+  let expiredCount = 0;
   let waitMinutesSum = 0;
   let waitSamples = 0;
 
@@ -36,6 +37,9 @@ export function computeInsightsSummary(
       noShowCount += 1;
     } else if (e.status === "CANCELLED") {
       cancelledCount += 1;
+    } else if (e.status === "EXPIRED") {
+      // Not reached before the day ended (QM-62): its own count, never a no-show.
+      expiredCount += 1;
     }
   }
 
@@ -53,6 +57,7 @@ export function computeInsightsSummary(
     onlineCount,
     noShowCount,
     cancelledCount,
+    expiredCount,
     noShowRate,
     avgWaitMinutes,
   };
