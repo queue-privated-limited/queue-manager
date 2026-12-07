@@ -31,6 +31,12 @@ services:
         value: https://app.dev.shubham-yadav.in
       - key: WEB_APP_URL
         value: https://app.dev.shubham-yadav.in
+      # Email only (password resets, operator invites), through a send-only Resend key kept
+      # separate from production's. Dev still never sends SMS, WhatsApp or push.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
       - key: SENTRY_DSN
         sync: false
       - key: SENTRY_ENVIRONMENT

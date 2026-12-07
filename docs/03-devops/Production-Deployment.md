@@ -10,7 +10,7 @@ Queue Manager (`apps/api`) deploys to **Render Free Tier** (Docker runtime, supp
 | Web app | `https://queue-manager-web-q4co.onrender.com` | `https://app.dev.shubham-yadav.in` |
 | Render | Production workspace, Blueprint `render.yaml` | Separate dev workspace, Blueprint `render.dev.yaml` |
 | Database | Neon production database | A separate Neon database holding only the dev seed (Goregaon East clinics, QM-85). Never a copy of production. |
-| Messaging | Twilio, push and Resend configured | None: dev never texts, pushes or emails real people |
+| Messaging | Twilio, push and Resend configured | Email only, through its own send-only Resend key (`RESEND_API_KEY`, `EMAIL_FROM` on the dev API): password resets and operator invites go to whatever address is entered. Dev never sends SMS, WhatsApp or push |
 | Android build | EAS `production` (AAB) or `preview` (APK) | EAS `dev` (APK) |
 | Deploys | Only when a version tag `vX.Y.Z` is pushed (QM-87): migrate, then deploy the API and the web app at the tagged commit | On every merge to `main` that can change the API: migrate, seed, deploy, wait for `/health` and `/health/ready`. The dev web app deploys on every commit |
 
