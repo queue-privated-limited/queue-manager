@@ -10,6 +10,8 @@ type UserRow = {
   passwordHash: string;
   role: "USER" | "OPERATOR" | "SERVICE_PROVIDER";
   pendingInviteAt: Date | null;
+  /** The organization that owns an operator account (QM-67); null for other roles and old rows. */
+  operatorOrganizationId: string | null;
   deletedAt: Date | null;
 };
 type LocationRow = {
@@ -35,6 +37,8 @@ type LinkWhere = {
   isActive?: boolean;
   location?: { deletedAt?: null; organizationId?: { not: string } };
   user?: { deletedAt?: null };
+  /** Only the shape `workingAssignmentWhere` uses: no recorded owner, or owned by the location's organization. */
+  OR?: [{ user: { operatorOrganizationId: null } }, { location: { organization: { operatorAccounts: { some: { id: string } } } } }];
 };
 
 type FindManyArgs = {
@@ -66,6 +70,10 @@ export function createOperatorsDb() {
       if (where.location.organizationId && location.organizationId === where.location.organizationId.not) return false;
     }
     if (where.user?.deletedAt === null && userOf(link.userId).deletedAt !== null) return false;
+    if (where.OR) {
+      const owner = userOf(link.userId).operatorOrganizationId;
+      if (owner !== null && owner !== locationOf(link.locationId).organizationId) return false;
+    }
     return true;
   }
 
@@ -82,9 +90,9 @@ export function createOperatorsDb() {
         const found = users.find((u) => u.email === where.email || u.id === where.id);
         return found ? { ...found } : null;
       },
-      create: async ({ data }: { data: Omit<UserRow, "id" | "deletedAt" | "pendingInviteAt"> & Partial<UserRow> }) => {
+      create: async ({ data }: { data: Omit<UserRow, "id" | "deletedAt" | "pendingInviteAt" | "operatorOrganizationId"> & Partial<UserRow> }) => {
         if (users.some((u) => u.email === data.email)) throw Object.assign(new Error("unique"), { code: "P2002" });
-        const user: UserRow = { id: nextId("usr"), pendingInviteAt: null, deletedAt: null, ...data };
+        const user: UserRow = { id: nextId("usr"), pendingInviteAt: null, operatorOrganizationId: null, deletedAt: null, ...data };
         users.push(user);
         return { ...user };
       },
@@ -210,6 +218,7 @@ export function createOperatorsDb() {
   return {
     db,
     users,
+    locations,
     links,
     tokens,
     sessions,
@@ -230,10 +239,24 @@ export function createOperatorsDb() {
       locations.push(location);
       return location;
     },
-    addUser(email: string, role: UserRow["role"]): UserRow {
-      const user: UserRow = { id: nextId("usr"), name: email, email, passwordHash: "x:y", role, pendingInviteAt: null, deletedAt: null };
+    addUser(email: string, role: UserRow["role"], operatorOrganizationId: string | null = null): UserRow {
+      const user: UserRow = {
+        id: nextId("usr"),
+        name: email,
+        email,
+        passwordHash: "x:y",
+        role,
+        pendingInviteAt: null,
+        operatorOrganizationId,
+        deletedAt: null,
+      };
       users.push(user);
       return user;
+    },
+    addLink(locationId: string, userId: string, isActive = true): LinkRow {
+      const link = { id: nextId("lo"), locationId, userId, isActive };
+      links.push(link);
+      return link;
     },
     addSession(userId: string): SessionRow {
       const session = { id: nextId("rt"), userId, revokedAt: null };

@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { hashPassword } from "../src/lib/auth/password";
+import { operatorOwner } from "../src/lib/operators/operators";
 import { getPrisma } from "../src/lib/prisma";
 import { getLocationQueueDate } from "../src/lib/queue/date";
 
@@ -54,15 +55,28 @@ async function main() {
     },
   });
 
+  // QM-67: an operator account belongs to one organization. If this address is already someone
+  // else's account (another clinic invited it, or it isn't an operator), stop instead of turning
+  // it into this clinic's desk login.
+  const operatorEmail = "operator@rohikar-clinic.example";
+  const existingOperator = await prisma.user.findUnique({ where: { email: operatorEmail } });
+  if (existingOperator) {
+    const owner = await prisma.$transaction((tx) => operatorOwner(tx, existingOperator));
+    if (existingOperator.role !== "OPERATOR" || owner !== org.id) {
+      throw new Error(`${operatorEmail} already belongs to another account or clinic; the seed will not take it over.`);
+    }
+  }
+
   const operatorUser = await prisma.user.upsert({
-    where: { email: "operator@rohikar-clinic.example" },
+    where: { email: operatorEmail },
     update: { passwordHash },
     create: {
       name: "Front Desk Operator",
-      email: "operator@rohikar-clinic.example",
+      email: operatorEmail,
       passwordHash,
       role: "OPERATOR",
       isVerified: true,
+      operatorOrganizationId: org.id,
     },
   });
 

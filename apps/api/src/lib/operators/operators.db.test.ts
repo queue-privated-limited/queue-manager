@@ -4,7 +4,7 @@ import { PrismaClient } from "../../../generated/prisma/client";
 import { POST as resetPasswordPost } from "@/app/api/v1/auth/reset-password/route";
 import * as resendModule from "@/lib/email/resend";
 import * as prismaModule from "@/lib/prisma";
-import { verifyLocationStaffAccess } from "@/lib/queue/access";
+import { verifyLocationStaffAccess, workingAssignmentWhere } from "@/lib/queue/access";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { inviteOperator, listLocationOperators, removeOperator, type InviteResult } from "./operators";
 
@@ -176,6 +176,69 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
     expect(await listedAs("a1", email)).toBe("INVITE_EXPIRED");
   });
 
+  describe("an operator account belongs to the clinic that invited it", () => {
+    it("can't be claimed by another clinic when its location is deleted, and still can't once it is restored", async () => {
+      const email = address("deleted_location");
+      await db.serviceLocation.create({ data: { id: id("a_gone"), organizationId: id("org_a"), name: "A gone" } });
+      const { operator } = await invited("a", "a_gone", email);
+      await setPassword(lastToken());
+      await db.serviceLocation.update({ where: { id: id("a_gone") }, data: { deletedAt: new Date(), isQueueOpen: false } });
+
+      expect(outcome(await invite("b", "b1", email))).toBe("OPERATOR_AT_ANOTHER_CLINIC");
+      expect(await db.locationOperator.count({ where: { userId: operator.id, locationId: id("b1") } })).toBe(0);
+
+      // The dev seed brings a deleted location back; the operator must not then serve two clinics.
+      await db.serviceLocation.update({ where: { id: id("a_gone") }, data: { deletedAt: null } });
+      const staff = { sub: operator.id, email, role: "OPERATOR" as const };
+      expect((await verifyLocationStaffAccess(db, staff, id("a_gone"))).ok).toBe(true);
+      expect((await verifyLocationStaffAccess(db, staff, id("b1"))).ok).toBe(false);
+    });
+
+    it("can't be claimed with no assignment left at all, but its own clinic can assign it again", async () => {
+      const email = address("unassigned");
+      const { operator } = await invited("a", "a1", email);
+      await setPassword(lastToken());
+      await db.locationOperator.deleteMany({ where: { userId: operator.id } });
+
+      expect(outcome(await invite("b", "b1", email))).toBe("OPERATOR_AT_ANOTHER_CLINIC");
+      expect(outcome(await invite("a", "a2", email))).toBe("ASSIGNED");
+    });
+
+    it("gets no access from a stray assignment at another clinic's location", async () => {
+      const email = address("stray");
+      const { operator } = await invited("a", "a1", email);
+      await db.locationOperator.create({ data: { locationId: id("b1"), userId: operator.id } });
+      const staff = { sub: operator.id, email, role: "OPERATOR" as const };
+
+      expect((await verifyLocationStaffAccess(db, staff, id("a1"))).ok).toBe(true);
+      expect((await verifyLocationStaffAccess(db, staff, id("b1"))).ok).toBe(false);
+      const working = await db.locationOperator.findMany({ where: workingAssignmentWhere(operator.id), select: { locationId: true } });
+      expect(working.map((w) => w.locationId)).toEqual([id("a1")]);
+
+      // An older account with no recorded owner is judged on the assignment alone.
+      const legacy = await db.user.create({ data: { name: "Legacy", email: address("legacy_access"), passwordHash: "x", role: "OPERATOR" } });
+      await db.locationOperator.create({ data: { locationId: id("b1"), userId: legacy.id } });
+      expect((await verifyLocationStaffAccess(db, { ...staff, sub: legacy.id }, id("b1"))).ok).toBe(true);
+    });
+
+    it("can't be claimed by anyone when nothing says whose it is", async () => {
+      const orphan = address("orphan");
+      const shared = address("shared");
+      await db.user.create({ data: { name: "Orphan", email: orphan, passwordHash: "x", role: "OPERATOR" } });
+      const both = await db.user.create({ data: { name: "Shared", email: shared, passwordHash: "x", role: "OPERATOR" } });
+      await db.locationOperator.createMany({
+        data: [
+          { locationId: id("a1"), userId: both.id },
+          { locationId: id("b1"), userId: both.id },
+        ],
+      });
+      for (const email of [orphan, shared]) {
+        expect(outcome(await invite("a", "a2", email))).toBe("OPERATOR_AT_ANOTHER_CLINIC");
+        expect(outcome(await invite("b", "b1", email))).toBe("OPERATOR_AT_ANOTHER_CLINIC");
+      }
+    });
+  });
+
   describe("requests at the same moment", () => {
     it("creates one account when a new address is invited twice", async () => {
       const email = address("twice");
@@ -191,11 +254,22 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
       expect(await liveLinks(operator.id)).toBe(1);
     });
 
-    it("gives an unassigned operator to only one of two clinics", async () => {
-      const email = address("free");
-      await db.user.create({ data: { name: "Free", email, passwordHash: "x", role: "OPERATOR" } });
+    it("gives a new address invited by two clinics to only one of them", async () => {
+      const email = address("contested");
       const both = await Promise.all([invite("a", "a1", email), invite("b", "b1", email)]);
-      expect(both.map(outcome).sort()).toEqual(["ASSIGNED", "OPERATOR_AT_ANOTHER_CLINIC"]);
+      expect(both.filter((r) => r.ok)).toHaveLength(1);
+      const account = await db.user.findUniqueOrThrow({ where: { email }, include: { operatorAt: true } });
+      expect(account.operatorOrganizationId).toBe(id(both[0]!.ok ? "org_a" : "org_b"));
+      expect(account.operatorAt).toHaveLength(1);
+    });
+
+    it("lets only its own clinic adopt an account with no recorded owner", async () => {
+      const email = address("legacy");
+      const legacy = await db.user.create({ data: { name: "Legacy", email, passwordHash: "x", role: "OPERATOR" } });
+      await db.locationOperator.create({ data: { locationId: id("a2"), userId: legacy.id, isActive: false } });
+      const both = await Promise.all([invite("b", "b1", email), invite("a", "a1", email)]);
+      expect(both.map(outcome)).toEqual(["OPERATOR_AT_ANOTHER_CLINIC", "ASSIGNED"]);
+      expect((await db.user.findUniqueOrThrow({ where: { id: legacy.id } })).operatorOrganizationId).toBe(id("org_a"));
     });
 
     it("never leaves a working link once the password is set, whichever of set-password and re-invite wins", async () => {

@@ -80,6 +80,7 @@ model User {
   role         Role      @default(USER)
   isVerified   Boolean   @default(false)
   pendingInviteAt DateTime? // QM-67: invited operator who has not set a password yet; cleared by reset-password
+  operatorOrganizationId String? // QM-67: the organization an OPERATOR account belongs to (the one that invited it); FK to Organization, SetNull
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   deletedAt    DateTime?

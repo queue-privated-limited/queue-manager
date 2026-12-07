@@ -62,7 +62,34 @@ const refusal = (code: InviteRefusal["code"], message: string): InviteRefusal =>
 
 const IN_PROGRESS = refusal("INVITE_IN_PROGRESS", "This person is being invited right now. Wait a moment, then check the list.");
 
-type ExistingAccount = { id: string; role: string; deletedAt: Date | null; pendingInviteAt: Date | null };
+type ExistingAccount = {
+  id: string;
+  role: string;
+  deletedAt: Date | null;
+  pendingInviteAt: Date | null;
+  operatorOrganizationId: string | null;
+};
+
+/**
+ * The organization an operator account belongs to: the one that invited it. It is a fact about
+ * the account, so it doesn't change when an assignment goes inactive or a location is deleted.
+ *
+ * An account from before ownership was recorded gets it from every assignment it has ever had,
+ * inactive ones and ones at deleted locations included: all with one organization means it
+ * belongs there, and that is recorded now. With no assignment, or assignments at several
+ * organizations, nobody can tell, so the answer is null and no one may claim the account.
+ */
+export async function operatorOwner(tx: Prisma.TransactionClient, account: ExistingAccount): Promise<string | null> {
+  if (account.operatorOrganizationId) return account.operatorOrganizationId;
+  const assignments = await tx.locationOperator.findMany({
+    where: { userId: account.id },
+    select: { location: { select: { organizationId: true } } },
+  });
+  const [owner, ...others] = [...new Set(assignments.map((a) => a.location.organizationId))];
+  if (!owner || others.length > 0) return null;
+  await tx.user.update({ where: { id: account.id }, data: { operatorOrganizationId: owner } });
+  return owner;
+}
 
 /** Why this existing account can't be made an operator of the location, or null when it can. */
 async function refusalForExisting(
@@ -80,17 +107,12 @@ async function refusalForExisting(
       "This email already has a visitor or clinic owner account, which can't be turned into an operator. Ask them for a different email address.",
     );
   }
-  // An operator account belongs to the clinic that invited it, also after that clinic removed
-  // them: another clinic must not gain a login it didn't create (or grant a stranger access by
-  // mistyping an address) without that person doing anything.
-  const elsewhere = await tx.locationOperator.findFirst({
-    where: { userId: account.id, location: { deletedAt: null, organizationId: { not: organizationId } } },
-    select: { id: true },
-  });
-  if (elsewhere) {
+  // Another clinic must not gain a login it didn't create, or grant a stranger access by
+  // mistyping an address, without that person doing anything.
+  if ((await operatorOwner(tx, account)) !== organizationId) {
     return refusal(
       "OPERATOR_AT_ANOTHER_CLINIC",
-      "This email is already an operator account at another clinic. Ask them for a different email address.",
+      "This email already has an operator account that doesn't belong to your clinic. Ask them for a different email address.",
     );
   }
   if (account.pendingInviteAt === null) {
@@ -114,7 +136,7 @@ async function refusalForExisting(
  * - An operator of this organization who has a password: assigned (or reactivated after a
  *   removal); nothing is emailed and their password is untouched.
  * - Refused, never converted or taken over: a visitor or clinic-owner account, and an operator
- *   account that another organization invited.
+ *   account that belongs to another organization or to nobody that can be told (`operatorOwner`).
  *
  * The account is read and checked inside the transaction, under its row lock, so a password set
  * or another invite at the same moment can't leave two working links or an operator in two clinics.
@@ -136,8 +158,9 @@ export async function inviteOperator(
     committed = await prisma.$transaction(async (tx) => {
       if (seen) await lockUserRow(tx, seen.id);
       const existing = await tx.user.findUnique({ where: { email } });
-      // The account appeared or went away since the first look: let the owner try again.
-      if (Boolean(existing) !== Boolean(seen)) return { refusal: IN_PROGRESS };
+      // Not the account that was looked at and locked (it appeared, went away or was replaced
+      // since): let the owner try again.
+      if (existing?.id !== seen?.id) return { refusal: IN_PROGRESS };
       if (existing) {
         const refused = await refusalForExisting(tx, existing, organizationId, locationId);
         if (refused) return { refusal: refused };
@@ -146,7 +169,14 @@ export async function inviteOperator(
       const user =
         existing ??
         (await tx.user.create({
-          data: { name, email, passwordHash: unusablePasswordHash!, role: "OPERATOR", pendingInviteAt: now },
+          data: {
+            name,
+            email,
+            passwordHash: unusablePasswordHash!,
+            role: "OPERATOR",
+            pendingInviteAt: now,
+            operatorOrganizationId: organizationId,
+          },
         }));
 
       await tx.locationOperator.upsert({

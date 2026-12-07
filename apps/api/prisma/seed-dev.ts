@@ -124,14 +124,21 @@ async function main() {
     await signOutUnlessDemoAccount(prisma, devDeskEmail(clinic), "OPERATOR", demoPassword);
     const desk = await prisma.user.upsert({
       where: { email: devDeskEmail(clinic) },
-      update: { passwordHash, role: "OPERATOR", isVerified: true, deletedAt: null },
+      update: { passwordHash, role: "OPERATOR", isVerified: true, deletedAt: null, operatorOrganizationId: org.id },
       create: {
         name: `${clinic.name} front desk (demo)`,
         email: devDeskEmail(clinic),
         passwordHash,
         role: "OPERATOR",
         isVerified: true,
+        operatorOrganizationId: org.id,
       },
+    });
+    // The demo desk addresses are reserved: whatever account holds one becomes this clinic's desk
+    // (QM-88). An operator account belongs to one organization (QM-67), so anything tying it to
+    // another clinic goes, and it can never work two clinics' queues.
+    await prisma.locationOperator.deleteMany({
+      where: { userId: desk.id, location: { organizationId: { not: org.id } } },
     });
     await prisma.locationOperator.upsert({
       where: { locationId_userId: { locationId: location.id, userId: desk.id } },

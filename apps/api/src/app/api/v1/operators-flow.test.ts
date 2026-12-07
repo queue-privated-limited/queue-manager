@@ -212,19 +212,102 @@ describe("operator management", () => {
       expect(send).not.toHaveBeenCalled();
     });
 
-    it("refuses an operator account that another provider invited, also after that provider removed them", async () => {
-      const theirs = state.addUser("desk@other.example", "OPERATOR");
-      state.links.push({ id: "lo_x", locationId: "loc_other", userId: theirs.id, isActive: true });
-
-      for (const isActive of [true, false]) {
-        state.links[0]!.isActive = isActive;
-        const res = await invite(theirs.email);
+    // An operator account belongs to the organization that invited it. Who that is never
+    // depends on a link being active or a location still existing.
+    describe("an operator account that belongs to another provider", () => {
+      const refusedForUs = async (email: string) => {
+        const res = await invite(email);
         expect(res.status).toBe(409);
         expect(await errorCode(res)).toBe("OPERATOR_AT_ANOTHER_CLINIC");
-      }
-      expect(state.links).toHaveLength(1);
-      expect(state.tokens).toHaveLength(0);
-      expect(send).not.toHaveBeenCalled();
+        expect(state.links.filter((l) => l.locationId === "loc_1")).toHaveLength(0);
+        expect(state.tokens).toHaveLength(0);
+        expect(send).not.toHaveBeenCalled();
+      };
+
+      it("is refused while they work there", async () => {
+        const theirs = state.addUser("desk@other.example", "OPERATOR", "org_2");
+        state.addLink("loc_other", theirs.id);
+        await refusedForUs(theirs.email);
+      });
+
+      it("is refused after that provider removed them (their only link is inactive)", async () => {
+        const theirs = state.addUser("desk@other.example", "OPERATOR", "org_2");
+        state.addLink("loc_other", theirs.id, false);
+        await refusedForUs(theirs.email);
+      });
+
+      it("is refused after that provider's location was deleted", async () => {
+        const theirs = state.addUser("desk@other.example", "OPERATOR", "org_2");
+        state.addLink("loc_other", theirs.id);
+        state.locations.find((l) => l.id === "loc_other")!.deletedAt = new Date();
+        await refusedForUs(theirs.email);
+      });
+
+      it("is refused when it has no assignment left at all", async () => {
+        const theirs = state.addUser("desk@other.example", "OPERATOR", "org_2");
+        await refusedForUs(theirs.email);
+      });
+
+      it("can still be assigned by the provider it belongs to, with no assignment left", async () => {
+        const ours = state.addUser("desk@clinic.example", "OPERATOR", "org_1");
+        const res = await invite(ours.email);
+        expect(res.status).toBe(201);
+        expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("ASSIGNED");
+      });
+    });
+
+    it("records the inviting provider as the owner of a new operator account", async () => {
+      await invite("desk@clinic.example");
+      expect(state.users[0]!.operatorOrganizationId).toBe("org_1");
+    });
+
+    // Accounts from before ownership was recorded: every assignment they ever had decides.
+    describe("an operator account with no recorded owner", () => {
+      it("belongs to the one provider all its assignments are with, deleted locations and removals included", async () => {
+        const legacy = state.addUser("legacy@other.example", "OPERATOR");
+        state.addLink("loc_other", legacy.id, false);
+        state.locations.find((l) => l.id === "loc_other")!.deletedAt = new Date();
+
+        const res = await invite(legacy.email);
+        expect(res.status).toBe(409);
+        expect(await errorCode(res)).toBe("OPERATOR_AT_ANOTHER_CLINIC");
+      });
+
+      it("is adopted by its own provider on the next invite", async () => {
+        const legacy = state.addUser("legacy@clinic.example", "OPERATOR");
+        state.addLink("loc_2", legacy.id, false);
+
+        const res = await invite(legacy.email);
+        expect(res.status).toBe(201);
+        expect(legacy.operatorOrganizationId).toBe("org_1");
+      });
+
+      it("answers 409 when the account was replaced by another between the first look and the lock", async () => {
+        await invite("desk@clinic.example");
+        vi.spyOn(state.db, "$queryRaw").mockImplementationOnce(async () => {
+          // Removed (deleted, never having set a password) and invited again by someone else.
+          state.users.splice(0, 1, { ...state.users[0]!, id: "usr_replacement", operatorOrganizationId: "org_2" });
+          return [];
+        });
+        const res = await invite("desk@clinic.example");
+        expect(res.status).toBe(409);
+        expect(await errorCode(res)).toBe("INVITE_IN_PROGRESS");
+        expect(send).toHaveBeenCalledTimes(1);
+      });
+
+      it("is refused for everyone when it has no assignment, or assignments with several providers", async () => {
+        const orphan = state.addUser("orphan@clinic.example", "OPERATOR");
+        const shared = state.addUser("shared@clinic.example", "OPERATOR");
+        state.addLink("loc_2", shared.id);
+        state.addLink("loc_other", shared.id);
+
+        for (const account of [orphan, shared]) {
+          const res = await invite(account.email);
+          expect(res.status).toBe(409);
+          expect(await errorCode(res)).toBe("OPERATOR_AT_ANOTHER_CLINIC");
+          expect(account.operatorOrganizationId).toBeNull();
+        }
+      });
     });
 
     it("refuses a deactivated account", async () => {
@@ -334,6 +417,40 @@ describe("operator management", () => {
       expect((await list("loc_missing")).status).toBe(404);
       expect((await invite("desk@clinic.example", { locationId: "loc_missing" })).status).toBe(404);
       expect((await remove("usr_1", "loc_missing")).status).toBe(404);
+    });
+  });
+
+  // Defence in depth: an assignment row alone never opens another clinic's queue.
+  describe("a stray assignment at another provider's location", () => {
+    const canSee = async (userId: string, locationId: string) =>
+      (
+        await streamGet(
+          new Request(`http://localhost/api/v1/queue/stream?locationId=${locationId}`, {
+            headers: await bearer(userId, "OPERATOR"),
+            signal: AbortSignal.abort(),
+          }),
+        )
+      ).status === 200;
+    const listed = async (userId: string) =>
+      ((await (await staffLocationsGet(new Request("http://localhost/api/v1/queue/locations", { headers: await bearer(userId, "OPERATOR") }))).json()) as {
+        locations: Array<{ id: string }>;
+      }).locations.map((l) => l.id);
+
+    it("gives an operator no access there, while their own clinic's location still works", async () => {
+      const ours = state.addUser("desk@clinic.example", "OPERATOR", "org_1");
+      state.addLink("loc_1", ours.id);
+      state.addLink("loc_other", ours.id);
+
+      expect(await canSee(ours.id, "loc_1")).toBe(true);
+      expect(await canSee(ours.id, "loc_other")).toBe(false);
+      expect(await listed(ours.id)).toEqual(["loc_1"]);
+    });
+
+    it("still works for an older account whose owner was never recorded", async () => {
+      const legacy = state.addUser("legacy@clinic.example", "OPERATOR");
+      state.addLink("loc_other", legacy.id);
+      expect(await canSee(legacy.id, "loc_other")).toBe(true);
+      expect(await listed(legacy.id)).toEqual(["loc_other"]);
     });
   });
 

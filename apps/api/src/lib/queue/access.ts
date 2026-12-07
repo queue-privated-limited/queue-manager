@@ -1,5 +1,5 @@
 import type { NextResponse } from "next/server";
-import type { PrismaClient, ServiceLocation } from "../../../generated/prisma/client";
+import type { Prisma, PrismaClient, ServiceLocation } from "../../../generated/prisma/client";
 import type { AccessTokenPayload } from "@/lib/auth/jwt";
 import { apiError } from "@/lib/http";
 
@@ -26,6 +26,24 @@ function ownerAccess(user: AccessTokenPayload, location: ServiceLocation): Locat
 
 function findLocation(prisma: PrismaClient, locationId: string): Promise<ServiceLocation | null> {
   return prisma.serviceLocation.findFirst({ where: { id: locationId, deletedAt: null } });
+}
+
+/**
+ * The assignments that let an operator work (QM-67): active, at a location that still exists, and
+ * at a location of the organization their account belongs to. The last part means a stray
+ * assignment row can never open another clinic's queue. An account whose owner was never
+ * recorded (older rows) is judged on the assignment alone.
+ */
+export function workingAssignmentWhere(userId: string) {
+  return {
+    userId,
+    isActive: true,
+    location: { deletedAt: null },
+    OR: [
+      { user: { operatorOrganizationId: null } },
+      { location: { organization: { operatorAccounts: { some: { id: userId } } } } },
+    ],
+  } satisfies Prisma.LocationOperatorWhereInput;
 }
 
 /**
@@ -59,11 +77,7 @@ export async function verifyLocationStaffAccess(
 
   if (user.role === "OPERATOR") {
     const assignment = await prisma.locationOperator.findFirst({
-      where: {
-        locationId,
-        userId: user.sub,
-        isActive: true,
-      },
+      where: { locationId, ...workingAssignmentWhere(user.sub) },
     });
     if (!assignment) return forbidden("You are not assigned to this service location");
     return { ok: true, location };

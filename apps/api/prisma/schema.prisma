@@ -56,6 +56,7 @@ model Organization {
 
   members   ServiceProviderProfile[]
   locations ServiceLocation[]
+  operatorAccounts User[] @relation("OperatorAccounts")
 }
 
 model User {
@@ -69,6 +70,10 @@ model User {
   isVerified   Boolean   @default(false)
   // QM-67: set while an invited operator has not chosen a password yet; cleared when they do.
   pendingInviteAt DateTime?
+  // QM-67: the organization an OPERATOR account belongs to (the one that invited it). Only that
+  // organization may assign the account to its locations, whatever state its assignments are in.
+  operatorOrganizationId String?
+  operatorOrganization   Organization? @relation("OperatorAccounts", fields: [operatorOrganizationId], references: [id], onDelete: SetNull)
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   deletedAt    DateTime?
