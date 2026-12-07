@@ -9,10 +9,10 @@ Queue Manager (`apps/api`) deploys to **Render Free Tier** (Docker runtime, supp
 | API | `https://queue-manager-api-q4co.onrender.com/api/v1` | `https://api.dev.shubham-yadav.in/api/v1` |
 | Web app | `https://queue-manager-web-q4co.onrender.com` | `https://app.dev.shubham-yadav.in` |
 | Render | Production workspace, Blueprint `render.yaml` | Separate dev workspace, Blueprint `render.dev.yaml` |
-| Database | Neon production database | A separate Neon database holding the demo seed only. Never a copy of production. |
+| Database | Neon production database | A separate Neon database holding only the dev seed (Goregaon East clinics, QM-85). Never a copy of production. |
 | Messaging | Twilio, push and Resend configured | None: dev never texts, pushes or emails real people |
 | Android build | EAS `production` (AAB) or `preview` (APK) | EAS `dev` (APK) |
-| Deploys | `deploy-migrate.yml`, only after dev succeeds | `deploy-migrate.yml`, first: migrate, seed demo data, deploy, wait for `/health` and `/health/ready` |
+| Deploys | Only when a version tag `vX.Y.Z` is pushed (QM-87): migrate, then deploy the API and the web app at the tagged commit | On every merge to `main` that can change the API: migrate, seed, deploy, wait for `/health` and `/health/ready`. The dev web app deploys on every commit |
 
 Use development for end-to-end and device testing, with the dev demo accounts: the visitor `visitor@queue-manager-dev.example`, and for each seeded clinic `owner@<slug>.example` and `desk@<slug>.example` (see section 3, QM-85). Their password is the `DEV_SEED_DEMO_PASSWORD` secret.
 
@@ -26,6 +26,7 @@ The `dev` and `preview` APKs share the app id `com.queuemanager.app`, so install
 2. **GitHub secrets:**
    - `RENDER_DEV_DEPLOY_HOOK_URL`: from `queue-manager-api-dev` → Settings → Deploy Hook.
    - `DEV_SEED_DEMO_PASSWORD`: the demo accounts' password in dev.
+   - `RENDER_WEB_DEPLOY_HOOK_URL` (production, QM-87): from `queue-manager-web` → Settings → Deploy Hook. Tag releases fail their preflight until it is set.
 3. **DNS:** CNAMEs at GoDaddy for `api.dev` and `app.dev` → the Render hostnames of the two dev services. Render then issues TLS certificates.
 
 ## 1. Provision Neon PostgreSQL (Free)
@@ -83,27 +84,37 @@ HSTS has no `preload`: that is a long-lived commitment for a whole registered do
 
 After a deploy, confirm with `curl -sI https://queue-manager-web-q4co.onrender.com/ | grep -i -E "content-security|strict-transport"`.
 
-## 3. Migrations & Deploys (`QM-61`)
+## 3. Migrations & Deploys (`QM-61`, `QM-87`)
 
-The API **never auto-deploys** (`autoDeployTrigger: "off"` in `render.yaml`). Instead, **Actions → Migrate & Deploy (dev, then production)** (`.github/workflows/deploy-migrate.yml`) runs on every push to `main` that can change the API image or schema (`apps/api`, `packages/shared`, `package.json`, `package-lock.json`, `tsconfig.base.json`, `.dockerignore`, `render.yaml`, `render.dev.yaml`, or the workflow itself). Each run first migrates, seeds and deploys **dev** and waits until dev serves the commit with its database ready (QM-84). Production runs only after that succeeds, so a broken migration or image stops at dev. The production job then does four things:
+Nothing auto-deploys to production (`autoDeployTrigger: "off"` for both the API and the web app in `render.yaml`). **Actions → Migrate & Deploy (dev on merge, production on tag)** (`.github/workflows/deploy-migrate.yml`) does all of it:
 
-1. **Preflight.** Checks the `DATABASE_URL` and `RENDER_DEPLOY_HOOK_URL` secrets *before* touching the database. If `main` has since moved on with newer API changes, it skips: the newer commit's run deploys them, so an old run can never roll the API back.
-2. **Migrate.** Runs `prisma migrate deploy` against Neon.
-3. **Deploy.** Calls the Render deploy hook with `&ref=<that commit>`, so exactly the migrated commit goes live.
-4. **Wait.** Polls `/api/v1/health` until it reports that commit (from Render's `RENDER_GIT_COMMIT`). If the build or health check fails, the run turns red within 30 minutes instead of passing silently.
+- **A merge to `main`** that can change the API image or schema (`apps/api`, `packages/shared`, `package.json`, `package-lock.json`, `tsconfig.base.json`, `.dockerignore`, `render.yaml`, `render.dev.yaml`, or the workflow itself) migrates, seeds and deploys **dev**, then waits until dev serves the commit with its database ready. Production is not touched.
+- **A version tag** (`vX.Y.Z`) releases that commit to **production**. The job does five things:
 
-Each environment deploys one run at a time, and none is cancelled mid-migration; a newer run's dev job may overlap an older run's production job, which only changes dev. A newer pending run may replace an older pending one in either stage, which is fine, because the newer commit contains the older one's changes. The dev job has the same superseded skip as production. The static web app has no migrations and still deploys on every push (`autoDeployTrigger: commit`).
+1. **Preflight.** Checks the `DATABASE_URL`, `RENDER_DEPLOY_HOOK_URL` and `RENDER_WEB_DEPLOY_HOOK_URL` secrets *before* touching the database. The tag must be a `vX.Y.Z` tag on a commit on `main`, and it must not be older than what production already runs (no rollback by tag). If production cannot report its version, the release stops; when production is down, start the workflow manually from the tag with `production_down` ticked.
+2. **Dev check.** Waits up to 30 minutes until dev is healthy on a commit that covers the release: the tagged commit itself, a later one, or an earlier one when nothing since then changed the API. A release whose API changes were never deployed to dev does not reach production. The check covers the dev API; the dev web app deploys on its own on every commit.
+3. **Migrate.** Runs `prisma migrate deploy` against Neon.
+4. **Deploy the API.** Calls the Render deploy hook with `&ref=<that commit>` and polls `/api/v1/health` until it reports that commit (from Render's `RENDER_GIT_COMMIT`).
+5. **Deploy the web app.** Only after the API is serving the release, calls the web app's deploy hook with the same commit and polls `/version.json` (written by the web build) until it reports it.
+
+If a build or health check fails, that step turns the run red within 30 minutes (20 for the web app) instead of passing silently. Each environment deploys one run at a time, and none is cancelled mid-migration.
+
+**Releasing.** Test the sprint's work on dev (web at `app.dev.shubham-yadav.in`, phone with the EAS `dev` APK). Merge the release-prep PR (version bump and changelog), then push the tag: `git tag vX.Y.Z <commit on main> && git push origin vX.Y.Z`. The tag also starts the Release workflow, which publishes the Docker image and the GitHub release.
+
+**Urgent fixes.** Merge the fix to `main`, confirm it on dev, and push a patch tag (`vX.Y.(Z+1)`). That releases everything on `main` up to the tag, so keep `main` releasable; if it isn't, revert the unfinished work first.
+
+**What still applies at merge time.** Render syncs `render.yaml` from `main` when it changes. Settings that take effect without a deploy (response headers, redirect rules, environment variable values) reach production when the change merges, not when a tag is pushed. Treat a `render.yaml` change as a production change and review it that way.
 
 **Migration rule (expand, then contract).** The previous API version keeps serving between the migration and the deploy, so every migration must work with both versions:
 - Add columns as nullable or with a default; add tables freely.
 - Never rename or drop a column the live code reads in the same release. First ship the code that stops using it, and wait for that run to finish green (deployed and serving). Only then drop the column in a later migration.
 
 **Operating notes:**
-- Don't use **Re-run** on an old run to roll back. The preflight skips it anyway. Roll back by reverting the commit on `main`, or use Render's rollback when it's safe for the current schema.
+- Don't roll back by pushing or re-running an older tag: the preflight refuses a tag older than what production runs. Roll back by reverting on `main` and tagging a patch release, or use Render's rollback when it's safe for the current schema.
 - A red run *after* the migrate step means the schema is ahead of the code. Fix forward quickly: the old code is still serving against the new schema, which is fine only if the migration was backward-compatible.
-- After changing `render.yaml`, confirm in the Render dashboard that the API's Auto-Deploy is **Off** and the web app's is **On Commit** (Blueprint sync).
+- After changing `render.yaml`, confirm in the Render dashboard that Auto-Deploy is **Off** for both the production API and the production web app (Blueprint sync).
 
-Dev is seeded on every run with `db:seed:dev` (it needs the `DEV_SEED_DEMO_PASSWORD` secret each time): the clinics, dental clinics and small hospitals of Goregaon East from OpenStreetMap, each with a demo owner and front-desk account (`owner@<slug>.example`, `desk@<slug>.example`), plus one demo visitor (`visitor@queue-manager-dev.example`). The list is in `apps/api/src/lib/dev/devClinics.ts` (QM-85). Every listing's address says it is a test listing. That script refuses to run without `SEED_DEV_DATA=true`, which only the dev job sets, so production never gets this data, and dev does not get the production demo clinic; the `seed` input only adds a **production** seed. To re-run, or to seed production demo data (`seed: true`, needs `SEED_DEMO_PASSWORD`), start the workflow manually from the Actions tab, on `main`. Runs from other branches are skipped. A seed run fails, rather than silently skipping, if `main` moved on with API changes while it waited; dispatch it again from the latest `main`. If a push lands while a seed run is still queued, GitHub cancels the queued run (it shows as cancelled, not green): dispatch it again. To run migrations locally:
+Dev is seeded on every run with `db:seed:dev` (it needs the `DEV_SEED_DEMO_PASSWORD` secret each time): the clinics, dental clinics and small hospitals of Goregaon East from OpenStreetMap, each with a demo owner and front-desk account (`owner@<slug>.example`, `desk@<slug>.example`), plus one demo visitor (`visitor@queue-manager-dev.example`). The list is in `apps/api/src/lib/dev/devClinics.ts` (QM-85). Every listing's address says it is a test listing. That script refuses to run without `SEED_DEV_DATA=true`, which only the dev job sets, so production never gets this data, and dev does not get the production demo clinic; the `seed` input only adds a **production** seed. To re-run a release, or to seed production demo data (`seed: true`, needs `SEED_DEMO_PASSWORD`), start the workflow manually from the Actions tab and choose the version **tag** as the ref. A manual run from `main` only redeploys dev. To run migrations locally:
 
 ```bash
 DATABASE_URL="postgresql://..." npm run db:deploy --workspace=@qm/api
