@@ -12,9 +12,9 @@ Queue Manager (`apps/api`) deploys to **Render Free Tier** (Docker runtime, supp
 | Database | Neon production database | A separate Neon database holding the demo seed only. Never a copy of production. |
 | Messaging | Twilio, push and Resend configured | None: dev never texts, pushes or emails real people |
 | Android build | EAS `production` (AAB) or `preview` (APK) | EAS `dev` (APK) |
-| Deploys | `deploy-migrate.yml` | Dev first, then production only if dev succeeds (QM-84 phase 2; until then dev is deployed by hand) |
+| Deploys | `deploy-migrate.yml`, only after dev succeeds | `deploy-migrate.yml`, first: migrate, seed demo data, deploy, wait for `/health` and `/health/ready` |
 
-Use development for end-to-end and device testing, with the seeded demo accounts (`rohit@example.com`, `operator@rohikar-clinic.example`, `provider@rohikar-clinic.example`). Their password is the `DEV_SEED_DEMO_PASSWORD` secret. The seed runs once phase 2 lands.
+Use development for end-to-end and device testing, with the seeded demo accounts (`rohit@example.com`, `operator@rohikar-clinic.example`, `provider@rohikar-clinic.example`). Their password is the `DEV_SEED_DEMO_PASSWORD` secret.
 
 **Why a separate Render workspace:** Render's 750 free instance-hours a month are pooled per workspace. If production is kept awake all month (the 5-minute uptime check), it uses about 730 of them. About 20 hours of dev use in the same workspace would then exhaust the pool, and Render suspends every free service until the month resets, production included. The dev workspace has its own pool. The dev API sleeps when idle, so its first request after a quiet period takes about 30-60 seconds.
 
@@ -46,7 +46,7 @@ The same Blueprint ([render.yaml](../../render.yaml)) defines `queue-manager-web
 
 ## 3. Migrations & Deploys (`QM-61`)
 
-The API **never auto-deploys** (`autoDeployTrigger: "off"` in `render.yaml`). Instead, **Actions → Production Migrate & Deploy** (`.github/workflows/deploy-migrate.yml`) runs on every push to `main` that can change the API image or schema (`apps/api`, `packages/shared`, `package.json`, `package-lock.json`, `tsconfig.base.json`, `.dockerignore`, `render.yaml`, or the workflow itself). Each run does four things:
+The API **never auto-deploys** (`autoDeployTrigger: "off"` in `render.yaml`). Instead, **Actions → Migrate & Deploy (dev, then production)** (`.github/workflows/deploy-migrate.yml`) runs on every push to `main` that can change the API image or schema (`apps/api`, `packages/shared`, `package.json`, `package-lock.json`, `tsconfig.base.json`, `.dockerignore`, `render.yaml`, `render.dev.yaml`, or the workflow itself). Each run first migrates, seeds and deploys **dev** and waits until dev serves the commit with its database ready (QM-84). Production runs only after that succeeds, so a broken migration or image stops at dev. The production job then does four things:
 
 1. **Preflight.** Checks the `DATABASE_URL` and `RENDER_DEPLOY_HOOK_URL` secrets *before* touching the database. If `main` has since moved on with newer API changes, it skips: the newer commit's run deploys them, so an old run can never roll the API back.
 2. **Migrate.** Runs `prisma migrate deploy` against Neon.

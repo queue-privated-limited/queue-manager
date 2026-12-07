@@ -1,5 +1,9 @@
-name: Production Migrate & Deploy
+name: Migrate & Deploy (dev, then production)
 
+# QM-84: every run migrates, seeds and deploys the development environment first
+# (api.dev.shubham-yadav.in, its own Neon database and Render workspace). Production runs only
+# if dev came up healthy on the same commit, so a broken migration or image stops at dev.
+#
 # QM-61: the API never auto-deploys (render.yaml autoDeployTrigger: off). Every push to main that
 # can change the API migrates the database first, then deploys exactly that commit and waits until
 # production serves it, so new code never runs against an old schema and the next run can't start
@@ -16,6 +20,7 @@ on:
       - "tsconfig.base.json"
       - ".dockerignore"
       - "render.yaml"
+      - "render.dev.yaml"
       - ".github/workflows/deploy-migrate.yml"
   workflow_dispatch:
     inputs:
@@ -29,11 +34,108 @@ permissions:
 
 env:
   API_HEALTH_URL: https://queue-manager-api-q4co.onrender.com/api/v1/health
+  DEV_API_HEALTH_URL: https://api.dev.shubham-yadav.in/api/v1/health
   # Must match the push paths above: what can change the API image or its schema.
-  API_PATHS: apps/api packages/shared package.json package-lock.json tsconfig.base.json .dockerignore render.yaml
+  API_PATHS: apps/api packages/shared package.json package-lock.json tsconfig.base.json .dockerignore render.yaml render.dev.yaml
 
 jobs:
+  dev:
+    # Same rules as production: only from main, one at a time, never cancelled mid-migration.
+    if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: dev-migrate-deploy
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      skip: ${{ steps.preflight.outputs.skip }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Preflight (dev secrets, and skip if a newer API change is on main)
+        id: preflight
+        env:
+          DEV_DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+          RENDER_DEV_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEV_DEPLOY_HOOK_URL }}
+          DEV_SEED_DEMO_PASSWORD: ${{ secrets.DEV_SEED_DEMO_PASSWORD }}
+        run: |
+          if [ -z "${DEV_DATABASE_URL}" ] || [ -z "${DEV_SEED_DEMO_PASSWORD}" ]; then
+            echo "::error::DEV_DATABASE_URL and DEV_SEED_DEMO_PASSWORD secrets are required (QM-84)."
+            exit 1
+          fi
+          HOOK_URL="$(printf '%s' "${RENDER_DEV_DEPLOY_HOOK_URL}" | tr -d '[:space:]')"
+          case "${HOOK_URL}" in
+            https://api.render.com/deploy/*) ;;
+            *) echo "::error::RENDER_DEV_DEPLOY_HOOK_URL is missing or not a Render deploy hook URL."; exit 1 ;;
+          esac
+          git fetch --quiet origin main
+          TIP="$(git rev-parse origin/main)"
+          if [ "${TIP}" != "${GITHUB_SHA}" ] && ! git diff --quiet "${GITHUB_SHA}" "${TIP}" -- ${API_PATHS}; then
+            echo "::notice::Superseded: main (${TIP}) has newer API changes; its own run deploys them. Skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js
+        if: steps.preflight.outputs.skip == 'false'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - name: Install dependencies
+        if: steps.preflight.outputs.skip == 'false'
+        run: npm ci
+
+      - name: Migrate and seed the dev database
+        if: steps.preflight.outputs.skip == 'false'
+        env:
+          DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+          SEED_DEMO_PASSWORD: ${{ secrets.DEV_SEED_DEMO_PASSWORD }}
+        run: |
+          npm run db:deploy --workspace=@qm/api
+          # Idempotent (upserts): keeps the demo clinic and accounts present on every deploy.
+          npm run db:seed --workspace=@qm/api
+
+      - name: Deploy this exact commit to dev
+        if: steps.preflight.outputs.skip == 'false'
+        env:
+          RENDER_DEV_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEV_DEPLOY_HOOK_URL }}
+        run: |
+          HOOK_URL="$(printf '%s' "${RENDER_DEV_DEPLOY_HOOK_URL}" | tr -d '[:space:]')"
+          case "${HOOK_URL}" in *\?*) SEP='&' ;; *) SEP='?' ;; esac
+          curl -fsS -X POST "${HOOK_URL}${SEP}ref=${GITHUB_SHA}" > /dev/null
+          echo "Dev deploy hook triggered for ${GITHUB_SHA}."
+
+      - name: Wait until dev serves this commit and its database is ready
+        if: steps.preflight.outputs.skip == 'false'
+        run: |
+          # The free dev instance may be asleep: the first requests wake it (30-60s).
+          for i in $(seq 1 60); do
+            LIVE="$(curl -fsS --max-time 60 "${DEV_API_HEALTH_URL}" | jq -r '.commit // empty' 2>/dev/null || true)"
+            if [ "${LIVE}" = "${GITHUB_SHA}" ]; then
+              READY="$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "${DEV_API_HEALTH_URL}/ready" || true)"
+              if [ "${READY}" = "200" ]; then
+                echo "Dev is serving ${GITHUB_SHA} and its database is reachable."
+                exit 0
+              fi
+              echo "Dev serves ${GITHUB_SHA} but /health/ready returned ${READY} [${i}/60]"
+            else
+              echo "Waiting for dev to serve ${GITHUB_SHA} (dev reports: ${LIVE:-unknown}) [${i}/60]"
+            fi
+            sleep 30
+          done
+          echo "::error::Dev did not become healthy on ${GITHUB_SHA} within 30 minutes; production was not touched."
+          exit 1
+
   migrate-and-deploy:
+    # Production only after dev is healthy on this commit (QM-84).
+    needs: dev
     # Only ever migrate production from main (never from a branch dispatch).
     if: github.ref == 'refs/heads/main'
     # Job-level, so a skipped branch dispatch never joins (and replaces) a pending main run.
