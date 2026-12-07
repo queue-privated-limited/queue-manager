@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Switch, Text, View, useWindowDimensions } from "react-native";
 import { type Gender, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
 import { useAuth } from "../auth/AuthContext";
@@ -199,10 +199,11 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     if (accessLost && !accessLostNote) setAccessLost(null);
   }, [accessLost, accessLostNote]);
 
+  const liveLocationIds = useMemo(() => (selectedLocationId ? [selectedLocationId] : []), [selectedLocationId]);
   const liveStatus = useQueueLiveSync({
     enabled: Boolean(signedIn && selectedLocationId),
     authFetch,
-    locationId: selectedLocationId,
+    locationIds: liveLocationIds,
     onRefresh: refreshSelectedQueue,
     onAccessLost: handleAccessLost,
   });

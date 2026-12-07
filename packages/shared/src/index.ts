@@ -365,6 +365,12 @@ export const CallNextRequestSchema = z.object({
 });
 export type CallNextRequest = z.infer<typeof CallNextRequestSchema>;
 
+/**
+ * How many locations one visitor `GET /queue/stream` may name (QM-90): one per clinic where the
+ * visitor holds a ticket or a visit ended recently. Staff streams take exactly one.
+ */
+export const QUEUE_STREAM_MAX_LOCATIONS = 10;
+
 export const QueueUpdateEventSchema = z.object({
   type: z.literal("queue.updated"),
   locationId: z.string(),

@@ -25,6 +25,7 @@
    - Undo and bring back (QM-64): Start a token, then tap Undo within 10 seconds; it's back in line. Mark a token missed; it appears under "Missed today" with "Bring back", which restores its original token. Over 30 minutes after being missed, the row offers "Add to end of line" instead, which gives a new token at the end. Remove a token: an inline confirmation appears first, and the visitor's ticket then reads "Ticket cancelled".
 4. **SSE Stream**
    - `GET /api/v1/queue/stream?locationId=seed-loc-rohikar-main` emits `event: connected` and `event: queue.updated` on queue mutations.
+   - Two clinics and bring back (QM-90, QM-91): as a visitor, join two clinics. At the desk of the one joined first, Start the visitor's token: that ticket shows "It's your turn" within a few seconds. Mark the visitor missed, then "Bring back": the ticket returns on the visitor's screen without a tap.
 5. **Web App (QM-29, [ADR-002](../02-architecture/ADR-002-Web-Client-Expo-Web.md))**
    - Open the web URL at 360px, 768px and 1280px: no horizontal scrolling, and content is centered and capped at 720px.
    - Load `/login` and `/register` directly, then refresh each: the app renders (SPA rewrite), not a 404.

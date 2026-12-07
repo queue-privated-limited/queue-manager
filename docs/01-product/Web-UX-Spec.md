@@ -50,7 +50,7 @@ The layout is mobile-first and stays usable from 360px up to wide desktop screen
 | Loading | Skeleton rows; submit buttons disabled with "Saving…" to prevent double submits |
 | Empty | Message plus a primary action, e.g. "No one in queue — Add walk-in" |
 | Error | Inline banner with a retry; field errors sit next to their inputs |
-| Live / stale | A "Reconnecting…" banner appears while on polling fallback and clears when the stream resumes |
+| Live / stale | A "Reconnecting…" banner appears while on polling fallback and clears when the stream resumes. A visitor's every ticket, at every clinic, follows its desk within a few seconds, and so does a ticket the desk brings back after a missed, cancelled or completed notice (`QM-90`, `QM-91`). Tickets are re-read on returning to the tab or the app. When the network comes back a browser catches up at once; the native app has no such signal and catches up at its next retry, within about 15 seconds (up to 45 if the connection died without an error) |
 
 ## 4. Accessibility & Keyboard
 

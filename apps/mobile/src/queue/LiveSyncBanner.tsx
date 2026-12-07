@@ -1,5 +1,5 @@
 import { StyleSheet, Text } from "react-native";
-import type { QueueLiveSyncStatus } from "./useQueueLiveSync";
+import type { QueueLiveSyncStatus } from "./liveSync";
 
 /** Shown only while the live stream has dropped and the queue is refreshed by polling. */
 export function LiveSyncBanner({ status }: { status: QueueLiveSyncStatus }) {
