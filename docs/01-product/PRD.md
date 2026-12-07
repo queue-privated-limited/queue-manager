@@ -23,7 +23,7 @@ Physical queues in clinics, hospitals, salons, colleges, and public service cent
 | **Operator Desk** | Add walk-in user (`name, gender, age, number, smsConsent`), view live queue list & positions | Multi-counter routing rules |
 | **Service Provider Desk** | View queue, call/wait for user, complete appointment, optional **non-clinical** operational notes, `operator absent` walk-in add | Full EMR / clinical diagnosis / prescription builder |
 | **Notifications** | Turn-approaching trigger (`Should notify user?`) via **Expo Push + SMS/WhatsApp** (`NotificationLog`) | Multi-language template builder |
-| **Insights** | Basic daily stats (served count, avg wait time, no-shows) on `Insights` tab | Predictive ML wait-time forecasting |
+| **Insights** | Basic stats over the last 7 or 30 clinic days (served count, average wait and visit time, no-show rate) on `Insights` tab; definitions in `KPIs-and-Analytics.md` §3 | Predictive ML wait-time forecasting |
 
 ---
 

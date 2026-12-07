@@ -1,64 +1,53 @@
 import type { InsightsRange, InsightsSummaryDto } from "@qm/shared";
-import type { EntryType, QueueStatus } from "../../../generated/prisma/client";
 
-export interface InsightEntryRow {
-  entryType: EntryType;
-  status: QueueStatus;
-  createdAt: Date;
-  completedAt: Date | null;
+/** Totals for one period, as counted by `fetchInsightTotals`. */
+export interface InsightTotals {
+  totalEntries: number;
+  totalServed: number;
+  walkInCount: number;
+  onlineCount: number;
+  noShowCount: number;
+  cancelledCount: number;
+  expiredCount: number;
+  activeCount: number;
+  /** Served visits with a recorded call, and their summed join-to-call and call-to-done times. */
+  timedVisits: number;
+  waitSeconds: number;
+  serviceSeconds: number;
 }
 
-export function computeInsightsSummary(
-  entries: InsightEntryRow[],
+export const INSIGHTS_RANGE_DAYS: Record<InsightsRange, number> = { "7d": 7, "30d": 30 };
+
+const averageMinutes = (seconds: number, samples: number) =>
+  samples > 0 ? Number((seconds / 60 / samples).toFixed(1)) : null;
+
+/**
+ * Turn a period's totals into the Insights numbers (QM-69).
+ *
+ * The no-show rate is no-shows over the turns that came up (served + no-show). Entries still in
+ * the queue, cancelled, or never reached before the day ended had no turn to miss, so they are
+ * left out of it.
+ */
+export function summarizeInsights(
+  totals: InsightTotals,
   range: InsightsRange,
   locationId: string | null,
 ): InsightsSummaryDto {
-  const totalEntries = entries.length;
-  let totalServed = 0;
-  let walkInCount = 0;
-  let onlineCount = 0;
-  let noShowCount = 0;
-  let cancelledCount = 0;
-  let expiredCount = 0;
-  let waitMinutesSum = 0;
-  let waitSamples = 0;
-
-  for (const e of entries) {
-    if (e.entryType === "WALK_IN") walkInCount += 1;
-    if (e.entryType === "ONLINE") onlineCount += 1;
-    if (e.status === "COMPLETED") {
-      totalServed += 1;
-      if (e.completedAt) {
-        const diffMs = Math.max(0, e.completedAt.getTime() - e.createdAt.getTime());
-        waitMinutesSum += diffMs / 60_000;
-        waitSamples += 1;
-      }
-    } else if (e.status === "NO_SHOW") {
-      noShowCount += 1;
-    } else if (e.status === "CANCELLED") {
-      cancelledCount += 1;
-    } else if (e.status === "EXPIRED") {
-      // Not reached before the day ended (QM-62): its own count, never a no-show.
-      expiredCount += 1;
-    }
-  }
-
-  const noShowRate =
-    totalEntries > 0 ? Number((noShowCount / totalEntries).toFixed(4)) : 0;
-  const avgWaitMinutes =
-    waitSamples > 0 ? Number((waitMinutesSum / waitSamples).toFixed(1)) : null;
-
+  const turns = totals.totalServed + totals.noShowCount;
   return {
     range,
     locationId,
-    totalEntries,
-    totalServed,
-    walkInCount,
-    onlineCount,
-    noShowCount,
-    cancelledCount,
-    expiredCount,
-    noShowRate,
-    avgWaitMinutes,
+    totalEntries: totals.totalEntries,
+    totalServed: totals.totalServed,
+    walkInCount: totals.walkInCount,
+    onlineCount: totals.onlineCount,
+    noShowCount: totals.noShowCount,
+    cancelledCount: totals.cancelledCount,
+    expiredCount: totals.expiredCount,
+    activeCount: totals.activeCount,
+    noShowRate: turns > 0 ? Number((totals.noShowCount / turns).toFixed(4)) : 0,
+    timedVisitCount: totals.timedVisits,
+    avgWaitMinutes: averageMinutes(totals.waitSeconds, totals.timedVisits),
+    avgServiceMinutes: averageMinutes(totals.serviceSeconds, totals.timedVisits),
   };
 }

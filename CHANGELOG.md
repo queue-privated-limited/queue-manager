@@ -11,6 +11,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Providers get a Clinic tab to add and edit locations and switch a queue on or off, so a new owner can open a queue without leaving the app.
   - The desk and the provider can close the day: tickets still waiting are expired and no one new can join until the next day, when the queue opens again by itself. Reopen undoes a close at any time.
 
+### Fixed
+- **Insights numbers (`QM-69`)**:
+  - Average wait is now the time from joining to being called; the time with the provider is shown separately as the average visit. Before, "average wait" included the visit.
+  - The no-show rate is no-shows out of the people served or marked no-show, not out of every token.
+  - "Last 7 days" and "Last 30 days" are whole clinic days (4 am to 4 am, location time) including today, not a rolling window of hours.
+  - Every token in the period is counted; busy periods are no longer cut off at 5000.
+  - Every figure's label says what it counts, and tokens not served before the day ended and tokens still in the queue are shown, so the figures add up to the tokens issued.
+
 ## [0.6.0] - 2026-12-07
 
 ### Added

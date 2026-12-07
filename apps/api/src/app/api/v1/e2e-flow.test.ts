@@ -86,8 +86,28 @@ function createInMemoryPrisma() {
   }> = [];
   const auditLogs: Array<{ id: string; action: string; entityId: string }> = [];
 
+  // Stands in for the Insights aggregate; the SQL itself runs against Postgres in
+  // insights/route.db.test.ts.
+  const count = (match: (e: (typeof entries)[number]) => boolean) => entries.filter(match).length;
+  const insightTotals = () => ({
+    totalEntries: entries.length,
+    totalServed: count((e) => e.status === "COMPLETED"),
+    walkInCount: count((e) => e.entryType === "WALK_IN"),
+    onlineCount: count((e) => e.entryType === "ONLINE"),
+    noShowCount: count((e) => e.status === "NO_SHOW"),
+    cancelledCount: count((e) => e.status === "CANCELLED"),
+    expiredCount: 0,
+    activeCount: count((e) => ["WAITING", "NOTIFIED", "IN_PROGRESS"].includes(e.status)),
+    timedVisits: 0,
+    waitSeconds: 0,
+    serviceSeconds: 0,
+  });
+
   const db = {
-    $queryRaw: vi.fn().mockImplementation(async () => locations),
+    // Row-lock queries get the locations back.
+    $queryRaw: vi.fn().mockImplementation(async (sql: TemplateStringsArray) =>
+      sql.join("").includes('FROM "QueueEntry"') ? [insightTotals()] : locations,
+    ),
     organization: {
       findUnique: vi.fn(async ({ where }) =>
         orgs.find((o) => o.slug === where.slug || o.id === where.id) ?? null,

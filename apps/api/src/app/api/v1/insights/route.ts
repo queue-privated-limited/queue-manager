@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { InsightsRangeSchema } from "@qm/shared";
 import { requireRole } from "@/lib/auth/rbac";
 import { apiError } from "@/lib/http";
-import { computeInsightsSummary } from "@/lib/insights/compute";
+import { INSIGHTS_RANGE_DAYS, summarizeInsights } from "@/lib/insights/compute";
+import { fetchInsightTotals } from "@/lib/insights/query";
 import { getPrisma } from "@/lib/prisma";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
@@ -47,36 +48,12 @@ export async function GET(request: Request) {
     }
   }
 
-  const days = parsedRange.data === "30d" ? 30 : 7;
-  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
-
-  const entries = await prisma.queueEntry.findMany({
-    where: {
-      ...(locationId
-        ? { locationId }
-        : {
-            location: {
-              organizationId: auth.user.organizationId,
-              deletedAt: null,
-            },
-          }),
-      createdAt: { gte: since },
-    },
-    select: {
-      entryType: true,
-      status: true,
-      createdAt: true,
-      completedAt: true,
-    },
-    orderBy: { createdAt: "desc" },
-    take: 5000,
-  });
-
-  const insights = computeInsightsSummary(
-    entries,
-    parsedRange.data,
+  const totals = await fetchInsightTotals(prisma, {
+    organizationId: auth.user.organizationId,
     locationId,
-  );
+    days: INSIGHTS_RANGE_DAYS[parsedRange.data],
+  });
+  const insights = summarizeInsights(totals, parsedRange.data, locationId);
 
   await prisma.auditLog.create({
     data: {

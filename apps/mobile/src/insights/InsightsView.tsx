@@ -9,6 +9,7 @@ import { useAuth } from "../auth/AuthContext";
 import { Button, Numeral } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { entryMix } from "./entryMix";
+import { insightsNote, insightStats } from "./insightStats";
 
 async function readApiErrorMessage(res: Response, fallback: string): Promise<string> {
   try {
@@ -145,18 +146,15 @@ export function InsightsView() {
       ) : (
         <>
           <View style={styles.band}>
-            <Stat value={insights.totalServed} label={`served of ${insights.totalEntries}`} />
-            <Stat
-              value={insights.avgWaitMinutes !== null ? insights.avgWaitMinutes : "–"}
-              label="min average wait"
-            />
-            <Stat value={`${(insights.noShowRate * 100).toFixed(1)}%`} label={`no-shows (${insights.noShowCount})`} />
-            <Stat value={insights.cancelledCount} label="left the queue" />
+            {insightStats(insights).map((stat) => (
+              <Stat key={stat.key} value={stat.value} label={stat.label} />
+            ))}
           </View>
+          <Text style={styles.note}>{insightsNote(insights)}</Text>
 
           <View style={styles.mix}>
             <Text style={styles.sectionTitle} accessibilityRole="header">
-              Online vs walk-in
+              Tokens issued: online vs walk-in
             </Text>
             <MixBar online={insights.onlineCount} walkIn={insights.walkInCount} />
           </View>
@@ -244,5 +242,6 @@ const styles = StyleSheet.create({
   legendText: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
   legendStrong: { fontFamily: fonts.semibold, color: colors.ink },
   muted: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted, textAlign: "center" },
+  note: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
   error: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose, textAlign: "center" },
 });
