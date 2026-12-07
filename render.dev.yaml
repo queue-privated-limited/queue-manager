@@ -1,0 +1,77 @@
+# Development environment (QM-84): same code as production, with its own database (Neon, demo
+# seed only, never production data) and its own secrets.
+#
+# This Blueprint lives in a SEPARATE Render workspace from render.yaml (production). Render's 750
+# free instance-hours a month are per workspace, so dev use can never exhaust production's hours
+# and get it suspended.
+services:
+  - type: web
+    name: queue-manager-api-dev
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/health
+    autoDeployTrigger: "off" # deployed by deploy-migrate.yml after migrating the dev database
+    domains:
+      - api.dev.shubham-yadav.in
+    envVars:
+      - key: NODE_ENV
+        value: production # production build and behaviour; the environment is told apart by SENTRY_ENVIRONMENT
+      - key: PORT
+        value: "3000"
+      - key: DATABASE_URL
+        sync: false # the Neon *dev* database; never the production connection string
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://app.dev.shubham-yadav.in
+      - key: WEB_APP_URL
+        value: https://app.dev.shubham-yadav.in
+      - key: SENTRY_DSN
+        sync: false
+      - key: SENTRY_ENVIRONMENT
+        value: development
+      # No Twilio, push or Resend keys: dev never texts, pushes or emails real people.
+
+  - type: web
+    name: queue-manager-web-dev
+    runtime: static
+    buildCommand: npm ci && npm run build --workspace=@qm/shared && npm run build:web --workspace=@qm/mobile
+    staticPublishPath: ./apps/mobile/dist
+    autoDeployTrigger: commit
+    domains:
+      - app.dev.shubham-yadav.in
+    previews:
+      generation: "off"
+    envVars:
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
+      - key: EXPO_PUBLIC_API_URL
+        value: https://api.dev.shubham-yadav.in/api/v1
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Content-Security-Policy
+        value: frame-ancestors 'none'
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: X-Robots-Tag
+        value: noindex # keep the dev app out of search results
+      - path: /_expo/static/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
