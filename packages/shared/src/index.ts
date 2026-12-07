@@ -310,14 +310,24 @@ export const InsightsSummaryDtoSchema = z.object({
 });
 export type InsightsSummaryDto = z.infer<typeof InsightsSummaryDtoSchema>;
 
-export const WalkInRequestSchema = z.object({
-  locationId: z.string().min(1),
-  patientName: z.string().trim().min(1).max(120),
-  gender: GenderSchema.optional(),
-  age: z.number().int().min(0).max(130).optional(),
-  phoneNumber: PhoneSchema,
-  smsConsent: z.boolean().default(false),
-});
+export const WalkInRequestSchema = z
+  .object({
+    locationId: z.string().min(1),
+    patientName: z.string().trim().min(1).max(120),
+    gender: GenderSchema.optional(),
+    age: z.number().int().min(0).max(130).optional(),
+    /** Optional (QM-65): many walk-ins have no phone. Required only for turn alerts. */
+    phoneNumber: PhoneSchema.optional(),
+    smsConsent: z.boolean().default(false),
+    /** One per intake submission, so a retry after a timeout returns the same token (QM-65). */
+    idempotencyKey: z.string().min(8).max(128).optional(),
+    /** Issue a token even if this phone already has an active token today (a shared family phone). */
+    allowDuplicatePhone: z.boolean().optional(),
+  })
+  .refine((v) => !v.smsConsent || v.phoneNumber !== undefined, {
+    message: "Add a phone number to send turn alerts",
+    path: ["phoneNumber"],
+  });
 export type WalkInRequest = z.infer<typeof WalkInRequestSchema>;
 
 export const JoinQueueRequestSchema = z.object({

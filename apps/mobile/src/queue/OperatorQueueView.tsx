@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Switch, Text, View, useWindowDimensions } from "react-native";
-import { PhoneSchema, type Gender, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
+import { type Gender, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
 import { useAuth } from "../auth/AuthContext";
 import { Button, Numeral, StatusPill, TextField } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
@@ -10,6 +10,7 @@ import { createLatestRequestGuard } from "./latestRequest";
 import { liveQueueState } from "./liveQueueState";
 import { boardEntry } from "./boardEntry";
 import { bringBackPlacement, undoFor, UNDO_SECONDS } from "./deskUndo";
+import { buildWalkInRequest, createWalkInKey } from "./walkIn";
 import { useAnnouncer } from "../ui/useAnnouncer";
 
 type MissedEntry = { id: string; tokenNumber: number; patientName: string; entryType: string; missedAt: string };
@@ -67,6 +68,20 @@ export function OperatorQueueView() {
   const [ageText, setAgeText] = useState("");
   const [gender, setGender] = useState<Gender | null>(null);
   const [smsConsent, setSmsConsent] = useState(false);
+  // QM-65: one idempotency key per submission (reused by its retries), a shared-phone check, and
+  // the issued token shown prominently after intake.
+  const walkInKey = useRef<string | null>(null);
+  const [duplicatePhone, setDuplicatePhone] = useState<{ tokenNumber: number } | null>(null);
+  // Intake errors show next to the form, which sits below the whole queue on a phone.
+  const [intakeError, setIntakeError] = useState<string | null>(null);
+  const [issued, setIssued] = useState<{ tokenNumber: number; patientName: string; positionAhead: number } | null>(null);
+  useEffect(() => {
+    // An edited form is a new submission; so is another location.
+    walkInKey.current = null;
+    setDuplicatePhone(null);
+    setIntakeError(null);
+  }, [patientName, phoneNumber, ageText, gender, smsConsent, selectedLocationId]);
+  useEffect(() => setIssued(null), [selectedLocationId]);
 
   const loadLocations = useCallback(async () => {
     if (!signedIn) {
@@ -163,30 +178,24 @@ export function OperatorQueueView() {
     }
   }
 
-  async function handleWalkInSubmit() {
+  async function handleWalkInSubmit(allowDuplicatePhone = false) {
     if (!signedIn || !selectedLocationId) return;
-    if (!patientName.trim() || !phoneNumber.trim()) {
-      setError("Patient name and phone number are required.");
+    // The card is for the last patient; a new submission must not leave it looking current.
+    setIssued(null);
+    walkInKey.current ??= createWalkInKey();
+    const request = buildWalkInRequest(
+      selectedLocationId,
+      { patientName, phoneNumber, ageText, gender, smsConsent },
+      walkInKey.current,
+      allowDuplicatePhone,
+    );
+    if (!request.ok) {
+      setIntakeError(request.error);
       return;
     }
 
-    const parsedAge = ageText.trim() ? Number.parseInt(ageText.trim(), 10) : undefined;
-    if (
-      ageText.trim() &&
-      (parsedAge === undefined || Number.isNaN(parsedAge) || parsedAge < 0 || parsedAge > 130)
-    ) {
-      setError("Enter a valid age between 0 and 130.");
-      return;
-    }
-
-    // Same E.164 rule as the API (QM-33), so operators see the clear message, not a 400.
-    const phone = PhoneSchema.safeParse(phoneNumber);
-    if (!phone.success) {
-      setError(phone.error.issues[0]?.message ?? "Enter a valid phone number.");
-      return;
-    }
-
-    setError(null);
+    setIntakeError(null);
+    setDuplicatePhone(null);
     setSubmitting(true);
     try {
       const res = await authFetch(`/queue/walk-in`, {
@@ -194,19 +203,22 @@ export function OperatorQueueView() {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          locationId: selectedLocationId,
-          patientName: patientName.trim(),
-          phoneNumber: phone.data,
-          gender: gender ?? undefined,
-          age: parsedAge,
-          smsConsent,
-        }),
+        body: JSON.stringify(request.body),
       });
       if (!res.ok) {
-        setError(await readApiErrorMessage(res, "Could not add walk-in patient."));
+        const body = (await res.json().catch(() => null)) as {
+          error?: { code?: string; message?: string; details?: { tokenNumber?: number } };
+        } | null;
+        if (body?.error?.code === "DUPLICATE_PHONE" && typeof body.error.details?.tokenNumber === "number") {
+          setDuplicatePhone({ tokenNumber: body.error.details.tokenNumber });
+          return;
+        }
+        setIntakeError(body?.error?.message ?? "Could not add walk-in patient.");
         return;
       }
+      const { entry } = (await res.json()) as { entry: QueueEntryDto };
+      setIssued({ tokenNumber: entry.tokenNumber, patientName: entry.patientName ?? request.body.patientName, positionAhead: entry.positionAhead });
+      announce(`Token ${entry.tokenNumber} issued to ${request.body.patientName}.`);
       setPatientName("");
       setPhoneNumber("");
       setAgeText("");
@@ -214,7 +226,8 @@ export function OperatorQueueView() {
       setSmsConsent(false);
       await loadLiveQueue(selectedLocationId);
     } catch {
-      setError("Network error while adding walk-in.");
+      // The key is kept, so pressing Issue token again returns this same token if it was created.
+      setIntakeError("Network error while adding walk-in. Press Issue token again without changing the form: if the token was created, you'll get the same one.");
     } finally {
       setSubmitting(false);
     }
@@ -591,10 +604,23 @@ export function OperatorQueueView() {
       <Text style={styles.sectionTitle} accessibilityRole="header">
         Add a walk-in
       </Text>
+      {issued ? (
+        <View style={styles.issued} accessibilityRole="summary">
+          <Text style={styles.issuedLabel}>Token issued</Text>
+          <Numeral size={56} style={styles.issuedToken}>
+            {issued.tokenNumber}
+          </Numeral>
+          <Text style={styles.issuedText}>
+            {issued.patientName}
+            {issued.positionAhead === 0 ? ", next in line" : `, ${issued.positionAhead} ahead`}. Tell them their token
+            number.
+          </Text>
+        </View>
+      ) : null}
       <TextField label="Name" value={patientName} onChangeText={setPatientName} autoComplete="off" />
       <TextField
-        label="Phone number"
-        hint="Indian numbers don't need +91."
+        label="Phone number (optional)"
+        hint="Needed only for SMS and WhatsApp alerts. Indian numbers don't need +91."
         value={phoneNumber}
         onChangeText={setPhoneNumber}
         keyboardType="phone-pad"
@@ -628,12 +654,34 @@ export function OperatorQueueView() {
           trackColor={{ true: colors.ink, false: colors.controlBorder }}
         />
       </View>
-      <Button
-        label="Issue token"
-        loadingLabel="Issuing token..."
-        loading={submitting}
-        onPress={() => void handleWalkInSubmit()}
-      />
+      {intakeError ? (
+        <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
+          {intakeError}
+        </Text>
+      ) : null}
+      {duplicatePhone ? (
+        <View style={styles.confirmBox}>
+          <Text style={styles.confirmText} accessibilityRole="alert">
+            Token {duplicatePhone.tokenNumber} already has this phone number today. Is this a different person, such as
+            a family member sharing a phone?
+          </Text>
+          <View style={styles.actions}>
+            <Button
+              label="Issue another token"
+              loading={submitting}
+              onPress={() => void handleWalkInSubmit(true)}
+            />
+            <Button label="Cancel" variant="secondary" onPress={() => setDuplicatePhone(null)} />
+          </View>
+        </View>
+      ) : (
+        <Button
+          label="Issue token"
+          loadingLabel="Issuing token..."
+          loading={submitting}
+          onPress={() => void handleWalkInSubmit()}
+        />
+      )}
     </View>
   );
 
@@ -697,6 +745,18 @@ const styles = StyleSheet.create({
     paddingVertical: space.m,
   },
   undoText: { fontFamily: fonts.medium, fontSize: type.body, color: colors.onInk, flexShrink: 1 },
+  issued: {
+    alignItems: "center",
+    gap: space.xs,
+    padding: space.l,
+    borderRadius: radius.row,
+    borderWidth: 2,
+    borderColor: colors.tealText,
+    backgroundColor: colors.paper,
+  },
+  issuedLabel: { fontFamily: fonts.semibold, fontSize: type.body, color: colors.tealText },
+  issuedToken: { color: colors.ink },
+  issuedText: { fontFamily: fonts.body, fontSize: type.body, lineHeight: 22, color: colors.ink, textAlign: "center" },
   confirmBox: { gap: space.s, marginTop: space.s, padding: space.m, borderRadius: radius.row, backgroundColor: colors.paper },
   confirmText: { fontFamily: fonts.medium, fontSize: type.small, lineHeight: 20, color: colors.ink },
   container: { width: "100%", gap: space.l },

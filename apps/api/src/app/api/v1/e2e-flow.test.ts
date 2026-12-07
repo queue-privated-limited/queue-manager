@@ -191,6 +191,7 @@ function createInMemoryPrisma() {
           .filter((e) => {
             if (where.locationId && e.locationId !== where.locationId) return false;
             if (where.userId && e.userId !== where.userId) return false;
+            if (where.phoneNumber !== undefined && e.phoneNumber !== where.phoneNumber) return false;
             if (where.status?.in && !where.status.in.includes(e.status)) return false;
             return true;
           })

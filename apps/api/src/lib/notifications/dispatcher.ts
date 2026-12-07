@@ -108,7 +108,8 @@ export async function dispatchTurnApproachingNotifications(
       });
     }
 
-    if (entry.smsConsent) {
+    // A walk-in without a phone is stored with "" (QM-65): never text an empty number.
+    if (entry.smsConsent && entry.phoneNumber) {
       channels.push(
         { channel: "SMS", send: () => providers.sendSms(payload) },
         { channel: "WHATSAPP", send: () => providers.sendWhatsApp(payload) },
