@@ -6,6 +6,7 @@ import * as dispatcherModule from "@/lib/notifications/dispatcher";
 import * as eventsModule from "@/lib/queue/events";
 import * as prismaModule from "@/lib/prisma";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
+import { runAfterTasks } from "@/test/after-response";
 import { DELETE } from "./route";
 
 let passwordHash = "";
@@ -73,6 +74,9 @@ describe("DELETE /api/v1/auth/me (QM-50)", () => {
     expect(del).toHaveBeenCalledWith(tx, "u_1");
     // After commit, the queue that lost a ticket is refreshed like a normal cancel.
     expect(publish).toHaveBeenCalledWith("loc_1", "cancelled");
+    // Alerts go out once the response has been sent (QM-70).
+    expect(dispatch).not.toHaveBeenCalled();
+    await runAfterTasks();
     expect(dispatch).toHaveBeenCalledWith(prisma, "loc_1", QUEUE_DAY);
   });
 

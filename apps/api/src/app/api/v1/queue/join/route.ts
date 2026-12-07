@@ -5,7 +5,7 @@ import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
 import { allocateQueueEntry } from "@/lib/queue/token";
 import { publishQueueUpdate } from "@/lib/queue/events";
-import { dispatchTurnApproachingNotifications } from "@/lib/notifications/dispatcher";
+import { notifyTurnApproachingAfterResponse } from "@/lib/notifications/after-response";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export async function POST(request: Request) {
@@ -66,11 +66,11 @@ export async function POST(request: Request) {
 
   if (!result.replayed) {
     publishQueueUpdate(result.entry.locationId, "joined");
-    await dispatchTurnApproachingNotifications(
+    notifyTurnApproachingAfterResponse(
       prisma,
       result.entry.locationId,
       result.entry.queueDate,
-    ).catch(() => undefined);
+    );
   }
 
   return NextResponse.json(

@@ -8,7 +8,7 @@ import { getLocationQueueDate } from "@/lib/queue/date";
 import { checkDeskTransition, isDeskReversal } from "@/lib/queue/transitions";
 import { ACTIVE_QUEUE_STATUSES } from "@/lib/queue/token";
 import { publishQueueUpdate } from "@/lib/queue/events";
-import { dispatchTurnApproachingNotifications } from "@/lib/notifications/dispatcher";
+import { notifyTurnApproachingAfterResponse } from "@/lib/notifications/after-response";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 interface RouteContext {
@@ -205,11 +205,11 @@ export async function PATCH(request: Request, context: RouteContext) {
   const updated = outcome.entry;
 
   publishQueueUpdate(updated.locationId, "status");
-  await dispatchTurnApproachingNotifications(
+  notifyTurnApproachingAfterResponse(
     prisma,
     updated.locationId,
     updated.queueDate,
-  ).catch(() => undefined);
+  );
 
   return NextResponse.json(
     {

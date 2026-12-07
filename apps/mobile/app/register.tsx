@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { Link, useRouter } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { AuthResponseSchema, RegisterRequestSchema, type SelfRegisterRole } from "@qm/shared";
+import { apiFetch } from "../src/api/client";
 import { API_BASE_URL, useAuth } from "../src/auth/AuthContext";
 import { goHomeAfterAuth } from "../src/auth/goHomeAfterAuth";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
@@ -58,7 +59,7 @@ export default function RegisterScreen() {
     inFlight.current = true;
     setSubmitting(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/auth/register`, {
+      const res = await apiFetch(`${API_BASE_URL}/auth/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(parsed.data),
