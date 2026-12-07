@@ -9,10 +9,13 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 
 function setup(user: { id: string; name: string; email: string; deletedAt: Date | null } | null) {
   const create = vi.fn(async (_args: { data: { tokenHash: string } }) => ({}));
-  vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+  const db = {
+    $queryRaw: vi.fn(async () => []),
     user: { findUnique: vi.fn(async () => user) },
     passwordResetToken: { create },
-  } as never);
+    $transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) => work(db)),
+  };
+  vi.spyOn(prismaModule, "getPrisma").mockReturnValue(db as never);
   const send = vi.spyOn(resendModule, "sendEmail").mockResolvedValue({ ok: true, id: "email_1" });
   return { create, send };
 }
@@ -82,5 +85,28 @@ describe("POST /api/v1/auth/forgot-password", () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("EMAIL_NOT_CONFIGURED"));
     // The warning never includes the token or the address.
     expect(String(warn.mock.calls[0]![0])).not.toMatch(/token=|rohit@/);
+  });
+
+  // QM-67: an unused invite account can be deleted at any moment.
+  it("answers the same 200 and sends nothing when the account is deleted before the link is stored", async () => {
+    const gone = Object.assign(new Error("foreign key"), { code: "P2003" });
+    const create = vi.fn().mockRejectedValue(gone);
+    const tx = {
+      $queryRaw: vi.fn(async () => []),
+      user: { findUnique: vi.fn(async () => null) },
+      passwordResetToken: { create },
+    };
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      user: { findUnique: vi.fn(async () => ({ id: "u_1", name: "Rohit", email: "rohit@example.com", deletedAt: null })) },
+      passwordResetToken: { create },
+      $transaction: vi.fn(async (work: (t: typeof tx) => Promise<unknown>) => work(tx)),
+    } as never);
+    const send = vi.spyOn(resendModule, "sendEmail").mockResolvedValue({ ok: true, id: "email_1" });
+
+    const res = await forgot("rohit@example.com");
+    await flush();
+    expect(res.status).toBe(200);
+    expect(create).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
 });

@@ -3,15 +3,27 @@ import { Link, useLocalSearchParams } from "expo-router";
 import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import { apiFetch } from "../src/api/client";
 import { API_BASE_URL } from "../src/auth/AuthContext";
-import { firstParam, resetPasswordError, validateNewPassword, type ResetErrors } from "../src/auth/resetPassword";
+import {
+  firstParam,
+  resetPasswordError,
+  setPasswordCopy,
+  unusableLinkHelp,
+  validateNewPassword,
+  type ResetErrors,
+} from "../src/auth/resetPassword";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Button, Screen, TextField } from "../src/ui/components";
 import { layout } from "../src/ui/layout";
 import { colors, fonts, space, type } from "../src/ui/theme";
 
-/** Opened from the password reset email (QM-56): choose a new password with the one-time token. */
+/** Opened from the password reset email (QM-56) or an operator invite (QM-67): set a password with the one-time token. */
 export default function ResetPasswordScreen() {
-  const token = firstParam(useLocalSearchParams<{ token?: string | string[] }>().token);
+  const params = useLocalSearchParams<{ token?: string | string[]; invite?: string | string[] }>();
+  const token = firstParam(params.token);
+  // An operator invite (QM-67) uses the same one-time token; only the wording differs.
+  // Read once: the address is rewritten without its query after a successful save.
+  const [invite] = useState(() => firstParam(params.invite) === "1");
+  const copy = setPasswordCopy(invite);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [errors, setErrors] = useState<ResetErrors>({});
@@ -19,7 +31,7 @@ export default function ResetPasswordScreen() {
   const [linkUnusable, setLinkUnusable] = useState(false);
   const [done, setDone] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  useDocumentTitle("Choose a new password");
+  useDocumentTitle(copy.title);
 
   // Enter (onSubmitEditing) bypasses the disabled button, so guard against double submits.
   const inFlight = useRef(false);
@@ -42,7 +54,7 @@ export default function ResetPasswordScreen() {
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: { code?: string } } | null;
-        setErrors({ form: resetPasswordError(res.status, body?.error?.code) });
+        setErrors({ form: resetPasswordError(res.status, body?.error?.code, invite) });
         setLinkUnusable(body?.error?.code === "INVALID_RESET_TOKEN");
         return;
       }
@@ -68,15 +80,15 @@ export default function ResetPasswordScreen() {
     <Screen style={styles.screen}>
       <View style={[layout.formColumn, styles.form]}>
         <Text style={styles.title} accessibilityRole="header">
-          Choose a new password
+          {copy.title}
         </Text>
         {done ? (
           <>
             <Text style={styles.body} accessibilityLiveRegion="polite" aria-live="polite">
-              Your password has been changed. Any other devices signed in to your account will be signed out within 15 minutes.
+              {copy.done}
             </Text>
             <Link href="/login" style={styles.link}>
-              Sign in with your new password
+              {copy.signIn}
             </Link>
           </>
         ) : (
@@ -88,13 +100,13 @@ export default function ResetPasswordScreen() {
                 </Text>
                 {linkUnusable ? (
                   <Link href="/forgot-password" style={styles.link}>
-                    Request a new link
+                    {unusableLinkHelp(invite).action}
                   </Link>
                 ) : null}
               </View>
             ) : null}
             <TextField
-              label="New password"
+              label={copy.passwordLabel}
               hint="At least 8 characters"
               value={password}
               onChangeText={setPassword}
@@ -106,7 +118,7 @@ export default function ResetPasswordScreen() {
             />
             <TextField
               ref={confirmRef}
-              label="Confirm new password"
+              label={copy.confirmLabel}
               value={confirm}
               onChangeText={setConfirm}
               error={errors.confirm}
@@ -116,7 +128,7 @@ export default function ResetPasswordScreen() {
               onSubmitEditing={() => void handleSubmit()}
             />
             <Button
-              label="Save new password"
+              label={copy.submit}
               loadingLabel="Saving..."
               loading={submitting}
               onPress={() => void handleSubmit()}

@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { RegisterRequestSchema } from "@qm/shared";
 import { issueAuthSession } from "@/lib/auth/session";
+import { knownPassword } from "@/lib/auth/accountPassword";
 import { hashPassword } from "@/lib/auth/password";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
+import { isUniqueConstraintError } from "@/lib/prismaErrors";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 function slugifyOrg(name: string): string {
@@ -14,15 +16,6 @@ function slugifyOrg(name: string): string {
     .slice(0, 48);
   const suffix = Math.random().toString(36).slice(2, 8);
   return `${base || "org"}-${suffix}`;
-}
-
-function isUniqueConstraintError(err: unknown): boolean {
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    "code" in err &&
-    (err as { code?: string }).code === "P2002"
-  );
 }
 
 export async function POST(request: Request) {
@@ -52,7 +45,7 @@ export async function POST(request: Request) {
         data: {
           name,
           email,
-          passwordHash,
+          ...knownPassword(passwordHash),
           dob: dob ? new Date(dob) : null,
           phone: phone ?? null,
           role,

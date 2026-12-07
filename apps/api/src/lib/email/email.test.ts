@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { buildOperatorInviteEmail } from "./operatorInvite";
 import { buildPasswordResetEmail, passwordResetLink } from "./passwordReset";
 import { sendEmail } from "./resend";
 
@@ -72,5 +73,23 @@ describe("password reset email", () => {
     }
     // No user-supplied text: accounts aren't email-verified, so the greeting is generic.
     expect(email.text.startsWith("Hi,\n")).toBe(true);
+  });
+});
+
+// QM-67: an invited operator sets their own password from an emailed link.
+describe("operator invite email", () => {
+  it("links to the set-password screen, says the link lasts 72 hours, and keeps the token out of the subject", () => {
+    process.env.WEB_APP_URL = "https://app.example.com";
+    const email = buildOperatorInviteEmail({ to: "desk@clinic.example", token: "abc123token" })!;
+    expect(email.to).toBe("desk@clinic.example");
+    expect(email.subject).not.toContain("abc123token");
+    expect(email.text).toContain("https://app.example.com/reset-password?token=abc123token&invite=1");
+    expect(email.html).toContain("https://app.example.com/reset-password?token=abc123token&amp;invite=1");
+    for (const body of [email.text, email.html]) expect(body).toMatch(/72 hours/);
+  });
+
+  it("builds no email when WEB_APP_URL isn't set", () => {
+    delete process.env.WEB_APP_URL;
+    expect(buildOperatorInviteEmail({ to: "desk@clinic.example", token: "abc123token" })).toBeNull();
   });
 });

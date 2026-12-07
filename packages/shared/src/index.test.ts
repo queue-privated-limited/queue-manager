@@ -152,9 +152,12 @@ describe("@qm/shared schemas", () => {
       locationId: "loc_123",
       name: "Front Desk",
       email: "Desk@Clinic.COM ",
-      temporaryPassword: "TempPassword123",
     });
     expect(parsed.email).toBe("desk@clinic.com");
+    // QM-67: no shared temporary password; one sent by an older client is dropped.
+    expect(
+      InviteOperatorRequestSchema.parse({ locationId: "loc_123", name: "Front Desk", email: "d@c.com", temporaryPassword: "x" }),
+    ).not.toHaveProperty("temporaryPassword");
   });
 
   it("validates walk-in intake fields", () => {

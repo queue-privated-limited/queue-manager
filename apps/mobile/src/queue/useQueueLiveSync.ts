@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AppState, Platform, type AppStateStatus } from "react-native";
 import type { ApiRequestInit } from "../api/apiFetch";
+import { askAccessLost, isRevocation, readErrorCode, type AccessLostOutcome } from "./accessLost";
 import { openTextStream } from "./streamReader";
 
 interface UseQueueLiveSyncOptions {
@@ -9,6 +10,12 @@ interface UseQueueLiveSyncOptions {
   authFetch: (path: string, init?: ApiRequestInit) => Promise<Response>;
   locationId: string | null | undefined;
   onRefresh: () => void | Promise<void>;
+  /**
+   * The server says this user may no longer see the location (QM-67: an operator was removed).
+   * The caller checks and answers: "stop" ends sync for this location, "retry" (also the answer
+   * when there is no caller, or it fails) keeps trying with the usual backoff.
+   */
+  onAccessLost?: () => AccessLostOutcome | Promise<AccessLostOutcome>;
   pollIntervalMs?: number;
 }
 
@@ -34,6 +41,13 @@ export function resolveLiveSyncStatus(
   return next === "reconnecting" && !streamSupported ? "polling" : next;
 }
 
+/** What one event-stream frame asks of the client. */
+export function streamFrameAction(frame: string): "refresh" | "accessLost" | null {
+  if (frame.includes("event: access.revoked")) return "accessLost";
+  if (frame.includes("event: queue.updated")) return "refresh";
+  return null;
+}
+
 /**
  * Subscribes to `GET /api/v1/queue/stream?locationId=...` via authenticated
  * fetch streaming when `ReadableStream` is supported, falling back to bounded
@@ -44,10 +58,13 @@ export function useQueueLiveSync({
   authFetch,
   locationId,
   onRefresh,
+  onAccessLost,
   pollIntervalMs = 15_000,
 }: UseQueueLiveSyncOptions): QueueLiveSyncStatus {
   const onRefreshRef = useRef(onRefresh);
   onRefreshRef.current = onRefresh;
+  const onAccessLostRef = useRef(onAccessLost);
+  onAccessLostRef.current = onAccessLost;
   const [status, setStatus] = useState<QueueLiveSyncStatus>("idle");
 
   useEffect(() => {
@@ -85,6 +102,28 @@ export function useQueueLiveSync({
       }, delayMs);
     };
 
+    const retryLater = () => {
+      report("reconnecting");
+      attempt = Math.min(attempt + 1, 4);
+      schedulePoll(Math.min(pollIntervalMs * attempt, MAX_BACKOFF_MS));
+    };
+
+    // The server refused this location. If the caller confirms it is gone, retrying would only
+    // repeat the refusal; otherwise this is a failure like any other.
+    const handleLostAccess = async () => {
+      if (cancelled) return;
+      clearPoll();
+      controller?.abort();
+      const outcome = await askAccessLost(onAccessLostRef.current);
+      if (cancelled) return;
+      if (outcome === "stop") {
+        cancelled = true;
+        setStatus("idle");
+        return;
+      }
+      retryLater();
+    };
+
     async function connect() {
       if (cancelled) return;
       controller?.abort();
@@ -104,14 +143,22 @@ export function useQueueLiveSync({
           },
         );
 
+        if (res.status === 403 && isRevocation(res.status, await readErrorCode(res))) {
+          await handleLostAccess();
+          return;
+        }
+
         const stream = res.ok ? openTextStream(res) : null;
         if (!stream) {
           controller.abort();
           if (res.ok) streamSupported = false;
-          report(res.ok ? "polling" : "reconnecting");
+          if (!res.ok) {
+            retryLater();
+            return;
+          }
+          report("polling");
           attempt = Math.min(attempt + 1, 4);
-          const backoff = Math.min(pollIntervalMs * attempt, MAX_BACKOFF_MS);
-          schedulePoll(backoff);
+          schedulePoll(Math.min(pollIntervalMs * attempt, MAX_BACKOFF_MS));
           return;
         }
 
@@ -127,8 +174,11 @@ export function useQueueLiveSync({
           const frames = buffer.split("\n\n");
           buffer = frames.pop() ?? "";
           for (const frame of frames) {
-            if (frame.includes("event: queue.updated")) {
-              void onRefreshRef.current();
+            const action = streamFrameAction(frame);
+            if (action === "refresh") void onRefreshRef.current();
+            if (action === "accessLost") {
+              await handleLostAccess();
+              return;
             }
           }
         }
@@ -138,12 +188,7 @@ export function useQueueLiveSync({
           schedulePoll(pollIntervalMs);
         }
       } catch {
-        if (!cancelled) {
-          report("reconnecting");
-          attempt = Math.min(attempt + 1, 4);
-          const backoff = Math.min(pollIntervalMs * attempt, MAX_BACKOFF_MS);
-          schedulePoll(backoff);
-        }
+        if (!cancelled) retryLater();
       }
     }
 

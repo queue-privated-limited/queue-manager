@@ -1,0 +1,67 @@
+import type { Prisma, PrismaClient } from "../../../generated/prisma/client";
+import { retirePasswordTokens } from "./passwordToken";
+
+/**
+ * The one place the password column is written (QM-67). "This account has a password its holder
+ * knows" and "an invite is still pending" must never disagree: a pending invite is what lets a
+ * provider's removal delete an unused account, so a password written without clearing it would
+ * put a real account at risk. A test fails if `passwordHash` is written anywhere else.
+ */
+
+/** Column values for an account whose holder chose, or was given, this password. */
+export function knownPassword(passwordHash: string) {
+  return { passwordHash, pendingInviteAt: null } satisfies Prisma.UserUpdateInput;
+}
+
+/**
+ * Column values for an account created by an invite: the hash of a secret nobody keeps, so
+ * nobody can sign in until the invitee sets a password of their own.
+ */
+export function unknownPassword(passwordHash: string, now: Date) {
+  return { passwordHash, pendingInviteAt: now } satisfies Prisma.UserUpdateInput;
+}
+
+type PasswordStore = Pick<Prisma.TransactionClient, "user" | "passwordResetToken">;
+
+/**
+ * Gives an existing account a known password. Every set-password link still outstanding stops
+ * working: whoever holds one must not be able to replace the password just set.
+ */
+export async function setKnownPassword(
+  db: PasswordStore,
+  userId: string,
+  passwordHash: string,
+  now: Date = new Date(),
+): Promise<void> {
+  await retirePasswordTokens(db, userId, now);
+  await db.user.update({ where: { id: userId }, data: knownPassword(passwordHash) });
+}
+
+/**
+ * For the seeds: the account at `email` exists with this password afterwards, whoever held the
+ * address before. `update` and `create` carry the other columns.
+ */
+export async function upsertWithKnownPassword(
+  prisma: PrismaClient,
+  args: {
+    email: string;
+    /** Named `hash`, not after the column, so callers stay clear of the one-writer test. */
+    hash: string;
+    update: Omit<Prisma.UserUncheckedUpdateInput, "passwordHash" | "pendingInviteAt">;
+    create: Omit<Prisma.UserUncheckedCreateInput, "email" | "passwordHash" | "pendingInviteAt">;
+  },
+  now: Date = new Date(),
+) {
+  const { email, hash, update, create } = args;
+  // One transaction: the upsert holds the account's row until the links are retired, so a link
+  // redeemed at the same moment can't replace the password just written.
+  return prisma.$transaction(async (tx) => {
+    const user = await tx.user.upsert({
+      where: { email },
+      update: { ...update, ...knownPassword(hash) },
+      create: { ...create, email, ...knownPassword(hash) },
+    });
+    await retirePasswordTokens(tx, user.id, now);
+    return user;
+  });
+}

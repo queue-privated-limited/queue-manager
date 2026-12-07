@@ -1,5 +1,6 @@
 import { Prisma } from "../../../generated/prisma/client";
 import { ACTIVE_QUEUE_STATUSES } from "../queue/token";
+import { lockUserRow } from "./lockUser";
 
 /** Shown on anonymised queue history after an account is deleted (QM-50). */
 export const DELETED_PATIENT_NAME = "Deleted user";
@@ -26,7 +27,7 @@ export async function deleteAccountData(
 ): Promise<DeleteAccountResult> {
   // Lock the user row first. A concurrent queue join's foreign-key check waits on this lock,
   // so it can't slip a new, un-anonymised entry in between the scrub and the delete.
-  await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+  await lockUserRow(tx, userId);
 
   const activeWhere = { userId, status: { in: ACTIVE_QUEUE_STATUSES } };
   const active = await tx.queueEntry.findMany({

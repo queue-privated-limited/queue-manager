@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/auth/rbac";
 import { getPrisma } from "@/lib/prisma";
+import { workingAssignmentWhere } from "@/lib/queue/access";
 import { LOCATION_SELECT, toLocationDto } from "@/lib/queue/dayClose";
 
 export async function GET(request: Request) {
@@ -25,11 +26,7 @@ export async function GET(request: Request) {
   }
 
   const assignments = await prisma.locationOperator.findMany({
-    where: {
-      userId: auth.user.sub,
-      isActive: true,
-      location: { deletedAt: null },
-    },
+    where: workingAssignmentWhere(auth.user.sub),
     select: {
       location: {
         select: LOCATION_SELECT,

@@ -1,5 +1,7 @@
 import "dotenv/config";
+import { upsertWithKnownPassword } from "../src/lib/auth/accountPassword";
 import { hashPassword } from "../src/lib/auth/password";
+import { operatorOwner } from "../src/lib/operators/operators";
 import { getPrisma } from "../src/lib/prisma";
 import { getLocationQueueDate } from "../src/lib/queue/date";
 
@@ -17,13 +19,12 @@ async function main() {
     },
   });
 
-  const providerUser = await prisma.user.upsert({
-    where: { email: "provider@rohikar-clinic.example" },
-    update: { passwordHash },
+  const providerUser = await upsertWithKnownPassword(prisma, {
+    email: "provider@rohikar-clinic.example",
+    hash: passwordHash,
+    update: {},
     create: {
       name: "Dr. Rohikar",
-      email: "provider@rohikar-clinic.example",
-      passwordHash,
       role: "SERVICE_PROVIDER",
       isVerified: true,
     },
@@ -54,15 +55,27 @@ async function main() {
     },
   });
 
-  const operatorUser = await prisma.user.upsert({
-    where: { email: "operator@rohikar-clinic.example" },
-    update: { passwordHash },
+  // QM-67: an operator account belongs to one organization. If this address is already someone
+  // else's account (another clinic invited it, or it isn't an operator), stop instead of turning
+  // it into this clinic's desk login.
+  const operatorEmail = "operator@rohikar-clinic.example";
+  const existingOperator = await prisma.user.findUnique({ where: { email: operatorEmail } });
+  if (existingOperator) {
+    const owner = await prisma.$transaction((tx) => operatorOwner(tx, existingOperator));
+    if (existingOperator.role !== "OPERATOR" || owner !== org.id) {
+      throw new Error(`${operatorEmail} already belongs to another account or clinic; the seed will not take it over.`);
+    }
+  }
+
+  const operatorUser = await upsertWithKnownPassword(prisma, {
+    email: operatorEmail,
+    hash: passwordHash,
+    update: {},
     create: {
       name: "Front Desk Operator",
-      email: "operator@rohikar-clinic.example",
-      passwordHash,
       role: "OPERATOR",
       isVerified: true,
+      operatorOrganizationId: org.id,
     },
   });
 
@@ -81,13 +94,12 @@ async function main() {
     },
   });
 
-  const demoUser = await prisma.user.upsert({
-    where: { email: "rohit@example.com" },
-    update: { passwordHash },
+  const demoUser = await upsertWithKnownPassword(prisma, {
+    email: "rohit@example.com",
+    hash: passwordHash,
+    update: {},
     create: {
       name: "Rohit",
-      email: "rohit@example.com",
-      passwordHash,
       phone: "+919876543210",
       role: "USER",
       isVerified: true,

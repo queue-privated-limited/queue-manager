@@ -105,13 +105,46 @@ export const ResetPasswordRequestSchema = z.object({
 });
 export type ResetPasswordRequest = z.infer<typeof ResetPasswordRequestSchema>;
 
+/**
+ * Invite a front-desk operator to one location (QM-67). There is no temporary password: a new
+ * operator gets an emailed link to set their own.
+ */
 export const InviteOperatorRequestSchema = z.object({
   locationId: z.string().min(1),
   name: z.string().trim().min(2).max(120),
   email: z.string().trim().email().toLowerCase(),
-  temporaryPassword: z.string().min(8).max(128),
 });
 export type InviteOperatorRequest = z.infer<typeof InviteOperatorRequestSchema>;
+
+/**
+ * Where an operator's invite stands: `INVITE_PENDING` has an unused set-password link,
+ * `INVITE_EXPIRED` needs a new one, `ACTIVE` has set a password.
+ */
+export const OperatorStatusSchema = z.enum(["ACTIVE", "INVITE_PENDING", "INVITE_EXPIRED"]);
+export type OperatorStatus = z.infer<typeof OperatorStatusSchema>;
+
+/** An operator assigned to a location, as its provider sees them (QM-67). */
+export const OperatorDtoSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  email: z.string().email(),
+  status: OperatorStatusSchema,
+});
+export type OperatorDto = z.infer<typeof OperatorDtoSchema>;
+
+/**
+ * What an invite did: emailed a set-password link, could not send it (the operator is added;
+ * invite again to resend), or assigned someone who already has a password.
+ */
+export const InviteOutcomeSchema = z.enum(["INVITE_SENT", "INVITE_NOT_SENT", "ASSIGNED"]);
+export type InviteOutcome = z.infer<typeof InviteOutcomeSchema>;
+
+export const InviteOperatorResponseSchema = z.object({
+  operator: OperatorDtoSchema,
+  locationId: z.string(),
+  outcome: InviteOutcomeSchema,
+});
+export type InviteOperatorResponse = z.infer<typeof InviteOperatorResponseSchema>;
 
 export const AuthUserSchema = z.object({
   id: z.string(),

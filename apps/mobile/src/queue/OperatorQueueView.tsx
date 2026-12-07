@@ -4,6 +4,13 @@ import { type Gender, type QueueEntryDto, type ServiceLocationDto } from "@qm/sh
 import { useAuth } from "../auth/AuthContext";
 import { Button, Numeral, StatusPill, TextField } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
+import {
+  accessLostBannerVisible,
+  accessLostMessage,
+  accessLostOutcome,
+  nextSelectedLocationId,
+  type AccessLostBanner,
+} from "./accessLost";
 import { useQueueLiveSync } from "./useQueueLiveSync";
 import { LiveSyncBanner } from "./LiveSyncBanner";
 import { QueueDayControls } from "./QueueDayControls";
@@ -63,6 +70,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   }, []);
   const { announce, region: announcer } = useAnnouncer("polite");
   const [error, setError] = useState<string | null>(null);
+  const [accessLost, setAccessLost] = useState<{ banner: AccessLostBanner; message: string } | null>(null);
 
   const [patientName, setPatientName] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
@@ -84,26 +92,27 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   }, [patientName, phoneNumber, ageText, gender, smsConsent, selectedLocationId]);
   useEffect(() => setIssued(null), [selectedLocationId]);
 
-  const loadLocations = useCallback(async () => {
+  /** Resolves to the reloaded list, or null when it could not be loaded. */
+  const loadLocations = useCallback(async (): Promise<ServiceLocationDto[] | null> => {
     if (!signedIn) {
       setLoading(false);
-      return;
+      return null;
     }
     setError(null);
     try {
       const locRes = await authFetch(`/queue/locations`);
       if (!locRes.ok) {
         setError(await readApiErrorMessage(locRes, "Unable to load assigned locations."));
-        return;
+        return null;
       }
       const locData = (await locRes.json()) as { locations: ServiceLocationDto[] };
       const list = locData.locations ?? [];
       setLocations(list);
-      setSelectedLocationId((prev) =>
-        prev && list.some((l) => l.id === prev) ? prev : (list[0]?.id ?? null),
-      );
+      setSelectedLocationId((prev) => nextSelectedLocationId(prev, list.map((l) => l.id)));
+      return list;
     } catch {
       setError("Network error while loading assigned locations.");
+      return null;
     } finally {
       setLoading(false);
     }
@@ -162,11 +171,40 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     }
   }, [selectedLocationId, loadLiveQueue]);
 
+  // QM-67: the server refused this location while the desk was open. Reload what the operator may
+  // still run. Only if that confirms the location is gone does sync stop: another location takes
+  // over, or the empty state shows, with a line saying why.
+  const handleAccessLost = useCallback(async () => {
+    const lostId = selectedLocationId;
+    if (!lostId) return "retry";
+    const lostName = locations.find((l) => l.id === lostId)?.name;
+    const reloaded = await loadLocations();
+    const assignedIds = reloaded?.map((l) => l.id) ?? null;
+    const outcome = accessLostOutcome(lostId, assignedIds);
+    if (outcome === "stop") {
+      setAccessLost({
+        banner: { lostId, shownFor: nextSelectedLocationId(lostId, assignedIds ?? []) },
+        message: accessLostMessage(lostName),
+      });
+    }
+    return outcome;
+  }, [locations, selectedLocationId, loadLocations]);
+
+  // The line goes once the operator picks another location or the lost one is theirs again.
+  const accessLostNote =
+    accessLost && accessLostBannerVisible(accessLost.banner, selectedLocationId, locations.map((l) => l.id))
+      ? accessLost.message
+      : null;
+  useEffect(() => {
+    if (accessLost && !accessLostNote) setAccessLost(null);
+  }, [accessLost, accessLostNote]);
+
   const liveStatus = useQueueLiveSync({
     enabled: Boolean(signedIn && selectedLocationId),
     authFetch,
     locationId: selectedLocationId,
     onRefresh: refreshSelectedQueue,
+    onAccessLost: handleAccessLost,
   });
 
   async function handleRefresh() {
@@ -369,8 +407,8 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   if (locations.length === 0) {
     return (
       <View style={styles.center}>
-        <Text style={error ? styles.error : styles.muted} accessibilityRole={error ? "alert" : undefined}>
-          {error ?? "No service locations are assigned to your account yet. Ask your provider to add you."}
+        <Text style={error ? styles.error : styles.muted} accessibilityRole={error || accessLostNote ? "alert" : undefined}>
+          {error ?? accessLostNote ?? "No service locations are assigned to your account yet. Ask your provider to add you."}
         </Text>
         <Button label="Try again" variant="secondary" onPress={() => void loadLocations()} />
       </View>
@@ -707,6 +745,11 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       {error ? (
         <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
           {error}
+        </Text>
+      ) : null}
+      {accessLostNote ? (
+        <Text style={styles.error} accessibilityRole="alert">
+          {accessLostNote}
         </Text>
       ) : null}
 

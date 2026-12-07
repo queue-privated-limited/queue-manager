@@ -47,3 +47,40 @@ export function subscribeQueueUpdates(
     }
   };
 }
+
+type AccessRevokedListener = (userId: string) => void;
+
+const accessListenersByLocation = new Map<string, Set<AccessRevokedListener>>();
+
+/**
+ * Tells this location's open staff streams that `userId` no longer has access (QM-67), so a
+ * removed operator's stream ends at once instead of at its next periodic check.
+ */
+export function publishStaffAccessRevoked(locationId: string, userId: string): void {
+  for (const listener of accessListenersByLocation.get(locationId) ?? []) {
+    try {
+      listener(userId);
+    } catch {
+      // Isolate failing listener from other subscribers
+    }
+  }
+}
+
+export function subscribeStaffAccessRevoked(
+  locationId: string,
+  listener: AccessRevokedListener,
+): () => void {
+  let set = accessListenersByLocation.get(locationId);
+  if (!set) {
+    set = new Set();
+    accessListenersByLocation.set(locationId, set);
+  }
+  set.add(listener);
+
+  return () => {
+    const current = accessListenersByLocation.get(locationId);
+    if (!current) return;
+    current.delete(listener);
+    if (current.size === 0) accessListenersByLocation.delete(locationId);
+  };
+}

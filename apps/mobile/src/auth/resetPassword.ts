@@ -26,10 +26,47 @@ export function firstParam(value: string | string[] | undefined): string | undef
 }
 
 /** App copy for a failed reset. */
-export function resetPasswordError(status: number, code: string | undefined): string {
-  if (code === "INVALID_RESET_TOKEN") {
-    return "This link has expired or was already used. Request a new one.";
-  }
+export function resetPasswordError(status: number, code: string | undefined, invite = false): string {
+  if (code === "INVALID_RESET_TOKEN") return unusableLinkHelp(invite).text;
   if (status === 429) return "Too many attempts. Wait a minute, then try again.";
   return "Couldn't reset your password. Try again in a moment.";
+}
+
+/**
+ * Wording for the set-password screen. An invited operator (QM-67) arrives with `invite=1` and is
+ * choosing a first password, not replacing one; the token and the request are the same.
+ */
+export function setPasswordCopy(invite: boolean): {
+  title: string;
+  passwordLabel: string;
+  confirmLabel: string;
+  done: string;
+  submit: string;
+  signIn: string;
+} {
+  if (invite) {
+    return {
+      title: "Set your password",
+      passwordLabel: "Password",
+      confirmLabel: "Confirm password",
+      done: "Your password is set. Sign in with your email address to run the queue.",
+      submit: "Save password",
+      signIn: "Sign in",
+    };
+  }
+  return {
+    title: "Choose a new password",
+    passwordLabel: "New password",
+    confirmLabel: "Confirm new password",
+    done: "Your password has been changed. Any other devices signed in to your account will be signed out within 15 minutes.",
+    submit: "Save new password",
+    signIn: "Sign in with your new password",
+  };
+}
+
+/** App copy for a link that no longer works; an invitee is told who can send another. */
+export function unusableLinkHelp(invite: boolean): { text: string; action: string } {
+  return invite
+    ? { text: "This invite link has expired or was already used. Ask the clinic to send a new one, or request a link yourself.", action: "Email me a link" }
+    : { text: "This link has expired or was already used. Request a new one.", action: "Request a new link" };
 }

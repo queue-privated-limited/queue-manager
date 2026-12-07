@@ -1,0 +1,658 @@
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import type { InviteOperatorResponse, OperatorDto } from "@qm/shared";
+import { signAccessToken } from "@/lib/auth/jwt";
+import { verifyPassword } from "@/lib/auth/password";
+import { INVITE_LINK_HOURS } from "@/lib/email/operatorInvite";
+import * as resendModule from "@/lib/email/resend";
+import * as prismaModule from "@/lib/prisma";
+import { resetRateLimiterForTests } from "@/lib/rate-limit";
+import { createOperatorsDb } from "@/test/operatorsDb";
+import { POST as invitePost } from "./auth/invite-operator/route";
+import { POST as resetPasswordPost } from "./auth/reset-password/route";
+import { DELETE as operatorDelete } from "./locations/[id]/operators/[userId]/route";
+import { GET as operatorsGet } from "./locations/[id]/operators/route";
+import { GET as staffLocationsGet } from "./queue/locations/route";
+import { POST as reopenPost } from "./queue/reopen/route";
+import { GET as streamGet } from "./queue/stream/route";
+
+const HOUR_MS = 60 * 60 * 1000;
+const START = new Date("2026-12-07T06:00:00.000Z");
+
+type Db = ReturnType<typeof createOperatorsDb>;
+let state: Db;
+let send: MockInstance<typeof resendModule.sendEmail>;
+
+async function bearer(sub: string, role: "USER" | "OPERATOR" | "SERVICE_PROVIDER", organizationId?: string) {
+  const { token } = await signAccessToken({ sub, email: `${sub}@clinic.example`, role, organizationId });
+  return { Authorization: `Bearer ${token}` };
+}
+const owner = () => bearer("sp_1", "SERVICE_PROVIDER", "org_1");
+
+async function invite(email: string, { locationId = "loc_1", headers }: { locationId?: string; headers?: Record<string, string> } = {}) {
+  return invitePost(
+    new Request("http://localhost/api/v1/auth/invite-operator", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(headers ?? (await owner())) },
+      body: JSON.stringify({ locationId, name: "Front Desk", email }),
+    }),
+  );
+}
+
+async function list(locationId = "loc_1", headers?: Record<string, string>) {
+  return operatorsGet(
+    new Request(`http://localhost/api/v1/locations/${locationId}/operators`, { headers: headers ?? (await owner()) }),
+    { params: Promise.resolve({ id: locationId }) },
+  );
+}
+
+async function remove(userId: string, locationId = "loc_1", headers?: Record<string, string>) {
+  return operatorDelete(
+    new Request(`http://localhost/api/v1/locations/${locationId}/operators/${userId}`, {
+      method: "DELETE",
+      headers: headers ?? (await owner()),
+    }),
+    { params: Promise.resolve({ id: locationId, userId }) },
+  );
+}
+
+const setPassword = (token: string, newPassword = "MyOwnPassword1") =>
+  resetPasswordPost(
+    new Request("http://localhost/api/v1/auth/reset-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, newPassword }),
+    }),
+  );
+
+/** The token in the n-th invite email (the only place it exists outside the database hash). */
+function emailedToken(n = 0): string {
+  const message = send.mock.calls[n]![0];
+  const token = /reset-password\?token=([a-f0-9]+)&invite=1/.exec(message.text)?.[1];
+  expect(token).toBeDefined();
+  return token!;
+}
+
+const errorCode = async (res: Response) => ((await res.json()) as { error: { code: string } }).error.code;
+
+async function operators(locationId = "loc_1"): Promise<OperatorDto[]> {
+  const res = await list(locationId);
+  expect(res.status).toBe(200);
+  return ((await res.json()) as { operators: OperatorDto[] }).operators;
+}
+
+// QM-67: a provider invites, lists and removes the operators of their own locations.
+describe("operator management", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    // Only the clock is faked, so password hashing and stream reads run normally.
+    vi.useFakeTimers({ toFake: ["Date"], now: START });
+    resetRateLimiterForTests();
+    process.env.WEB_APP_URL = "https://app.example.com";
+    state = createOperatorsDb();
+    state.addLocation("loc_1", "org_1");
+    state.addLocation("loc_2", "org_1");
+    state.addLocation("loc_other", "org_2");
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue(state.db as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    send = vi.spyOn(resendModule, "sendEmail").mockResolvedValue({ ok: true, id: "email_1" });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  describe("invite", () => {
+    it("creates a pending operator and emails a set-password link, without revealing the token", async () => {
+      const res = await invite("Desk@Clinic.example");
+      expect(res.status).toBe(201);
+      const raw = await res.text();
+      const body = JSON.parse(raw) as InviteOperatorResponse;
+      expect(body.outcome).toBe("INVITE_SENT");
+      expect(body.operator).toMatchObject({ name: "Front Desk", email: "desk@clinic.example", status: "INVITE_PENDING" });
+
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0]![0].to).toBe("desk@clinic.example");
+      expect(send.mock.calls[0]![0].text).toContain(`${INVITE_LINK_HOURS} hours`);
+      const token = emailedToken();
+      expect(raw).not.toContain(token);
+      expect(raw).not.toContain("token");
+      expect(raw).not.toContain("assword");
+
+      const stored = state.tokens[0]!;
+      expect(stored.tokenHash).not.toBe(token);
+      expect(stored.expiresAt.getTime() - START.getTime()).toBe(72 * HOUR_MS);
+      expect(state.links).toEqual([expect.objectContaining({ locationId: "loc_1", isActive: true })]);
+      expect(state.audit).toEqual([
+        expect.objectContaining({ actorId: "sp_1", action: "OPERATOR_INVITED", entityId: `loc_1:${body.operator.id}` }),
+      ]);
+    });
+
+    it("lets the invitee set a password once; the link then stops working and the invite is no longer pending", async () => {
+      await invite("desk@clinic.example");
+      const token = emailedToken();
+
+      expect((await setPassword(token)).status).toBe(200);
+      const user = state.users.find((u) => u.email === "desk@clinic.example")!;
+      expect(await verifyPassword("MyOwnPassword1", user.passwordHash)).toBe(true);
+      expect(user.pendingInviteAt).toBeNull();
+      expect((await operators())[0]!.status).toBe("ACTIVE");
+
+      const again = await setPassword(token, "AnotherPassword2");
+      expect(again.status).toBe(400);
+      expect(await errorCode(again)).toBe("INVALID_RESET_TOKEN");
+      expect(await verifyPassword("MyOwnPassword1", user.passwordHash)).toBe(true);
+    });
+
+    it("keeps the link valid for 72 hours and refuses it after that", async () => {
+      await invite("desk@clinic.example");
+      const token = emailedToken();
+
+      vi.setSystemTime(START.getTime() + 72 * HOUR_MS);
+      expect((await operators())[0]!.status).toBe("INVITE_EXPIRED");
+      const late = await setPassword(token);
+      expect(late.status).toBe(400);
+      expect(await errorCode(late)).toBe("INVALID_RESET_TOKEN");
+
+      vi.setSystemTime(START.getTime() + 72 * HOUR_MS - 1000);
+      expect((await operators())[0]!.status).toBe("INVITE_PENDING");
+      expect((await setPassword(token)).status).toBe(200);
+    });
+
+    it("sends a fresh link on re-invite and makes the old one useless", async () => {
+      await invite("desk@clinic.example");
+      const first = emailedToken(0);
+      vi.setSystemTime(START.getTime() + 100 * HOUR_MS);
+
+      const res = await invite("desk@clinic.example");
+      expect(res.status).toBe(201);
+      expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("INVITE_SENT");
+      const second = emailedToken(1);
+      expect(second).not.toBe(first);
+      expect(state.users).toHaveLength(1);
+      expect((await operators())[0]!.status).toBe("INVITE_PENDING");
+
+      // Also while the first link has not expired yet.
+      vi.setSystemTime(START.getTime() + 101 * HOUR_MS);
+      await invite("desk@clinic.example");
+      const third = emailedToken(2);
+      expect((await setPassword(first)).status).toBe(400);
+      expect((await setPassword(second)).status).toBe(400);
+      expect((await setPassword(third)).status).toBe(200);
+    });
+
+    it("assigns an operator of the same provider to another location without a new link or a password change", async () => {
+      await invite("desk@clinic.example");
+      await setPassword(emailedToken());
+      const user = state.users[0]!;
+      const hashBefore = user.passwordHash;
+
+      const res = await invite("desk@clinic.example", { locationId: "loc_2" });
+      expect(res.status).toBe(201);
+      expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("ASSIGNED");
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(user.passwordHash).toBe(hashBefore);
+      expect((await operators("loc_2")).map((o) => o.email)).toEqual(["desk@clinic.example"]);
+
+      const duplicate = await invite("desk@clinic.example", { locationId: "loc_2" });
+      expect(duplicate.status).toBe(409);
+      expect(await errorCode(duplicate)).toBe("ALREADY_OPERATOR");
+    });
+
+    it("refuses a visitor or clinic owner address and leaves the account untouched", async () => {
+      const visitor = state.addUser("visitor@example.com", "USER");
+      const otherOwner = state.addUser("owner@other.example", "SERVICE_PROVIDER");
+      for (const account of [visitor, otherOwner]) {
+        const res = await invite(account.email);
+        expect(res.status).toBe(409);
+        expect(await errorCode(res)).toBe("ROLE_CONFLICT");
+        expect(account.role).not.toBe("OPERATOR");
+        expect(account.passwordHash).toBe("x:y");
+      }
+      expect(state.links).toHaveLength(0);
+      expect(state.tokens).toHaveLength(0);
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    // An operator account belongs to the organization that invited it. Who that is never
+    // depends on a link being active or a location still existing.
+    describe("an operator account that belongs to another provider", () => {
+      const refusedForUs = async (email: string) => {
+        const res = await invite(email);
+        expect(res.status).toBe(409);
+        expect(await errorCode(res)).toBe("OPERATOR_AT_ANOTHER_CLINIC");
+        expect(state.links.filter((l) => l.locationId === "loc_1")).toHaveLength(0);
+        expect(state.tokens).toHaveLength(0);
+        expect(send).not.toHaveBeenCalled();
+      };
+
+      it("is refused while they work there", async () => {
+        const theirs = state.addUser("desk@other.example", "OPERATOR", "org_2");
+        state.addLink("loc_other", theirs.id);
+        await refusedForUs(theirs.email);
+      });
+
+      it("is refused after that provider removed them (their only link is inactive)", async () => {
+        const theirs = state.addUser("desk@other.example", "OPERATOR", "org_2");
+        state.addLink("loc_other", theirs.id, false);
+        await refusedForUs(theirs.email);
+      });
+
+      it("is refused after that provider's location was deleted", async () => {
+        const theirs = state.addUser("desk@other.example", "OPERATOR", "org_2");
+        state.addLink("loc_other", theirs.id);
+        state.locations.find((l) => l.id === "loc_other")!.deletedAt = new Date();
+        await refusedForUs(theirs.email);
+      });
+
+      it("is refused when it has no assignment left at all", async () => {
+        const theirs = state.addUser("desk@other.example", "OPERATOR", "org_2");
+        await refusedForUs(theirs.email);
+      });
+
+      it("can still be assigned by the provider it belongs to, with no assignment left", async () => {
+        const ours = state.addUser("desk@clinic.example", "OPERATOR", "org_1");
+        const res = await invite(ours.email);
+        expect(res.status).toBe(201);
+        expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("ASSIGNED");
+      });
+    });
+
+    it("records the inviting provider as the owner of a new operator account", async () => {
+      await invite("desk@clinic.example");
+      expect(state.users[0]!.operatorOrganizationId).toBe("org_1");
+    });
+
+    // Accounts from before ownership was recorded: every assignment they ever had decides.
+    describe("an operator account with no recorded owner", () => {
+      it("belongs to the one provider all its assignments are with, deleted locations and removals included", async () => {
+        const legacy = state.addUser("legacy@other.example", "OPERATOR");
+        state.addLink("loc_other", legacy.id, false);
+        state.locations.find((l) => l.id === "loc_other")!.deletedAt = new Date();
+
+        const res = await invite(legacy.email);
+        expect(res.status).toBe(409);
+        expect(await errorCode(res)).toBe("OPERATOR_AT_ANOTHER_CLINIC");
+      });
+
+      it("is adopted by its own provider on the next invite", async () => {
+        const legacy = state.addUser("legacy@clinic.example", "OPERATOR");
+        state.addLink("loc_2", legacy.id, false);
+
+        const res = await invite(legacy.email);
+        expect(res.status).toBe(201);
+        expect(legacy.operatorOrganizationId).toBe("org_1");
+      });
+
+      it("answers 409 when the account was replaced by another between the first look and the lock", async () => {
+        await invite("desk@clinic.example");
+        vi.spyOn(state.db, "$queryRaw").mockImplementationOnce(async () => {
+          // Removed (deleted, never having set a password) and invited again by someone else.
+          state.users.splice(0, 1, { ...state.users[0]!, id: "usr_replacement", operatorOrganizationId: "org_2" });
+          return [];
+        });
+        const res = await invite("desk@clinic.example");
+        expect(res.status).toBe(409);
+        expect(await errorCode(res)).toBe("INVITE_IN_PROGRESS");
+        expect(send).toHaveBeenCalledTimes(1);
+      });
+
+      it("is refused for everyone when it has no assignment, or assignments with several providers", async () => {
+        const orphan = state.addUser("orphan@clinic.example", "OPERATOR");
+        const shared = state.addUser("shared@clinic.example", "OPERATOR");
+        state.addLink("loc_2", shared.id);
+        state.addLink("loc_other", shared.id);
+
+        for (const account of [orphan, shared]) {
+          const res = await invite(account.email);
+          expect(res.status).toBe(409);
+          expect(await errorCode(res)).toBe("OPERATOR_AT_ANOTHER_CLINIC");
+          expect(account.operatorOrganizationId).toBeNull();
+        }
+      });
+    });
+
+    it("refuses a deactivated account", async () => {
+      state.addUser("gone@clinic.example", "OPERATOR").deletedAt = new Date();
+      const res = await invite("gone@clinic.example");
+      expect(res.status).toBe(409);
+      expect(await errorCode(res)).toBe("ACCOUNT_DELETED");
+    });
+
+    it("decides from the account as it is inside the transaction, not as first read", async () => {
+      await invite("desk@clinic.example");
+      const user = state.users[0]!;
+      // The invitee sets their password just as the owner re-invites: by the time the invite
+      // holds the account's lock, the invite is no longer pending.
+      vi.spyOn(state.db, "$queryRaw").mockImplementationOnce(async () => {
+        user.pendingInviteAt = null;
+        return [];
+      });
+
+      const res = await invite("desk@clinic.example");
+      expect(res.status).toBe(409);
+      expect(await errorCode(res)).toBe("ALREADY_OPERATOR");
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(state.tokens).toHaveLength(1);
+    });
+
+    it("answers 409 when another invite creates the same new account first", async () => {
+      vi.spyOn(state.db.user, "create").mockRejectedValueOnce(Object.assign(new Error("unique"), { code: "P2002" }));
+      const res = await invite("desk@clinic.example");
+      expect(res.status).toBe(409);
+      expect(await errorCode(res)).toBe("INVITE_IN_PROGRESS");
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it("keeps nothing and sends nothing when the invite can't be recorded", async () => {
+      vi.spyOn(state.db.auditLog, "create").mockRejectedValueOnce(new Error("db down"));
+      await expect(invite("desk@clinic.example")).rejects.toThrow("db down");
+      expect(state.users).toHaveLength(0);
+      expect(state.links).toHaveLength(0);
+      expect(state.tokens).toHaveLength(0);
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it("adds the operator, says the email wasn't sent, and leaves no working link behind", async () => {
+      send.mockResolvedValueOnce({ ok: false, error: "EMAIL_PROVIDER_HTTP_500" });
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const res = await invite("desk@clinic.example");
+      expect(res.status).toBe(201);
+      const body = (await res.json()) as InviteOperatorResponse;
+      expect(body.outcome).toBe("INVITE_NOT_SENT");
+      expect(body.operator.status).toBe("INVITE_EXPIRED");
+      expect((await operators())[0]!.status).toBe("INVITE_EXPIRED");
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("EMAIL_PROVIDER_HTTP_500"));
+      const unsent = emailedToken(0);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(unsent);
+      expect((await setPassword(unsent)).status).toBe(400);
+
+      // Sending a new link works once email does.
+      const retry = await invite("desk@clinic.example");
+      expect(((await retry.json()) as InviteOperatorResponse).outcome).toBe("INVITE_SENT");
+      expect((await setPassword(emailedToken(1))).status).toBe(200);
+    });
+
+    it("retires only the link it issued when the email can't be sent", async () => {
+      await invite("desk@clinic.example");
+      const user = state.users[0]!;
+      // A link the invitee asks for themselves while the failing send is in flight.
+      send.mockImplementationOnce(async () => {
+        await state.db.passwordResetToken.create({ data: { userId: user.id, tokenHash: "their-own-link", expiresAt: new Date(Date.now() + HOUR_MS) } });
+        return { ok: false, error: "EMAIL_PROVIDER_HTTP_500" };
+      });
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+      const res = await invite("desk@clinic.example");
+      expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("INVITE_NOT_SENT");
+      expect(state.tokens.find((t) => t.tokenHash === "their-own-link")!.usedAt).toBeNull();
+      expect(state.tokens.filter((t) => t.usedAt === null)).toHaveLength(1);
+    });
+
+    it("stops one owner's invites past 30 an hour, whatever the addresses", async () => {
+      // From a different IP each time, so the per-IP limit is not what stops it.
+      const from = async (i: number) => ({ ...(await owner()), "CF-Connecting-IP": `203.0.113.${i}` });
+      for (let i = 0; i < 30; i += 1) {
+        expect((await invite(`desk${i}@clinic.example`, { headers: await from(i) })).status).toBe(201);
+      }
+      const res = await invite("desk30@clinic.example", { headers: await from(30) });
+      expect(res.status).toBe(429);
+      expect(state.users).toHaveLength(30);
+    });
+
+    it("stops a fifth-plus invite to one address within the hour", async () => {
+      for (let i = 0; i < 5; i += 1) expect((await invite("desk@clinic.example")).status).toBe(201);
+      const res = await invite("desk@clinic.example");
+      expect(res.status).toBe(429);
+      expect(send).toHaveBeenCalledTimes(5);
+    });
+  });
+
+  describe("only the owning provider manages operators", () => {
+    it("returns 401 without a token and 403 for operators, visitors and other providers", async () => {
+      await invite("desk@clinic.example");
+      const operatorId = state.users[0]!.id;
+      const outsiders = [
+        await bearer(operatorId, "OPERATOR"),
+        await bearer("u_1", "USER"),
+        await bearer("sp_2", "SERVICE_PROVIDER", "org_2"),
+        await bearer("sp_3", "SERVICE_PROVIDER"),
+      ];
+      for (const headers of outsiders) {
+        expect((await invite("new@clinic.example", { headers })).status).toBe(403);
+        expect((await list("loc_1", headers)).status).toBe(403);
+        expect((await remove(operatorId, "loc_1", headers)).status).toBe(403);
+      }
+      expect((await invite("new@clinic.example", { headers: {} })).status).toBe(401);
+      expect((await list("loc_1", {})).status).toBe(401);
+      expect((await remove(operatorId, "loc_1", {})).status).toBe(401);
+
+      expect(state.links).toEqual([expect.objectContaining({ userId: operatorId, isActive: true })]);
+      expect(state.users).toHaveLength(1);
+    });
+
+    it("returns 404 for a location that does not exist", async () => {
+      expect((await list("loc_missing")).status).toBe(404);
+      expect((await invite("desk@clinic.example", { locationId: "loc_missing" })).status).toBe(404);
+      expect((await remove("usr_1", "loc_missing")).status).toBe(404);
+    });
+  });
+
+  // Defence in depth: an assignment row alone never opens another clinic's queue.
+  describe("a stray assignment at another provider's location", () => {
+    const canSee = async (userId: string, locationId: string) =>
+      (
+        await streamGet(
+          new Request(`http://localhost/api/v1/queue/stream?locationId=${locationId}`, {
+            headers: await bearer(userId, "OPERATOR"),
+            signal: AbortSignal.abort(),
+          }),
+        )
+      ).status === 200;
+    const listed = async (userId: string) =>
+      ((await (await staffLocationsGet(new Request("http://localhost/api/v1/queue/locations", { headers: await bearer(userId, "OPERATOR") }))).json()) as {
+        locations: Array<{ id: string }>;
+      }).locations.map((l) => l.id);
+
+    it("gives an operator no access there, while their own clinic's location still works", async () => {
+      const ours = state.addUser("desk@clinic.example", "OPERATOR", "org_1");
+      state.addLink("loc_1", ours.id);
+      state.addLink("loc_other", ours.id);
+
+      expect(await canSee(ours.id, "loc_1")).toBe(true);
+      expect(await canSee(ours.id, "loc_other")).toBe(false);
+      expect(await listed(ours.id)).toEqual(["loc_1"]);
+    });
+
+    it("still works for an older account whose owner was never recorded", async () => {
+      const legacy = state.addUser("legacy@clinic.example", "OPERATOR");
+      state.addLink("loc_other", legacy.id);
+      expect(await canSee(legacy.id, "loc_other")).toBe(true);
+      expect(await listed(legacy.id)).toEqual(["loc_other"]);
+    });
+  });
+
+  describe("list", () => {
+    it("is empty for a location without operators and lists only that location's active ones", async () => {
+      expect(await operators()).toEqual([]);
+      await invite("a@clinic.example");
+      await invite("b@clinic.example", { locationId: "loc_2" });
+      expect((await operators()).map((o) => o.email)).toEqual(["a@clinic.example"]);
+      expect((await operators("loc_2")).map((o) => o.email)).toEqual(["b@clinic.example"]);
+    });
+
+    it("leaves out a stray assignment of another provider's operator", async () => {
+      const theirs = state.addUser("desk@other.example", "OPERATOR", "org_2");
+      state.addLink("loc_1", theirs.id);
+      expect(await operators()).toEqual([]);
+      expect(JSON.stringify(await operators())).not.toMatch(/passwordHash|tokenHash/);
+    });
+  });
+
+  describe("remove", () => {
+    async function activeOperator() {
+      await invite("desk@clinic.example");
+      await setPassword(emailedToken());
+      const user = state.users[0]!;
+      return { user, headers: await bearer(user.id, "OPERATOR") };
+    }
+
+    const reopen = (headers: Record<string, string>) =>
+      reopenPost(
+        new Request("http://localhost/api/v1/queue/reopen", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...headers },
+          body: JSON.stringify({ locationId: "loc_1" }),
+        }),
+      );
+    const myLocations = async (headers: Record<string, string>) =>
+      ((await (await staffLocationsGet(new Request("http://localhost/api/v1/queue/locations", { headers }))).json()) as {
+        locations: Array<{ id: string }>;
+      }).locations.map((l) => l.id);
+
+    it("deactivates the assignment, revokes every session and writes an audit row", async () => {
+      const { user } = await activeOperator();
+      state.addSession(user.id);
+      state.addSession(user.id);
+      const bystander = state.addSession("someone_else");
+
+      const res = await remove(user.id);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ removed: true });
+      expect(state.links[0]!.isActive).toBe(false);
+      expect(state.sessions.filter((s) => s.userId === user.id).every((s) => s.revokedAt !== null)).toBe(true);
+      expect(bystander.revokedAt).toBeNull();
+      expect(state.audit.at(-1)).toEqual(
+        expect.objectContaining({ actorId: "sp_1", action: "OPERATOR_REMOVED", entityType: "LocationOperator", entityId: `loc_1:${user.id}` }),
+      );
+      expect(await operators()).toEqual([]);
+
+      const again = await remove(user.id);
+      expect(again.status).toBe(404);
+      expect(await errorCode(again)).toBe("OPERATOR_NOT_FOUND");
+    });
+
+    it("takes away the operator's access at once, even with an access token that is still valid", async () => {
+      const { user, headers } = await activeOperator();
+      expect(await myLocations(headers)).toEqual(["loc_1"]);
+      expect((await reopen(headers)).status).toBe(200);
+
+      await remove(user.id);
+
+      expect(await myLocations(headers)).toEqual([]);
+      expect((await reopen(headers)).status).toBe(403);
+      const stream = await streamGet(
+        new Request("http://localhost/api/v1/queue/stream?locationId=loc_1", { headers }),
+      );
+      expect(stream.status).toBe(403);
+    });
+
+    it("only removes them from that location", async () => {
+      const { user, headers } = await activeOperator();
+      await invite(user.email, { locationId: "loc_2" });
+      await remove(user.id);
+      expect(await myLocations(headers)).toEqual(["loc_2"]);
+    });
+
+    it("deletes an account that never set a password: its link is dead and the address is free again", async () => {
+      await invite("typo@clinic.example");
+      const token = emailedToken();
+      await remove(state.users[0]!.id);
+
+      expect((await setPassword(token)).status).toBe(400);
+      expect(state.users).toHaveLength(0);
+      expect(state.tokens).toHaveLength(0);
+      expect(state.audit.map((row) => row.action)).toEqual(["OPERATOR_INVITED", "OPERATOR_REMOVED", "ACCOUNT_DELETED"]);
+    });
+
+    it("keeps a pending operator's account and link while another location still has them", async () => {
+      await invite("desk@clinic.example");
+      await invite("desk@clinic.example", { locationId: "loc_2" });
+      const token = emailedToken(1);
+      await remove(state.users[0]!.id);
+
+      expect(state.users).toHaveLength(1);
+      expect((await operators("loc_2")).map((o) => o.status)).toEqual(["INVITE_PENDING"]);
+      expect((await setPassword(token)).status).toBe(200);
+    });
+
+    it("deletes a never-activated account whose only other assignment is at a deleted location", async () => {
+      await invite("typo@clinic.example");
+      await invite("typo@clinic.example", { locationId: "loc_2" });
+      const token = emailedToken(1);
+      state.locations.find((l) => l.id === "loc_2")!.deletedAt = new Date();
+
+      await remove(state.users[0]!.id);
+
+      expect(state.users).toHaveLength(0);
+      expect((await setPassword(token)).status).toBe(400);
+    });
+
+    it("deletes it the way an account deletion does: the invite's email is scrubbed and the deletion is audited", async () => {
+      await invite("typo@clinic.example");
+      const userId = state.users[0]!.id;
+      await remove(userId);
+
+      const invited = state.audit.find((a) => a.action === "OPERATOR_INVITED")!;
+      expect(JSON.stringify(invited.metadata ?? null)).not.toContain("typo@clinic.example");
+      expect(state.audit).toContainEqual(
+        expect.objectContaining({ actorId: null, action: "ACCOUNT_DELETED", entityType: "User", entityId: userId }),
+      );
+      expect(state.audit).toContainEqual(expect.objectContaining({ actorId: "sp_1", action: "OPERATOR_REMOVED" }));
+    });
+
+    it("takes no lock on an account that is not an operator at the caller's location", async () => {
+      const stranger = state.addUser("visitor@example.com", "USER");
+      const lock = vi.spyOn(state.db, "$queryRaw");
+      const res = await remove(stranger.id);
+      expect(res.status).toBe(404);
+      expect(lock).not.toHaveBeenCalled();
+    });
+
+    it("never deletes an account that has a password", async () => {
+      const { user } = await activeOperator();
+      await remove(user.id);
+      expect(state.users).toEqual([expect.objectContaining({ id: user.id })]);
+      expect(state.links).toEqual([expect.objectContaining({ userId: user.id, isActive: false })]);
+    });
+
+    it("reactivates a removed operator on re-invite, keeping their password", async () => {
+      const { user, headers } = await activeOperator();
+      const hashBefore = user.passwordHash;
+      await remove(user.id);
+
+      const res = await invite(user.email);
+      expect(res.status).toBe(201);
+      expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("ASSIGNED");
+      expect(state.links).toEqual([expect.objectContaining({ userId: user.id, isActive: true })]);
+      expect(user.passwordHash).toBe(hashBefore);
+      expect(await myLocations(headers)).toEqual(["loc_1"]);
+      expect((await operators())[0]!.status).toBe("ACTIVE");
+    });
+
+    it("ends the removed operator's open queue stream, and nobody else's", async () => {
+      const { user, headers } = await activeOperator();
+      const open = async (h: Record<string, string>) => {
+        const res = await streamGet(new Request("http://localhost/api/v1/queue/stream?locationId=loc_1", { headers: h }));
+        expect(res.status).toBe(200);
+        const reader = res.body!.getReader();
+        expect(new TextDecoder().decode((await reader.read()).value)).toContain("event: connected");
+        return reader;
+      };
+      const operatorStream = await open(headers);
+      const ownerStream = await open(await owner());
+
+      await remove(user.id);
+
+      const last = await operatorStream.read();
+      expect(new TextDecoder().decode(last.value)).toContain("event: access.revoked");
+      expect((await operatorStream.read()).done).toBe(true);
+
+      // The owner's stream is still open: its next frame is a queue update, not an end.
+      const { publishQueueUpdate } = await import("@/lib/queue/events");
+      publishQueueUpdate("loc_1", "status");
+      const next = await ownerStream.read();
+      expect(next.done).toBe(false);
+      expect(new TextDecoder().decode(next.value)).toContain("event: queue.updated");
+      await ownerStream.cancel();
+    });
+  });
+});

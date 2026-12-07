@@ -120,14 +120,17 @@ describe("Auth & RBAC API routes", () => {
 
   it("silently stops sending resets past the per-account cap (same generic 200, no lockout signal)", async () => {
     const create = vi.fn().mockResolvedValue({});
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    const db = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
       user: {
         findUnique: vi
           .fn()
           .mockResolvedValue({ id: "u_v", name: "Victim", email: "victim@example.com", deletedAt: null }),
       },
       passwordResetToken: { create },
-    } as never);
+      $transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) => work(db)),
+    };
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue(db as never);
     const previousWebAppUrl = process.env.WEB_APP_URL;
     process.env.WEB_APP_URL = "https://app.example.com";
     const send = vi.spyOn(resendModule, "sendEmail").mockResolvedValue({ ok: true });
@@ -167,7 +170,6 @@ describe("Auth & RBAC API routes", () => {
         locationId: "loc_1",
         name: "Desk",
         email: "desk@example.com",
-        temporaryPassword: "Password123!",
       }),
     });
 
@@ -305,6 +307,7 @@ describe("Auth & RBAC API routes", () => {
       },
       $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
         fn({
+          $queryRaw: vi.fn().mockResolvedValue([]),
           passwordResetToken: {
             updateMany: vi.fn().mockResolvedValue({ count: 0 }),
           },
@@ -335,6 +338,7 @@ describe("Auth & RBAC API routes", () => {
       .mockResolvedValueOnce({ count: 1 }) // claim this link
       .mockResolvedValueOnce({ count: 2 }); // retire the rest
     const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
       passwordResetToken: { updateMany: tokenUpdateMany },
       user: { update: vi.fn().mockResolvedValue({}) },
       refreshToken: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
