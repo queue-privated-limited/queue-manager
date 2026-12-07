@@ -52,6 +52,31 @@ curl -sf https://queue-manager-api-q4co.onrender.com/api/v1/health  # live servi
 ```
 Then execute the multi-role smoke checks in [Staging-Smoke-Test-v0.1.0.md](../05-qa/Staging-Smoke-Test-v0.1.0.md).
 
+## Monitoring and error tracking (`QM-66`)
+
+**Health endpoints**
+- `GET /api/v1/health` is liveness. It never touches the database. Render's health check and the deploy workflow use it. It deliberately ignores the database: Neon's free compute sleeps when idle and takes a few seconds to wake, which must not fail a deploy or restart a healthy API.
+- `GET /api/v1/health/ready` is readiness. It runs `SELECT 1` within 8 seconds (enough for a Neon cold start; database connections also give up after 10 seconds) and returns `503 { "status": "unavailable", "db": "unreachable" }` otherwise. The cause goes to Render logs, never into the response.
+
+**Uptime alerts (UptimeRobot, free)**, with email alerts to the founder's address:
+
+| Monitor | URL | Interval | Why |
+| --- | --- | --- | --- |
+| API up | `https://queue-manager-api-q4co.onrender.com/api/v1/health` | 5 min | Alerts when the API is down. Also keeps the free Render instance from sleeping (one service running all month fits Render's 750 free hours). |
+| Database reachable | `https://queue-manager-api-q4co.onrender.com/api/v1/health/ready` | 60 min | Alerts when Neon is down or misconfigured. Hourly, so the checks don't keep Neon's free compute awake; each check therefore wakes Neon, which is why the timeout is 8 seconds. One slow wake can still send a false alert, so check whether the next hour's check recovers. |
+
+**Error tracking (Sentry, free Developer plan)**
+- Set `SENTRY_DSN` on the Render API service. Leave it unset to send nothing.
+- What is reported: unhandled errors in route handlers, through Next.js `onRequestError`, tagged with the deployed commit as the release.
+- What is never reported:
+  - request bodies, headers, cookies, query strings (also stripped from the Next.js request-path context) and `extra` data; only method and path are kept;
+  - users and breadcrumbs;
+  - emails and phone numbers (9 or more digits) in error text and log messages, which are redacted (`apps/api/src/lib/observability/sentry.ts`).
+- Only errors that escape a route handler are reported; a handler that catches an error and returns a 500 itself still logs only to Render.
+- Performance tracing is off.
+- `SENTRY_DEBUG=1` logs the SDK's activity, for troubleshooting.
+- App crash reporting (Expo) is a separate ticket, done with the next native build.
+
 ## Password reset email (`QM-56`)
 
 Forgot-password emails a one-time link (valid 15 minutes) to the web app's `/reset-password` screen through [Resend](https://resend.com). Until `RESEND_API_KEY`, `EMAIL_FROM` and `WEB_APP_URL` are all set, no email is sent and the API logs `reset email not sent: EMAIL_NOT_CONFIGURED`.
