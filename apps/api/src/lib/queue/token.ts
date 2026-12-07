@@ -19,6 +19,8 @@ export interface CreateQueueEntryInput {
   entryType: EntryType;
   idempotencyKey?: string | null;
   actorId?: string | null;
+  /** Walk-ins (QM-65): refuse with DUPLICATE_PHONE if this phone has an active token today. */
+  checkDuplicatePhone?: boolean;
 }
 
 export type AllocateResult =
@@ -46,6 +48,7 @@ export type AllocateResult =
       status: 404 | 409;
       code: string;
       message: string;
+      details?: unknown;
     };
 
 /**
@@ -87,9 +90,14 @@ export async function allocateQueueEntry(
         where: { idempotencyKey: input.idempotencyKey },
       });
       if (existingByKey) {
+        // Walk-ins (QM-65): the key must also be for the same patient, or it's a different request.
+        const differentWalkIn =
+          input.entryType === "WALK_IN" &&
+          (existingByKey.patientName !== input.patientName || existingByKey.phoneNumber !== input.phoneNumber);
         if (
           existingByKey.userId !== (input.userId ?? null) ||
-          existingByKey.locationId !== input.locationId
+          existingByKey.locationId !== input.locationId ||
+          differentWalkIn
         ) {
           return {
             ok: false,
@@ -144,6 +152,29 @@ export async function allocateQueueEntry(
           status: 409,
           code: "ALREADY_IN_QUEUE",
           message: "You already have an active queue entry at this location today",
+        };
+      }
+    }
+
+    // An empty phone (a walk-in without one) matches nothing: "" is never checked.
+    if (input.checkDuplicatePhone && input.phoneNumber) {
+      const samePhone = await tx.queueEntry.findFirst({
+        where: {
+          locationId: input.locationId,
+          queueDate,
+          phoneNumber: input.phoneNumber,
+          status: { in: ACTIVE_QUEUE_STATUSES },
+        },
+        select: { tokenNumber: true },
+        orderBy: { tokenNumber: "asc" },
+      });
+      if (samePhone) {
+        return {
+          ok: false,
+          status: 409,
+          code: "DUPLICATE_PHONE",
+          message: `Token ${samePhone.tokenNumber} already has this phone number today`,
+          details: { tokenNumber: samePhone.tokenNumber },
         };
       }
     }

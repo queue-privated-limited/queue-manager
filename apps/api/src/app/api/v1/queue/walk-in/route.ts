@@ -36,22 +36,31 @@ export async function POST(request: Request) {
     patientName: body.data.patientName,
     gender: body.data.gender ?? null,
     age: body.data.age ?? null,
-    phoneNumber: body.data.phoneNumber,
+    // No phone: stored as "" (the column is required; account deletion uses the same convention).
+    phoneNumber: body.data.phoneNumber ?? "",
     smsConsent: body.data.smsConsent,
     entryType: "WALK_IN",
     actorId: auth.user.sub,
+    // Scoped to the staff member, so two desks can't collide on a key.
+    idempotencyKey: body.data.idempotencyKey ? `walkin:${auth.user.sub}:${body.data.idempotencyKey}` : null,
+    // Only clients that send a key (QM-65 and later) can show the warning and its override; older
+    // desks keep working as before.
+    checkDuplicatePhone: Boolean(body.data.idempotencyKey) && !body.data.allowDuplicatePhone,
   });
 
   if (!result.ok) {
-    return apiError(result.status, result.code, result.message);
+    return apiError(result.status, result.code, result.message, result.details);
   }
 
-  publishQueueUpdate(result.entry.locationId, "walkin");
-  await dispatchTurnApproachingNotifications(
-    prisma,
-    result.entry.locationId,
-    result.entry.queueDate,
-  ).catch(() => undefined);
+  // A replayed retry changed nothing, so there's nothing to publish or dispatch.
+  if (!result.replayed) {
+    publishQueueUpdate(result.entry.locationId, "walkin");
+    await dispatchTurnApproachingNotifications(
+      prisma,
+      result.entry.locationId,
+      result.entry.queueDate,
+    ).catch(() => undefined);
+  }
 
   return NextResponse.json(
     {
@@ -73,6 +82,6 @@ export async function POST(request: Request) {
         createdAt: result.entry.createdAt.toISOString(),
       },
     },
-    { status: 201 },
+    { status: result.replayed ? 200 : 201 },
   );
 }

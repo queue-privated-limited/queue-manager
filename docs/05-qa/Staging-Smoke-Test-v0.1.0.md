@@ -21,6 +21,7 @@
    - `POST /api/v1/queue/walk-in` issues next token and `GET /api/v1/queue/live` displays active queue without `phoneNumber`.
    - `POST /api/v1/queue/call-next` advances next `WAITING`/`NOTIFIED` token to `IN_PROGRESS`; `PATCH /api/v1/queue/:id/status` marks `COMPLETED` with `notes`.
    - Confirm `GET /api/v1/queue/:id/notifications` returns `NotificationLog` entries without PII.
+   - Walk-in intake (QM-65): issue a token with no phone and alerts off; the "Token issued" card shows its number. Then enter a phone already used by an active token today: a warning names that token, and "Issue another token" issues one anyway.
    - Undo and bring back (QM-64): Start a token, then tap Undo within 10 seconds; it's back in line. Mark a token missed; it appears under "Missed today" with "Bring back", which restores its original token. Over 30 minutes after being missed, the row offers "Add to end of line" instead, which gives a new token at the end. Remove a token: an inline confirmation appears first, and the visitor's ticket then reads "Ticket cancelled".
 4. **SSE Stream**
    - `GET /api/v1/queue/stream?locationId=seed-loc-rohikar-main` emits `event: connected` and `event: queue.updated` on queue mutations.
