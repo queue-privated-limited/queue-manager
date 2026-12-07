@@ -241,7 +241,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
         }),
       },
       queueEntry: {
-        findMany: vi.fn().mockResolvedValue([
+        findMany: vi.fn().mockResolvedValueOnce([
           {
             id: "qe_1",
             locationId: "loc_1",
@@ -268,7 +268,11 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
             notifiedAt: null,
             createdAt: new Date("2026-12-04T12:10:00.000Z"),
           },
-        ]),
+        ])
+          // QM-64: then today's no-shows.
+          .mockResolvedValueOnce([
+            { id: "qe_9", tokenNumber: 5, patientName: "Asha", entryType: "ONLINE", updatedAt: new Date("2026-12-04T12:20:00.000Z") },
+          ]),
       },
     } as unknown as ReturnType<typeof prismaModule.getPrisma>);
 
@@ -285,6 +289,10 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
     expect(body.entries[1].entryType).toBe("WALK_IN");
     expect(body.entries[0].phoneNumber).toBeUndefined();
     expect(body.entries[1].phoneNumber).toBeUndefined();
+    // QM-64: today's no-shows are listed so the desk can bring a patient back.
+    expect(body.missed).toEqual([
+      { id: "qe_9", tokenNumber: 5, patientName: "Asha", entryType: "ONLINE", missedAt: "2026-12-04T12:20:00.000Z" },
+    ]);
     // QM-62: the desk view closes out earlier queue days first.
     expect(expireStaleEntries).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "loc_1" }));
   });

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, ActivityIndicator, Platform, StyleSheet, Switch, Text, View } from "react-native";
+import { ActivityIndicator, StyleSheet, Switch, Text, View } from "react-native";
 import type { QueueEntryDto, ServiceLocationDto } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
 import { Button, Numeral, StatusPill } from "../ui/components";
@@ -9,6 +9,7 @@ import { LiveSyncBanner } from "./LiveSyncBanner";
 import { ringProgress } from "./ringProgress";
 import { TokenRing } from "./TokenRing";
 import { alertNote, buildJoinRequest, DEFAULT_ALERTS_ON } from "./joinRequest";
+import { useAnnouncer } from "../ui/useAnnouncer";
 import { announcement, formatVisitDate, recentVisits, visitOutcome } from "./outcome";
 import { statusPill } from "../ui/statusPill";
 
@@ -43,6 +44,8 @@ export function QueueUserView() {
   const [error, setError] = useState<string | null>(null);
   const [joiningId, setJoiningId] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  // QM-64: leaving loses your place, so it asks first.
+  const [confirmLeaveId, setConfirmLeaveId] = useState<string | null>(null);
   const [alertsOn, setAlertsOn] = useState(DEFAULT_ALERTS_ON);
 
   const loadData = useCallback(async () => {
@@ -79,33 +82,15 @@ export function QueueUserView() {
     void loadData();
   }, [loadData]);
 
-  // QM-63: announce being called, and how a visit ended, when a refresh shows the change. A live
-  // region that appears already filled is often not read out, so announce explicitly instead.
-  // Native: announceForAccessibility. Web: react-native-web's version is a no-op, so a live region
-  // that is always mounted (empty, visually hidden) gets the text instead.
+  // QM-63: announce being called, and how a visit ended, when a refresh shows the change.
   const announcedFrom = useRef<QueueEntryDto[] | null>(null);
-  const [webAnnouncement, setWebAnnouncement] = useState("");
-  const announceTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const { announce, region: announcer } = useAnnouncer("assertive");
   useEffect(() => {
     if (loading) return;
     const message = announcement(announcedFrom.current ?? [], entries);
     announcedFrom.current = entries;
-    if (!message) return;
-    if (Platform.OS !== "web") {
-      AccessibilityInfo.announceForAccessibility(message);
-      return;
-    }
-    // Clear, then set on the next tick so a repeated message is announced again; clear afterwards
-    // so a stale "It's your turn" isn't left in the page. Timers live in a ref so later refreshes
-    // (which re-run this effect) don't cancel them; only a new message or unmounting does.
-    announceTimers.current.forEach(clearTimeout);
-    setWebAnnouncement("");
-    announceTimers.current = [
-      setTimeout(() => setWebAnnouncement(message), 50),
-      setTimeout(() => setWebAnnouncement(""), 5_000),
-    ];
-  }, [entries, loading]);
-  useEffect(() => () => announceTimers.current.forEach(clearTimeout), []);
+    if (message) announce(message);
+  }, [entries, loading, announce]);
 
   const activeLocationId = entries.find((e) => ACTIVE.includes(e.status))?.locationId ?? null;
 
@@ -177,11 +162,7 @@ export function QueueUserView() {
 
   return (
     <View style={styles.container}>
-      {Platform.OS === "web" ? (
-        <Text style={styles.visuallyHidden} aria-live="assertive">
-          {webAnnouncement}
-        </Text>
-      ) : null}
+      {announcer}
       <LiveSyncBanner status={liveStatus} />
       {error ? (
         <View style={styles.errorBox}>
@@ -241,14 +222,29 @@ export function QueueUserView() {
           </View>
           <StatusPill status={entry.status} style={styles.centered} />
           <Text style={styles.muted}>{alertNote(entry.smsConsent)}</Text>
-          <Button
-            label="Leave queue"
-            loadingLabel="Leaving..."
-            variant="secondary"
-            loading={cancellingId === entry.id}
-            onPress={() => void handleCancel(entry.id)}
-            style={styles.leave}
-          />
+          {confirmLeaveId === entry.id ? (
+            <View style={styles.confirmBox}>
+              <Text style={styles.confirmText}>
+                Leave the queue? You'll lose token {entry.tokenNumber} and your place in line.
+              </Text>
+              <Button
+                label="Leave queue"
+                loadingLabel="Leaving..."
+                variant="danger"
+                loading={cancellingId === entry.id}
+                onPress={() => void handleCancel(entry.id)}
+                style={styles.leave}
+              />
+              <Button label="Stay in the queue" variant="secondary" onPress={() => setConfirmLeaveId(null)} style={styles.leave} />
+            </View>
+          ) : (
+            <Button
+              label="Leave queue"
+              variant="secondary"
+              onPress={() => setConfirmLeaveId(entry.id)}
+              style={styles.leave}
+            />
+          )}
         </View>
         ),
       )}
@@ -338,6 +334,8 @@ const styles = StyleSheet.create({
   aheadRow: { flexDirection: "row", alignItems: "baseline", gap: space.s },
   aheadLabel: { fontFamily: fonts.medium, fontSize: type.body, color: colors.ink },
   leave: { alignSelf: "stretch" },
+  confirmBox: { alignSelf: "stretch", gap: space.s, padding: space.m, borderRadius: radius.row, backgroundColor: colors.paper },
+  confirmText: { fontFamily: fonts.medium, fontSize: type.body, lineHeight: 22, color: colors.ink, textAlign: "center" },
   sectionTitle: { fontFamily: fonts.semibold, fontSize: type.title, color: colors.ink, marginTop: space.s },
   list: { backgroundColor: colors.surface, borderRadius: radius.row, paddingHorizontal: space.l },
   row: { flexDirection: "row", alignItems: "center", gap: space.m, paddingVertical: space.l, flexWrap: "wrap" },
@@ -359,7 +357,6 @@ const styles = StyleSheet.create({
   centered: { alignSelf: "center" },
   errorBox: { gap: space.s, alignItems: "flex-start" },
   // Present for screen readers, invisible on screen (web live region, QM-63).
-  visuallyHidden: { position: "absolute", width: 1, height: 1, margin: -1, overflow: "hidden" },
   notice: { backgroundColor: colors.surface, borderRadius: radius.row, padding: space.l, borderLeftWidth: 4, borderLeftColor: colors.controlBorder },
   noticeAttention: { borderLeftColor: colors.rose },
   noticeTitle: { fontFamily: fonts.semibold, fontSize: type.title, color: colors.ink, marginBottom: space.xs },

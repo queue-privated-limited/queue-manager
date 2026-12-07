@@ -26,7 +26,11 @@ function describe(v: Visit): { title: string; body: string } | null {
         body: `Token ${v.tokenNumber}${at} was called, but you were marked as missed. If you're still here, speak to the front desk.`,
       };
     case "CANCELLED":
-      return { title: "You left the queue", body: `Token ${v.tokenNumber}${at}. Join again whenever you're ready.` };
+      // Neutral: the visitor may have left, or the desk removed an entry made by mistake (QM-64).
+      return {
+        title: "Ticket cancelled",
+        body: `Token ${v.tokenNumber}${at} was cancelled. If you didn't leave, speak to the front desk. You can join again whenever you're ready.`,
+      };
     case "EXPIRED":
       return {
         title: "Your turn wasn't reached",
@@ -75,6 +79,9 @@ export function announcement(
   const before = new Map(previous.map((e) => [e.id, e.status]));
   const called = next.find((e) => e.status === "IN_PROGRESS" && before.get(e.id) !== "IN_PROGRESS");
   if (called) return `It's your turn. Token ${called.tokenNumber}. Go to the counter now.`;
+  // Brought back by the desk (QM-64), possibly with a new token at the end of the line.
+  const back = next.find((e) => ACTIVE.has(e.status) && before.has(e.id) && !ACTIVE.has(before.get(e.id) ?? ""));
+  if (back) return `You're back in the queue. Token ${back.tokenNumber}.`;
   const justEnded = next.some((e) => !ACTIVE.has(e.status) && ACTIVE.has(before.get(e.id) ?? ""));
   if (!justEnded) return null;
   const outcome = visitOutcome(next, now);

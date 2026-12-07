@@ -9,16 +9,25 @@ import { LiveSyncBanner } from "./LiveSyncBanner";
 import { createLatestRequestGuard } from "./latestRequest";
 import { liveQueueState } from "./liveQueueState";
 import { boardEntry } from "./boardEntry";
+import { bringBackPlacement, undoFor, UNDO_SECONDS } from "./deskUndo";
+import { useAnnouncer } from "../ui/useAnnouncer";
+
+type MissedEntry = { id: string; tokenNumber: number; patientName: string; entryType: string; missedAt: string };
+type DeskTarget = "WAITING" | "IN_PROGRESS" | "COMPLETED" | "NO_SHOW" | "CANCELLED";
 
 const GENDERS: Gender[] = ["MALE", "FEMALE", "OTHER"];
 
-async function readApiErrorMessage(res: Response, fallback: string): Promise<string> {
+async function readApiError(res: Response, fallback: string): Promise<{ code: string | null; message: string }> {
   try {
-    const body = (await res.json()) as { error?: { message?: string } };
-    return body?.error?.message || fallback;
+    const body = (await res.json()) as { error?: { code?: string; message?: string } };
+    return { code: body?.error?.code ?? null, message: body?.error?.message || fallback };
   } catch {
-    return fallback;
+    return { code: null, message: fallback };
   }
+}
+
+async function readApiErrorMessage(res: Response, fallback: string): Promise<string> {
+  return (await readApiError(res, fallback)).message;
 }
 
 /** Staff desk (QM-54): Now serving board, live queue rows, walk-in intake (two columns ≥900px). */
@@ -41,6 +50,16 @@ export function OperatorQueueView() {
   const [callingNext, setCallingNext] = useState(false);
   const [updatingEntryId, setUpdatingEntryId] = useState<string | null>(null);
   const [notesByEntryId, setNotesByEntryId] = useState<Record<string, string>>({});
+  // QM-64: undo after quick desk actions, confirm before removing, bring back today's no-shows.
+  const [missed, setMissed] = useState<MissedEntry[]>([]);
+  type UndoOffer = { entryId: string; tokenNumber: number; status: QueueEntryDto["status"]; target: DeskTarget; message: string };
+  const [undo, setUndo] = useState<UndoOffer | null>(null);
+  const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  useEffect(() => () => {
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+  }, []);
+  const { announce, region: announcer } = useAnnouncer("polite");
   const [error, setError] = useState<string | null>(null);
 
   const [patientName, setPatientName] = useState("");
@@ -89,9 +108,10 @@ export function OperatorQueueView() {
           if (queueRequests.isCurrent(request)) setQueueError(message);
           return;
         }
-        const liveData = (await liveRes.json()) as { entries: QueueEntryDto[] };
+        const liveData = (await liveRes.json()) as { entries: QueueEntryDto[]; missed?: MissedEntry[] };
         if (!queueRequests.isCurrent(request)) return;
         setEntries(liveData.entries ?? []);
+        setMissed(liveData.missed ?? []);
         setQueueLoaded(true);
         setQueueError(null);
       } catch {
@@ -224,11 +244,40 @@ export function OperatorQueueView() {
     }
   }
 
+  function showUndo(next: UndoOffer | null) {
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    undoTimer.current = null;
+    setUndo(next);
+    if (next) {
+      undoTimer.current = setTimeout(() => setUndo(null), UNDO_SECONDS * 1000);
+      announce(`${next.message} Undo available for ${UNDO_SECONDS} seconds.`);
+    }
+  }
+
+  /** Drops the Undo offer only if it's for this entry: acting on another token keeps it. */
+  function dropUndoFor(entryId: string) {
+    setUndo((current) => {
+      if (current?.entryId !== entryId) return current;
+      if (undoTimer.current) clearTimeout(undoTimer.current);
+      undoTimer.current = null;
+      return null;
+    });
+  }
+
+  // Undo and a pending removal belong to the location they were offered at.
+  useEffect(() => {
+    showUndo(null);
+    setConfirmRemoveId(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedLocationId]);
+
   async function handleStatusUpdate(
-    entryId: string,
-    status: "IN_PROGRESS" | "COMPLETED" | "NO_SHOW",
+    entry: { id: string; tokenNumber: number; status: QueueEntryDto["status"] },
+    status: DeskTarget,
+    options: { reason?: string; isUndo?: boolean; placement?: "original" | "end" } = {},
   ) {
     if (!signedIn || !selectedLocationId) return;
+    const entryId = entry.id;
     setError(null);
     setUpdatingEntryId(entryId);
     try {
@@ -241,10 +290,22 @@ export function OperatorQueueView() {
         body: JSON.stringify({
           status,
           ...(status === "COMPLETED" && note ? { notes: note } : {}),
+          ...(options.reason ? { reason: options.reason } : {}),
+          ...(options.placement ? { placement: options.placement } : {}),
+          // The status this desk saw: if another desk moved the entry since, nothing changes.
+          expectedStatus: entry.status,
         }),
       });
       if (!res.ok) {
-        setError(await readApiErrorMessage(res, "Could not update token status."));
+        const err = await readApiError(res, "Could not update token status.");
+        setError(
+          err.code === "STATUS_CHANGED"
+            ? `Token ${entry.tokenNumber} changed at another desk${options.isUndo ? "; nothing was undone" : ""}. The queue has been refreshed.`
+            : err.message,
+        );
+        if (err.code === "STATUS_CHANGED" || err.code === "BRING_BACK_WINDOW_PASSED") {
+          await loadLiveQueue(selectedLocationId);
+        }
         return;
       }
       setNotesByEntryId((prev) => {
@@ -252,11 +313,18 @@ export function OperatorQueueView() {
         delete next[entryId];
         return next;
       });
+      setConfirmRemoveId(null);
+      const offer = options.isUndo ? null : undoFor(entry.status, status, entry.tokenNumber);
+      // The entry is now in `status`; Undo moves it from there to offer.target.
+      if (offer) showUndo({ entryId, tokenNumber: entry.tokenNumber, status: status as QueueEntryDto["status"], ...offer });
+      else dropUndoFor(entryId);
       await loadLiveQueue(selectedLocationId);
     } catch {
       setError("Network error while updating token status.");
     } finally {
       setUpdatingEntryId(null);
+      // An undo's bar stays up (with its spinner) until the request settles, then goes.
+      if (options.isUndo) dropUndoFor(entryId);
     }
   }
 
@@ -319,7 +387,7 @@ export function OperatorQueueView() {
   );
 
   const queue = (
-    <View style={styles.column}>
+    <View style={[styles.column, wide && styles.columnWide]}>
       <View style={styles.queueHeader}>
         <Text
           style={styles.sectionTitle}
@@ -341,6 +409,29 @@ export function OperatorQueueView() {
         <Text style={styles.error} accessibilityRole="alert">
           {queueError} Showing the last loaded queue.
         </Text>
+      ) : null}
+
+      {undo ? (
+        <View style={styles.undoBar}>
+          <Text style={styles.undoText}>{undo.message}</Text>
+          <Button
+            label="Undo"
+            accessibilityLabel={`Undo: ${undo.message}`}
+            variant="secondary"
+            loading={updatingEntryId === undo.entryId}
+            onPress={() => {
+              const current = undo;
+              // Keep the bar up while the undo is in flight; stop it timing out underneath.
+              if (undoTimer.current) clearTimeout(undoTimer.current);
+              undoTimer.current = null;
+              void handleStatusUpdate(
+                { id: current.entryId, tokenNumber: current.tokenNumber, status: current.status },
+                current.target,
+                { isUndo: true },
+              );
+            }}
+          />
+        </View>
       ) : null}
 
       {queueState === "loading" ? (
@@ -395,7 +486,7 @@ export function OperatorQueueView() {
                       label="Start"
                       accessibilityLabel={`Start token ${entry.tokenNumber}`}
                       loading={isUpdating}
-                      onPress={() => void handleStatusUpdate(entry.id, "IN_PROGRESS")}
+                      onPress={() => void handleStatusUpdate(entry, "IN_PROGRESS")}
                     />
                   ) : null}
                   {entry.status === "IN_PROGRESS" ? (
@@ -403,7 +494,7 @@ export function OperatorQueueView() {
                       label="Complete"
                       accessibilityLabel={`Complete token ${entry.tokenNumber}`}
                       loading={isUpdating}
-                      onPress={() => void handleStatusUpdate(entry.id, "COMPLETED")}
+                      onPress={() => void handleStatusUpdate(entry, "COMPLETED")}
                     />
                   ) : null}
                   <Button
@@ -411,19 +502,92 @@ export function OperatorQueueView() {
                     accessibilityLabel={`Mark token ${entry.tokenNumber} as no-show`}
                     variant="secondary"
                     disabled={isUpdating}
-                    onPress={() => void handleStatusUpdate(entry.id, "NO_SHOW")}
+                    onPress={() => void handleStatusUpdate(entry, "NO_SHOW")}
+                  />
+                  <Button
+                    label="Remove"
+                    accessibilityLabel={`Remove token ${entry.tokenNumber}`}
+                    variant="secondary"
+                    disabled={isUpdating}
+                    onPress={() => setConfirmRemoveId(entry.id)}
                   />
                 </View>
+                {confirmRemoveId === entry.id ? (
+                  <View style={styles.confirmBox}>
+                    <Text style={styles.confirmText}>
+                      Remove token {entry.tokenNumber}? Use this only for an entry made by mistake. Their ticket
+                      will show as cancelled.
+                    </Text>
+                    <View style={styles.actions}>
+                      <Button
+                        label="Remove token"
+                        accessibilityLabel={`Confirm removing token ${entry.tokenNumber}`}
+                        variant="danger"
+                        loading={isUpdating}
+                        onPress={() => void handleStatusUpdate(entry, "CANCELLED", { reason: "Entered by mistake" })}
+                      />
+                      <Button
+                        label="Keep"
+                        accessibilityLabel={`Keep token ${entry.tokenNumber}`}
+                        variant="secondary"
+                        onPress={() => setConfirmRemoveId(null)}
+                      />
+                    </View>
+                  </View>
+                ) : null}
               </View>
             );
           })}
         </View>
       )}
+
+      {missed.length > 0 ? (
+        <>
+          <Text style={styles.sectionTitle} accessibilityRole="header">
+            Missed today
+          </Text>
+          <View style={styles.list}>
+            {missed.map((m, i) => {
+              const placement = bringBackPlacement(m.missedAt);
+              const label = placement === "original" ? "Bring back" : "Add to end of line";
+              return (
+                <View key={m.id} style={[styles.row, i > 0 && styles.rowDivider]}>
+                  <View style={styles.rowTop}>
+                    <Numeral size={28} style={styles.rowToken}>
+                      {m.tokenNumber}
+                    </Numeral>
+                    <View style={styles.rowText}>
+                      <Text style={styles.rowName}>{m.patientName}</Text>
+                      <Text style={styles.rowMeta}>
+                        {placement === "original"
+                          ? "Returns to their original place"
+                          : "Missed over 30 minutes ago: gets a new token at the end"}
+                      </Text>
+                    </View>
+                    <Button
+                      label={label}
+                      accessibilityLabel={`${label}: token ${m.tokenNumber}`}
+                      variant="secondary"
+                      loading={updatingEntryId === m.id}
+                      onPress={() =>
+                        void handleStatusUpdate({ id: m.id, tokenNumber: m.tokenNumber, status: "NO_SHOW" }, "WAITING", {
+                          isUndo: true,
+                          placement,
+                        })
+                      }
+                    />
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        </>
+      ) : null}
     </View>
   );
 
   const intake = (
-    <View style={[styles.column, styles.panel]}>
+    <View style={[styles.column, wide && styles.columnWide, styles.panel]}>
       <Text style={styles.sectionTitle} accessibilityRole="header">
         Add a walk-in
       </Text>
@@ -475,6 +639,7 @@ export function OperatorQueueView() {
 
   return (
     <View style={styles.container}>
+      {announcer}
       <LiveSyncBanner status={liveStatus} />
       {error ? (
         <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
@@ -520,6 +685,20 @@ export function OperatorQueueView() {
 const GENDER_LABELS: Record<Gender, string> = { MALE: "Male", FEMALE: "Female", OTHER: "Other" };
 
 const styles = StyleSheet.create({
+  undoBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: space.m,
+    backgroundColor: colors.ink,
+    borderRadius: radius.row,
+    paddingHorizontal: space.l,
+    paddingVertical: space.m,
+  },
+  undoText: { fontFamily: fonts.medium, fontSize: type.body, color: colors.onInk, flexShrink: 1 },
+  confirmBox: { gap: space.s, marginTop: space.s, padding: space.m, borderRadius: radius.row, backgroundColor: colors.paper },
+  confirmText: { fontFamily: fonts.medium, fontSize: type.small, lineHeight: 20, color: colors.ink },
   container: { width: "100%", gap: space.l },
   center: { alignItems: "center", gap: space.m, paddingVertical: space.xl },
   board: {
@@ -537,7 +716,9 @@ const styles = StyleSheet.create({
   boardLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.onInk },
   boardName: { fontFamily: fonts.semibold, fontSize: type.title, color: colors.onInk },
   columns: { flexDirection: "row", gap: space.xl, alignItems: "flex-start" },
-  column: { flex: 1, gap: space.m, minWidth: 0 },
+  column: { gap: space.m, minWidth: 0 },
+  // Side by side only: stacked on a phone, flex: 1 (basis 0) would squeeze and clip each column.
+  columnWide: { flex: 1 },
   queueColumn: { flex: 1.4, minWidth: 0 },
   panel: { backgroundColor: colors.surface, borderRadius: radius.panel, padding: space.l },
   queueHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space.m },

@@ -58,6 +58,22 @@ export async function GET(request: Request) {
     take: 200,
   });
 
+  // QM-64: today's no-shows, so the desk can bring back a patient who stepped out.
+  const missedRows = await prisma.queueEntry.findMany({
+    // A deleted visitor's anonymized entry can't come back (QM-64).
+    where: { locationId, queueDate, status: "NO_SHOW", anonymizedAt: null },
+    select: { id: true, tokenNumber: true, patientName: true, entryType: true, updatedAt: true },
+    orderBy: { updatedAt: "desc" },
+    take: 20,
+  });
+  const missed = missedRows.map((row) => ({
+    id: row.id,
+    tokenNumber: row.tokenNumber,
+    patientName: row.patientName,
+    entryType: row.entryType,
+    missedAt: row.updatedAt.toISOString(),
+  }));
+
   const entries = rows.map((row, index) => ({
     id: row.id,
     locationId: row.locationId,
@@ -88,6 +104,7 @@ export async function GET(request: Request) {
       },
       queueDate: queueDate.toISOString().slice(0, 10),
       entries,
+      missed,
     },
     { status: 200 },
   );

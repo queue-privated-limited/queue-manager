@@ -4,7 +4,9 @@ import { requireRole } from "@/lib/auth/rbac";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
-import { canTransitionDeskStatus } from "@/lib/queue/transitions";
+import { getLocationQueueDate } from "@/lib/queue/date";
+import { checkDeskTransition, isDeskReversal } from "@/lib/queue/transitions";
+import { ACTIVE_QUEUE_STATUSES } from "@/lib/queue/token";
 import { publishQueueUpdate } from "@/lib/queue/events";
 import { dispatchTurnApproachingNotifications } from "@/lib/notifications/dispatcher";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
@@ -37,6 +39,12 @@ export async function PATCH(request: Request, context: RouteContext) {
       status: true,
       notes: true,
       completedAt: true,
+      queueDate: true,
+      notifiedAt: true,
+      updatedAt: true,
+      userId: true,
+      tokenNumber: true,
+      anonymizedAt: true,
     },
   });
 
@@ -51,52 +59,56 @@ export async function PATCH(request: Request, context: RouteContext) {
   );
   if (!access.ok) return access.response;
 
-  if (!canTransitionDeskStatus(existing.status, body.data.status)) {
-    return apiError(
-      409,
-      "INVALID_TRANSITION",
-      `Cannot transition queue entry from ${existing.status} to ${body.data.status}`,
-    );
+  // A stale undo (another desk already moved this entry) must not overwrite the newer change.
+  if (body.data.expectedStatus && body.data.expectedStatus !== existing.status) {
+    return apiError(409, "STATUS_CHANGED", "This entry was changed at another desk");
   }
 
-  const nextStatus = body.data.status;
+  const placement = body.data.placement ?? "original";
+  const check = checkDeskTransition(existing.status, body.data.status, {
+    queueDate: existing.queueDate,
+    locationToday: getLocationQueueDate(access.location.timezone),
+    completedAt: existing.completedAt,
+    // A NO_SHOW entry's last update is the moment it was marked missed. Any other write to a
+    // NO_SHOW row would restart the bring-back window; a dedicated missedAt column is the long-term fix.
+    missedAt: existing.status === "NO_SHOW" ? existing.updatedAt : null,
+    placement,
+    now: new Date(),
+  });
+  if (!check.ok) {
+    const messages = {
+      INVALID_TRANSITION: `Cannot transition queue entry from ${existing.status} to ${body.data.status}`,
+      NOT_TODAY: "Only today's queue can be changed back",
+      UNDO_WINDOW_PASSED: "This visit was completed too long ago to reopen",
+      BRING_BACK_WINDOW_PASSED: "Missed too long ago to keep their place; add them to the end of the line instead",
+    } as const;
+    return apiError(409, check.code, messages[check.code]);
+  }
+
+  const toEnd = placement === "end";
+  // Back to waiting (undo, QM-64): someone already alerted stays NOTIFIED, so their ticket still
+  // says their turn is near (the dispatcher alerts each entry only once). Sent to the end of the
+  // line, they wait again from scratch and are alerted again when their new turn nears.
+  const nextStatus =
+    body.data.status === "WAITING" && existing.notifiedAt && !toEnd ? "NOTIFIED" : body.data.status;
   const nextNotes =
     nextStatus === "COMPLETED" && body.data.notes !== undefined
       ? body.data.notes
       : existing.notes;
+  // Completing stamps the time; reopening a completed visit (undo, QM-64) clears it.
   const nextCompletedAt =
-    nextStatus === "COMPLETED" ? new Date() : existing.completedAt;
+    nextStatus === "COMPLETED" ? new Date() : existing.status === "COMPLETED" ? null : existing.completedAt;
+  const reversal = isDeskReversal(existing.status, body.data.status);
+  // Reactivating a finished entry could give a visitor two live tickets (they may have rejoined).
+  const reactivating =
+    !ACTIVE_QUEUE_STATUSES.includes(existing.status) && ACTIVE_QUEUE_STATUSES.includes(nextStatus);
+  // The visitor deleted their account: their anonymized history can't become a live ticket again.
+  if (reactivating && existing.anonymizedAt) {
+    return apiError(409, "INVALID_TRANSITION", "This visitor's account was deleted; their entry can't be reopened");
+  }
 
-  const updated = await prisma.$transaction(async (tx) => {
-    const claimed = await tx.queueEntry.updateMany({
-      where: {
-        id,
-        status: existing.status,
-      },
-      data: {
-        status: nextStatus,
-        notes: nextNotes,
-        completedAt: nextCompletedAt,
-      },
-    });
-
-    if (claimed.count === 0) return null;
-
-    await tx.auditLog.create({
-      data: {
-        actorId: auth.user.sub,
-        action: "QUEUE_STATUS_UPDATED",
-        entityType: "QueueEntry",
-        entityId: id,
-        metadata: {
-          locationId: existing.locationId,
-          from: existing.status,
-          to: nextStatus,
-        },
-      },
-    });
-
-    return tx.queueEntry.findUnique({
+  const readEntry = (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]) =>
+    tx.queueEntry.findUnique({
       where: { id },
       select: {
         id: true,
@@ -114,15 +126,83 @@ export async function PATCH(request: Request, context: RouteContext) {
         createdAt: true,
       },
     });
+
+  type Outcome = { error: "STATUS_CHANGED" | "ALREADY_IN_QUEUE" } | { entry: NonNullable<Awaited<ReturnType<typeof readEntry>>> };
+  const outcome: Outcome = await prisma.$transaction(async (tx): Promise<Outcome> => {
+    let tokenNumber: number | undefined;
+    if (reactivating) {
+      // Serialize with joins and token allocation (same lock as allocateQueueEntry).
+      await tx.$queryRaw`SELECT id FROM "ServiceLocation" WHERE id = ${existing.locationId} FOR UPDATE`;
+      if (existing.userId) {
+        const other = await tx.queueEntry.findFirst({
+          where: {
+            id: { not: id },
+            locationId: existing.locationId,
+            queueDate: existing.queueDate,
+            userId: existing.userId,
+            status: { in: ACTIVE_QUEUE_STATUSES },
+          },
+          select: { id: true },
+        });
+        if (other) return { error: "ALREADY_IN_QUEUE" };
+      }
+      if (toEnd) {
+        const maxAgg = await tx.queueEntry.aggregate({
+          where: { locationId: existing.locationId, queueDate: existing.queueDate },
+          _max: { tokenNumber: true },
+        });
+        tokenNumber = (maxAgg._max.tokenNumber ?? 0) + 1;
+      }
+    }
+
+    const claimed = await tx.queueEntry.updateMany({
+      where: {
+        id,
+        status: existing.status,
+      },
+      data: {
+        status: nextStatus,
+        notes: nextNotes,
+        completedAt: nextCompletedAt,
+        ...(tokenNumber !== undefined ? { tokenNumber, notifiedAt: null } : {}),
+      },
+    });
+
+    if (claimed.count === 0) return { error: "STATUS_CHANGED" };
+
+    await tx.auditLog.create({
+      data: {
+        actorId: auth.user.sub,
+        action:
+          nextStatus === "CANCELLED"
+            ? "QUEUE_ENTRY_REMOVED_BY_STAFF"
+            : reversal
+              ? "QUEUE_STATUS_REVERSED"
+              : "QUEUE_STATUS_UPDATED",
+        entityType: "QueueEntry",
+        entityId: id,
+        metadata: {
+          locationId: existing.locationId,
+          from: existing.status,
+          to: nextStatus,
+          ...(nextStatus === "CANCELLED" && body.data.reason ? { reason: body.data.reason } : {}),
+          ...(tokenNumber !== undefined
+            ? { placement: "end", fromTokenNumber: existing.tokenNumber, tokenNumber }
+            : {}),
+        },
+      },
+    });
+
+    const entry = await readEntry(tx);
+    return entry ? { entry } : { error: "STATUS_CHANGED" };
   });
 
-  if (!updated) {
-    return apiError(
-      409,
-      "INVALID_TRANSITION",
-      "Queue entry status changed concurrently",
-    );
+  if ("error" in outcome) {
+    return outcome.error === "ALREADY_IN_QUEUE"
+      ? apiError(409, "ALREADY_IN_QUEUE", "This visitor already has another active ticket here today")
+      : apiError(409, "STATUS_CHANGED", "This entry was changed at another desk");
   }
+  const updated = outcome.entry;
 
   publishQueueUpdate(updated.locationId, "status");
   await dispatchTurnApproachingNotifications(
