@@ -45,6 +45,15 @@ describe("insightStats (QM-69)", () => {
     expect(stats.find((s) => s.key === "service")?.value).toBe("–");
   });
 
+  it("shows no rate when no one has been served or marked no-show", () => {
+    const waiting = { ...summary, totalServed: 0, noShowCount: 0, noShowRate: 0, activeCount: 18 };
+    expect(insightStats(waiting).find((s) => s.key === "noShow")).toEqual({
+      key: "noShow",
+      value: "–",
+      label: "no-show rate: no one served or marked no-show yet",
+    });
+  });
+
   it("says what a day is and how many served visits the averages cover", () => {
     expect(insightsNote(summary)).toBe(
       "Days are clinic days (4 am to 4 am) and include today. Averages are over the 10 of 12 served visits with a recorded call and finish time.",

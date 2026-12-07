@@ -32,11 +32,14 @@ export function insightStats(insights: InsightsSummaryDto): InsightStat[] {
     });
   }
   stats.push(
-    {
-      key: "noShow",
-      value: `${(insights.noShowRate * 100).toFixed(1)}%`,
-      label: `no-shows: ${insights.noShowCount} of the ${turns} served or marked no-show`,
-    },
+    turns > 0
+      ? {
+          key: "noShow",
+          value: `${(insights.noShowRate * 100).toFixed(1)}%`,
+          label: `no-shows: ${insights.noShowCount} of the ${turns} served or marked no-show`,
+        }
+      : // A rate needs someone served or marked no-show; "0.0%" would read as a perfect record.
+        { key: "noShow", value: "–", label: "no-show rate: no one served or marked no-show yet" },
     { key: "cancelled", value: insights.cancelledCount, label: "cancelled or removed" },
   );
   if (insights.expiredCount !== undefined) {

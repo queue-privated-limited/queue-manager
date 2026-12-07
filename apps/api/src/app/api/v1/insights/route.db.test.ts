@@ -9,7 +9,8 @@ import { GET as insightsGet } from "./route";
 /**
  * QM-69: the Insights numbers against a real Postgres, checked against hand-computed fixtures.
  * The numbers are aggregated in SQL, so a mocked client can't check them. Runs only when
- * TEST_DATABASE_URL names a migrated database (CI sets it); the test adds and removes its own rows.
+ * TEST_DATABASE_URL names a migrated database; the test adds and removes its own rows. CI sets it,
+ * and fails if it is missing instead of skipping.
  */
 const url = process.env.TEST_DATABASE_URL;
 
@@ -24,8 +25,6 @@ const at = (minutes: number) => new Date(Date.parse("2026-12-05T05:00:00.000Z") 
 
 describe.skipIf(!url)("GET /api/v1/insights against Postgres (QM-69)", () => {
   let db: PrismaClient;
-  let ownerToken: string;
-  let bigOwnerToken: string;
   let token = 0;
 
   type EntryInput = {
@@ -138,6 +137,35 @@ describe.skipIf(!url)("GET /api/v1/insights against Postgres (QM-69)", () => {
         [40, "NO_SHOW", "IN_PROGRESS"],
       ],
     });
+    // Joined 09:30, called 10:00, marked no-show 10:05, back with the doctor 11:00, done 11:10:
+    // the patient was away in between, so the call is 11:00. Waited 90 min, 10 min visit.
+    await addEntry({
+      ...mumbai,
+      name: "c8",
+      entryType: "ONLINE",
+      status: "COMPLETED",
+      createdAt: at(-60),
+      completedAt: at(40),
+      moves: [
+        [-30, "WAITING", "IN_PROGRESS"],
+        [-25, "IN_PROGRESS", "NO_SHOW"],
+        [30, "NO_SHOW", "IN_PROGRESS"],
+      ],
+    });
+    // Missed at +10, brought back at +50 with a new token at the end of the line, called at +70,
+    // done at +80: waited 70 min from joining, 10 min visit.
+    await addEntry({
+      ...mumbai,
+      name: "c9",
+      entryType: "WALK_IN",
+      status: "COMPLETED",
+      completedAt: at(80),
+      moves: [
+        [10, "WAITING", "NO_SHOW"],
+        [50, "NO_SHOW", "WAITING"],
+        [70, "WAITING", "IN_PROGRESS"],
+      ],
+    });
     // Yesterday's clinic day, never closed out because nobody has opened the desk since.
     await addEntry({ location: "mumbai", queueDate: "2026-12-06", name: "s1", entryType: "ONLINE", status: "WAITING", createdAt: new Date("2026-12-06T05:00:00.000Z") });
     await addEntry({ ...mumbai, name: "n1", entryType: "WALK_IN", status: "NO_SHOW" });
@@ -173,9 +201,6 @@ describe.skipIf(!url)("GET /api/v1/insights against Postgres (QM-69)", () => {
         completedAt: i < 5000 ? new Date("2026-12-06T05:20:00.000Z") : null,
       })),
     });
-
-    ownerToken = (await signAccessToken({ sub: id("owner"), email: "owner@qm69.example", role: "SERVICE_PROVIDER", organizationId: id("org") })).token;
-    bigOwnerToken = (await signAccessToken({ sub: id("bigowner"), email: "big@qm69.example", role: "SERVICE_PROVIDER", organizationId: id("big") })).token;
   }, 60_000);
 
   afterAll(async () => {
@@ -191,11 +216,18 @@ describe.skipIf(!url)("GET /api/v1/insights against Postgres (QM-69)", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     resetRateLimiterForTests();
-    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue(db);
   });
 
-  async function insights(query: string, bearer = ownerToken) {
+  /** The Insights response for the Mumbai/New York clinic's owner (or the busy clinic's) at `now`. */
+  async function insights(query: string, { now = NOW, org = "org", owner = "owner" } = {}) {
+    vi.useFakeTimers({ toFake: ["Date"], now });
+    const { token: bearer } = await signAccessToken({
+      sub: id(owner),
+      email: `${owner}@qm69.example`,
+      role: "SERVICE_PROVIDER",
+      organizationId: id(org),
+    });
     const res = await insightsGet(
       new Request(`http://localhost/api/v1/insights?${query}`, { headers: { Authorization: `Bearer ${bearer}` } }),
     );
@@ -203,51 +235,108 @@ describe.skipIf(!url)("GET /api/v1/insights against Postgres (QM-69)", () => {
     return (await res.json()).insights;
   }
 
+  // Mumbai over 1 to 7 Dec: c1-c9, n1, x1, e1, s1, w1, p1, n2. Not old1 (clinic day 30 Nov).
+  const MUMBAI_7D = {
+    range: "7d",
+    locationId: id("mumbai"),
+    totalEntries: 16,
+    totalServed: 9,
+    // c1, c3, c4, c6, c8, x1, e1, s1, p1.
+    onlineCount: 9,
+    // c2, c5, c7, c9, n1, w1, n2.
+    walkInCount: 7,
+    noShowCount: 2,
+    cancelledCount: 1,
+    // e1, and s1: still WAITING on yesterday's clinic day, so it is over, not "in the queue now".
+    expiredCount: 2,
+    // w1 and p1.
+    activeCount: 2,
+    // 2 no-shows of the 11 served or marked no-show (9 + 2); not of all 16.
+    noShowRate: 0.1818,
+    // c1, c2, c4, c5, c7, c8, c9. c3 has no recorded call, c6 no completion time.
+    timedVisitCount: 7,
+    // Joining to being called: (10 + 30 + 5 + 45 + 40 + 90 + 70) / 7 = 41.43.
+    avgWaitMinutes: 41.4,
+    // Being called to completed: (15 + 30 + 5 + 10 + 10 + 10 + 10) / 7 = 12.86.
+    avgServiceMinutes: 12.9,
+  };
+
   it("matches the hand-computed numbers for one clinic over its last 7 clinic days", async () => {
-    expect(await insights(`range=7d&locationId=${id("mumbai")}`)).toEqual({
-      range: "7d",
-      locationId: id("mumbai"),
-      // c1-c7, n1, x1, e1, s1, w1, p1, n2. Not old1 (clinic day 30 Nov).
-      totalEntries: 14,
-      totalServed: 7,
-      onlineCount: 8,
+    expect(await insights(`range=7d&locationId=${id("mumbai")}`)).toEqual(MUMBAI_7D);
+  });
+
+  it("keeps the clinic day until 04:00: at 03:59 on 8 Dec it is still 7 Dec", async () => {
+    const now = new Date("2026-12-07T22:29:00.000Z"); // 03:59 India time on 8 Dec
+    expect(await insights(`range=7d&locationId=${id("mumbai")}`, { now })).toEqual(MUMBAI_7D);
+  });
+
+  it("moves to the next clinic day at 04:00: at 04:01 on 8 Dec the period is 2 to 8 Dec", async () => {
+    const now = new Date("2026-12-07T22:31:00.000Z"); // 04:01 India time on 8 Dec
+    expect(await insights(`range=7d&locationId=${id("mumbai")}`, { now })).toEqual({
+      ...MUMBAI_7D,
+      // n2 (1 Dec, a walk-in no-show) has left the period.
+      totalEntries: 15,
       walkInCount: 6,
-      noShowCount: 2,
-      cancelledCount: 1,
-      // e1, and s1: still WAITING on yesterday's clinic day, so it is over, not "in the queue now".
-      expiredCount: 2,
-      activeCount: 2,
-      // 2 no-shows of the 9 served or marked no-show (7 + 2); not of all 14.
-      noShowRate: 0.2222,
-      // c1, c2, c4, c5, c7. c3 has no recorded call, c6 no completion time.
-      timedVisitCount: 5,
-      // Joining to being called: (10 + 30 + 5 + 45 + 40) / 5.
-      avgWaitMinutes: 26,
-      // Being called to completed: (15 + 30 + 5 + 10 + 10) / 5.
-      avgServiceMinutes: 14,
+      noShowCount: 1,
+      // w1 and p1 were still active when 7 Dec ended: over, like s1.
+      expiredCount: 4,
+      activeCount: 0,
+      // 1 no-show of 10.
+      noShowRate: 0.1,
     });
   });
 
   it("uses each location's own clinic day when adding up all locations", async () => {
-    const all = await insights("range=7d");
-    // Mumbai's 14 plus New York's 30 Nov entry; nothing from the deleted location or another
-    // clinic. 2 no-shows of 10.
-    expect(all).toMatchObject({ locationId: null, totalEntries: 15, totalServed: 8, walkInCount: 7, onlineCount: 8, noShowRate: 0.2 });
+    // Mumbai's 16 plus New York's ny1: a walk-in served on 30 Nov, the first of New York's 7
+    // days and outside Mumbai's. Nothing from the deleted location or the other clinic.
+    expect(await insights("range=7d")).toEqual({
+      ...MUMBAI_7D,
+      locationId: null,
+      totalEntries: 17,
+      totalServed: 10,
+      walkInCount: 8,
+      expiredCount: 2,
+      activeCount: 2,
+      // 2 no-shows of 12.
+      noShowRate: 0.1667,
+    });
   });
 
   it("covers 30 clinic days for the 30d range", async () => {
-    // Adds old1 (30 Nov); old2 (2 Nov) is outside 8 Nov to 7 Dec.
-    expect(await insights(`range=30d&locationId=${id("mumbai")}`)).toMatchObject({ totalEntries: 15, totalServed: 8, noShowRate: 0.2 });
+    // 8 Nov to 7 Dec: adds old1 (30 Nov, online, served, no recorded call); old2 (2 Nov) is outside.
+    expect(await insights(`range=30d&locationId=${id("mumbai")}`)).toEqual({
+      ...MUMBAI_7D,
+      range: "30d",
+      totalEntries: 17,
+      totalServed: 10,
+      onlineCount: 10,
+      // 2 no-shows of 12.
+      noShowRate: 0.1667,
+    });
   });
 
   it("counts every entry in a busy period, not only the newest 5000", async () => {
-    expect(await insights("range=7d", bigOwnerToken)).toMatchObject({
+    expect(await insights("range=7d", { org: "big", owner: "bigowner" })).toEqual({
+      range: "7d",
+      locationId: null,
       totalEntries: 5100,
       totalServed: 5000,
+      onlineCount: 0,
+      walkInCount: 5100,
       noShowCount: 100,
+      cancelledCount: 0,
+      expiredCount: 0,
+      activeCount: 0,
+      // 100 of 5100.
       noShowRate: 0.0196,
+      timedVisitCount: 0,
       avgWaitMinutes: null,
       avgServiceMinutes: null,
     });
   });
+});
+
+// A missing database must not look like a pass in CI.
+it.runIf(Boolean(process.env.CI) && !url)("has a database to test against in CI", () => {
+  expect.fail("TEST_DATABASE_URL is not set, so the Insights database tests did not run");
 });

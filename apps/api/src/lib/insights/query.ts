@@ -18,11 +18,13 @@ type Scope = {
  * - The period is whole clinic days: `queueDate` within the last `days` queue days of the entry's
  *   own location (04:00 to 04:00 in its timezone, the same rule as `getLocationQueueDate`).
  * - A visit's call time is read from the audit trail, which records every status change made at
- *   the desk: the first move to IN_PROGRESS since the entry was last put back in the line (WAITING
- *   or NOTIFIED). So an undone Start doesn't count, reopening a completed visit or undoing a
- *   no-show marked mid-visit isn't a new call, and a no-show seen when they turn up is called then.
+ *   the desk (pinned by `insights/audit-contract.test.ts`): the first move to IN_PROGRESS since
+ *   the entry was last WAITING, NOTIFIED or NO_SHOW. So an undone Start doesn't count, a no-show
+ *   is called when they are next seen (time away is wait, not visit), and reopening a completed
+ *   visit isn't a new call.
  * - Wait (join to call) and service (call to done) are summed over the same visits: completed,
- *   with a completion time and a recorded call (`timedVisits`).
+ *   with a completion time and a recorded call (`timedVisits`). The call always precedes the
+ *   completion, so neither duration is negative.
  * - Days are closed out lazily (`expireStaleEntries`), so an entry still active on an earlier
  *   queue day is counted as EXPIRED, which is what it becomes when the desk next opens.
  */
@@ -66,7 +68,7 @@ export async function fetchInsightTotals(
               FROM "AuditLog" back
               WHERE back."entityType" = 'QueueEntry'
                 AND back."entityId" = e.id
-                AND back.metadata->>'to' IN ('WAITING', 'NOTIFIED')
+                AND back.metadata->>'to' IN ('WAITING', 'NOTIFIED', 'NO_SHOW')
             ),
             '-infinity'::timestamp
           )
@@ -83,8 +85,8 @@ export async function fetchInsightTotals(
       count(*) FILTER (WHERE status = 'EXPIRED')::int AS "expiredCount",
       count(*) FILTER (WHERE status IN ('WAITING', 'NOTIFIED', 'IN_PROGRESS'))::int AS "activeCount",
       count("calledAt")::int AS "timedVisits",
-      COALESCE(sum(GREATEST(0, extract(epoch FROM "calledAt" - "createdAt"))), 0)::float8 AS "waitSeconds",
-      COALESCE(sum(GREATEST(0, extract(epoch FROM "completedAt" - "calledAt"))), 0)::float8 AS "serviceSeconds"
+      COALESCE(sum(extract(epoch FROM "calledAt" - "createdAt")), 0)::float8 AS "waitSeconds",
+      COALESCE(sum(extract(epoch FROM "completedAt" - "calledAt")), 0)::float8 AS "serviceSeconds"
     FROM entries
   `;
   const [totals] = rows;

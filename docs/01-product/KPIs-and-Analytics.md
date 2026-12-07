@@ -55,9 +55,12 @@ Core domain events to emit (can be wired to PostHog / GA4 / Amplitude in `QM-16`
 
 **Timed visits.** A visit is timed when it is `COMPLETED`, has a `completedAt`, and its call is on record. The call time comes from the audit trail (`AuditLog` rows for the entry whose `metadata.to` is `IN_PROGRESS`), which records every status change made at the desk (call-next and `PATCH /queue/:id/status`):
 
-- It is the **first** move to `IN_PROGRESS` since the entry was last put back in the line (`WAITING` or `NOTIFIED`). An undone Start is not the call. Reopening a completed visit, or undoing a no-show marked mid-visit, is not a new call.
-- A no-show who is seen when they turn up is called at that moment, so their wait runs from joining to then and includes the time they were marked missed.
-- Time a visit spent reopened or wrongly marked no-show mid-visit counts as visit time.
+- It is the **first** move to `IN_PROGRESS` since the entry was last `WAITING`, `NOTIFIED` or `NO_SHOW`. Wait is joining (`createdAt`) to that call; visit time is that call to `completedAt`.
+- An undone Start is not the call: the next Start is.
+- A no-show is called when they are next seen, whether they were marked missed while waiting or mid-visit, and whether they went straight back to `IN_PROGRESS` or were brought back into the line first (original token or a new one at the end). The time they were away is wait, not visit time. Example: joined 09:30, called 10:00, marked no-show 10:05, back with the provider 11:00, done 11:10 gives a 90 minute wait and a 10 minute visit.
+- Reopening a completed visit is not a new call, so the time it stayed reopened counts as visit time (at most the 10 minute reopen window plus the rest of the visit).
 - A completed entry with no recorded call (for example seeded history) counts as served but is in neither average; `timedVisitCount` says how many are.
+
+**Known limitation.** There is no `calledAt` column yet; the call time depends on the audit rows above keeping their `entityType`, `entityId` and `metadata.from` / `metadata.to` shape. `apps/api/src/app/api/v1/insights/audit-contract.test.ts` fails if call-next or the status route stops writing it. A follow-up ticket will add the column.
 
 The counts are aggregated in the database, so there is no row limit.
