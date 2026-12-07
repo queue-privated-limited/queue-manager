@@ -29,7 +29,11 @@ describe("visitOutcome", () => {
       "You were marked as missed",
       "Token 7 at Andheri West OPD was called, but you were marked as missed. If you're still here, speak to the front desk.",
     ],
-    ["CANCELLED", "You left the queue", "Token 7 at Andheri West OPD. Join again whenever you're ready."],
+    [
+      "CANCELLED",
+      "Ticket cancelled",
+      "Token 7 at Andheri West OPD was cancelled. If you didn't leave, speak to the front desk. You can join again whenever you're ready.",
+    ],
     [
       "EXPIRED",
       "Your turn wasn't reached",
@@ -74,6 +78,12 @@ describe("announcement", () => {
     const before = [v("a", 7, "IN_PROGRESS", "2026-12-07")];
     const after = [v("a", 7, "COMPLETED", "2026-12-07", { updatedAt: "2026-12-07T05:50:00.000Z" })];
     expect(announcement(before, after, now)).toBe("Visit complete. Thanks for visiting Andheri West OPD. Token 7 was served.");
+  });
+
+  it("announces being brought back into the queue, with the (possibly new) token", () => {
+    const before = [v("a", 7, "NO_SHOW", "2026-12-07")];
+    expect(announcement(before, [v("a", 15, "WAITING", "2026-12-07")], now)).toBe("You're back in the queue. Token 15.");
+    expect(announcement([], [v("a", 15, "WAITING", "2026-12-07")], now)).toBeNull();
   });
 
   it("announces being called on first load too, but not old outcomes", () => {

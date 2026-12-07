@@ -63,11 +63,25 @@ WAITING ──▶ NOTIFIED ──▶ IN_PROGRESS ──▶ COMPLETED
    │            │              │
    ├────────────┼──────────────┼──▶ CANCELLED / NO_SHOW
    └────────────┴──────────────┴──▶ EXPIRED (the queue day ended first, QM-62)
+
+Desk reversals, same queue day only (QM-64):
+IN_PROGRESS ──▶ WAITING / NOTIFIED      undo Start
+NO_SHOW     ──▶ WAITING / NOTIFIED      bring back (original token ≤ 30 min, else new token at the end)
+NO_SHOW     ──▶ IN_PROGRESS             undo a no-show taken mid-visit
+COMPLETED   ──▶ IN_PROGRESS             reopen, within 10 minutes
 ```
 
 - **`EXPIRED` (QM-62)** is terminal and is not a no-show; insights count it separately (`expiredCount`). It was added in its own release *before* any code writes it, because the Prisma client of an older API version rejects enum values it doesn't know. That is expand/contract for enum values.
 
 - **Position Calculation**: Ordered by `(tokenNumber ASC)` per `(locationId, queueDate)` where `queueDate` uses `ServiceLocation.timezone`.
+- **Desk undo and remove (QM-64)**: same queue day only, each audited as `QUEUE_STATUS_REVERSED`:
+  - `IN_PROGRESS → WAITING`: undo Start. Someone already alerted goes back to `NOTIFIED`.
+  - `NO_SHOW → IN_PROGRESS`: undo a no-show marked mid-visit.
+  - `NO_SHOW → WAITING` (bring back): within **30 minutes** of being marked missed (`updatedAt`), the patient keeps their original token (`NOTIFIED` if already alerted). After that, only `placement: "end"` is accepted: a new token at the end of today's line (allocated under the same location-row lock as joins), with `notifiedAt` cleared so they're alerted again (the audit row keeps `fromTokenNumber`). A deleted visitor's anonymized entry is never reactivated or listed as missed. This keeps it fair to everyone who waited meanwhile.
+  - `COMPLETED → IN_PROGRESS`: within 10 minutes; `completedAt` is cleared.
+  - Staff can also remove an active entry made by mistake (`→ CANCELLED`, `QUEUE_ENTRY_REMOVED_BY_STAFF` with a `reason`). The visitor sees a neutral "Ticket cancelled".
+  - The client sends `expectedStatus` (the status it last saw). `/queue/live` lists today's no-shows (`missed`, with `missedAt`) for the desk's "Bring back" / "Add to end of line".
+  - `PATCH /queue/:id/status` errors (all `409`): `STATUS_CHANGED` (another desk moved the entry first, or `expectedStatus` differs), `ALREADY_IN_QUEUE` (the visitor has rejoined, so reactivating would give them two live tickets), `NOT_TODAY`, `UNDO_WINDOW_PASSED`, `BRING_BACK_WINDOW_PASSED`, `INVALID_TRANSITION`. `reason` is accepted only with `CANCELLED` (`400` otherwise).
 - **Queue day (QM-62)**: a location's queue day runs **04:00 to 04:00 local** (`QUEUE_DAY_START_HOUR`), so a clinic running past midnight keeps its queue; tokens taken 00:00–04:00 belong to the previous day.
 - **Day close (QM-62)**: active entries (`WAITING`, `NOTIFIED`, `IN_PROGRESS`) from an earlier queue day become `EXPIRED`. This runs lazily, with no cron, at the start of the desk view, call-next, a join or walk-in (inside its transaction), and a visitor's `/queue/my`. The update and its `QUEUE_DAY_EXPIRED` audit row are atomic, and live views refresh after commit. Deleting a location expires its active entries in the delete transaction, with an audit row. A patient still `IN_PROGRESS` at 04:00 is expired too. Visitors see "Your token N at X closed before you were served." A manual "Close day" control comes with clinic management (QM-67).
 - **Notification Trigger (`Should notify user?`)**: When a user's remaining position ahead drops to `<= notifyThreshold` and `notifiedAt IS NULL`, dispatch Push (if registered) and/or SMS/WhatsApp (if `smsConsent = true`), record in `NotificationLog`, and mark `NOTIFIED`.

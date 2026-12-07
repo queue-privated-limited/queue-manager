@@ -236,15 +236,27 @@ export const QueueEntryDtoSchema = z.object({
 });
 export type QueueEntryDto = z.infer<typeof QueueEntryDtoSchema>;
 
-export const QueueStatusUpdateRequestSchema = z.object({
-  status: z.enum(["IN_PROGRESS", "COMPLETED", "NO_SHOW"]),
-  notes: z
-    .string()
-    .trim()
-    .max(1000)
-    .transform((v) => (v === "" ? undefined : v))
-    .optional(),
-});
+export const QueueStatusUpdateRequestSchema = z
+  .object({
+    // WAITING undoes Start or a no-show; CANCELLED removes an entry made by mistake (QM-64).
+    status: z.enum(["WAITING", "IN_PROGRESS", "COMPLETED", "NO_SHOW", "CANCELLED"]),
+    notes: z
+      .string()
+      .trim()
+      .max(1000)
+      .transform((v) => (v === "" ? undefined : v))
+      .optional(),
+    /** Why a staff member removed the entry (CANCELLED only), kept in the audit log. */
+    reason: z.string().trim().max(200).optional(),
+    /** The status the client last saw; a mismatch returns 409 STATUS_CHANGED (stale undo, QM-64). */
+    expectedStatus: QueueStatusSchema.optional(),
+    /** Bringing back a no-show: their original token, or a new one at the end of the line. */
+    placement: z.enum(["original", "end"]).optional(),
+  })
+  .refine((v) => v.reason === undefined || v.status === "CANCELLED", {
+    message: "reason is only for removing an entry",
+    path: ["reason"],
+  });
 export type QueueStatusUpdateRequest = z.infer<
   typeof QueueStatusUpdateRequestSchema
 >;

@@ -23,7 +23,7 @@ const STATUS: Record<QueueStatus, { label: string; tone: PillTone }> = {
   NOTIFIED: { label: "Turn is near", tone: "live" },
   IN_PROGRESS: { label: "In progress", tone: "active" },
   COMPLETED: { label: "Done", tone: "done" },
-  CANCELLED: { label: "Left queue", tone: "done" },
+  CANCELLED: { label: "Cancelled", tone: "done" },
   NO_SHOW: { label: "No-show", tone: "danger" },
   EXPIRED: { label: "Not reached", tone: "done" }, // matches the visit card "Your turn wasn't reached"
 };
