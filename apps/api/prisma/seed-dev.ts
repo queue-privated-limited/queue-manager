@@ -17,6 +17,23 @@ import { getLocationQueueDate } from "../src/lib/queue/date";
  * demo visitor. This is the only seed the dev environment gets.
  * Runs on every dev deploy, so it must be safe to repeat on any day and on a queue in use.
  */
+type Prisma = ReturnType<typeof getPrisma>;
+
+/**
+ * The demo addresses are guessable, so someone may have registered one as a visitor. The seed is
+ * about to give that row a staff role and a new password: sign out whoever holds it first, so a
+ * session opened under the old password can't ride along with the new role.
+ */
+async function signOutIfNotDemoRole(prisma: Prisma, email: string, role: "USER" | "OPERATOR" | "SERVICE_PROVIDER") {
+  const existing = await prisma.user.findUnique({ where: { email }, select: { id: true, role: true } });
+  if (existing && existing.role !== role) {
+    await prisma.refreshToken.updateMany({
+      where: { userId: existing.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  }
+}
+
 async function main() {
   // Explicit opt-in, set only by the dev job: this data must never reach production.
   if (process.env.SEED_DEV_DATA !== "true") {
@@ -28,6 +45,7 @@ async function main() {
   const prisma = getPrisma();
   const passwordHash = await hashPassword(demoPassword);
 
+  await signOutIfNotDemoRole(prisma, DEV_VISITOR.email, "USER");
   await prisma.user.upsert({
     where: { email: DEV_VISITOR.email },
     update: { passwordHash, role: "USER", isVerified: true, deletedAt: null },
@@ -48,9 +66,9 @@ async function main() {
       create: { name: clinic.name, slug: clinic.slug },
     });
 
+    await signOutIfNotDemoRole(prisma, devOwnerEmail(clinic), "SERVICE_PROVIDER");
     const owner = await prisma.user.upsert({
       where: { email: devOwnerEmail(clinic) },
-      // Role too: the address is guessable, so someone may have registered it as a visitor.
       update: { passwordHash, role: "SERVICE_PROVIDER", isVerified: true, deletedAt: null },
       create: {
         name: `${clinic.name} owner (demo)`,
@@ -91,6 +109,7 @@ async function main() {
       },
     });
 
+    await signOutIfNotDemoRole(prisma, devDeskEmail(clinic), "OPERATOR");
     const desk = await prisma.user.upsert({
       where: { email: devDeskEmail(clinic) },
       update: { passwordHash, role: "OPERATOR", isVerified: true, deletedAt: null },

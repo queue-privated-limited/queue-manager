@@ -2,7 +2,7 @@
  * Clinics for the development database only (QM-85): real clinics, dental clinics and small
  * hospitals in Goregaon East, Mumbai, so dev testing looks like real use. Source: OpenStreetMap
  * (amenity clinic/doctors/dentist/hospital in the area, (c) OpenStreetMap contributors, ODbL),
- * plus Sai Prakash Clinic, which the owner asked for by name. Names and addresses may be out of
+ * plus three clinics the owner asked for by name (Sai Prakash, Shirgaonkar, Shirvaikar). Names and addresses may be out of
  * date; specialties are a best reading of the listing. The staff accounts created for them are
  * demo accounts, not real clinic staff.
  */
@@ -17,6 +17,9 @@ export type DevClinic = {
 
 export const DEV_CLINICS: readonly DevClinic[] = [
   { slug: "sai-prakash-clinic", name: "Sai Prakash Clinic", address: "2/109, Chaitanya, I. B. Patel Road, Opp. Universal Industrial Estate, Goregaon East, Mumbai", category: "Clinic", specialty: "Family Physician" },
+  // Named by the owner; no public listing found, so the address is the locality only.
+  { slug: "dr-milind-shirgaonkar-clinic", name: "Dr. Milind Shirgaonkar's Clinic", address: "Goregaon East, Mumbai", category: "Clinic", specialty: "Doctor" },
+  { slug: "dr-s-d-shirvaikar-clinic", name: "Dr. S. D. Shirvaikar's Clinic", address: "Goregaon East, Mumbai", category: "Clinic", specialty: "Doctor" },
   { slug: "happy-solutions-clinic", name: "Happy Solutions Clinic", address: "101, Rashi Tower, Krishna Vatika Marg, Near Ryan International School, Gokuldham, Goregaon East, Mumbai", category: "Clinic", specialty: "General Physician" },
   { slug: "anash-clinic", name: "Anash Clinic", address: "Nagri Niwara CHS, Gen. A.K. Vaidya Marg, Goregaon East, Mumbai", category: "Clinic", specialty: "General Physician" },
   { slug: "dattatray-clinic", name: "Dattatray Clinic", address: "BMC Colony, Gen. A.K. Vaidya Marg, Dindoshi, Goregaon East, Mumbai", category: "Clinic", specialty: "General Physician" },
