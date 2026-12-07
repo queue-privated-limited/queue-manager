@@ -134,6 +134,7 @@ model ServiceLocation {
   address         String?
   timezone        String       @default("Asia/Kolkata")
   isQueueOpen     Boolean      @default(true)
+  closedOn        DateTime?    @db.Date // QM-67: queue day ended with "Close day"; applies to that day only
   notifyThreshold Int          @default(2)
   createdAt       DateTime     @default(now())
   deletedAt       DateTime?

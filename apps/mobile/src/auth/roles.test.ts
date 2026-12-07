@@ -10,10 +10,7 @@ describe("@qm/mobile shared role & navigation", () => {
   it("maps role-specific home tabs per UX-flow.drawio", () => {
     expect(getTabsForRole("USER")).toEqual(["Queue", "Profile"]);
     expect(getTabsForRole("OPERATOR")).toEqual(["Queue", "Profile"]);
-    expect(getTabsForRole("SERVICE_PROVIDER")).toEqual([
-      "Queue",
-      "Insights",
-      "Profile",
-    ]);
+    // QM-67: only the provider manages the clinic (locations, opening, staff).
+    expect(getTabsForRole("SERVICE_PROVIDER")).toEqual(["Queue", "Clinic", "Insights", "Profile"]);
   });
 });

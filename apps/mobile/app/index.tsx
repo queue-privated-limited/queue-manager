@@ -9,6 +9,7 @@ import { Button, Screen } from "../src/ui/components";
 import { colors, fonts, radius, space, type } from "../src/ui/theme";
 import { QueueUserView } from "../src/queue/QueueUserView";
 import { OperatorQueueView } from "../src/queue/OperatorQueueView";
+import { ClinicView } from "../src/clinic/ClinicView";
 import { InsightsView } from "../src/insights/InsightsView";
 import { ProfileView } from "../src/profile/ProfileView";
 
@@ -105,8 +106,9 @@ export default function HomeScreen() {
 
       {activeTab === "Queue" && user.role === "USER" ? <QueueUserView /> : null}
       {activeTab === "Queue" && (user.role === "OPERATOR" || user.role === "SERVICE_PROVIDER") ? (
-        <OperatorQueueView />
+        <OperatorQueueView onSetUpClinic={() => setActiveTab("Clinic")} />
       ) : null}
+      {activeTab === "Clinic" && user.role === "SERVICE_PROVIDER" ? <ClinicView /> : null}
       {activeTab === "Insights" && user.role === "SERVICE_PROVIDER" ? <InsightsView /> : null}
       {activeTab === "Profile" ? <ProfileView /> : null}
 

@@ -1,0 +1,143 @@
+import { useEffect, useRef, useState } from "react";
+import { StyleSheet, Text, View } from "react-native";
+import type { ServiceLocationDto } from "@qm/shared";
+import { useAuth } from "../auth/AuthContext";
+import { closeDayMessage, queueDayStatus, type QueueDayState } from "../clinic/clinicForms";
+import { readApiErrorMessage } from "../ui/apiError";
+import { Button } from "../ui/components";
+import { colors, fonts, radius, space, type } from "../ui/theme";
+import { useAnnouncer } from "../ui/useAnnouncer";
+
+/**
+ * Close day and Reopen for one location (QM-67), for the desk and the provider. Closing expires
+ * the tickets still waiting and stops new ones until tomorrow, so it asks first; Reopen is always
+ * one tap away, so a close by mistake never locks the clinic out.
+ */
+export function QueueDayControls({
+  location,
+  waitingCount,
+  onChanged,
+}: {
+  location: ServiceLocationDto;
+  /** People still waiting, when the caller knows (the desk does): shown before closing. */
+  waitingCount?: number;
+  onChanged: (location: ServiceLocationDto) => void;
+}) {
+  const { user, authFetch } = useAuth();
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // The outcome of the last action here, shown while the location is still in the state it led to.
+  const [result, setResult] = useState<{ state: QueueDayState; text: string } | null>(null);
+  const { announce, region } = useAnnouncer("polite");
+  // A double tap must not send two requests.
+  const inFlight = useRef(false);
+
+  useEffect(() => {
+    setConfirming(false);
+    setError(null);
+    setResult(null);
+  }, [location.id]);
+
+  const status = queueDayStatus(location);
+
+  async function send(action: "close-day" | "reopen") {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError(null);
+    setResult(null);
+    try {
+      const res = await authFetch(`/queue/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ locationId: location.id }),
+      });
+      if (!res.ok) {
+        setError(
+          await readApiErrorMessage(
+            res,
+            action === "close-day" ? "Couldn't close the day. Try again." : "Couldn't reopen the queue. Try again.",
+          ),
+        );
+        return;
+      }
+      const data = (await res.json()) as { location: ServiceLocationDto; expired?: number };
+      const message = action === "close-day" ? closeDayMessage(data.expired ?? 0) : "Reopened. Visitors can join again.";
+      setConfirming(false);
+      setResult({ state: action === "close-day" ? "closedForToday" : "open", text: message });
+      announce(message);
+      onChanged(data.location);
+    } catch {
+      setError("No connection. Check your internet and try again.");
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  const waiting =
+    waitingCount === undefined || waitingCount === 0
+      ? "Anyone still waiting"
+      : `${waitingCount} ${waitingCount === 1 ? "person" : "people"} still waiting`;
+
+  return (
+    <View style={styles.box}>
+      {region}
+      <View style={styles.row}>
+        <Text style={[styles.status, status.state !== "open" && styles.statusClosed]}>{result?.state === status.state ? result.text : status.text}</Text>
+        {status.state === "open" && !confirming ? (
+          <Button label="Close day" variant="secondary" onPress={() => setConfirming(true)} />
+        ) : null}
+        {status.state === "closedForToday" ? (
+          <Button label="Reopen" loadingLabel="Reopening..." loading={busy} onPress={() => void send("reopen")} />
+        ) : null}
+      </View>
+
+      {status.state === "notAccepting" ? (
+        <Text style={styles.hint}>
+          {user?.role === "SERVICE_PROVIDER"
+            ? "Turn on Accepting patients in the Clinic tab to open the queue."
+            : "Your provider can open the queue from the Clinic tab."}
+        </Text>
+      ) : null}
+
+      {status.state === "open" && confirming ? (
+        <View style={styles.confirm} accessibilityRole="alert">
+          <Text style={styles.confirmText}>
+            Close for today? {waiting} will lose their place, and no one new can join until tomorrow. The patient being
+            seen is not affected. You can reopen at any time.
+          </Text>
+          <View style={styles.actions}>
+            <Button
+              label="Close day"
+              loadingLabel="Closing..."
+              variant="danger"
+              loading={busy}
+              onPress={() => void send("close-day")}
+            />
+            <Button label="Keep open" variant="secondary" disabled={busy} onPress={() => setConfirming(false)} />
+          </View>
+        </View>
+      ) : null}
+
+      {error ? (
+        <Text style={styles.error} accessibilityRole="alert">
+          {error}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  box: { gap: space.m },
+  row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: space.m },
+  status: { flexShrink: 1, fontFamily: fonts.medium, fontSize: type.small, color: colors.ink },
+  statusClosed: { color: colors.amber },
+  hint: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
+  confirm: { gap: space.m, backgroundColor: colors.roseWash, borderRadius: radius.row, padding: space.l },
+  confirmText: { fontFamily: fonts.body, fontSize: type.small, lineHeight: 20, color: colors.ink },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: space.m },
+  error: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose },
+});
