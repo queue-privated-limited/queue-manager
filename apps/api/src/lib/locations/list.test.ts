@@ -137,6 +137,22 @@ describe("listLocations (QM-86)", () => {
     expect(seen).toEqual(expected);
   });
 
+  it("pages mixed-case, accented and non-ASCII names without repeats or skips", async () => {
+    const names = ["apollo clinic", "Apollo Clinic", "APOLLO CLINIC", "Élan Dental", "elan dental", "Zen Care", "डॉ. शर्मा क्लिनिक", "आरोग्य", "Ärzte Haus", "zen care", "Zen Care"];
+    const rows = names.map((name, i) => row(`id_${String(i).padStart(2, "0")}`, name));
+    // The stand-in orders by code unit; whatever the order, paging must walk all of it once.
+    const whole = (await listLocations(fakePrisma(rows).prisma, { ...base, limit: 100 }, NOW)).locations.map((l) => l.id);
+    expect(whole).toHaveLength(names.length);
+    for (const limit of [1, 2, 3, 5, 11]) {
+      const pages = await allPages(rows, { ...base, limit });
+      expect(pages.flat()).toEqual(whole);
+    }
+    const found = await listLocations(fakePrisma(rows).prisma, { ...base, q: ["APOLLO"] }, NOW);
+    expect(found.locations).toHaveLength(3);
+    const hindi = await listLocations(fakePrisma(rows).prisma, { ...base, q: ["शर्मा"] }, NOW);
+    expect(hindi.locations.map((l) => l.name)).toEqual(["डॉ. शर्मा क्लिनिक"]);
+  });
+
   it("says there is no more when the last page is exactly full", async () => {
     const rows = Array.from({ length: 4 }, (_, i) => row(`id_${i}`, `Clinic ${i}`));
     const pages = await allPages(rows, { ...base, limit: 2 });

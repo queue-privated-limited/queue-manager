@@ -5,30 +5,45 @@ import { apiError, parseJsonBody } from "@/lib/http";
 import { decodeLocationCursor, listLocations } from "@/lib/locations/list";
 import { getPrisma } from "@/lib/prisma";
 import { LOCATION_SELECT, toLocationDto } from "@/lib/queue/dayClose";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+
+/**
+ * The list is public, so it is limited per IP address (QM-86). One visitor's debounced search box
+ * can send about 170 requests a minute at the very most, and a waiting room shares one address,
+ * with every phone re-reading its rows on each live update, so the limit sits well above both.
+ */
+const LIST_LIMIT_PER_MINUTE = 600;
 
 export async function GET(request: Request) {
+  if (!checkRateLimit(`locations-list:${getClientIp(request)}`, LIST_LIMIT_PER_MINUTE, 60_000).allowed) {
+    return apiError(429, "RATE_LIMITED", "Too many requests. Try again in a minute.");
+  }
+
   const url = new URL(request.url);
+  // Who is asking comes before what they asked: `mine` without a session is 401 whatever else
+  // the query holds.
+  let ownOrganizationId: string | undefined;
+  if (url.searchParams.get("mine") === "true") {
+    const auth = await requireAuth(request);
+    if (!auth.ok) return auth.response;
+    if (!auth.user.organizationId) {
+      return apiError(403, "FORBIDDEN", "No organization associated with account");
+    }
+    ownOrganizationId = auth.user.organizationId;
+  }
+
   const query = LocationListQuerySchema.safeParse(Object.fromEntries(url.searchParams));
   if (!query.success) {
     return apiError(400, "VALIDATION_ERROR", "Invalid query parameters", query.error.flatten());
   }
-  const { q, limit, openOnly, mine } = query.data;
+  const { q, limit, openOnly } = query.data;
 
   const cursor = query.data.cursor === undefined ? undefined : decodeLocationCursor(query.data.cursor);
   if (cursor === null) {
     return apiError(400, "VALIDATION_ERROR", "Invalid cursor");
   }
 
-  let organizationId = query.data.organizationId;
-
-  if (mine) {
-    const auth = await requireAuth(request);
-    if (!auth.ok) return auth.response;
-    if (!auth.user.organizationId) {
-      return apiError(403, "FORBIDDEN", "No organization associated with account");
-    }
-    organizationId = auth.user.organizationId;
-  }
+  const organizationId = ownOrganizationId ?? query.data.organizationId;
 
   // QM-86: search, the open filter (QM-67's closed-for-today included) and the order are all
   // applied in the query, before the page limit.

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
 import { ActivityIndicator, StyleSheet, Switch, Text, TextInput, View } from "react-native";
-import { LOCATION_SEARCH_MAX_LENGTH, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
+import { LOCATION_SEARCH_MAX_LENGTH, type QueueEntryDto } from "@qm/shared";
 import { apiFetch } from "../api/client";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
 import { Button, Numeral, StatusPill, TextField } from "../ui/components";
@@ -13,17 +13,16 @@ import { alertNote, buildJoinRequest, DEFAULT_ALERTS_ON } from "./joinRequest";
 import { useAnnouncer } from "../ui/useAnnouncer";
 import { announcement, formatVisitDate, recentVisits, visitOutcome } from "./outcome";
 import { statusPill } from "../ui/statusPill";
-import { createLatestRequestGuard } from "./latestRequest";
 import {
-  appendClinics,
   CLINIC_SEARCH_DEBOUNCE_MS,
   clinicCountMessage,
   clinicListPath,
   noMatchesMessage,
   normalizeSearch,
+  onlyOwnClinicsMessage,
   readClinicPage,
-  refreshPageSizes,
 } from "./clinicList";
+import { createClinicListStore, type FetchClinicPage } from "./clinicListStore";
 
 const ACTIVE = ["WAITING", "NOTIFIED", "IN_PROGRESS"];
 
@@ -46,18 +45,21 @@ async function readApiErrorMessage(res: Response, fallback: string): Promise<str
  */
 const firstSeenAhead = new Map<string, number>();
 
-/**
- * The open clinics on screen (QM-86). `search` is the search these rows answer; `added` is set by
- * "Show more" and `seq` goes up with every load, so each result is announced once.
- */
-type ClinicList = {
-  status: "loading" | "error" | "ready";
-  rows: ServiceLocationDto[];
-  nextCursor: string | null;
-  search: string;
-  added?: number;
-  seq: number;
-  error?: string;
+const CLINIC_LOAD_FAILED = {
+  first: "Couldn't load clinics. Try again in a moment.",
+  more: "Couldn't load more clinics. Try again.",
+  refresh: "Couldn't refresh clinics.",
+} as const;
+
+/** One page of open clinics through the app's API client (timeouts, retries, wake banner). */
+const fetchClinicPage: FetchClinicPage = async ({ search, cursor, limit, purpose }) => {
+  try {
+    const res = await apiFetch(`${API_BASE_URL}${clinicListPath({ search, cursor, limit })}`);
+    if (!res.ok) return { ok: false, message: await readApiErrorMessage(res, CLINIC_LOAD_FAILED[purpose]) };
+    return { ok: true, page: readClinicPage(await res.json(), search) };
+  } catch {
+    return { ok: false, message: "No connection. Check your internet and try again." };
+  }
 };
 
 /**
@@ -78,10 +80,10 @@ export function QueueUserView() {
   // QM-86: what is typed, and the search actually sent once typing pauses.
   const [searchText, setSearchText] = useState("");
   const [search, setSearch] = useState("");
-  const [clinics, setClinics] = useState<ClinicList>({ status: "loading", rows: [], nextCursor: null, search: "", seq: 0 });
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [moreError, setMoreError] = useState<string | null>(null);
-  const clinicRequests = useRef(createLatestRequestGuard()).current;
+  // The list's state and its loads live in a store, so a search, "Show more" and a quiet
+  // refresh can never overtake one another between renders (see clinicListStore).
+  const [clinicStore] = useState(() => createClinicListStore(fetchClinicPage));
+  const clinics = useSyncExternalStore(clinicStore.subscribe, clinicStore.getState, clinicStore.getState);
   const searchInput = useRef<ComponentRef<typeof TextInput>>(null);
 
   /** The visitor's own tickets. Also run on every live update. */
@@ -113,81 +115,18 @@ export function QueueUserView() {
     void loadData();
   }, [loadData]);
 
-  /** First page of open clinics for a search. A newer search drops this one's answer. */
-  const loadClinics = useCallback(
-    async (forSearch: string) => {
-      const request = clinicRequests.start();
-      setLoadingMore(false);
-      setMoreError(null);
-      setClinics((prev) => ({ status: "loading", rows: [], nextCursor: null, search: forSearch, seq: prev.seq }));
-      const fail = (message: string) =>
-        setClinics((prev) => ({ status: "error", rows: [], nextCursor: null, search: forSearch, seq: prev.seq, error: message }));
-      try {
-        const res = await apiFetch(`${API_BASE_URL}${clinicListPath({ search: forSearch })}`);
-        if (!clinicRequests.isCurrent(request)) return;
-        if (!res.ok) {
-          const message = await readApiErrorMessage(res, "Couldn't load clinics. Try again in a moment.");
-          if (clinicRequests.isCurrent(request)) fail(message);
-          return;
-        }
-        const page = readClinicPage(await res.json());
-        if (!clinicRequests.isCurrent(request)) return;
-        setClinics((prev) => ({
-          status: "ready",
-          rows: appendClinics([], page.locations),
-          nextCursor: page.nextCursor,
-          search: forSearch,
-          seq: prev.seq + 1,
-        }));
-      } catch {
-        if (clinicRequests.isCurrent(request)) fail("No connection. Check your internet and try again.");
-      }
-    },
-    [clinicRequests],
-  );
-
+  // First page of open clinics for the search. A newer search drops this one's answer.
   useEffect(() => {
-    if (signedIn) void loadClinics(search);
-  }, [signedIn, search, loadClinics]);
-
-  // The newest list state, for refreshes started by a live update rather than by a render.
-  const clinicsNow = useRef({ clinics, loadingMore });
-  clinicsNow.current = { clinics, loadingMore };
+    if (signedIn) void clinicStore.load(search);
+  }, [signedIn, search, clinicStore]);
 
   /**
-   * Re-read the rows on screen in place, so a clinic that closed or switched off drops out and
-   * one that opened appears, without losing the search or the visitor's place in the list. It is
-   * quiet: no spinner and no announcement, and on failure the rows stay as they were. A search or
-   * "Show more" already under way is newer than this, so it is left alone.
+   * After a live update, a join or a leave: the visitor's tickets, and the clinics on screen
+   * re-read in place, so one that closed drops out without losing the search or the rows loaded.
    */
-  const refreshClinics = useCallback(async () => {
-    const { clinics: shown, loadingMore: busy } = clinicsNow.current;
-    if (shown.status !== "ready" || busy) return;
-    const request = clinicRequests.start();
-    try {
-      let rows: ServiceLocationDto[] = [];
-      let cursor: string | null = null;
-      // At least one request, so an empty list can fill when a clinic opens.
-      const sizes = refreshPageSizes(Math.max(shown.rows.length, 1));
-      for (const [index, limit] of sizes.entries()) {
-        const res = await apiFetch(`${API_BASE_URL}${clinicListPath({ search: shown.search, cursor, limit })}`);
-        if (!clinicRequests.isCurrent(request) || !res.ok) return;
-        const page = readClinicPage(await res.json());
-        if (!clinicRequests.isCurrent(request)) return;
-        rows = appendClinics(rows, page.locations);
-        cursor = page.nextCursor;
-        if (!cursor || index === sizes.length - 1) break;
-      }
-      setClinics((prev) => ({ ...prev, rows, nextCursor: cursor, added: undefined }));
-    } catch {
-      // Keep the rows already shown; the next live update or search tries again.
-    }
-  }, [clinicRequests]);
-
-  /** After a live update, a join or a leave: the visitor's tickets and the clinics on screen. */
   const refresh = useCallback(async () => {
-    await Promise.all([loadData(), refreshClinics()]);
-  }, [loadData, refreshClinics]);
+    await Promise.all([loadData(), clinicStore.refresh()]);
+  }, [loadData, clinicStore]);
 
   // Wait for a pause in typing before searching.
   useEffect(() => {
@@ -201,33 +140,6 @@ export function QueueUserView() {
     setSearchText("");
     setSearch("");
     searchInput.current?.focus();
-  }
-
-  async function showMore() {
-    const { nextCursor, search: forSearch } = clinics;
-    if (clinics.status !== "ready" || !nextCursor || loadingMore) return;
-    const request = clinicRequests.start();
-    setLoadingMore(true);
-    setMoreError(null);
-    try {
-      const res = await apiFetch(`${API_BASE_URL}${clinicListPath({ search: forSearch, cursor: nextCursor })}`);
-      if (!clinicRequests.isCurrent(request)) return;
-      if (!res.ok) {
-        const message = await readApiErrorMessage(res, "Couldn't load more clinics. Try again.");
-        if (clinicRequests.isCurrent(request)) setMoreError(message);
-        return;
-      }
-      const page = readClinicPage(await res.json());
-      if (!clinicRequests.isCurrent(request)) return;
-      setClinics((prev) => {
-        const rows = appendClinics(prev.rows, page.locations);
-        return { ...prev, rows, nextCursor: page.nextCursor, added: rows.length - prev.rows.length, seq: prev.seq + 1 };
-      });
-    } catch {
-      if (clinicRequests.isCurrent(request)) setMoreError("No connection. Check your internet and try again.");
-    } finally {
-      if (clinicRequests.isCurrent(request)) setLoadingMore(false);
-    }
   }
 
   // QM-63: announce being called, and how a visit ended, when a refresh shows the change.
@@ -244,8 +156,12 @@ export function QueueUserView() {
 
   const activeEntries = entries.filter((e) => ACTIVE.includes(e.status));
   // Joining where you already hold a ticket can only fail, so don't offer it.
-  const joinable = clinics.rows.filter((loc) => !activeEntries.some((e) => e.locationId === loc.id));
+  const isJoinable = (loc: { id: string }) => !activeEntries.some((e) => e.locationId === loc.id);
+  const joinable = clinics.rows.filter(isJoinable);
+  // What "Show more" added to the rows on screen: the visitor's own clinic is not one of them.
+  const addedShown = clinics.addedIds ? joinable.filter((loc) => clinics.addedIds?.includes(loc.id)).length : undefined;
   const hasMore = clinics.nextCursor !== null;
+  const hidden = clinics.rows.length - joinable.length;
   const countMessage = clinicCountMessage({ count: joinable.length, hasMore, search: clinics.search });
 
   // QM-86: read out the result of a search and of "Show more". The first, unsearched load is
@@ -258,9 +174,9 @@ export function QueueUserView() {
     const searchChanged = clinics.search !== announcedSearch.current;
     announcedSeq.current = clinics.seq;
     announcedSearch.current = clinics.search;
-    if (clinics.added === undefined && !searchChanged) return;
-    announceClinics(clinicCountMessage({ count: joinable.length, hasMore, search: clinics.search, added: clinics.added }));
-  }, [loading, clinics, joinable.length, hasMore, announceClinics]);
+    if (addedShown === undefined && !searchChanged) return;
+    announceClinics(clinicCountMessage({ count: joinable.length, hasMore, search: clinics.search, added: addedShown, hidden }));
+  }, [loading, clinics, joinable.length, addedShown, hidden, hasMore, announceClinics]);
 
   const liveStatus = useQueueLiveSync({
     enabled: Boolean(signedIn && activeLocationId),
@@ -448,7 +364,7 @@ export function QueueUserView() {
           <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
             {clinics.error}
           </Text>
-          <Button label="Try again" variant="secondary" onPress={() => void loadClinics(clinics.search)} />
+          <Button label="Try again" variant="secondary" onPress={() => void clinicStore.load(clinics.search)} />
         </View>
       ) : (
         <>
@@ -487,9 +403,19 @@ export function QueueUserView() {
               </View>
               <Text style={styles.muted}>{countMessage}</Text>
             </>
-          ) : hasMore ? null : clinics.search ? (
+          ) : hasMore ? (
+            // Every row loaded so far is a clinic the visitor already holds a ticket at.
+            <Text style={styles.muted}>
+              {clinics.rows.length === 1 ? "The only clinic loaded so far is the one" : "The clinics loaded so far are ones"} you
+              already have a ticket at. Show more to see others.
+            </Text>
+          ) : clinics.search ? (
             <View style={styles.emptyBox}>
-              <Text style={styles.muted}>{noMatchesMessage(clinics.search)} Check the spelling, or try an area or road name.</Text>
+              <Text style={styles.muted}>
+                {hidden > 0
+                  ? onlyOwnClinicsMessage(clinics.search)
+                  : `${noMatchesMessage(clinics.search)} Check the spelling, or try an area or road name.`}
+              </Text>
               <Button label="Clear search" variant="secondary" onPress={clearSearch} />
             </View>
           ) : (
@@ -502,13 +428,13 @@ export function QueueUserView() {
               label="Show more clinics"
               loadingLabel="Loading more clinics..."
               variant="secondary"
-              loading={loadingMore}
-              onPress={() => void showMore()}
+              loading={clinics.loadingMore}
+              onPress={() => void clinicStore.showMore()}
             />
           ) : null}
-          {moreError ? (
+          {clinics.moreError ? (
             <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
-              {moreError}
+              {clinics.moreError}
             </Text>
           ) : null}
         </>

@@ -5,6 +5,7 @@ import {
   InviteOperatorRequestSchema,
   JoinQueueRequestSchema,
   LOCATION_SEARCH_MAX_LENGTH,
+  LOCATION_SEARCH_MAX_WORDS,
   LocationListQuerySchema,
   PhoneSchema,
   ProfileDtoSchema,
@@ -218,6 +219,15 @@ describe("@qm/shared schemas", () => {
     it("refuses a search longer than the cap", () => {
       expect(LocationListQuerySchema.safeParse({ q: "a".repeat(LOCATION_SEARCH_MAX_LENGTH) }).success).toBe(true);
       expect(LocationListQuerySchema.safeParse({ q: "a".repeat(LOCATION_SEARCH_MAX_LENGTH + 1) }).success).toBe(false);
+    });
+
+    it("refuses more than 8 different words", () => {
+      const words = (count: number) => Array.from({ length: count }, (_, i) => `w${i}`).join(" ");
+      expect(LOCATION_SEARCH_MAX_WORDS).toBe(8);
+      expect(LocationListQuerySchema.parse({ q: words(8) }).q).toHaveLength(8);
+      expect(LocationListQuerySchema.safeParse({ q: words(9) }).success).toBe(false);
+      // Repeats are one word.
+      expect(LocationListQuerySchema.parse({ q: `${words(8)} w0 w1` }).q).toHaveLength(8);
     });
 
     it("refuses a NUL character, which the database cannot store or compare", () => {

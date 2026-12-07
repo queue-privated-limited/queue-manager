@@ -1,11 +1,32 @@
-import { LOCATION_LIST_MAX_LIMIT, LOCATION_SEARCH_MAX_LENGTH, type ServiceLocationDto } from "@qm/shared";
+import {
+  LOCATION_LIST_MAX_LIMIT,
+  LOCATION_SEARCH_MAX_LENGTH,
+  LOCATION_SEARCH_MAX_WORDS,
+  type ServiceLocationDto,
+} from "@qm/shared";
 
 /** How long typing must pause before the search is sent (QM-86). */
 export const CLINIC_SEARCH_DEBOUNCE_MS = 350;
 
-/** What the visitor typed, as it is sent: outer spaces dropped, inner runs of spaces made one. */
+/**
+ * What the visitor typed, as it is sent: outer spaces dropped, inner runs of spaces made one, and
+ * kept within what the API accepts (80 characters, 8 different words). The result is also what
+ * the screen quotes back, so a cut search is never described as the whole of what was typed.
+ */
 export function normalizeSearch(text: string): string {
-  return text.trim().replace(/\s+/g, " ").slice(0, LOCATION_SEARCH_MAX_LENGTH).trim();
+  const words = [...new Set(text.slice(0, LOCATION_SEARCH_MAX_LENGTH).trim().split(/\s+/))];
+  return words.slice(0, LOCATION_SEARCH_MAX_WORDS).join(" ");
+}
+
+/** The API's search rule: every word appears in the name or the address, in any letter case. */
+export function matchesClinicSearch(clinic: Pick<ServiceLocationDto, "name" | "address">, search: string): boolean {
+  const name = clinic.name.toLowerCase();
+  const address = (clinic.address ?? "").toLowerCase();
+  return search
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((word) => name.includes(word.toLowerCase()) || address.includes(word.toLowerCase()));
 }
 
 /**
@@ -30,15 +51,30 @@ export function refreshPageSizes(shown: number): number[] {
   return sizes;
 }
 
-export type ClinicPage = { locations: ServiceLocationDto[]; nextCursor: string | null };
+/**
+ * `unpaged` marks an answer from an API without search or paging: the rows are everything that
+ * API will give, already searched here, so asking it again for "the first N rows" would not mean
+ * the first N of these.
+ */
+export type ClinicPage = { locations: ServiceLocationDto[]; nextCursor: string | null; unpaged?: true };
 
 /**
- * Reads a `GET /locations` body. An API from before paging sends `locations` only; that is read
- * as a last page, so the app keeps working while the API is the older of the two.
+ * Reads a `GET /locations` body for the given search. An API from before search and paging sends
+ * `locations` only, has no `hasMore`, and ignores `q`. Its answer is read as a last page and the
+ * search is applied here, so the app never shows rows as matches that are not, and can still say
+ * that nothing matches, while the API is the older of the two.
  */
-export function readClinicPage(body: unknown): ClinicPage {
-  const data = (body ?? {}) as { locations?: unknown; hasMore?: unknown; nextCursor?: unknown };
-  const locations = Array.isArray(data.locations) ? (data.locations as ServiceLocationDto[]) : [];
+export function readClinicPage(body: unknown, search: string): ClinicPage {
+  const data = (typeof body === "object" && body !== null ? body : {}) as { locations?: unknown; hasMore?: unknown; nextCursor?: unknown };
+  const listed: unknown[] = Array.isArray(data.locations) ? data.locations : [];
+  // Anything that is not a clinic row is left out rather than trusted.
+  const locations = listed.filter(
+    (row): row is ServiceLocationDto =>
+      typeof row === "object" && row !== null && typeof (row as ServiceLocationDto).id === "string" && typeof (row as ServiceLocationDto).name === "string",
+  );
+  if (!("hasMore" in data)) {
+    return { locations: locations.filter((clinic) => matchesClinicSearch(clinic, search)), nextCursor: null, unpaged: true };
+  }
   const nextCursor = data.hasMore === true && typeof data.nextCursor === "string" && data.nextCursor ? data.nextCursor : null;
   return { locations, nextCursor };
 }
@@ -63,22 +99,33 @@ export function noMatchesMessage(search: string): string {
   return `No clinics match "${search}".`;
 }
 
+/** Nothing to offer, because the only matches are clinics the visitor already has a ticket at. */
+export function onlyOwnClinicsMessage(search: string): string {
+  return `The only clinics matching "${search}" are ones you already have a ticket at.`;
+}
+
 /**
  * The line under the list, also read out by screen readers after a search or "Show more".
- * `added` is the number of rows the last "Show more" brought in.
+ * `count` is the rows offered, `hidden` the loaded rows left out because the visitor already has
+ * a ticket there, and `added` the number of offered rows the last "Show more" brought in.
  */
 export function clinicCountMessage({
   count,
   hasMore,
   search,
   added,
+  hidden = 0,
 }: {
   count: number;
   hasMore: boolean;
   search: string;
   added?: number;
+  hidden?: number;
 }): string {
-  if (count === 0 && !hasMore) return search ? noMatchesMessage(search) : "No clinics are open right now.";
+  if (count === 0 && !hasMore) {
+    if (hidden > 0) return search ? onlyOwnClinicsMessage(search) : "No other clinics are open right now.";
+    return search ? noMatchesMessage(search) : "No clinics are open right now.";
+  }
   const matching = search ? ` matching "${search}"` : "";
   const shown = hasMore
     ? `Showing the first ${clinics(count)}${matching}. More are available.`

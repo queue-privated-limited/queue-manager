@@ -9,6 +9,7 @@ import {
 } from "./[id]/route";
 import { expireLocationEntries } from "@/lib/queue/expire";
 import { getLocationQueueDate } from "@/lib/queue/date";
+import { resetRateLimiterForTests } from "@/lib/rate-limit";
 
 // Day-close expiry (QM-62) has its own tests (lib/queue/expire.test.ts); stub it here.
 vi.mock("@/lib/queue/expire", () => ({
@@ -19,6 +20,7 @@ vi.mock("@/lib/queue/expire", () => ({
 describe("ServiceLocation CRUD & RBAC routes", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    resetRateLimiterForTests();
   });
 
   it("lists active locations and coerces float/empty limit to integer", async () => {
@@ -126,10 +128,32 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
     expect(longSearch.status).toBe(400);
     const nul = await listLocations(new Request("http://localhost/api/v1/locations?q=a%00b"));
     expect(nul.status).toBe(400);
+    const nineWords = await listLocations(new Request("http://localhost/api/v1/locations?q=a+b+c+d+e+f+g+h+i"));
+    expect(nineWords.status).toBe(400);
     const badCursor = await listLocations(new Request("http://localhost/api/v1/locations?cursor=not-a-cursor"));
     expect(badCursor.status).toBe(400);
     expect(((await badCursor.json()) as { error: { code: string } }).error.code).toBe("VALIDATION_ERROR");
     expect(findMany).not.toHaveBeenCalled();
+  });
+
+  // QM-86: the list is public, so one address cannot hammer the search.
+  it("limits the list to 600 requests a minute per client address", async () => {
+    const findMany = vi.fn().mockResolvedValue([]);
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      serviceLocation: { findMany },
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    const from = (ip: string) =>
+      listLocations(new Request("http://localhost/api/v1/locations?q=dental", { headers: { "cf-connecting-ip": ip } }));
+
+    for (let i = 0; i < 600; i += 1) {
+      expect((await from("203.0.113.7")).status).toBe(200);
+    }
+    const refused = await from("203.0.113.7");
+    expect(refused.status).toBe(429);
+    expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("RATE_LIMITED");
+    expect(findMany).toHaveBeenCalledTimes(600);
+    // Another address is not affected.
+    expect((await from("203.0.113.8")).status).toBe(200);
   });
 
   it("enforces auth and tenant scoping for GET /api/v1/locations?mine=true", async () => {
@@ -137,6 +161,11 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
       new Request("http://localhost/api/v1/locations?mine=true"),
     );
     expect(unauth.status).toBe(401);
+    // Auth is checked before the rest of the query is read.
+    const unauthBadQuery = await listLocations(
+      new Request("http://localhost/api/v1/locations?mine=true&cursor=not-a-cursor"),
+    );
+    expect(unauthBadQuery.status).toBe(401);
 
     const { token } = await signAccessToken({
       sub: "sp_1",

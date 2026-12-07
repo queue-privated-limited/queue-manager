@@ -222,12 +222,15 @@ const hasNoNul = (value: string) => !value.includes("\u0000");
 export const LOCATION_LIST_DEFAULT_LIMIT = 20;
 export const LOCATION_LIST_MAX_LIMIT = 100;
 export const LOCATION_SEARCH_MAX_LENGTH = 80;
+/** Each word is one more pair of pattern matches in the query, so the count is capped too. */
+export const LOCATION_SEARCH_MAX_WORDS = 8;
 export const LOCATION_CURSOR_MAX_LENGTH = 1024;
 
 /**
  * Query string of `GET /locations` (QM-86). Parse `Object.fromEntries(url.searchParams)`.
  * - `q`: words to look for in the name or address; every word must match. The words are passed
- *   on as typed: the query matches them in any letter case.
+ *   on as typed: the query matches them in any letter case. More than 80 characters, or more than
+ *   8 different words, is refused rather than cut short, so a result always answers all of `q`.
  * - `limit`: page size. Out-of-range or unreadable values are brought into range rather than
  *   refused, as they were before paging existed.
  * - `cursor`: `nextCursor` of the previous page, passed back unchanged.
@@ -239,7 +242,8 @@ export const LocationListQuerySchema = z.object({
     .max(LOCATION_SEARCH_MAX_LENGTH)
     .refine(hasNoNul, "Must not contain a NUL character")
     .optional()
-    .transform((value) => (value ? [...new Set(value.split(/\s+/))] : [])),
+    .transform((value) => (value ? [...new Set(value.split(/\s+/))] : []))
+    .refine((words) => words.length <= LOCATION_SEARCH_MAX_WORDS, `At most ${LOCATION_SEARCH_MAX_WORDS} different words`),
   limit: z
     .string()
     .optional()

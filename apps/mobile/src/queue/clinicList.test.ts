@@ -1,21 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { LOCATION_SEARCH_MAX_LENGTH, LocationListQuerySchema, type ServiceLocationDto } from "@qm/shared";
+import { LOCATION_SEARCH_MAX_LENGTH, LOCATION_SEARCH_MAX_WORDS, LocationListQuerySchema, type ServiceLocationDto } from "@qm/shared";
 import {
   appendClinics,
   clinicCountMessage,
+  matchesClinicSearch,
   clinicListPath,
   noMatchesMessage,
   normalizeSearch,
+  onlyOwnClinicsMessage,
   readClinicPage,
   refreshPageSizes,
 } from "./clinicList";
 
-function clinic(id: string, name = `Clinic ${id}`): ServiceLocationDto {
+function clinic(id: string, name = `Clinic ${id}`, address: string | null = null): ServiceLocationDto {
   return {
     id,
     organizationId: "org_1",
     name,
-    address: null,
+    address,
     timezone: "Asia/Kolkata",
     isQueueOpen: true,
     closedForToday: false,
@@ -36,6 +38,37 @@ describe("normalizeSearch", () => {
     expect(long.length).toBeLessThanOrEqual(LOCATION_SEARCH_MAX_LENGTH);
     expect(long).toBe(long.trim());
     expect(LocationListQuerySchema.safeParse({ q: long }).success).toBe(true);
+  });
+});
+
+describe("normalizeSearch word cap", () => {
+  it("keeps the first 8 different words, so the API never refuses what the app sends", () => {
+    const typed = "one two three four five six seven eight nine ten";
+    const sent = normalizeSearch(typed);
+    expect(sent).toBe("one two three four five six seven eight");
+    expect(sent.split(" ")).toHaveLength(LOCATION_SEARCH_MAX_WORDS);
+    expect(LocationListQuerySchema.safeParse({ q: sent }).success).toBe(true);
+    expect(LocationListQuerySchema.safeParse({ q: typed }).success).toBe(false);
+  });
+
+  it("counts a repeated word once", () => {
+    expect(normalizeSearch("a a b b c d e f g h i")).toBe("a b c d e f g h");
+  });
+});
+
+describe("matchesClinicSearch", () => {
+  const smile = clinic("a", "Smile Dental Care", "Aarey Road, Goregaon East");
+
+  it("needs every word, in the name or the address, in any letter case", () => {
+    expect(matchesClinicSearch(smile, "dental")).toBe(true);
+    expect(matchesClinicSearch(smile, "AAREY dental")).toBe(true);
+    expect(matchesClinicSearch(smile, "aarey eye")).toBe(false);
+    expect(matchesClinicSearch(smile, "")).toBe(true);
+  });
+
+  it("copes with a clinic that has no address", () => {
+    expect(matchesClinicSearch(clinic("b", "Family Clinic"), "family")).toBe(true);
+    expect(matchesClinicSearch(clinic("b", "Family Clinic"), "road")).toBe(false);
   });
 });
 
@@ -72,17 +105,42 @@ describe("refreshPageSizes", () => {
 
 describe("readClinicPage", () => {
   it("reads a page and its cursor", () => {
-    expect(readClinicPage({ locations: [clinic("a")], hasMore: true, nextCursor: "next" })).toEqual({
+    expect(readClinicPage({ locations: [clinic("a")], hasMore: true, nextCursor: "next" }, "")).toEqual({
       locations: [clinic("a")],
       nextCursor: "next",
     });
-    expect(readClinicPage({ locations: [clinic("a")], hasMore: false, nextCursor: null }).nextCursor).toBeNull();
+    expect(readClinicPage({ locations: [clinic("a")], hasMore: false, nextCursor: null }, "").nextCursor).toBeNull();
+  });
+
+  it("trusts the rows of an API that searches, and does not filter them again", () => {
+    // The API may match in ways this code does not (its own case folding); its answer stands.
+    const page = readClinicPage({ locations: [clinic("a", "İstanbul Klinik")], hasMore: false, nextCursor: null }, "istanbul");
+    expect(page.locations).toHaveLength(1);
   });
 
   it("reads an older API's body, or a broken one, as a last page", () => {
-    expect(readClinicPage({ locations: [clinic("a")] })).toEqual({ locations: [clinic("a")], nextCursor: null });
-    expect(readClinicPage({ hasMore: true })).toEqual({ locations: [], nextCursor: null });
-    expect(readClinicPage(null)).toEqual({ locations: [], nextCursor: null });
+    expect(readClinicPage({ locations: [clinic("a")] }, "")).toEqual({ locations: [clinic("a")], nextCursor: null, unpaged: true });
+    expect(readClinicPage({ hasMore: true }, "")).toEqual({ locations: [], nextCursor: null });
+    expect(readClinicPage(null, "")).toEqual({ locations: [], nextCursor: null, unpaged: true });
+    expect(readClinicPage("not json we know", "")).toEqual({ locations: [], nextCursor: null, unpaged: true });
+  });
+
+  it("leaves out anything in the list that is not a clinic row", () => {
+    const page = readClinicPage({ locations: [null, clinic("a"), "x", { id: 7 }, { id: "b" }], hasMore: false, nextCursor: null }, "");
+    expect(page.locations.map((c) => c.id)).toEqual(["a"]);
+  });
+
+  it("applies the search itself when the API is too old to (no hasMore in the body)", () => {
+    const body = {
+      locations: [clinic("a", "Smile Dental Care", "Aarey Road"), clinic("b", "City Eye Clinic", "Film City Road"), clinic("c", "DENTAL Point")],
+    };
+    expect(readClinicPage(body, "dental").locations.map((c) => c.id)).toEqual(["a", "c"]);
+    expect(readClinicPage(body, "dental aarey").locations.map((c) => c.id)).toEqual(["a"]);
+    // Nothing matches: the screen's no-match state can appear instead of unrelated rows.
+    expect(readClinicPage(body, "zzzz")).toEqual({ locations: [], nextCursor: null, unpaged: true });
+    // Marked, so a refresh asks that API for its whole list again, not for "the first 2 rows".
+    expect(readClinicPage(body, "dental").unpaged).toBe(true);
+    expect(readClinicPage({ ...body, hasMore: false, nextCursor: null }, "dental").unpaged).toBeUndefined();
   });
 });
 
@@ -107,6 +165,14 @@ describe("clinicCountMessage", () => {
     expect(clinicCountMessage({ count: 0, hasMore: false, search: "zzz" })).toBe(noMatchesMessage("zzz"));
     expect(noMatchesMessage("zzz")).toBe('No clinics match "zzz".');
     expect(clinicCountMessage({ count: 0, hasMore: false, search: "" })).toBe("No clinics are open right now.");
+  });
+
+  it("does not call it no match when the only matches are the visitor's own clinics", () => {
+    expect(clinicCountMessage({ count: 0, hasMore: false, search: "anash", hidden: 1 })).toBe(onlyOwnClinicsMessage("anash"));
+    expect(onlyOwnClinicsMessage("anash")).toBe('The only clinics matching "anash" are ones you already have a ticket at.');
+    expect(clinicCountMessage({ count: 0, hasMore: false, search: "", hidden: 1 })).toBe("No other clinics are open right now.");
+    // Hidden rows do not change the line while there are rows to offer.
+    expect(clinicCountMessage({ count: 5, hasMore: false, search: "", hidden: 1 })).toBe("Showing all 5 clinics.");
   });
 
   it("leads with what Show more added", () => {
