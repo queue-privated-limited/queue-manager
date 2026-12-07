@@ -1,0 +1,158 @@
+import "dotenv/config";
+import { hashPassword } from "../src/lib/auth/password";
+import {
+  DEV_CLINICS,
+  DEV_VISITOR,
+  DEV_WALK_INS,
+  devDeskEmail,
+  devListingAddress,
+  devLocationId,
+  devOwnerEmail,
+} from "../src/lib/dev/devClinics";
+import { getPrisma } from "../src/lib/prisma";
+import { getLocationQueueDate } from "../src/lib/queue/date";
+
+/**
+ * Development database only (QM-85): real Goregaon East clinics with demo staff accounts and one
+ * demo visitor. This is the only seed the dev environment gets.
+ * Runs on every dev deploy, so it must be safe to repeat on any day and on a queue in use.
+ */
+type Prisma = ReturnType<typeof getPrisma>;
+
+/**
+ * The demo addresses are guessable, so someone may have registered one as a visitor. The seed is
+ * about to give that row a staff role and a new password: sign out whoever holds it first, so a
+ * session opened under the old password can't ride along with the new role.
+ */
+async function signOutIfNotDemoRole(prisma: Prisma, email: string, role: "USER" | "OPERATOR" | "SERVICE_PROVIDER") {
+  const existing = await prisma.user.findUnique({ where: { email }, select: { id: true, role: true } });
+  if (existing && existing.role !== role) {
+    await prisma.refreshToken.updateMany({
+      where: { userId: existing.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  }
+}
+
+async function main() {
+  // Explicit opt-in, set only by the dev job: this data must never reach production.
+  if (process.env.SEED_DEV_DATA !== "true") {
+    throw new Error("Refusing to seed dev clinics: set SEED_DEV_DATA=true (development database only).");
+  }
+  const demoPassword = process.env.SEED_DEMO_PASSWORD;
+  if (!demoPassword) throw new Error("SEED_DEMO_PASSWORD is required for the dev clinic accounts.");
+
+  const prisma = getPrisma();
+  const passwordHash = await hashPassword(demoPassword);
+
+  await signOutIfNotDemoRole(prisma, DEV_VISITOR.email, "USER");
+  await prisma.user.upsert({
+    where: { email: DEV_VISITOR.email },
+    update: { passwordHash, role: "USER", isVerified: true, deletedAt: null },
+    create: {
+      name: DEV_VISITOR.name,
+      email: DEV_VISITOR.email,
+      phone: DEV_VISITOR.phone,
+      passwordHash,
+      role: "USER",
+      isVerified: true,
+    },
+  });
+
+  for (const clinic of DEV_CLINICS) {
+    const org = await prisma.organization.upsert({
+      where: { slug: clinic.slug },
+      update: { name: clinic.name, deletedAt: null },
+      create: { name: clinic.name, slug: clinic.slug },
+    });
+
+    await signOutIfNotDemoRole(prisma, devOwnerEmail(clinic), "SERVICE_PROVIDER");
+    const owner = await prisma.user.upsert({
+      where: { email: devOwnerEmail(clinic) },
+      update: { passwordHash, role: "SERVICE_PROVIDER", isVerified: true, deletedAt: null },
+      create: {
+        name: `${clinic.name} owner (demo)`,
+        email: devOwnerEmail(clinic),
+        passwordHash,
+        role: "SERVICE_PROVIDER",
+        isVerified: true,
+      },
+    });
+    await prisma.serviceProviderProfile.upsert({
+      where: { userId: owner.id },
+      update: { organizationId: org.id, category: clinic.category, specialty: clinic.specialty },
+      create: { userId: owner.id, organizationId: org.id, category: clinic.category, specialty: clinic.specialty },
+    });
+
+    // Open/closed and the threshold are left alone after creation, so testing them survives a
+    // deploy. A location deleted while testing comes back, reopened (deleting also closes it).
+    const wasDeleted = await prisma.serviceLocation.findFirst({
+      where: { id: devLocationId(clinic), deletedAt: { not: null } },
+      select: { id: true },
+    });
+    const location = await prisma.serviceLocation.upsert({
+      where: { id: devLocationId(clinic) },
+      update: {
+        name: clinic.name,
+        address: devListingAddress(clinic),
+        deletedAt: null,
+        ...(wasDeleted ? { isQueueOpen: true } : {}),
+      },
+      create: {
+        id: devLocationId(clinic),
+        organizationId: org.id,
+        name: clinic.name,
+        address: devListingAddress(clinic),
+        timezone: "Asia/Kolkata",
+        isQueueOpen: true,
+        notifyThreshold: 2,
+      },
+    });
+
+    await signOutIfNotDemoRole(prisma, devDeskEmail(clinic), "OPERATOR");
+    const desk = await prisma.user.upsert({
+      where: { email: devDeskEmail(clinic) },
+      update: { passwordHash, role: "OPERATOR", isVerified: true, deletedAt: null },
+      create: {
+        name: `${clinic.name} front desk (demo)`,
+        email: devDeskEmail(clinic),
+        passwordHash,
+        role: "OPERATOR",
+        isVerified: true,
+      },
+    });
+    await prisma.locationOperator.upsert({
+      where: { locationId_userId: { locationId: location.id, userId: desk.id } },
+      update: { isActive: true },
+      create: { locationId: location.id, userId: desk.id, isActive: true },
+    });
+
+    // A few demo walk-ins, only while the queue is open and on a day nobody has joined yet. One statement, and
+    // skipDuplicates, so a real join arriving at the same moment can't fail the deploy.
+    const queueDate = getLocationQueueDate(location.timezone);
+    const entriesToday = await prisma.queueEntry.count({ where: { locationId: location.id, queueDate } });
+    if (location.isQueueOpen && entriesToday === 0) {
+      await prisma.queueEntry.createMany({
+        data: DEV_WALK_INS.map((walkIn, index) => ({
+          locationId: location.id,
+          patientName: walkIn.patientName,
+          phoneNumber: walkIn.phoneNumber,
+          smsConsent: false,
+          tokenNumber: index + 1,
+          queueDate,
+          entryType: "WALK_IN" as const,
+          status: "WAITING" as const,
+        })),
+        skipDuplicates: true,
+      });
+    }
+  }
+
+  console.log(`Seeded ${DEV_CLINICS.length} Goregaon East clinics for development.`);
+  await prisma.$disconnect();
+}
+
+main().catch((err) => {
+  console.error("Dev seed failed:", err);
+  process.exit(1);
+});

@@ -40,7 +40,10 @@ services:
   - type: web
     name: queue-manager-web-dev
     runtime: static
-    buildCommand: npm ci && npm run build --workspace=@qm/shared && npm run build:web --workspace=@qm/mobile
+    # The last step writes /version.json, so a deploy can be confirmed by commit.
+    buildCommand: >-
+      npm ci && npm run build --workspace=@qm/shared && npm run build:web --workspace=@qm/mobile
+      && printf '{"commit":"%s"}' "$RENDER_GIT_COMMIT" > apps/mobile/dist/version.json
     staticPublishPath: ./apps/mobile/dist
     autoDeployTrigger: commit
     domains:
@@ -63,9 +66,16 @@ services:
       - path: /*
         name: Referrer-Policy
         value: strict-origin-when-cross-origin
+      # QM-78: only this site's own scripts, fonts and images load, and only this API can be called.
+      # Styles need 'unsafe-inline': react-native-web and expo-font add <style> elements at runtime.
+      # Scripts stay strict (no inline, no eval). Checked against the built app; before changing a
+      # directive, repeat the check in docs/03-devops/Production-Deployment.md section 2b.
       - path: /*
         name: Content-Security-Policy
-        value: frame-ancestors 'none'
+        value: "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src https://api.dev.shubham-yadav.in; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000; includeSubDomains
       - path: /*
         name: X-Frame-Options
         value: DENY

@@ -1,17 +1,18 @@
-name: Migrate & Deploy (dev, then production)
+name: Migrate & Deploy (dev on merge, production on tag)
 
-# QM-84: every run migrates, seeds and deploys the development environment first
-# (api.dev.shubham-yadav.in, its own Neon database and Render workspace). Production runs only
-# if dev came up healthy on the same commit, so a broken migration or image stops at dev.
+# QM-87: a push to main migrates, seeds and deploys the development environment only
+# (api.dev.shubham-yadav.in, its own Neon database and Render workspace). Production changes only
+# when a version tag (vX.Y.Z) is pushed: the tag's commit must already be healthy on dev, then
+# production is migrated and the API and web app are deployed at exactly that commit.
 #
-# QM-61: the API never auto-deploys (render.yaml autoDeployTrigger: off). Every push to main that
-# can change the API migrates the database first, then deploys exactly that commit and waits until
-# production serves it, so new code never runs against an old schema and the next run can't start
-# its migration while older code is still live. Migrations must stay backward-compatible (expand,
-# then contract): the previous code keeps serving until the deploy finishes.
+# QM-61: the API never auto-deploys (render.yaml autoDeployTrigger: off). The database is migrated
+# first, then exactly that commit is deployed and the run waits until it is served, so new code
+# never runs against an old schema. Migrations must stay backward-compatible (expand, then
+# contract) across a whole release: the previous version keeps serving until the deploy finishes.
 on:
   push:
     branches: [main]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
     paths:
       - "apps/api/**"
       - "packages/shared/**"
@@ -25,7 +26,11 @@ on:
   workflow_dispatch:
     inputs:
       seed:
-        description: "Also seed production after migrating (dev is seeded on every run)"
+        description: "Production only (run from a version tag): also seed after migrating"
+        type: boolean
+        default: false
+      production_down:
+        description: "Production only: the API is down and cannot report its version; skip the older-version check"
         type: boolean
         default: false
 
@@ -34,6 +39,7 @@ permissions:
 
 env:
   API_HEALTH_URL: https://queue-manager-api-q4co.onrender.com/api/v1/health
+  WEB_VERSION_URL: https://queue-manager-web-q4co.onrender.com/version.json
   DEV_API_HEALTH_URL: https://api.dev.shubham-yadav.in/api/v1/health
   # Must match the push paths above: what can change the API image or its schema.
   API_PATHS: apps/api packages/shared package.json package-lock.json tsconfig.base.json .dockerignore render.yaml render.dev.yaml
@@ -62,7 +68,6 @@ jobs:
           DEV_DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
           RENDER_DEV_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEV_DEPLOY_HOOK_URL }}
           DEV_SEED_DEMO_PASSWORD: ${{ secrets.DEV_SEED_DEMO_PASSWORD }}
-          SEED: ${{ inputs.seed }}
         run: |
           if [ -z "${DEV_DATABASE_URL}" ] || [ -z "${DEV_SEED_DEMO_PASSWORD}" ]; then
             echo "::error::DEV_DATABASE_URL and DEV_SEED_DEMO_PASSWORD secrets are required (QM-84)."
@@ -76,11 +81,6 @@ jobs:
           git fetch --quiet origin main
           TIP="$(git rev-parse origin/main)"
           if [ "${TIP}" != "${GITHUB_SHA}" ] && ! git diff --quiet "${GITHUB_SHA}" "${TIP}" -- ${API_PATHS}; then
-            if [ "${SEED}" = "true" ]; then
-              # A requested production seed must never be dropped quietly (same rule as below).
-              echo "::error::main (${TIP}) has moved on with API changes; re-run the seed dispatch from the latest main."
-              exit 1
-            fi
             echo "::notice::Superseded: main (${TIP}) has newer API changes; its own run deploys them. Skipping."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
@@ -103,10 +103,13 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
           SEED_DEMO_PASSWORD: ${{ secrets.DEV_SEED_DEMO_PASSWORD }}
+          # Opt-in for the dev-only clinic data (QM-85). Never set this in the production job.
+          SEED_DEV_DATA: "true"
         run: |
           npm run db:deploy --workspace=@qm/api
-          # Safe to repeat on any day: keeps the demo clinic and accounts present, and adds today's demo entries if their tokens are free.
-          npm run db:seed --workspace=@qm/api
+          # Dev holds only the Goregaon East clinics, their demo staff and one demo visitor
+          # (QM-85). Safe to repeat on any day; it does not run the production demo seed.
+          npm run db:seed:dev --workspace=@qm/api
 
       - name: Deploy this exact commit to dev
         if: steps.preflight.outputs.skip == 'false'
@@ -138,22 +141,19 @@ jobs:
             fi
             sleep 30
           done
-          echo "::error::Dev did not become healthy on ${GITHUB_SHA} within 30 minutes; production was not touched."
+          echo "::error::Dev did not become healthy on ${GITHUB_SHA} within 30 minutes."
           exit 1
 
-  migrate-and-deploy:
-    # Production only after dev is healthy on this commit (QM-84).
-    needs: dev
-    # Only ever migrate production from main (never from a branch dispatch).
-    if: github.ref == 'refs/heads/main'
-    # Job-level, so a skipped branch dispatch never joins (and replaces) a pending main run.
-    # One production deploy at a time; never cancel a run mid-migration. A newer pending run may
-    # replace an older pending one, which is fine: the newer commit contains the older one's changes.
+  production:
+    # QM-87: production deploys only from a version tag (a push of vX.Y.Z, or a manual run started
+    # from that tag). Merges to main never reach this job.
+    if: startsWith(github.ref, 'refs/tags/v')
+    # One production deploy at a time; never cancel a run mid-migration.
     concurrency:
       group: production-migrate-deploy
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 100
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -161,71 +161,125 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Preflight (secrets, and skip if a newer API change is on main)
-        id: preflight
+      - name: Preflight (secrets, tag is on main, not a rollback)
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          RENDER_WEB_DEPLOY_HOOK_URL: ${{ secrets.RENDER_WEB_DEPLOY_HOOK_URL }}
+          SEED_DEMO_PASSWORD: ${{ secrets.SEED_DEMO_PASSWORD }}
           SEED: ${{ inputs.seed }}
+          PRODUCTION_DOWN: ${{ inputs.production_down }}
         run: |
-          # Check every secret before touching the database, so a missing hook can never leave the
+          # Releases are vX.Y.Z only (a manual run can be started from any ref).
+          if ! printf '%s' "${GITHUB_REF_NAME}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::${GITHUB_REF_NAME} is not a vX.Y.Z release tag."
+            exit 1
+          fi
+          # Check everything before touching the database, so a missing hook can never leave the
           # schema migrated with nothing deployed.
           if [ -z "${DATABASE_URL}" ]; then
             echo "::error::DATABASE_URL secret is not set; refusing to deploy without migrating."
             exit 1
           fi
-          HOOK_URL="$(printf '%s' "${RENDER_DEPLOY_HOOK_URL}" | tr -d '[:space:]')"
-          case "${HOOK_URL}" in
-            https://api.render.com/deploy/*) ;;
-            *) echo "::error::RENDER_DEPLOY_HOOK_URL is missing or not a Render deploy hook URL."; exit 1 ;;
-          esac
-          # A re-run of an old run, or a run that waited behind newer merges, must not roll the API
-          # back: if main has moved on with API changes, that newer run deploys instead.
+          for NAME in RENDER_DEPLOY_HOOK_URL RENDER_WEB_DEPLOY_HOOK_URL; do
+            HOOK_URL="$(printf '%s' "${!NAME}" | tr -d '[:space:]')"
+            case "${HOOK_URL}" in
+              https://api.render.com/deploy/*) ;;
+              *) echo "::error::${NAME} is missing or not a Render deploy hook URL."; exit 1 ;;
+            esac
+          done
+          # Public repo: never seed production with the default demo password.
+          if [ "${SEED}" = "true" ] && [ -z "${SEED_DEMO_PASSWORD}" ]; then
+            echo "::error::SEED_DEMO_PASSWORD secret is required to seed production."
+            exit 1
+          fi
+          # Only released history: the tag must point at a commit that is on main.
           git fetch --quiet origin main
-          TIP="$(git rev-parse origin/main)"
-          if [ "${TIP}" != "${GITHUB_SHA}" ] && ! git diff --quiet "${GITHUB_SHA}" "${TIP}" -- ${API_PATHS}; then
-            if [ "${SEED}" = "true" ]; then
-              # A requested seed must never be dropped quietly.
-              echo "::error::main (${TIP}) has moved on with API changes; re-run the seed dispatch from the latest main."
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+            echo "::error::${GITHUB_REF_NAME} (${GITHUB_SHA}) is not on main; refusing to deploy it."
+            exit 1
+          fi
+          # Never roll back by tag: the database may already be ahead of an older version. The
+          # check fails closed: a sleeping free instance can take over a minute to answer, so ask
+          # for up to 5 minutes, and refuse to release if production's version stays unknown.
+          LIVE=""
+          DEADLINE=$((SECONDS + 300))
+          while [ -z "${LIVE}" ] && [ "${SECONDS}" -lt "${DEADLINE}" ]; do
+            LIVE="$(curl -fsS --connect-timeout 10 --max-time 90 "${API_HEALTH_URL}" | jq -r '.commit // empty' 2>/dev/null || true)"
+            [ -n "${LIVE}" ] || sleep 15
+          done
+          if [ "${PRODUCTION_DOWN}" = "true" ]; then
+            echo "::warning::Older-version check skipped by request (production reports: ${LIVE:-unknown})."
+          elif [ -z "${LIVE}" ]; then
+            echo "::error::Production did not report its version, so this release can't be checked against it. If production is down, start this workflow manually from the tag with production_down ticked."
+            exit 1
+          elif [ "${LIVE}" != "${GITHUB_SHA}" ]; then
+            if ! git cat-file -e "${LIVE}^{commit}" 2>/dev/null; then
+              echo "::error::Production runs ${LIVE}, which is not a commit on main; refusing to release over it."
               exit 1
             fi
-            echo "::notice::Superseded: main (${TIP}) has newer API changes; its own run deploys them. Skipping."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
+            if git merge-base --is-ancestor "${GITHUB_SHA}" "${LIVE}"; then
+              echo "::error::Production already runs ${LIVE}, which is newer than ${GITHUB_REF_NAME}. Roll back with Render or a revert, not an older tag."
+              exit 1
+            fi
           fi
+          echo "Production reports: ${LIVE:-unknown}. Releasing ${GITHUB_REF_NAME} (${GITHUB_SHA})."
+
+      - name: Wait until dev is healthy on this release
+        run: |
+          # The release must have run on dev first. Dev deploys only on API changes, so it may sit
+          # on an earlier commit when everything since then left the API untouched; it may also
+          # have moved past the tag, which still means this commit went through dev.
+          DEADLINE=$((SECONDS + 1800))
+          while [ "${SECONDS}" -lt "${DEADLINE}" ]; do
+            # Dev may be on a commit merged after this job checked out.
+            git fetch --quiet origin main || true
+            DEV="$(curl -fsS --connect-timeout 10 --max-time 60 "${DEV_API_HEALTH_URL}" | jq -r '.commit // empty' 2>/dev/null || true)"
+            COVERED=no
+            if [ -n "${DEV}" ] && git cat-file -e "${DEV}^{commit}" 2>/dev/null; then
+              if git merge-base --is-ancestor "${GITHUB_SHA}" "${DEV}"; then
+                COVERED=yes
+              elif git merge-base --is-ancestor "${DEV}" "${GITHUB_SHA}" \
+                && git diff --quiet "${DEV}" "${GITHUB_SHA}" -- ${API_PATHS}; then
+                COVERED=yes
+              fi
+            fi
+            if [ "${COVERED}" = "yes" ]; then
+              READY="$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 "${DEV_API_HEALTH_URL}/ready" || true)"
+              if [ "${READY}" = "200" ]; then
+                echo "Dev serves ${DEV}, which covers ${GITHUB_SHA}, and its database is reachable."
+                exit 0
+              fi
+              echo "Dev covers this release but /health/ready returned ${READY} [${SECONDS}s]"
+            else
+              echo "Waiting for dev to deploy this release (dev reports: ${DEV:-unknown}) [${SECONDS}s]"
+            fi
+            sleep 30
+          done
+          echo "::error::Dev was not healthy on ${GITHUB_SHA} within 30 minutes; production was not touched. Check the dev run for this commit, then re-run this job."
+          exit 1
 
       - name: Setup Node.js
-        if: steps.preflight.outputs.skip == 'false'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: ".nvmrc"
           cache: "npm"
 
       - name: Install dependencies
-        if: steps.preflight.outputs.skip == 'false'
         run: npm ci
 
       - name: Run Prisma migrations against Neon PostgreSQL
-        if: steps.preflight.outputs.skip == 'false'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           SEED_DEMO_PASSWORD: ${{ secrets.SEED_DEMO_PASSWORD }}
           SEED: ${{ inputs.seed }}
         run: |
-          # Public repo: never seed production with the default demo password.
-          # Checked before migrating so a refused seed leaves no partial run.
-          if [ "${SEED}" = "true" ] && [ -z "${SEED_DEMO_PASSWORD}" ]; then
-            echo "::error::SEED_DEMO_PASSWORD secret is required to seed production."
-            exit 1
-          fi
           npm run db:deploy --workspace=@qm/api
           if [ "${SEED}" = "true" ]; then
             npm run db:seed --workspace=@qm/api
           fi
 
-      - name: Deploy this exact commit to Render
-        if: steps.preflight.outputs.skip == 'false'
+      - name: Deploy this exact commit to the production API
         env:
           RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
         run: |
@@ -234,21 +288,47 @@ jobs:
           # The hook URL already carries ?key=..., so ref is joined with & (Render's documented form).
           case "${HOOK_URL}" in *\?*) SEP='&' ;; *) SEP='?' ;; esac
           curl -fsS -X POST "${HOOK_URL}${SEP}ref=${GITHUB_SHA}" > /dev/null
-          echo "Render deploy hook triggered for ${GITHUB_SHA}."
+          echo "API deploy hook triggered for ${GITHUB_SHA}."
 
-      - name: Wait until production serves this commit
-        if: steps.preflight.outputs.skip == 'false'
+      - name: Wait until the production API serves this commit
         run: |
           # /health reports Render's RENDER_GIT_COMMIT. A failed build or health check never reaches
           # this commit, so the run turns red instead of passing silently.
-          for i in $(seq 1 60); do
-            LIVE="$(curl -fsS --max-time 20 "${API_HEALTH_URL}" | jq -r '.commit // empty' 2>/dev/null || true)"
+          DEADLINE=$((SECONDS + 1800))
+          while [ "${SECONDS}" -lt "${DEADLINE}" ]; do
+            LIVE="$(curl -fsS --connect-timeout 10 --max-time 60 "${API_HEALTH_URL}" | jq -r '.commit // empty' 2>/dev/null || true)"
             if [ "${LIVE}" = "${GITHUB_SHA}" ]; then
-              echo "Production is serving ${GITHUB_SHA}."
+              echo "The production API is serving ${GITHUB_SHA}."
               exit 0
             fi
-            echo "Waiting for ${GITHUB_SHA} (production reports: ${LIVE:-unknown}) [${i}/60]"
+            echo "Waiting for ${GITHUB_SHA} (production reports: ${LIVE:-unknown}) [${SECONDS}s]"
             sleep 30
           done
-          echo "::error::Production did not start serving ${GITHUB_SHA} within 30 minutes. The schema is migrated; check the Render deploy logs."
+          echo "::error::The production API did not start serving ${GITHUB_SHA} within 30 minutes. The schema is migrated; check the Render deploy logs."
+          exit 1
+
+      - name: Deploy this exact commit to the production web app
+        env:
+          RENDER_WEB_DEPLOY_HOOK_URL: ${{ secrets.RENDER_WEB_DEPLOY_HOOK_URL }}
+        run: |
+          # After the API, so the new web app never calls an API that is still the old version.
+          HOOK_URL="$(printf '%s' "${RENDER_WEB_DEPLOY_HOOK_URL}" | tr -d '[:space:]')"
+          case "${HOOK_URL}" in *\?*) SEP='&' ;; *) SEP='?' ;; esac
+          curl -fsS -X POST "${HOOK_URL}${SEP}ref=${GITHUB_SHA}" > /dev/null
+          echo "Web deploy hook triggered for ${GITHUB_SHA}."
+
+      - name: Wait until the production web app serves this commit
+        run: |
+          # The web build writes /version.json with Render's RENDER_GIT_COMMIT (render.yaml).
+          DEADLINE=$((SECONDS + 1200))
+          while [ "${SECONDS}" -lt "${DEADLINE}" ]; do
+            LIVE="$(curl -fsS --connect-timeout 10 --max-time 30 "${WEB_VERSION_URL}?t=${SECONDS}" | jq -r '.commit // empty' 2>/dev/null || true)"
+            if [ "${LIVE}" = "${GITHUB_SHA}" ]; then
+              echo "The production web app is serving ${GITHUB_SHA}."
+              exit 0
+            fi
+            echo "Waiting for the web app (reports: ${LIVE:-unknown}) [${SECONDS}s]"
+            sleep 20
+          done
+          echo "::error::The production web app did not start serving ${GITHUB_SHA} within 20 minutes. The API is already on this commit; check the Render static site deploy."
           exit 1
