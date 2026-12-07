@@ -127,6 +127,7 @@ describe("GET /api/v1/insights", () => {
       onlineCount: 2,
       noShowCount: 1,
       cancelledCount: 1,
+      expiredCount: 0,
       noShowRate: 0.25,
       avgWaitMinutes: 15,
     });
@@ -168,6 +169,7 @@ describe("GET /api/v1/insights", () => {
       onlineCount: 0,
       noShowCount: 0,
       cancelledCount: 0,
+      expiredCount: 0,
       noShowRate: 0,
       avgWaitMinutes: null,
     });
@@ -236,6 +238,7 @@ describe("GET /api/v1/insights", () => {
       onlineCount: 2,
       noShowCount: 0,
       cancelledCount: 0,
+      expiredCount: 0,
       noShowRate: 0,
       avgWaitMinutes: 0,
     });

@@ -38,6 +38,7 @@ enum QueueStatus {
   COMPLETED
   CANCELLED
   NO_SHOW
+  EXPIRED   // not reached before the clinic day ended (QM-62)
 }
 
 enum EntryType {

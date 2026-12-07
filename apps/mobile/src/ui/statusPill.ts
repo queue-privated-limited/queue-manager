@@ -25,6 +25,7 @@ const STATUS: Record<QueueStatus, { label: string; tone: PillTone }> = {
   COMPLETED: { label: "Done", tone: "done" },
   CANCELLED: { label: "Left queue", tone: "done" },
   NO_SHOW: { label: "No-show", tone: "danger" },
+  EXPIRED: { label: "Day closed", tone: "done" },
 };
 
 /** Sentence-case label and accessible colours for a queue status (QM-52). */

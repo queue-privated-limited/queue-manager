@@ -9,6 +9,7 @@ export const ALLOWED_DESK_TRANSITIONS: Record<QueueStatus, DeskTargetStatus[]> =
   COMPLETED: [],
   NO_SHOW: [],
   CANCELLED: [],
+  EXPIRED: [],
 };
 
 export function canTransitionDeskStatus(
