@@ -53,7 +53,7 @@ The API **never auto-deploys** (`autoDeployTrigger: "off"` in `render.yaml`). In
 3. **Deploy.** Calls the Render deploy hook with `&ref=<that commit>`, so exactly the migrated commit goes live.
 4. **Wait.** Polls `/api/v1/health` until it reports that commit (from Render's `RENDER_GIT_COMMIT`). If the build or health check fails, the run turns red within 30 minutes instead of passing silently.
 
-Only one run executes at a time, and none is cancelled mid-migration. A newer pending run may replace an older pending one, which is fine, because the newer commit contains the older one's changes. The static web app has no migrations and still deploys on every push (`autoDeployTrigger: commit`).
+Each environment deploys one run at a time, and none is cancelled mid-migration; a newer run's dev job may overlap an older run's production job, which only changes dev. A newer pending run may replace an older pending one in either stage, which is fine, because the newer commit contains the older one's changes. The dev job has the same superseded skip as production. The static web app has no migrations and still deploys on every push (`autoDeployTrigger: commit`).
 
 **Migration rule (expand, then contract).** The previous API version keeps serving between the migration and the deploy, so every migration must work with both versions:
 - Add columns as nullable or with a default; add tables freely.
@@ -64,7 +64,7 @@ Only one run executes at a time, and none is cancelled mid-migration. A newer pe
 - A red run *after* the migrate step means the schema is ahead of the code. Fix forward quickly: the old code is still serving against the new schema, which is fine only if the migration was backward-compatible.
 - After changing `render.yaml`, confirm in the Render dashboard that the API's Auto-Deploy is **Off** and the web app's is **On Commit** (Blueprint sync).
 
-To re-run, or to seed demo data (`seed: true`, needs `SEED_DEMO_PASSWORD`), start the workflow manually from the Actions tab, on `main`. Runs from other branches are skipped. A seed run fails, rather than silently skipping, if `main` moved on with API changes while it waited; dispatch it again from the latest `main`. To run migrations locally:
+Dev is seeded on every run (it needs the `DEV_SEED_DEMO_PASSWORD` secret each time); the `seed` input only adds a **production** seed. To re-run, or to seed production demo data (`seed: true`, needs `SEED_DEMO_PASSWORD`), start the workflow manually from the Actions tab, on `main`. Runs from other branches are skipped. A seed run fails, rather than silently skipping, if `main` moved on with API changes while it waited; dispatch it again from the latest `main`. If a push lands while a seed run is still queued, GitHub cancels the queued run (it shows as cancelled, not green): dispatch it again. To run migrations locally:
 
 ```bash
 DATABASE_URL="postgresql://..." npm run db:deploy --workspace=@qm/api

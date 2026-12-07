@@ -25,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       seed:
-        description: "Run prisma db seed after migrations (idempotent)"
+        description: "Also seed production after migrating (dev is seeded on every run)"
         type: boolean
         default: false
 
@@ -62,6 +62,7 @@ jobs:
           DEV_DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
           RENDER_DEV_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEV_DEPLOY_HOOK_URL }}
           DEV_SEED_DEMO_PASSWORD: ${{ secrets.DEV_SEED_DEMO_PASSWORD }}
+          SEED: ${{ inputs.seed }}
         run: |
           if [ -z "${DEV_DATABASE_URL}" ] || [ -z "${DEV_SEED_DEMO_PASSWORD}" ]; then
             echo "::error::DEV_DATABASE_URL and DEV_SEED_DEMO_PASSWORD secrets are required (QM-84)."
@@ -75,6 +76,11 @@ jobs:
           git fetch --quiet origin main
           TIP="$(git rev-parse origin/main)"
           if [ "${TIP}" != "${GITHUB_SHA}" ] && ! git diff --quiet "${GITHUB_SHA}" "${TIP}" -- ${API_PATHS}; then
+            if [ "${SEED}" = "true" ]; then
+              # A requested production seed must never be dropped quietly (same rule as below).
+              echo "::error::main (${TIP}) has moved on with API changes; re-run the seed dispatch from the latest main."
+              exit 1
+            fi
             echo "::notice::Superseded: main (${TIP}) has newer API changes; its own run deploys them. Skipping."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
@@ -99,7 +105,7 @@ jobs:
           SEED_DEMO_PASSWORD: ${{ secrets.DEV_SEED_DEMO_PASSWORD }}
         run: |
           npm run db:deploy --workspace=@qm/api
-          # Idempotent (upserts): keeps the demo clinic and accounts present on every deploy.
+          # Safe to repeat on any day: keeps the demo clinic, accounts and today's demo queue present.
           npm run db:seed --workspace=@qm/api
 
       - name: Deploy this exact commit to dev
@@ -116,17 +122,19 @@ jobs:
         if: steps.preflight.outputs.skip == 'false'
         run: |
           # The free dev instance may be asleep: the first requests wake it (30-60s).
-          for i in $(seq 1 60); do
-            LIVE="$(curl -fsS --max-time 60 "${DEV_API_HEALTH_URL}" | jq -r '.commit // empty' 2>/dev/null || true)"
+          # A deadline, not a loop count: slow requests must not stretch past the job timeout.
+          DEADLINE=$((SECONDS + 1800))
+          while [ "${SECONDS}" -lt "${DEADLINE}" ]; do
+            LIVE="$(curl -fsS --connect-timeout 10 --max-time 60 "${DEV_API_HEALTH_URL}" | jq -r '.commit // empty' 2>/dev/null || true)"
             if [ "${LIVE}" = "${GITHUB_SHA}" ]; then
-              READY="$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "${DEV_API_HEALTH_URL}/ready" || true)"
+              READY="$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 "${DEV_API_HEALTH_URL}/ready" || true)"
               if [ "${READY}" = "200" ]; then
                 echo "Dev is serving ${GITHUB_SHA} and its database is reachable."
                 exit 0
               fi
-              echo "Dev serves ${GITHUB_SHA} but /health/ready returned ${READY} [${i}/60]"
+              echo "Dev serves ${GITHUB_SHA} but /health/ready returned ${READY} [${SECONDS}s]"
             else
-              echo "Waiting for dev to serve ${GITHUB_SHA} (dev reports: ${LIVE:-unknown}) [${i}/60]"
+              echo "Waiting for dev to serve ${GITHUB_SHA} (dev reports: ${LIVE:-unknown}) [${SECONDS}s]"
             fi
             sleep 30
           done
