@@ -65,7 +65,7 @@ export function QueueDayControls({
       const data = (await res.json()) as { location: ServiceLocationDto; expired?: number };
       const message = action === "close-day" ? closeDayMessage(data.expired ?? 0) : "Reopened. Visitors can join again.";
       setConfirming(false);
-      setResult({ state: action === "close-day" ? "closedForToday" : "open", text: message });
+      setResult({ state: queueDayStatus(data.location).state, text: message });
       announce(message);
       onChanged(data.location);
     } catch {
@@ -86,10 +86,11 @@ export function QueueDayControls({
       {region}
       <View style={styles.row}>
         <Text style={[styles.status, status.state !== "open" && styles.statusClosed]}>{result?.state === status.state ? result.text : status.text}</Text>
-        {status.state === "open" && !confirming ? (
+        {/* Offered even while the provider's switch is off, so the tickets still waiting can be closed out. */}
+        {!location.closedForToday && !confirming ? (
           <Button label="Close day" variant="secondary" onPress={() => setConfirming(true)} />
         ) : null}
-        {status.state === "closedForToday" ? (
+        {location.closedForToday ? (
           <Button label="Reopen" loadingLabel="Reopening..." loading={busy} onPress={() => void send("reopen")} />
         ) : null}
       </View>
@@ -102,11 +103,11 @@ export function QueueDayControls({
         </Text>
       ) : null}
 
-      {status.state === "open" && confirming ? (
-        <View style={styles.confirm} accessibilityRole="alert">
-          <Text style={styles.confirmText}>
+      {!location.closedForToday && confirming ? (
+        <View style={styles.confirm}>
+          <Text style={styles.confirmText} accessibilityRole="alert">
             Close for today? {waiting} will lose their place, and no one new can join until tomorrow. The patient being
-            seen is not affected. You can reopen at any time.
+            seen is not affected. You can reopen later, but places that were lost are not given back.
           </Text>
           <View style={styles.actions}>
             <Button

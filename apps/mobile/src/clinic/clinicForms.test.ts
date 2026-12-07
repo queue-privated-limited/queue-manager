@@ -17,6 +17,15 @@ describe("buildLocationRequest", () => {
     });
   });
 
+  it("falls back to the API's default time zone when the device's can't be used", () => {
+    for (const timezone of [undefined, "Not/AZone"]) {
+      expect(buildLocationRequest(form(), { mode: "create", timezone })).toEqual({
+        ok: true,
+        body: { name: "Andheri West OPD", notifyThreshold: 2, timezone: "Asia/Kolkata" },
+      });
+    }
+  });
+
   it("clears the address on edit when it is emptied, and never changes the time zone", () => {
     expect(buildLocationRequest(form({ address: "  " }), { mode: "update" })).toEqual({
       ok: true,

@@ -124,10 +124,13 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           if (queueRequests.isCurrent(request)) setQueueError(message);
           return;
         }
-        const liveData = (await liveRes.json()) as { entries: QueueEntryDto[]; missed?: MissedEntry[] };
+        const liveData = (await liveRes.json()) as { entries: QueueEntryDto[]; missed?: MissedEntry[]; location?: ServiceLocationDto };
         if (!queueRequests.isCurrent(request)) return;
         setEntries(liveData.entries ?? []);
         setMissed(liveData.missed ?? []);
+        // QM-67: another desk or the Clinic tab may have closed or reopened the day.
+        const fresh = liveData.location;
+        if (fresh) setLocations((list) => list.map((l) => (l.id === fresh.id ? fresh : l)));
         setQueueLoaded(true);
         setQueueError(null);
       } catch {

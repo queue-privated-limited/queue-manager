@@ -50,7 +50,11 @@ export function buildLocationRequest(
       ? CreateLocationRequestSchema.pick({ name: true, address: true, notifyThreshold: true, timezone: true }).safeParse({
           ...fields,
           ...(address ? { address } : {}),
-          timezone: target.timezone,
+          // A zone the API wouldn't accept is left out (the API's default applies): the form has
+          // no time zone field, so the owner could not correct it.
+          ...(CreateLocationRequestSchema.shape.timezone.safeParse(target.timezone).success
+            ? { timezone: target.timezone }
+            : {}),
         })
       : UpdateLocationRequestSchema.safeParse({ ...fields, address: address || null });
 
