@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { upsertWithKnownPassword } from "../src/lib/auth/accountPassword";
 import { hashPassword, verifyPassword } from "../src/lib/auth/password";
 import {
   DEV_CLINICS,
@@ -58,14 +59,13 @@ async function main() {
   const passwordHash = await hashPassword(demoPassword);
 
   await signOutUnlessDemoAccount(prisma, DEV_VISITOR.email, "USER", demoPassword);
-  await prisma.user.upsert({
-    where: { email: DEV_VISITOR.email },
-    update: { passwordHash, role: "USER", isVerified: true, deletedAt: null },
+  await upsertWithKnownPassword(prisma, {
+    email: DEV_VISITOR.email,
+    hash: passwordHash,
+    update: { role: "USER", isVerified: true, deletedAt: null },
     create: {
       name: DEV_VISITOR.name,
-      email: DEV_VISITOR.email,
       phone: DEV_VISITOR.phone,
-      passwordHash,
       role: "USER",
       isVerified: true,
     },
@@ -79,13 +79,12 @@ async function main() {
     });
 
     await signOutUnlessDemoAccount(prisma, devOwnerEmail(clinic), "SERVICE_PROVIDER", demoPassword);
-    const owner = await prisma.user.upsert({
-      where: { email: devOwnerEmail(clinic) },
-      update: { passwordHash, role: "SERVICE_PROVIDER", isVerified: true, deletedAt: null },
+    const owner = await upsertWithKnownPassword(prisma, {
+      email: devOwnerEmail(clinic),
+      hash: passwordHash,
+      update: { role: "SERVICE_PROVIDER", isVerified: true, deletedAt: null },
       create: {
         name: `${clinic.name} owner (demo)`,
-        email: devOwnerEmail(clinic),
-        passwordHash,
         role: "SERVICE_PROVIDER",
         isVerified: true,
       },
@@ -122,13 +121,12 @@ async function main() {
     });
 
     await signOutUnlessDemoAccount(prisma, devDeskEmail(clinic), "OPERATOR", demoPassword);
-    const desk = await prisma.user.upsert({
-      where: { email: devDeskEmail(clinic) },
-      update: { passwordHash, role: "OPERATOR", isVerified: true, deletedAt: null, operatorOrganizationId: org.id },
+    const desk = await upsertWithKnownPassword(prisma, {
+      email: devDeskEmail(clinic),
+      hash: passwordHash,
+      update: { role: "OPERATOR", isVerified: true, deletedAt: null, operatorOrganizationId: org.id },
       create: {
         name: `${clinic.name} front desk (demo)`,
-        email: devDeskEmail(clinic),
-        passwordHash,
         role: "OPERATOR",
         isVerified: true,
         operatorOrganizationId: org.id,

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { ForgotPasswordRequestSchema } from "@qm/shared";
+import { lockUserRow } from "@/lib/account/lockUser";
 import { issuePasswordToken } from "@/lib/auth/passwordToken";
 import { buildPasswordResetEmail, RESET_LINK_MINUTES } from "@/lib/email/passwordReset";
 import { sendEmail } from "@/lib/email/resend";
@@ -29,8 +30,18 @@ export async function POST(request: Request) {
     ? await prisma.user.findUnique({ where: { email: body.data.email } })
     : null;
 
-  if (user && !user.deletedAt) {
-    const rawToken = await issuePasswordToken(prisma, user.id, RESET_TTL_MS);
+  // Under the account's row lock, like every other change to its links (QM-67): an unused invite
+  // account can be deleted at any moment, and that must not turn this answer into an error.
+  const rawToken =
+    user && !user.deletedAt
+      ? await prisma.$transaction(async (tx) => {
+          await lockUserRow(tx, user.id);
+          const stillThere = await tx.user.findUnique({ where: { id: user.id }, select: { id: true } });
+          return stillThere ? issuePasswordToken(tx, user.id, RESET_TTL_MS) : null;
+        })
+      : null;
+
+  if (user && rawToken) {
     // QM-56: email the one-time link. Not awaited, so the slow part (the call to Resend) doesn't
     // make a real account answer noticeably slower than an unknown one. Never return or log rawToken.
     const email = buildPasswordResetEmail({ to: user.email, token: rawToken });

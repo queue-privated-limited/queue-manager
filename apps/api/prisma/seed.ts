@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { upsertWithKnownPassword } from "../src/lib/auth/accountPassword";
 import { hashPassword } from "../src/lib/auth/password";
 import { operatorOwner } from "../src/lib/operators/operators";
 import { getPrisma } from "../src/lib/prisma";
@@ -18,13 +19,12 @@ async function main() {
     },
   });
 
-  const providerUser = await prisma.user.upsert({
-    where: { email: "provider@rohikar-clinic.example" },
-    update: { passwordHash },
+  const providerUser = await upsertWithKnownPassword(prisma, {
+    email: "provider@rohikar-clinic.example",
+    hash: passwordHash,
+    update: {},
     create: {
       name: "Dr. Rohikar",
-      email: "provider@rohikar-clinic.example",
-      passwordHash,
       role: "SERVICE_PROVIDER",
       isVerified: true,
     },
@@ -67,13 +67,12 @@ async function main() {
     }
   }
 
-  const operatorUser = await prisma.user.upsert({
-    where: { email: operatorEmail },
-    update: { passwordHash },
+  const operatorUser = await upsertWithKnownPassword(prisma, {
+    email: operatorEmail,
+    hash: passwordHash,
+    update: {},
     create: {
       name: "Front Desk Operator",
-      email: operatorEmail,
-      passwordHash,
       role: "OPERATOR",
       isVerified: true,
       operatorOrganizationId: org.id,
@@ -95,13 +94,12 @@ async function main() {
     },
   });
 
-  const demoUser = await prisma.user.upsert({
-    where: { email: "rohit@example.com" },
-    update: { passwordHash },
+  const demoUser = await upsertWithKnownPassword(prisma, {
+    email: "rohit@example.com",
+    hash: passwordHash,
+    update: {},
     create: {
       name: "Rohit",
-      email: "rohit@example.com",
-      passwordHash,
       phone: "+919876543210",
       role: "USER",
       isVerified: true,

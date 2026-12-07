@@ -79,7 +79,7 @@ model User {
   phone        String?   // E.164 (QM-33). Required at USER self-registration (QM-30); optional for providers/operators
   role         Role      @default(USER)
   isVerified   Boolean   @default(false)
-  pendingInviteAt DateTime? // QM-67: invited operator who has not set a password yet; cleared by reset-password
+  pendingInviteAt DateTime? // QM-67: invited operator who has not set a password yet; cleared whenever a known password is written
   operatorOrganizationId String? // QM-67: the organization an OPERATOR account belongs to (the one that invited it); FK to Organization, SetNull
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt

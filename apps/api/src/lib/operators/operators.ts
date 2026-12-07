@@ -1,11 +1,14 @@
 import type { InviteOutcome, OperatorDto, OperatorStatus } from "@qm/shared";
 import type { Prisma, PrismaClient } from "../../../generated/prisma/client";
+import { deleteAccountData } from "../account/deleteAccount";
 import { lockUserRow } from "../account/lockUser";
+import { unknownPassword } from "../auth/accountPassword";
 import { hashPassword, generateOpaqueToken } from "../auth/password";
-import { issuePasswordToken, retirePasswordTokens } from "../auth/passwordToken";
+import { issuePasswordToken, retirePasswordToken, retirePasswordTokens } from "../auth/passwordToken";
 import { buildOperatorInviteEmail, INVITE_TTL_MS } from "../email/operatorInvite";
 import { sendEmail } from "../email/resend";
 import { isUniqueConstraintError } from "../prismaErrors";
+import { workingAssignmentWhere, workingOperatorsWhere } from "../queue/access";
 
 /** The user columns an operator row is built from; the token filter is "a link that still works". */
 function operatorUserSelect(now: Date) {
@@ -38,11 +41,11 @@ export function toOperatorDto(user: OperatorUserRow): OperatorDto {
 /** The operators who can run this location's queue now (removed ones are left out). */
 export async function listLocationOperators(
   prisma: PrismaClient,
-  locationId: string,
+  location: { id: string; organizationId: string },
   now: Date = new Date(),
 ): Promise<OperatorDto[]> {
   const rows = await prisma.locationOperator.findMany({
-    where: { locationId, isActive: true, user: { deletedAt: null } },
+    where: workingOperatorsWhere(location),
     select: { user: { select: operatorUserSelect(now) } },
     orderBy: { user: { name: "asc" } },
   });
@@ -172,9 +175,8 @@ export async function inviteOperator(
           data: {
             name,
             email,
-            passwordHash: unusablePasswordHash!,
+            ...unknownPassword(unusablePasswordHash!, now),
             role: "OPERATOR",
-            pendingInviteAt: now,
             operatorOrganizationId: organizationId,
           },
         }));
@@ -226,9 +228,10 @@ export async function inviteOperator(
   const sent = message ? await sendEmail(message) : ({ ok: false, error: "EMAIL_NOT_CONFIGURED (WEB_APP_URL)" } as const);
   if (sent.ok) return { ok: true, operator, outcome: "INVITE_SENT" };
 
-  // Nobody received the link, so it must not stay usable or show as a pending invite.
+  // Nobody received the link, so it must not stay usable or show as a pending invite. Only this
+  // link: one the invitee asked for themselves in the meantime is theirs to use.
   console.warn(`[invite-operator] invite email not sent: ${sent.error}`);
-  await retirePasswordTokens(prisma, operator.id);
+  await retirePasswordToken(prisma, rawToken);
   return {
     ok: true,
     operator: { ...operator, status: "INVITE_EXPIRED" },
@@ -242,8 +245,10 @@ export async function inviteOperator(
  * are not an active operator there. Access ends at once because every staff check reads
  * `isActive`; the caller then ends their open stream with `publishStaffAccessRevoked`.
  *
- * An account that never set a password and has no assignment left is deleted: its invite link
- * must not work any more, and the address is free again for its real owner to register.
+ * An account that never set a password and has no working assignment left (active, at a location
+ * that still exists, in its own organization) is deleted the way any account is
+ * (`deleteAccountData`): its invite link must not work any more, the address is free again for
+ * its real owner to register, and the email leaves the invite's audit row.
  */
 export async function removeOperator(
   prisma: PrismaClient,
@@ -251,12 +256,14 @@ export async function removeOperator(
   now: Date = new Date(),
 ): Promise<boolean> {
   const { actorId, locationId, userId } = input;
+  const activeHere = { locationId, userId, isActive: true };
+  // `userId` comes from the caller: don't hold a lock on an account that isn't this location's
+  // operator. This look decides nothing; the update under the lock below does.
+  if (!(await prisma.locationOperator.findFirst({ where: activeHere, select: { id: true } }))) return false;
+
   return prisma.$transaction(async (tx) => {
     await lockUserRow(tx, userId);
-    const removed = await tx.locationOperator.updateMany({
-      where: { locationId, userId, isActive: true },
-      data: { isActive: false },
-    });
+    const removed = await tx.locationOperator.updateMany({ where: activeHere, data: { isActive: false } });
     if (removed.count === 0) return false;
 
     await tx.refreshToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } });
@@ -272,10 +279,10 @@ export async function removeOperator(
       },
     });
 
-    const stillAssigned = await tx.locationOperator.count({ where: { userId, isActive: true } });
-    if (stillAssigned === 0) {
-      // Tokens and assignment rows go with the account (cascade).
-      await tx.user.deleteMany({ where: { id: userId, role: "OPERATOR", pendingInviteAt: { not: null } } });
+    const canStillWork = await tx.locationOperator.count({ where: workingAssignmentWhere(userId) });
+    if (canStillWork === 0) {
+      const account = await tx.user.findUnique({ where: { id: userId }, select: { role: true, pendingInviteAt: true } });
+      if (account?.role === "OPERATOR" && account.pendingInviteAt !== null) await deleteAccountData(tx, userId, now);
     }
     return true;
   });

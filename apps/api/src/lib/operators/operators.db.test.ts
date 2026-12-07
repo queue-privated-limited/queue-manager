@@ -1,28 +1,39 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { PrismaClient } from "../../../generated/prisma/client";
+import { POST as forgotPasswordPost } from "@/app/api/v1/auth/forgot-password/route";
 import { POST as resetPasswordPost } from "@/app/api/v1/auth/reset-password/route";
+import { upsertWithKnownPassword } from "@/lib/auth/accountPassword";
 import * as resendModule from "@/lib/email/resend";
 import * as prismaModule from "@/lib/prisma";
 import { verifyLocationStaffAccess, workingAssignmentWhere } from "@/lib/queue/access";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
+import { testDatabaseUrl } from "@/test/testDatabase";
 import { inviteOperator, listLocationOperators, removeOperator, type InviteResult } from "./operators";
 
 /**
  * QM-67: operator invites and removals against a real Postgres. The row locks, the cascade when
  * an unused account is deleted, relation filters and what two requests at the same moment do
- * can't be shown with a mocked client. Runs only when TEST_DATABASE_URL names a migrated database
- * (CI sets it); the test adds and removes its own rows.
+ * can't be shown with a mocked client. Runs when TEST_DATABASE_URL names a migrated database whose
+ * name contains "test" (CI sets it); the test adds and removes its own rows.
  */
-const url = process.env.TEST_DATABASE_URL;
+const url = testDatabaseUrl();
 
 const run = `qm67${Date.now().toString(36)}`;
 const id = (name: string) => `${run}_${name}`;
 const address = (name: string) => `${name}@${run}.example`;
 
+// In CI a missing database is a broken pipeline, not a reason to pass without running.
+it.runIf(!url && process.env.CI)("needs TEST_DATABASE_URL in CI", () => {
+  expect.fail("TEST_DATABASE_URL is not set, so the operator database tests did not run");
+});
+
 describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
   let db: PrismaClient;
   let send: MockInstance<typeof resendModule.sendEmail>;
+
+  /** Accounts the tests invited: a deleted one leaves an audit row keyed by its ID alone. */
+  const invitedIds = new Set<string>();
 
   const invite = (org: "a" | "b", location: string, email: string): Promise<InviteResult> =>
     inviteOperator(db, { actorId: id(`owner_${org}`), organizationId: id(`org_${org}`), locationId: id(location), name: "Desk", email });
@@ -32,6 +43,7 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
   const invited = async (org: "a" | "b", location: string, email: string) => {
     const result = await invite(org, location, email);
     if (!result.ok) throw new Error(`invite refused: ${result.refusal.code}`);
+    invitedIds.add(result.operator.id);
     return result;
   };
   const lastToken = () => /token=([a-f0-9]+)&invite=1/.exec(send.mock.calls.at(-1)![0].text)![1]!;
@@ -45,9 +57,9 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
         }),
       )
     ).status;
-  /** How one address is listed at a location; null when it isn't. The tests share the locations. */
+  /** How one address is listed at a location (a… belong to clinic A, b… to B); null when it isn't. The tests share the locations. */
   const listedAs = async (location: string, email: string) =>
-    (await listLocationOperators(db, id(location))).find((o) => o.email === email)?.status ?? null;
+    (await listLocationOperators(db, { id: id(location), organizationId: id(`org_${location[0]}`) })).find((o) => o.email === email)?.status ?? null;
   const liveLinks = (userId: string) => db.passwordResetToken.count({ where: { userId, usedAt: null } });
 
   beforeAll(async () => {
@@ -74,7 +86,9 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
   });
 
   afterAll(async () => {
-    await db.auditLog.deleteMany({ where: { entityId: { startsWith: run } } });
+    await db.auditLog.deleteMany({
+      where: { OR: [{ entityId: { startsWith: run } }, { entityId: { in: [...invitedIds] } }] },
+    });
     await db.user.deleteMany({ where: { email: { endsWith: `@${run}.example` } } });
     await db.organization.deleteMany({ where: { id: { startsWith: run } } });
     await db.$disconnect();
@@ -282,5 +296,100 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
       expect([`200 ALREADY_OPERATOR`, `400 INVITE_SENT`]).toContain(`${status} ${outcome(reinvite)}`);
       if (status === 200) expect(await liveLinks(operator.id)).toBe(0);
     });
+  });
+
+  describe("removing an operator who never set a password", () => {
+    it("deletes the account when its only other assignment is at a deleted location", async () => {
+      const email = address("half_gone");
+      await db.serviceLocation.create({ data: { id: id("a_shut"), organizationId: id("org_a"), name: "A shut" } });
+      const { operator } = await invited("a", "a1", email);
+      const token = lastToken();
+      await invited("a", "a_shut", email);
+      await db.serviceLocation.update({ where: { id: id("a_shut") }, data: { deletedAt: new Date(), isQueueOpen: false } });
+
+      expect(await remove("a", "a1", operator.id)).toBe(true);
+      expect(await db.user.findUnique({ where: { id: operator.id } })).toBeNull();
+      expect(await db.locationOperator.count({ where: { userId: operator.id } })).toBe(0);
+      expect(await setPassword(token)).toBe(400);
+      expect(await setPassword(lastToken())).toBe(400);
+    });
+
+    it("deletes it as any account is deleted: no email left in the audit log, and the deletion recorded", async () => {
+      const email = address("scrubbed");
+      const { operator } = await invited("a", "a1", email);
+      expect(await remove("a", "a1", operator.id)).toBe(true);
+
+      const rows = await db.auditLog.findMany({
+        where: { OR: [{ entityId: `${id("a1")}:${operator.id}` }, { entityId: operator.id }] },
+      });
+      expect(rows.map((row) => row.action).sort()).toEqual(["ACCOUNT_DELETED", "OPERATOR_INVITED", "OPERATOR_REMOVED"]);
+      expect(JSON.stringify(rows)).not.toContain(email);
+      expect(rows.find((row) => row.action === "OPERATOR_INVITED")!.metadata).toBeNull();
+      expect(rows.find((row) => row.action === "ACCOUNT_DELETED")!.actorId).toBeNull();
+    });
+
+    it("keeps an invited account that a seed has since given a password, and retires its link", async () => {
+      const email = address("seeded");
+      const { operator } = await invited("a", "a1", email);
+      const token = lastToken();
+      await upsertWithKnownPassword(db, {
+        email,
+        hash: "salt:hash",
+        update: { role: "OPERATOR", operatorOrganizationId: id("org_a") },
+        create: { name: "Seeded", role: "OPERATOR", operatorOrganizationId: id("org_a") },
+      });
+
+      expect((await db.user.findUniqueOrThrow({ where: { id: operator.id } })).pendingInviteAt).toBeNull();
+      expect(await liveLinks(operator.id)).toBe(0);
+      expect(await setPassword(token)).toBe(400);
+      expect(await listedAs("a1", email)).toBe("ACTIVE");
+      expect(await remove("a", "a1", operator.id)).toBe(true);
+      expect(await db.user.findUnique({ where: { id: operator.id } })).not.toBeNull();
+    });
+
+    it("answers a forgot-password request for the account with 200, whichever of it and the removal wins", async () => {
+      const email = address("forgetful");
+      const { operator } = await invited("a", "a1", email);
+      const forgot = forgotPasswordPost(
+        new Request("http://localhost/api/v1/auth/forgot-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email }),
+        }),
+      );
+      const [response, removed] = await Promise.all([forgot, remove("a", "a1", operator.id)]);
+      expect(response.status).toBe(200);
+      expect(removed).toBe(true);
+      expect(await db.user.findUnique({ where: { id: operator.id } })).toBeNull();
+      expect(await db.passwordResetToken.count({ where: { userId: operator.id } })).toBe(0);
+    });
+  });
+
+  it("lists only the operators who can work at the location: not another clinic's with a stray assignment", async () => {
+    const email = address("listed_stray");
+    const { operator } = await invited("a", "a1", email);
+    await setPassword(lastToken());
+    await db.locationOperator.create({ data: { locationId: id("b1"), userId: operator.id, isActive: true } });
+
+    expect(await listedAs("a1", email)).toBe("ACTIVE");
+    expect(await listedAs("b1", email)).toBeNull();
+  });
+
+  it("retires only the link it issued when the email can't be sent", async () => {
+    const email = address("unsent");
+    const { operator } = await invited("a", "a1", email);
+    let ownId = "";
+    // A link the invitee asks for themselves while the failing invite email is in flight.
+    send.mockImplementationOnce(async () => {
+      const own = await db.passwordResetToken.create({
+        data: { userId: operator.id, tokenHash: `own_${run}`, expiresAt: new Date(Date.now() + 60_000) },
+      });
+      ownId = own.id;
+      return { ok: false, error: "EMAIL_SEND_FAILED" };
+    });
+
+    expect(outcome(await invite("a", "a1", email))).toBe("INVITE_NOT_SENT");
+    expect(await setPassword(lastToken())).toBe(400);
+    expect((await db.passwordResetToken.findUniqueOrThrow({ where: { id: ownId } })).usedAt).toBeNull();
   });
 });

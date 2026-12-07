@@ -25,3 +25,8 @@ export async function issuePasswordToken(
 export async function retirePasswordTokens(db: TokenStore, userId: string, now: Date = new Date()): Promise<void> {
   await db.passwordResetToken.updateMany({ where: { userId, usedAt: null }, data: { usedAt: now } });
 }
+
+/** Makes one link stop working, given the raw token it carries. */
+export async function retirePasswordToken(db: TokenStore, rawToken: string, now: Date = new Date()): Promise<void> {
+  await db.passwordResetToken.updateMany({ where: { tokenHash: hashToken(rawToken), usedAt: null }, data: { usedAt: now } });
+}

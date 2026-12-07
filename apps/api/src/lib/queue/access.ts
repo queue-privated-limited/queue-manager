@@ -47,6 +47,22 @@ export function workingAssignmentWhere(userId: string) {
 }
 
 /**
+ * The same rule seen from a location: the assignments whose operator can work there. Used for
+ * the provider's list of a location's operators, so it never shows someone who has no access.
+ */
+export function workingOperatorsWhere(location: { id: string; organizationId: string }) {
+  return {
+    locationId: location.id,
+    isActive: true,
+    location: { deletedAt: null },
+    user: {
+      deletedAt: null,
+      OR: [{ operatorOrganizationId: null }, { operatorOrganizationId: location.organizationId }],
+    },
+  } satisfies Prisma.LocationOperatorWhereInput;
+}
+
+/**
  * Verifies that the caller is the SERVICE_PROVIDER whose organization owns `locationId`.
  * For what only the owner may do, such as managing the location's operators (QM-67).
  */

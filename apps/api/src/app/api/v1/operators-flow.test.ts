@@ -371,6 +371,22 @@ describe("operator management", () => {
       expect((await setPassword(emailedToken(1))).status).toBe(200);
     });
 
+    it("retires only the link it issued when the email can't be sent", async () => {
+      await invite("desk@clinic.example");
+      const user = state.users[0]!;
+      // A link the invitee asks for themselves while the failing send is in flight.
+      send.mockImplementationOnce(async () => {
+        await state.db.passwordResetToken.create({ data: { userId: user.id, tokenHash: "their-own-link", expiresAt: new Date(Date.now() + HOUR_MS) } });
+        return { ok: false, error: "EMAIL_PROVIDER_HTTP_500" };
+      });
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+      const res = await invite("desk@clinic.example");
+      expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("INVITE_NOT_SENT");
+      expect(state.tokens.find((t) => t.tokenHash === "their-own-link")!.usedAt).toBeNull();
+      expect(state.tokens.filter((t) => t.usedAt === null)).toHaveLength(1);
+    });
+
     it("stops one owner's invites past 30 an hour, whatever the addresses", async () => {
       // From a different IP each time, so the per-IP limit is not what stops it.
       const from = async (i: number) => ({ ...(await owner()), "CF-Connecting-IP": `203.0.113.${i}` });
@@ -461,6 +477,12 @@ describe("operator management", () => {
       await invite("b@clinic.example", { locationId: "loc_2" });
       expect((await operators()).map((o) => o.email)).toEqual(["a@clinic.example"]);
       expect((await operators("loc_2")).map((o) => o.email)).toEqual(["b@clinic.example"]);
+    });
+
+    it("leaves out a stray assignment of another provider's operator", async () => {
+      const theirs = state.addUser("desk@other.example", "OPERATOR", "org_2");
+      state.addLink("loc_1", theirs.id);
+      expect(await operators()).toEqual([]);
       expect(JSON.stringify(await operators())).not.toMatch(/passwordHash|tokenHash/);
     });
   });
@@ -538,7 +560,7 @@ describe("operator management", () => {
       expect((await setPassword(token)).status).toBe(400);
       expect(state.users).toHaveLength(0);
       expect(state.tokens).toHaveLength(0);
-      expect(state.audit.at(-1)).toEqual(expect.objectContaining({ action: "OPERATOR_REMOVED" }));
+      expect(state.audit.map((row) => row.action)).toEqual(["OPERATOR_INVITED", "OPERATOR_REMOVED", "ACCOUNT_DELETED"]);
     });
 
     it("keeps a pending operator's account and link while another location still has them", async () => {
@@ -550,6 +572,39 @@ describe("operator management", () => {
       expect(state.users).toHaveLength(1);
       expect((await operators("loc_2")).map((o) => o.status)).toEqual(["INVITE_PENDING"]);
       expect((await setPassword(token)).status).toBe(200);
+    });
+
+    it("deletes a never-activated account whose only other assignment is at a deleted location", async () => {
+      await invite("typo@clinic.example");
+      await invite("typo@clinic.example", { locationId: "loc_2" });
+      const token = emailedToken(1);
+      state.locations.find((l) => l.id === "loc_2")!.deletedAt = new Date();
+
+      await remove(state.users[0]!.id);
+
+      expect(state.users).toHaveLength(0);
+      expect((await setPassword(token)).status).toBe(400);
+    });
+
+    it("deletes it the way an account deletion does: the invite's email is scrubbed and the deletion is audited", async () => {
+      await invite("typo@clinic.example");
+      const userId = state.users[0]!.id;
+      await remove(userId);
+
+      const invited = state.audit.find((a) => a.action === "OPERATOR_INVITED")!;
+      expect(JSON.stringify(invited.metadata ?? null)).not.toContain("typo@clinic.example");
+      expect(state.audit).toContainEqual(
+        expect.objectContaining({ actorId: null, action: "ACCOUNT_DELETED", entityType: "User", entityId: userId }),
+      );
+      expect(state.audit).toContainEqual(expect.objectContaining({ actorId: "sp_1", action: "OPERATOR_REMOVED" }));
+    });
+
+    it("takes no lock on an account that is not an operator at the caller's location", async () => {
+      const stranger = state.addUser("visitor@example.com", "USER");
+      const lock = vi.spyOn(state.db, "$queryRaw");
+      const res = await remove(stranger.id);
+      expect(res.status).toBe(404);
+      expect(lock).not.toHaveBeenCalled();
     });
 
     it("never deletes an account that has a password", async () => {

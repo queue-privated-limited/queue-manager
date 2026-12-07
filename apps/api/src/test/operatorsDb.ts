@@ -1,3 +1,5 @@
+import { Prisma } from "../../generated/prisma/client";
+
 /**
  * An in-memory stand-in for the Prisma calls behind operator management (QM-67): enough of
  * users, location assignments, set-password tokens, sessions and the audit log to run invite,
@@ -36,7 +38,8 @@ type LinkWhere = {
   userId?: string;
   isActive?: boolean;
   location?: { deletedAt?: null; organizationId?: { not: string } };
-  user?: { deletedAt?: null };
+  /** The shape `workingOperatorsWhere` uses: not deleted, and no recorded owner or this owner. */
+  user?: { deletedAt?: null; OR?: [{ operatorOrganizationId: null }, { operatorOrganizationId: string }] };
   /** Only the shape `workingAssignmentWhere` uses: no recorded owner, or owned by the location's organization. */
   OR?: [{ user: { operatorOrganizationId: null } }, { location: { organization: { operatorAccounts: { some: { id: string } } } } }];
 };
@@ -60,7 +63,12 @@ export function createOperatorsDb() {
   const userOf = (id: string) => users.find((u) => u.id === id)!;
   const locationOf = (id: string) => locations.find((l) => l.id === id)!;
 
+  const LINK_FILTERS = new Set(["locationId", "userId", "isActive", "location", "user", "OR"]);
+
   function matchLink(link: LinkRow, where: LinkWhere): boolean {
+    // A filter this stand-in doesn't know must fail the test, not match every row.
+    const unknown = Object.keys(where).filter((key) => !LINK_FILTERS.has(key));
+    if (unknown.length > 0) throw new Error(`operatorsDb: unsupported assignment filter ${unknown.join(", ")}`);
     if (where.locationId !== undefined && link.locationId !== where.locationId) return false;
     if (where.userId !== undefined && link.userId !== where.userId) return false;
     if (where.isActive !== undefined && link.isActive !== where.isActive) return false;
@@ -70,6 +78,10 @@ export function createOperatorsDb() {
       if (where.location.organizationId && location.organizationId === where.location.organizationId.not) return false;
     }
     if (where.user?.deletedAt === null && userOf(link.userId).deletedAt !== null) return false;
+    if (where.user?.OR) {
+      const owner = userOf(link.userId).operatorOrganizationId;
+      if (owner !== null && owner !== where.user.OR[1].operatorOrganizationId) return false;
+    }
     if (where.OR) {
       const owner = userOf(link.userId).operatorOrganizationId;
       if (owner !== null && owner !== locationOf(link.locationId).organizationId) return false;
@@ -99,18 +111,24 @@ export function createOperatorsDb() {
       update: async ({ where, data }: { where: { id: string }; data: Partial<UserRow> }) => ({
         ...Object.assign(userOf(where.id), data),
       }),
-      deleteMany: async ({ where }: { where: { id: string; role: UserRow["role"]; pendingInviteAt: { not: null } } }) => {
-        const hit = users.filter((u) => u.id === where.id && u.role === where.role && u.pendingInviteAt !== null);
-        for (const user of hit) {
-          users.splice(users.indexOf(user), 1);
-          // onDelete: Cascade
-          for (const rows of [links, tokens, sessions] as Array<Array<{ userId: string }>>) {
-            for (let i = rows.length - 1; i >= 0; i -= 1) if (rows[i]!.userId === user.id) rows.splice(i, 1);
-          }
+      delete: async ({ where }: { where: { id: string } }) => {
+        const user = userOf(where.id);
+        users.splice(users.indexOf(user), 1);
+        // onDelete: Cascade
+        for (const rows of [links, tokens, sessions] as Array<Array<{ userId: string }>>) {
+          for (let i = rows.length - 1; i >= 0; i -= 1) if (rows[i]!.userId === user.id) rows.splice(i, 1);
         }
-        return { count: hit.length };
+        // onDelete: SetNull
+        for (const row of audit) if (row.actorId === user.id) row.actorId = null;
+        return user;
       },
     },
+    // An operator has no queue history of their own; account deletion still looks for it.
+    queueEntry: {
+      findMany: async () => [] as Array<{ id: string; locationId: string; queueDate: Date }>,
+      updateMany: async () => ({ count: 0 }),
+    },
+    notificationLog: { updateMany: async () => ({ count: 0 }) },
     locationOperator: {
       findFirst: async ({ where }: { where: LinkWhere }) => links.find((l) => matchLink(l, where)) ?? null,
       findMany: async ({ where, select, orderBy }: FindManyArgs) =>
@@ -170,14 +188,15 @@ export function createOperatorsDb() {
         where,
         data,
       }: {
-        where: { id?: string; userId?: string; usedAt: null };
+        where: { id?: string; userId?: string; tokenHash?: string; usedAt: null };
         data: Partial<TokenRow>;
       }) => {
         const hit = tokens.filter(
           (t) =>
             t.usedAt === null &&
             (where.id === undefined || t.id === where.id) &&
-            (where.userId === undefined || t.userId === where.userId),
+            (where.userId === undefined || t.userId === where.userId) &&
+            (where.tokenHash === undefined || t.tokenHash === where.tokenHash),
         );
         hit.forEach((t) => Object.assign(t, data));
         return { count: hit.length };
@@ -194,6 +213,18 @@ export function createOperatorsDb() {
       create: async ({ data }: { data: AuditRow }) => {
         audit.push(data);
         return data;
+      },
+      updateMany: async ({
+        where,
+        data,
+      }: {
+        where: { action: string; entityId: { endsWith: string } };
+        data: { metadata: unknown };
+      }) => {
+        const hit = audit.filter((row) => row.action === where.action && row.entityId.endsWith(where.entityId.endsWith));
+        // A column set to Prisma.DbNull reads back as null.
+        hit.forEach((row) => Object.assign(row, { metadata: data.metadata === Prisma.DbNull ? null : data.metadata }));
+        return { count: hit.length };
       },
     },
     // The row locks (SELECT ... FOR UPDATE) have nothing to wait for in one process.

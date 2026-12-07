@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { ResetPasswordRequestSchema } from "@qm/shared";
 import { hashPassword, hashToken } from "@/lib/auth/password";
-import { retirePasswordTokens } from "@/lib/auth/passwordToken";
+import { setKnownPassword } from "@/lib/auth/accountPassword";
 import { lockUserRow } from "@/lib/account/lockUser";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
@@ -49,14 +49,10 @@ export async function POST(request: Request) {
       data: { usedAt: now },
     });
     if (claimed.count === 0) return false;
-    // QM-56: retire every other outstanding link for this account, so a second email can't be used.
-    await retirePasswordTokens(tx, resetRecord.userId, now);
-
-    await tx.user.update({
-      where: { id: resetRecord.userId },
-      // QM-67: an invited operator has now chosen a password, so the invite is no longer pending.
-      data: { passwordHash: newHash, pendingInviteAt: null },
-    });
+    // QM-56: every other outstanding link for this account is retired too, so a second email
+    // can't be used. QM-67: an invited operator has now chosen a password, so the invite is no
+    // longer pending.
+    await setKnownPassword(tx, resetRecord.userId, newHash, now);
     await tx.refreshToken.updateMany({
       where: { userId: resetRecord.userId, revokedAt: null },
       data: { revokedAt: now },

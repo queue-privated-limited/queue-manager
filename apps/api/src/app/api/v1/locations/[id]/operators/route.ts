@@ -25,5 +25,5 @@ export async function GET(request: Request, context: RouteContext) {
   const access = await verifyLocationOwner(prisma, auth.user, id);
   if (!access.ok) return access.response;
 
-  return NextResponse.json({ operators: await listLocationOperators(prisma, id) }, { status: 200 });
+  return NextResponse.json({ operators: await listLocationOperators(prisma, access.location) }, { status: 200 });
 }

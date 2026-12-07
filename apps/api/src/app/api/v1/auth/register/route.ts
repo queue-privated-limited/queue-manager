@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { RegisterRequestSchema } from "@qm/shared";
 import { issueAuthSession } from "@/lib/auth/session";
+import { knownPassword } from "@/lib/auth/accountPassword";
 import { hashPassword } from "@/lib/auth/password";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
@@ -44,7 +45,7 @@ export async function POST(request: Request) {
         data: {
           name,
           email,
-          passwordHash,
+          ...knownPassword(passwordHash),
           dob: dob ? new Date(dob) : null,
           phone: phone ?? null,
           role,
