@@ -95,3 +95,41 @@ Clinic                                   Queue (desk)
 - The location form has name, optional address and the turn-alert distance (1 to 20). A new location takes the device's time zone.
 - Close day always asks first and says how many people are waiting. A closed day reads "Closed for today. Opens again tomorrow." When the provider's switch is off it reads "Not accepting new patients."; Close day is still offered, to close out the tickets still waiting. Reopening lets people join again but does not give back the places that were lost.
 - The result of every action is announced to screen readers; the confirmation is an alert.
+
+## 7. Finding a Clinic (`QM-86`)
+
+The visitor's Queue tab lists open clinics by name, 20 at a time, under a search field. Every listed clinic can be reached by searching or by **Show more clinics**.
+
+```text
+Join a queue
+Search clinics
+┌──────────────────────────┐ ┌───────┐
+│ aarey                    │ │ Clear │
+└──────────────────────────┘ └───────┘
+By name, area, road or landmark
+┌──────────────────────────────────────┐
+│ Aarey Hospital          [Join queue] │
+│ Aarey Road, Goregaon East            │
+├──────────────────────────────────────┤
+│ Rathi Clinic            [Join queue] │
+│ Near Aarey Colony gate               │
+└──────────────────────────────────────┘
+Showing the first 20 clinics matching "aarey". More are available.
+[Show more clinics]
+```
+
+| State | Behavior |
+| :--- | :--- |
+| Loading | Spinner with "Loading clinics..." or "Searching clinics..." in place of the list. The search field stays on screen and keeps focus |
+| Empty | With a search: `No clinics match "..."`, a hint, and **Clear search**. Without one: "No queues are open right now. Check back later." |
+| Error | The message and **Try again** in place of the list. If only Show more fails, the rows already shown stay and the message appears under the button |
+| Success | Rows of name and address with **Join queue**, a count line, and **Show more clinics** while more exist |
+
+- The field has a visible label, "Search clinics", and a hint. It searches the clinic name and address; every word typed must appear in one of them, in any letter case. The search is sent 350 ms after typing stops, and an answer to an older search is dropped. At most 80 characters and the first 8 different words are sent, and the count line quotes the search as sent.
+- **Clear** appears beside the field while it holds text; it empties the field, reloads the full list and returns focus to the field.
+- **Show more clinics** is a button, not infinite scroll, so it works the same with a keyboard, a screen reader and on web. It adds the next page under the rows already shown.
+- Screen readers hear the result of each search and each Show more ("Showing all 6 clinics matching "dental".", "20 more clinics loaded. Showing the first 40 clinics. More are available."). The same sentence is shown under the list. The first load of the tab is not announced.
+- Each row's button is named for its clinic ("Join queue at Aarey Hospital").
+- A clinic where the visitor already holds a ticket is left out of the rows, and out of the counts shown and announced. If every row loaded so far is such a clinic and more exist, a line says so above **Show more clinics**. If a search finds only such clinics, the screen says that instead of "No clinics match".
+- A search, Show more and the silent refresh never overtake one another: a refresh does not start while either of the others is out, and its answer is dropped if either has started since. A refresh held back or dropped this way is not lost: one refresh runs as soon as the search or Show more has finished, whether it worked or not.
+- Too many requests from one address in a minute (600) shows the error state with **Try again**. Joining or leaving a queue, and every live update, re-reads the rows on screen in place: the search and the number of rows loaded are kept, a clinic that has closed drops out and one that has opened appears. This refresh is silent.

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, StyleSheet, Switch, Text, View } from "react-native";
-import type { QueueEntryDto, ServiceLocationDto } from "@qm/shared";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
+import { ActivityIndicator, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { LOCATION_SEARCH_MAX_LENGTH, type QueueEntryDto } from "@qm/shared";
 import { apiFetch } from "../api/client";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
-import { Button, Numeral, StatusPill } from "../ui/components";
+import { Button, Numeral, StatusPill, TextField } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { useQueueLiveSync } from "./useQueueLiveSync";
 import { LiveSyncBanner } from "./LiveSyncBanner";
@@ -13,6 +13,16 @@ import { alertNote, buildJoinRequest, DEFAULT_ALERTS_ON } from "./joinRequest";
 import { useAnnouncer } from "../ui/useAnnouncer";
 import { announcement, formatVisitDate, recentVisits, visitOutcome } from "./outcome";
 import { statusPill } from "../ui/statusPill";
+import {
+  CLINIC_SEARCH_DEBOUNCE_MS,
+  clinicCountMessage,
+  clinicListPath,
+  noMatchesMessage,
+  normalizeSearch,
+  onlyOwnClinicsMessage,
+  readClinicPage,
+} from "./clinicList";
+import { createClinicListStore, type FetchClinicPage } from "./clinicListStore";
 
 const ACTIVE = ["WAITING", "NOTIFIED", "IN_PROGRESS"];
 
@@ -35,11 +45,30 @@ async function readApiErrorMessage(res: Response, fallback: string): Promise<str
  */
 const firstSeenAhead = new Map<string, number>();
 
-/** Visitor's queue (QM-53): the token ring for an active entry, then open locations as rows. */
+const CLINIC_LOAD_FAILED = {
+  first: "Couldn't load clinics. Try again in a moment.",
+  more: "Couldn't load more clinics. Try again.",
+  refresh: "Couldn't refresh clinics.",
+} as const;
+
+/** One page of open clinics through the app's API client (timeouts, retries, wake banner). */
+const fetchClinicPage: FetchClinicPage = async ({ search, cursor, limit, purpose }) => {
+  try {
+    const res = await apiFetch(`${API_BASE_URL}${clinicListPath({ search, cursor, limit })}`);
+    if (!res.ok) return { ok: false, message: await readApiErrorMessage(res, CLINIC_LOAD_FAILED[purpose]) };
+    return { ok: true, page: readClinicPage(await res.json(), search) };
+  } catch {
+    return { ok: false, message: "No connection. Check your internet and try again." };
+  }
+};
+
+/**
+ * Visitor's queue (QM-53): the token ring for an active entry, then open clinics as rows, with
+ * search and "Show more" (QM-86).
+ */
 export function QueueUserView() {
   const { user, authFetch } = useAuth();
   const signedIn = Boolean(user);
-  const [locations, setLocations] = useState<ServiceLocationDto[]>([]);
   const [entries, setEntries] = useState<QueueEntryDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +77,16 @@ export function QueueUserView() {
   // QM-64: leaving loses your place, so it asks first.
   const [confirmLeaveId, setConfirmLeaveId] = useState<string | null>(null);
   const [alertsOn, setAlertsOn] = useState(DEFAULT_ALERTS_ON);
+  // QM-86: what is typed, and the search actually sent once typing pauses.
+  const [searchText, setSearchText] = useState("");
+  const [search, setSearch] = useState("");
+  // The list's state and its loads live in a store, so a search, "Show more" and a quiet
+  // refresh can never overtake one another between renders (see clinicListStore).
+  const [clinicStore] = useState(() => createClinicListStore(fetchClinicPage));
+  const clinics = useSyncExternalStore(clinicStore.subscribe, clinicStore.getState, clinicStore.getState);
+  const searchInput = useRef<ComponentRef<typeof TextInput>>(null);
 
+  /** The visitor's own tickets. Also run on every live update. */
   const loadData = useCallback(async () => {
     if (!signedIn) {
       setLoading(false);
@@ -56,21 +94,15 @@ export function QueueUserView() {
     }
     setError(null);
     try {
-      const [locRes, myRes] = await Promise.all([
-        apiFetch(`${API_BASE_URL}/locations?openOnly=true`),
-        authFetch(`/queue/my`),
-      ]);
-
-      if (!locRes.ok || !myRes.ok) {
-        setError("Couldn't load queues. Try again in a moment.");
+      const myRes = await authFetch(`/queue/my`);
+      if (!myRes.ok) {
+        setError("Couldn't load your queue. Try again in a moment.");
         return;
       }
-      const locData = (await locRes.json()) as { locations: ServiceLocationDto[] };
       const myData = (await myRes.json()) as { entries: QueueEntryDto[] };
       for (const e of myData.entries ?? []) {
         if (!firstSeenAhead.has(e.id)) firstSeenAhead.set(e.id, e.positionAhead);
       }
-      setLocations(locData.locations ?? []);
       setEntries(myData.entries ?? []);
     } catch {
       setError("No connection. Check your internet and try again.");
@@ -82,6 +114,33 @@ export function QueueUserView() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  // First page of open clinics for the search. A newer search drops this one's answer.
+  useEffect(() => {
+    if (signedIn) void clinicStore.load(search);
+  }, [signedIn, search, clinicStore]);
+
+  /**
+   * After a live update, a join or a leave: the visitor's tickets, and the clinics on screen
+   * re-read in place, so one that closed drops out without losing the search or the rows loaded.
+   */
+  const refresh = useCallback(async () => {
+    await Promise.all([loadData(), clinicStore.refresh()]);
+  }, [loadData, clinicStore]);
+
+  // Wait for a pause in typing before searching.
+  useEffect(() => {
+    const next = normalizeSearch(searchText);
+    if (next === search) return;
+    const timer = setTimeout(() => setSearch(next), CLINIC_SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchText, search]);
+
+  function clearSearch() {
+    setSearchText("");
+    setSearch("");
+    searchInput.current?.focus();
+  }
 
   // QM-63: announce being called, and how a visit ended, when a refresh shows the change.
   const announcedFrom = useRef<QueueEntryDto[] | null>(null);
@@ -95,11 +154,35 @@ export function QueueUserView() {
 
   const activeLocationId = entries.find((e) => ACTIVE.includes(e.status))?.locationId ?? null;
 
+  const activeEntries = entries.filter((e) => ACTIVE.includes(e.status));
+  // Joining where you already hold a ticket can only fail, so don't offer it.
+  const isJoinable = (loc: { id: string }) => !activeEntries.some((e) => e.locationId === loc.id);
+  const joinable = clinics.rows.filter(isJoinable);
+  // What "Show more" added to the rows on screen: the visitor's own clinic is not one of them.
+  const addedShown = clinics.addedIds ? joinable.filter((loc) => clinics.addedIds?.includes(loc.id)).length : undefined;
+  const hasMore = clinics.nextCursor !== null;
+  const hidden = clinics.rows.length - joinable.length;
+  const countMessage = clinicCountMessage({ count: joinable.length, hasMore, search: clinics.search });
+
+  // QM-86: read out the result of a search and of "Show more". The first, unsearched load is
+  // not announced: it is the screen's ordinary content.
+  const { announce: announceClinics, region: clinicAnnouncer } = useAnnouncer("polite");
+  const announcedSeq = useRef(0);
+  const announcedSearch = useRef("");
+  useEffect(() => {
+    if (loading || clinics.status !== "ready" || clinics.seq === announcedSeq.current) return;
+    const searchChanged = clinics.search !== announcedSearch.current;
+    announcedSeq.current = clinics.seq;
+    announcedSearch.current = clinics.search;
+    if (addedShown === undefined && !searchChanged) return;
+    announceClinics(clinicCountMessage({ count: joinable.length, hasMore, search: clinics.search, added: addedShown, hidden }));
+  }, [loading, clinics, joinable.length, addedShown, hidden, hasMore, announceClinics]);
+
   const liveStatus = useQueueLiveSync({
     enabled: Boolean(signedIn && activeLocationId),
     authFetch,
     locationId: activeLocationId,
-    onRefresh: loadData,
+    onRefresh: refresh,
   });
 
   async function handleJoin(locationId: string) {
@@ -118,7 +201,7 @@ export function QueueUserView() {
         setError(await readApiErrorMessage(res, "Couldn't join the queue. You may already have an active token."));
         return;
       }
-      await loadData();
+      await refresh();
     } catch {
       setError("No connection. Check your internet and try joining again.");
     } finally {
@@ -138,7 +221,7 @@ export function QueueUserView() {
         setError(await readApiErrorMessage(res, "Couldn't leave the queue."));
         return;
       }
-      await loadData();
+      await refresh();
     } catch {
       setError("No connection. Check your internet and try again.");
     } finally {
@@ -155,15 +238,13 @@ export function QueueUserView() {
     );
   }
 
-  const activeEntries = entries.filter((e) => ACTIVE.includes(e.status));
   const outcome = visitOutcome(entries);
-  // Joining where you already hold a ticket can only fail, so don't offer it.
-  const joinable = locations.filter((loc) => !activeEntries.some((e) => e.locationId === loc.id));
   const history = recentVisits(entries, 5);
 
   return (
     <View style={styles.container}>
       {announcer}
+      {clinicAnnouncer}
       <LiveSyncBanner status={liveStatus} />
       {error ? (
         <View style={styles.errorBox}>
@@ -253,43 +334,110 @@ export function QueueUserView() {
       <Text style={styles.sectionTitle} accessibilityRole="header">
         {activeEntries.length === 0 ? "Join a queue" : "Other open queues"}
       </Text>
-      {error || joinable.length === 0 ? null : (
-        <View style={styles.switchRow}>
-          <View style={styles.rowText}>
-            <Text style={styles.rowTitle}>Text me when my turn is near</Text>
-            <Text style={styles.rowMuted}>
-              SMS and WhatsApp to the phone number on your profile, for the next queue you join
-            </Text>
-          </View>
-          <Switch
-            value={alertsOn}
-            onValueChange={setAlertsOn}
-            accessibilityLabel="Text me on SMS and WhatsApp when my turn is near"
-            trackColor={{ true: colors.ink, false: colors.controlBorder }}
-          />
+      <View style={styles.searchRow}>
+        <TextField
+          ref={searchInput}
+          label="Search clinics"
+          hint="By name, area, road or landmark"
+          accessibilityLabel="Search clinics by name or address"
+          value={searchText}
+          onChangeText={setSearchText}
+          maxLength={LOCATION_SEARCH_MAX_LENGTH}
+          inputMode="search"
+          returnKeyType="search"
+          autoCapitalize="none"
+          autoCorrect={false}
+          containerStyle={styles.searchField}
+        />
+        {searchText ? (
+          <Button label="Clear" accessibilityLabel="Clear search" variant="secondary" onPress={clearSearch} style={styles.searchClear} />
+        ) : null}
+      </View>
+
+      {clinics.status === "loading" ? (
+        <View style={styles.center}>
+          <ActivityIndicator size="large" color={colors.ink} />
+          <Text style={styles.muted}>{clinics.search ? "Searching clinics..." : "Loading clinics..."}</Text>
         </View>
-      )}
-      {error ? null : joinable.length === 0 ? (
-        <Text style={styles.muted}>
-          {activeEntries.length > 0 ? "No other queues are open right now." : "No queues are open right now. Check back later."}
-        </Text>
+      ) : clinics.status === "error" ? (
+        <View style={styles.errorBox}>
+          <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
+            {clinics.error}
+          </Text>
+          <Button label="Try again" variant="secondary" onPress={() => void clinicStore.load(clinics.search)} />
+        </View>
       ) : (
-        <View style={styles.list}>
-          {joinable.map((loc, i) => (
-            <View key={loc.id} style={[styles.row, i > 0 && styles.rowDivider]}>
-              <View style={styles.rowText}>
-                <Text style={styles.rowTitle}>{loc.name}</Text>
-                {loc.address ? <Text style={styles.rowMuted}>{loc.address}</Text> : null}
+        <>
+          {joinable.length > 0 ? (
+            <>
+              <View style={styles.switchRow}>
+                <View style={styles.rowText}>
+                  <Text style={styles.rowTitle}>Text me when my turn is near</Text>
+                  <Text style={styles.rowMuted}>
+                    SMS and WhatsApp to the phone number on your profile, for the next queue you join
+                  </Text>
+                </View>
+                <Switch
+                  value={alertsOn}
+                  onValueChange={setAlertsOn}
+                  accessibilityLabel="Text me on SMS and WhatsApp when my turn is near"
+                  trackColor={{ true: colors.ink, false: colors.controlBorder }}
+                />
               </View>
-              <Button
-                label="Join queue"
-                loadingLabel="Joining..."
-                loading={joiningId === loc.id}
-                onPress={() => void handleJoin(loc.id)}
-              />
+              <View style={styles.list}>
+                {joinable.map((loc, i) => (
+                  <View key={loc.id} style={[styles.row, i > 0 && styles.rowDivider]}>
+                    <View style={styles.rowText}>
+                      <Text style={styles.rowTitle}>{loc.name}</Text>
+                      {loc.address ? <Text style={styles.rowMuted}>{loc.address}</Text> : null}
+                    </View>
+                    <Button
+                      label="Join queue"
+                      accessibilityLabel={`Join queue at ${loc.name}`}
+                      loadingLabel="Joining..."
+                      loading={joiningId === loc.id}
+                      onPress={() => void handleJoin(loc.id)}
+                    />
+                  </View>
+                ))}
+              </View>
+              <Text style={styles.muted}>{countMessage}</Text>
+            </>
+          ) : hasMore ? (
+            // Every row loaded so far is a clinic the visitor already holds a ticket at.
+            <Text style={styles.muted}>
+              {clinics.rows.length === 1 ? "The only clinic loaded so far is the one" : "The clinics loaded so far are ones"} you
+              already have a ticket at. Show more to see others.
+            </Text>
+          ) : clinics.search ? (
+            <View style={styles.emptyBox}>
+              <Text style={styles.muted}>
+                {hidden > 0
+                  ? onlyOwnClinicsMessage(clinics.search)
+                  : `${noMatchesMessage(clinics.search)} Check the spelling, or try an area or road name.`}
+              </Text>
+              <Button label="Clear search" variant="secondary" onPress={clearSearch} />
             </View>
-          ))}
-        </View>
+          ) : (
+            <Text style={styles.muted}>
+              {activeEntries.length > 0 ? "No other queues are open right now." : "No queues are open right now. Check back later."}
+            </Text>
+          )}
+          {hasMore ? (
+            <Button
+              label="Show more clinics"
+              loadingLabel="Loading more clinics..."
+              variant="secondary"
+              loading={clinics.loadingMore}
+              onPress={() => void clinicStore.showMore()}
+            />
+          ) : null}
+          {clinics.moreError ? (
+            <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
+              {clinics.moreError}
+            </Text>
+          ) : null}
+        </>
       )}
 
       {history.length > 0 ? (
@@ -357,6 +505,10 @@ const styles = StyleSheet.create({
   rowMuted: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
   centered: { alignSelf: "center" },
   errorBox: { gap: space.s, alignItems: "flex-start" },
+  searchRow: { flexDirection: "row", alignItems: "flex-end", gap: space.s, flexWrap: "wrap" },
+  searchField: { flex: 1, minWidth: 200 },
+  searchClear: { marginBottom: space.xl },
+  emptyBox: { gap: space.m, alignItems: "center" },
   // Present for screen readers, invisible on screen (web live region, QM-63).
   notice: { backgroundColor: colors.surface, borderRadius: radius.row, padding: space.l, borderLeftWidth: 4, borderLeftColor: colors.controlBorder },
   noticeAttention: { borderLeftColor: colors.rose },

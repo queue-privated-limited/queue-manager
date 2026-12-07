@@ -11,6 +11,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Clinic tab and Close day (`QM-67`)**:
   - Providers get a Clinic tab to add and edit locations and switch a queue on or off, so a new owner can open a queue without leaving the app.
   - The desk and the provider can close the day: tickets still waiting are expired and no one new can join until the next day, when the queue opens again by itself. Reopen undoes a close at any time.
+- **Clinic search and paging (`QM-86`)**:
+  - Visitors can search clinics by name or by a word in the address, and load more with "Show more clinics", so every listed clinic can be found and joined (before, only the 20 newest were shown).
+  - `GET /api/v1/locations` takes `q` and `cursor`, returns `hasMore` and `nextCursor`, lists by name, and applies the open filter before the page limit so pages are full. It is limited to 600 requests a minute per IP address.
 
 ### Fixed
 - **Insights numbers (`QM-69`)**:
