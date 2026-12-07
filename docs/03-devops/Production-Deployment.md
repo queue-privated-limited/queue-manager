@@ -143,6 +143,7 @@ Then execute the multi-role smoke checks in [Staging-Smoke-Test-v0.1.0.md](../05
 
 **Error tracking (Sentry, free Developer plan)**
 - Set `SENTRY_DSN` on the Render API service. Leave it unset to send nothing.
+- To prove errors arrive after a deploy, set `SENTRY_TEST_TOKEN` on the service to a long random value and call `curl -X POST -H "x-sentry-test-token: <value>" <api>/api/v1/health/error-test`. It answers 500 and an issue titled `Sentry test error <time>` appears in Sentry within about a minute. Without the setting, or with a wrong value, the route answers 404. The header is never sent to Sentry (see below).
 - What is reported: unhandled errors in route handlers, through Next.js `onRequestError`, tagged with the deployed commit as the release.
 - What is never reported:
   - request bodies, headers, cookies, query strings (also stripped from the Next.js request-path context) and `extra` data; only method and path are kept;

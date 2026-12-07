@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Error-tracking check (`QM-66`)**: `POST /api/v1/health/error-test` throws on purpose so a deploy can prove errors reach Sentry. It is off unless `SENTRY_TEST_TOKEN` is set and the caller sends the same value.
 - **Clinic tab and Close day (`QM-67`)**:
   - Providers get a Clinic tab to add and edit locations and switch a queue on or off, so a new owner can open a queue without leaving the app.
   - The desk and the provider can close the day: tickets still waiting are expired and no one new can join until the next day, when the queue opens again by itself. Reopen undoes a close at any time.
