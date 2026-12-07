@@ -15,7 +15,8 @@ export function getPrisma(): PrismaClient {
     if (!connectionString) {
       throw new Error("DATABASE_URL environment variable is required");
     }
-    const adapter = new PrismaPg({ connectionString });
+    // A hung connect (database down) fails after 10s instead of holding a pool slot forever (QM-66).
+    const adapter = new PrismaPg({ connectionString, connectionTimeoutMillis: 10_000 });
     globalForPrisma.prisma = new PrismaClient({ adapter });
   }
   return globalForPrisma.prisma;

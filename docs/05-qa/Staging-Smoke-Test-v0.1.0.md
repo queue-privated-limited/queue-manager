@@ -3,7 +3,7 @@
 ## Pre-Flight
 1. Apply database migrations: `npm run db:deploy --workspace=@qm/api`
 2. Seed demo data: `npm run db:seed --workspace=@qm/api`
-3. Verify health endpoint: `GET /api/v1/health` returns `200 { "status": "ok", "db": "connected" }`.
+3. Verify health endpoints: `GET /api/v1/health` returns `200 { "status": "ok", ... }` (liveness), and `GET /api/v1/health/ready` returns `200 { "status": "ok", "db": "connected" }` (QM-66).
 
 ## Multi-Role Smoke Flows
 1. **Service Provider (`provider@rohikar-clinic.example`)**

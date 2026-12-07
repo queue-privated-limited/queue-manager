@@ -14,7 +14,8 @@
 [ Next.js / Node API Server (apps/api) ]
    ├── Auth, Rate-Limit & RBAC Middleware (JWT verify + Role & Tenant guard)
    └── /api/v1/* Route Handlers
-         ├── GET /api/v1/health (DB readiness & uptime check)
+         ├── GET /api/v1/health (liveness: Render health check, deploy check; no DB)
+         ├── GET /api/v1/health/ready (readiness: SELECT 1 within 8s, else 503; uptime monitor, QM-66)
          ├── Auth Service (Register, Invite Operator, Login, Refresh, Forgot Password)
          ├── Queue Engine (Idempotent Join, Walk-in Add, Next/Call, Complete + Notes)
          ├── Insights Service (Daily served, avg wait time)
