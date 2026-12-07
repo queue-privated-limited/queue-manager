@@ -103,10 +103,13 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
           SEED_DEMO_PASSWORD: ${{ secrets.DEV_SEED_DEMO_PASSWORD }}
+          # Opt-in for the dev-only clinic data (QM-85). Never set this in the production job.
+          SEED_DEV_DATA: "true"
         run: |
           npm run db:deploy --workspace=@qm/api
-          # Safe to repeat on any day: keeps the demo clinic and accounts present, and adds today's demo entries if their tokens are free.
-          npm run db:seed --workspace=@qm/api
+          # Dev holds only the Goregaon East clinics, their demo staff and one demo visitor
+          # (QM-85). Safe to repeat on any day; it does not run the production demo seed.
+          npm run db:seed:dev --workspace=@qm/api
 
       - name: Deploy this exact commit to dev
         if: steps.preflight.outputs.skip == 'false'
