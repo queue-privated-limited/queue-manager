@@ -1,16 +1,18 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PrismaClient } from "../../../generated/prisma/client";
+import { testDatabaseUrl } from "../../test/testDatabase";
 import { getLocationQueueDate } from "../queue/date";
 import { decodeLocationCursor, listLocations, type LocationListFilters } from "./list";
 
 /**
  * QM-86: the clinic list against a real Postgres. The order is the database's collation and the
  * search is its ILIKE, neither of which the in-memory stand-in in list.test.ts can show. Runs
- * when TEST_DATABASE_URL names a migrated database (CI sets it); the test adds and removes its
- * own rows and only ever lists its own organisation, so other tests' rows do not matter.
+ * when TEST_DATABASE_URL names a migrated database whose name contains "test" (CI sets it); the
+ * test adds and removes its own rows and only ever lists its own organisation, so other tests'
+ * rows do not matter.
  */
-const url = process.env.TEST_DATABASE_URL;
+const url = testDatabaseUrl();
 
 // 13:30 on Mon 7 Dec in India (queue day 7 Dec); 03:00 in New York, before the 04:00 day start,
 // so the New York queue day is still 6 Dec.

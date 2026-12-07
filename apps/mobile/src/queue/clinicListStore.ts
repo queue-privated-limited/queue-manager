@@ -45,6 +45,8 @@ export type ClinicListStore = {
    * appears, keeping the search and the number of rows. It is quiet (no spinner, no `seq`), and it
    * never takes precedence: it does not start while a first page or "Show more" is out, and its
    * answer is dropped if either has started since, or if the list is no longer the one it read.
+   * A refresh held back or dropped that way is remembered, and one refresh, however many were
+   * asked for, runs when that first page or "Show more" has finished, whether it worked or not.
    */
   refresh(): Promise<void>;
 };
@@ -71,6 +73,17 @@ export function createClinicListStore(fetchPage: FetchClinicPage): ClinicListSto
   let generation = 0;
   /** Goes up when the rows are about to change or have changed: an older refresh is dropped. */
   let revision = 0;
+  /** Goes up with every refresh that starts, to tell "a newer refresh" from "a newer load". */
+  let refreshes = 0;
+  /** A refresh was asked for, or was under way, while a first page or "Show more" was out. */
+  let refreshWanted = false;
+
+  /** A first page or "Show more" has finished: run the one refresh that was waiting for it. */
+  function settled() {
+    if (!refreshWanted) return;
+    refreshWanted = false;
+    void refresh();
+  }
 
   function set(next: ClinicListState) {
     state = next;
@@ -87,6 +100,8 @@ export function createClinicListStore(fetchPage: FetchClinicPage): ClinicListSto
     revision += 1;
     if (!result.ok) {
       set({ ...state, status: "error", error: result.message });
+      // Nothing is listed, so there is nothing to refresh; Try again loads afresh.
+      refreshWanted = false;
       return;
     }
     set({
@@ -97,6 +112,7 @@ export function createClinicListStore(fetchPage: FetchClinicPage): ClinicListSto
       unpaged: result.page.unpaged,
       seq: state.seq + 1,
     });
+    settled();
   }
 
   async function showMore() {
@@ -109,6 +125,7 @@ export function createClinicListStore(fetchPage: FetchClinicPage): ClinicListSto
     revision += 1;
     if (!result.ok) {
       set({ ...state, loadingMore: false, moreError: result.message });
+      settled();
       return;
     }
     const rows = appendClinics(state.rows, result.page.locations);
@@ -120,12 +137,19 @@ export function createClinicListStore(fetchPage: FetchClinicPage): ClinicListSto
       seq: state.seq + 1,
       loadingMore: false,
     });
+    settled();
   }
 
   async function refresh() {
-    if (state.status !== "ready" || state.loadingMore) return;
+    if (state.status === "loading" || state.loadingMore) {
+      refreshWanted = true;
+      return;
+    }
+    if (state.status !== "ready") return;
     revision += 1;
+    refreshes += 1;
     const mine = revision;
+    const mineAmongRefreshes = refreshes;
     const search = state.search;
     let rows: ServiceLocationDto[] = [];
     let cursor: string | null = null;
@@ -136,8 +160,17 @@ export function createClinicListStore(fetchPage: FetchClinicPage): ClinicListSto
     let unpaged: true | undefined;
     for (const [index, limit] of sizes.entries()) {
       const result = await fetchPage({ search, cursor, limit, purpose: "refresh" });
-      // Dropped: something newer has started or landed. Failed: keep the rows already shown.
-      if (mine !== revision || !result.ok) return;
+      if (mine !== revision) {
+        // Dropped. A newer refresh will do the job; otherwise a first page or "Show more"
+        // started meanwhile, and the rows still need the look this refresh was taking.
+        if (mineAmongRefreshes !== refreshes) return;
+        const now: ClinicListState = state; // as it is after the wait, not as it was before
+        if (now.status === "loading" || now.loadingMore) refreshWanted = true;
+        else if (now.status === "ready") void refresh();
+        return;
+      }
+      // Failed: keep the rows already shown.
+      if (!result.ok) return;
       rows = appendClinics(rows, result.page.locations);
       cursor = result.page.nextCursor;
       unpaged = result.page.unpaged;

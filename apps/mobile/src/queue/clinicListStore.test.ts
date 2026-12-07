@@ -319,6 +319,145 @@ describe("clinic list store", () => {
     });
   });
 
+  describe("a refresh asked for while something else is out", () => {
+    const refreshCalls = (h: Awaited<ReturnType<typeof ready>>) => h.calls.filter((call) => call.purpose === "refresh");
+
+    it("skipped during Show more, runs once after the page lands", async () => {
+      const h = await ready();
+      void h.store.showMore();
+      void h.store.refresh();
+      expect(refreshCalls(h)).toHaveLength(0);
+      await h.answer(1, page(["c", "d"], "cursor-2"));
+      expect(h.ids()).toEqual(["a", "b", "c", "d"]);
+      // It re-reads all four rows now on screen.
+      expect(refreshCalls(h)).toHaveLength(1);
+      expect(h.calls[2]).toMatchObject({ purpose: "refresh", cursor: null, limit: 4 });
+      await h.answer(2, page(["a", "c", "d", "e"], "cursor-3")); // b closed meanwhile
+      expect(h.ids()).toEqual(["a", "c", "d", "e"]);
+      expect(h.store.getState()).toMatchObject({ status: "ready", loadingMore: false, nextCursor: "cursor-3" });
+      expect(refreshCalls(h)).toHaveLength(1);
+    });
+
+    it("skipped during Show more, still runs when Show more fails", async () => {
+      const h = await ready();
+      void h.store.showMore();
+      void h.store.refresh();
+      await h.answer(1, "Couldn't load more clinics.");
+      expect(h.store.getState()).toMatchObject({ loadingMore: false, moreError: "Couldn't load more clinics." });
+      expect(refreshCalls(h)).toHaveLength(1);
+      expect(h.calls[2]).toMatchObject({ purpose: "refresh", limit: 2 });
+      await h.answer(2, page(["b"]));
+      expect(h.ids()).toEqual(["b"]);
+      // The refresh is quiet: the Show more message stays until the visitor tries again.
+      expect(h.store.getState().moreError).toBe("Couldn't load more clinics.");
+    });
+
+    it("skipped during a search, runs once after the search lands", async () => {
+      const h = harness();
+      void h.store.load("dental");
+      void h.store.refresh();
+      expect(h.calls).toHaveLength(1);
+      await h.answer(0, page(["a", "b"], "cursor-1"));
+      expect(h.calls).toHaveLength(2);
+      expect(h.calls[1]).toMatchObject({ purpose: "refresh", search: "dental", limit: 2 });
+      await h.answer(1, page(["a", "b"], "cursor-1"));
+      expect(h.calls).toHaveLength(2);
+      expect(h.store.getState()).toMatchObject({ status: "ready", search: "dental", seq: 1 });
+    });
+
+    it("skipped during a search that fails, does not run: nothing is listed to refresh", async () => {
+      const h = harness();
+      void h.store.load("dental");
+      void h.store.refresh();
+      await h.answer(0, "Server error");
+      expect(h.calls).toHaveLength(1);
+      expect(h.store.getState().status).toBe("error");
+      // And it is not left over for the retry to run twice.
+      void h.store.load("dental");
+      await h.answer(1, page(["a"]));
+      expect(h.calls).toHaveLength(2);
+    });
+
+    it("several skipped collapse to one", async () => {
+      const h = await ready();
+      void h.store.showMore();
+      void h.store.refresh();
+      void h.store.refresh();
+      void h.store.refresh();
+      await h.answer(1, page(["c"]));
+      expect(refreshCalls(h)).toHaveLength(1);
+      await h.answer(2, page(["a", "b", "c"]));
+      expect(refreshCalls(h)).toHaveLength(1);
+      expect(h.calls).toHaveLength(3);
+    });
+
+    it("skipped across a search that is itself replaced, runs once after the newest search", async () => {
+      const h = harness();
+      void h.store.load("a");
+      void h.store.refresh();
+      void h.store.load("ab");
+      void h.store.refresh();
+      await h.answer(0, page(["a"])); // stale search: settles nothing
+      expect(h.calls).toHaveLength(2);
+      await h.answer(1, page(["ab"]));
+      expect(h.calls).toHaveLength(3);
+      expect(h.calls[2]).toMatchObject({ purpose: "refresh", search: "ab" });
+    });
+
+    it("none wanted, none run: after a search and after Show more", async () => {
+      const h = await ready();
+      expect(h.calls).toHaveLength(1);
+      void h.store.showMore();
+      await h.answer(1, page(["c"], "cursor-2"));
+      expect(h.calls).toHaveLength(2);
+      void h.store.showMore();
+      await h.answer(2, "Server error");
+      expect(h.calls).toHaveLength(3);
+      void h.store.load("x");
+      await h.answer(3, page(["x"]));
+      expect(h.calls).toHaveLength(4);
+      expect(refreshCalls(h)).toHaveLength(0);
+    });
+
+    it("a refresh under way when Show more starts is run again once the page lands", async () => {
+      const h = await ready();
+      void h.store.refresh(); // call 1
+      void h.store.showMore(); // call 2
+      await h.answer(1, page(["b"], "cursor-1")); // dropped: Show more is out
+      expect(h.ids()).toEqual(["a", "b"]);
+      expect(refreshCalls(h)).toHaveLength(1);
+      await h.answer(2, page(["c", "d"]));
+      expect(refreshCalls(h)).toHaveLength(2);
+      expect(h.calls[3]).toMatchObject({ purpose: "refresh", limit: 4 });
+      await h.answer(3, page(["b", "c", "d"]));
+      expect(h.ids()).toEqual(["b", "c", "d"]);
+    });
+
+    it("a refresh that comes back after Show more has already landed is taken again at once", async () => {
+      const h = await ready();
+      void h.store.refresh(); // call 1
+      void h.store.showMore(); // call 2
+      await h.answer(2, page(["c", "d"]));
+      expect(refreshCalls(h)).toHaveLength(1);
+      await h.answer(1, page(["b"], "cursor-1")); // dropped, and nothing is out now
+      expect(h.ids()).toEqual(["a", "b", "c", "d"]);
+      expect(refreshCalls(h)).toHaveLength(2);
+      await h.answer(3, page(["b", "c", "d"]));
+      expect(h.ids()).toEqual(["b", "c", "d"]);
+      expect(h.calls).toHaveLength(4);
+    });
+
+    it("an older refresh dropped for a newer refresh does not start a third", async () => {
+      const h = await ready();
+      void h.store.refresh();
+      void h.store.refresh();
+      await h.answer(1, page(["a", "b"], "cursor-1"));
+      await h.answer(2, page(["b"]));
+      expect(h.calls).toHaveLength(3);
+      expect(h.ids()).toEqual(["b"]);
+    });
+  });
+
   it("stops telling a listener that has unsubscribed", async () => {
     const h = harness();
     let count = 0;

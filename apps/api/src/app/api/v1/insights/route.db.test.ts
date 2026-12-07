@@ -4,15 +4,16 @@ import { PrismaClient } from "../../../../../generated/prisma/client";
 import { signAccessToken } from "@/lib/auth/jwt";
 import * as prismaModule from "@/lib/prisma";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
+import { testDatabaseUrl } from "@/test/testDatabase";
 import { GET as insightsGet } from "./route";
 
 /**
  * QM-69: the Insights numbers against a real Postgres, checked against hand-computed fixtures.
  * The numbers are aggregated in SQL, so a mocked client can't check them. Runs only when
- * TEST_DATABASE_URL names a migrated database; the test adds and removes its own rows. CI sets it,
- * and fails if it is missing instead of skipping.
+ * TEST_DATABASE_URL names a migrated database whose name contains "test"; the test adds and
+ * removes its own rows. CI sets it, and fails if it is missing instead of skipping.
  */
-const url = process.env.TEST_DATABASE_URL;
+const url = testDatabaseUrl();
 
 // 11:30 on Mon 7 Dec in India (queue day 7 Dec); 01:00 on 7 Dec in New York, before the 04:00
 // day start, so the New York queue day is still 6 Dec.
