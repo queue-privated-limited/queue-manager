@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { AppState, Platform, type AppStateStatus } from "react-native";
+import type { ApiRequestInit } from "../api/apiFetch";
 import { openTextStream } from "./streamReader";
 
 interface UseQueueLiveSyncOptions {
   enabled: boolean;
   /** Authenticated fetch from useAuth: refreshes the session on 401 (QM-60). */
-  authFetch: (path: string, init?: RequestInit) => Promise<Response>;
+  authFetch: (path: string, init?: ApiRequestInit) => Promise<Response>;
   locationId: string | null | undefined;
   onRefresh: () => void | Promise<void>;
   pollIntervalMs?: number;
@@ -97,6 +98,9 @@ export function useQueueLiveSync({
               Accept: "text/event-stream",
             },
             signal: controller.signal,
+            // A stream has no response deadline (QM-70): native fetch only resolves once the
+            // stream ends, so a timeout would cut it and retry. This hook closes it via `signal`.
+            timeoutMs: null,
           },
         );
 

@@ -2,6 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import type { AuthResponse, AuthUser } from "@qm/shared";
 import { createSession, type SessionState, type SignOutReason } from "./session";
 import { sessionStorageForPlatform } from "./storage";
+import type { ApiRequestInit } from "../api/apiFetch";
+import { apiFetch } from "../api/client";
+import { API_BASE_URL } from "../api/config";
 
 interface AuthContextValue {
   user: AuthUser | null;
@@ -12,13 +15,12 @@ interface AuthContextValue {
   signIn: (session: AuthResponse) => Promise<void>;
   signOut: () => Promise<void>;
   /** fetch for authenticated API calls: adds the token, refreshes once on 401 and retries. */
-  authFetch: (path: string, init?: RequestInit) => Promise<Response>;
+  authFetch: (path: string, init?: ApiRequestInit) => Promise<Response>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
-export const API_BASE_URL =
-  process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:3000/api/v1";
+export { API_BASE_URL };
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SessionState | null>(null);
@@ -29,6 +31,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     createSession({
       baseUrl: API_BASE_URL,
       storage: sessionStorageForPlatform,
+      fetchImpl: apiFetch,
       onChange: (next: SessionState | null, reason?: SignOutReason) => {
         setState(next);
         if (next) setSessionEnded(false);
@@ -52,7 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback((s: AuthResponse) => session.signIn(s), [session]);
   const signOut = useCallback(() => session.signOut(), [session]);
-  const authFetch = useCallback((path: string, init?: RequestInit) => session.authFetch(path, init), [session]);
+  const authFetch = useCallback((path: string, init?: ApiRequestInit) => session.authFetch(path, init), [session]);
 
   const value = useMemo(
     () => ({ user: state?.user ?? null, restoring, sessionEnded, signIn, signOut, authFetch }),

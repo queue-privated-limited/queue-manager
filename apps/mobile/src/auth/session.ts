@@ -1,4 +1,5 @@
 import { AuthResponseSchema, AuthUserSchema, type AuthResponse, type AuthUser } from "@qm/shared";
+import type { ApiFetch, ApiRequestInit } from "../api/apiFetch";
 
 /** Where the refresh token and user live between launches (QM-60). Async so native secure storage fits. */
 export interface TokenStorage {
@@ -33,13 +34,14 @@ type RefreshOutcome = "ok" | "invalid" | "network";
 export function createSession({
   baseUrl,
   storage,
-  fetchImpl = (input, init) => fetch(input, init),
+  fetchImpl,
   onChange,
   refreshWaitMs = REFRESH_WAIT_MS,
 }: {
   baseUrl: string;
   storage: TokenStorage;
-  fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>;
+  /** The app's API fetch: it times requests out, except where a call opts out (QM-70). */
+  fetchImpl: ApiFetch;
   onChange?: (state: SessionState | null, reason?: SignOutReason) => void;
   /** Test hook: how long callers wait for a refresh. */
   refreshWaitMs?: number;
@@ -104,6 +106,8 @@ export function createSession({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refreshToken }),
+        // Never aborted (see REFRESH_WAIT_MS): callers stop waiting, the request carries on.
+        timeoutMs: null,
       });
     } catch {
       return "network";
@@ -148,7 +152,7 @@ export function createSession({
     return Promise.race([real, waitLimit]).finally(() => clearTimeout(timer));
   }
 
-  async function authFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  async function authFetch(path: string, init: ApiRequestInit = {}): Promise<Response> {
     const send = (token: string | undefined) => {
       const headers = new Headers(init.headers);
       if (token) headers.set("Authorization", `Bearer ${token}`);

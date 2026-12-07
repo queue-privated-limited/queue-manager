@@ -2,6 +2,7 @@ import { useRef, useState, type ComponentRef } from "react";
 import { Link, useRouter } from "expo-router";
 import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import { AuthResponseSchema, LoginRequestSchema } from "@qm/shared";
+import { apiFetch } from "../src/api/client";
 import { API_BASE_URL, useAuth } from "../src/auth/AuthContext";
 import { goHomeAfterAuth } from "../src/auth/goHomeAfterAuth";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
@@ -39,7 +40,7 @@ export default function LoginScreen() {
     inFlight.current = true;
     setSubmitting(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/auth/login`, {
+      const res = await apiFetch(`${API_BASE_URL}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(parsed.data),

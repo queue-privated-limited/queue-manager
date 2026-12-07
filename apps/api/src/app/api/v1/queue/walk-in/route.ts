@@ -6,7 +6,7 @@ import { getPrisma } from "@/lib/prisma";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { allocateQueueEntry } from "@/lib/queue/token";
 import { publishQueueUpdate } from "@/lib/queue/events";
-import { dispatchTurnApproachingNotifications } from "@/lib/notifications/dispatcher";
+import { notifyTurnApproachingAfterResponse } from "@/lib/notifications/after-response";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export async function POST(request: Request) {
@@ -55,11 +55,11 @@ export async function POST(request: Request) {
   // A replayed retry changed nothing, so there's nothing to publish or dispatch.
   if (!result.replayed) {
     publishQueueUpdate(result.entry.locationId, "walkin");
-    await dispatchTurnApproachingNotifications(
+    notifyTurnApproachingAfterResponse(
       prisma,
       result.entry.locationId,
       result.entry.queueDate,
-    ).catch(() => undefined);
+    );
   }
 
   return NextResponse.json(

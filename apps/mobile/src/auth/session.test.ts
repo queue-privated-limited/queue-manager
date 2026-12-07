@@ -117,6 +117,19 @@ describe("session", () => {
     expect(s.current()?.user.id).toBe("u_1");
   });
 
+  // QM-70: API calls now time out, but an abandoned refresh would leave a spent token behind.
+  it("sends the refresh with no timeout, and other calls with the default one", async () => {
+    const api = fakeApi();
+    const s = createSession({ baseUrl: BASE, storage: memoryStorage(), fetchImpl: api.fetchImpl });
+    await s.signIn(authResponse(1));
+    api.expireAccessToken();
+    await s.authFetch("/queue/my");
+
+    const sent = (path: string) => api.fetchImpl.mock.calls.filter(([url]) => url === `${BASE}${path}`).map(([, init]) => init);
+    expect(sent("/auth/refresh")).toEqual([expect.objectContaining({ timeoutMs: null })]);
+    for (const init of sent("/queue/my")) expect(init).not.toHaveProperty("timeoutMs");
+  });
+
   it("restores a stored session on launch by refreshing", async () => {
     const api = fakeApi();
     const storage = memoryStorage({

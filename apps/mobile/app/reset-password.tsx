@@ -1,6 +1,7 @@
 import { useRef, useState, type ComponentRef } from "react";
 import { Link, useLocalSearchParams } from "expo-router";
 import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
+import { apiFetch } from "../src/api/client";
 import { API_BASE_URL } from "../src/auth/AuthContext";
 import { firstParam, resetPasswordError, validateNewPassword, type ResetErrors } from "../src/auth/resetPassword";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
@@ -34,7 +35,7 @@ export default function ResetPasswordScreen() {
     inFlight.current = true;
     setSubmitting(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/auth/reset-password`, {
+      const res = await apiFetch(`${API_BASE_URL}/auth/reset-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token, newPassword: password }),

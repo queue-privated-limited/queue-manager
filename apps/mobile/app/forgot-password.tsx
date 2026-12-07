@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { ForgotPasswordRequestSchema } from "@qm/shared";
+import { apiFetch } from "../src/api/client";
 import { API_BASE_URL } from "../src/auth/AuthContext";
 import { forgotPasswordOutcome } from "../src/auth/resetPassword";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
@@ -31,7 +32,7 @@ export default function ForgotPasswordScreen() {
     inFlight.current = true;
     setSubmitting(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/auth/forgot-password`, {
+      const res = await apiFetch(`${API_BASE_URL}/auth/forgot-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(parsed.data),

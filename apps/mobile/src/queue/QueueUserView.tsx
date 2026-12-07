@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, StyleSheet, Switch, Text, View } from "react-native";
 import type { QueueEntryDto, ServiceLocationDto } from "@qm/shared";
+import { apiFetch } from "../api/client";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
 import { Button, Numeral, StatusPill } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
@@ -56,7 +57,7 @@ export function QueueUserView() {
     setError(null);
     try {
       const [locRes, myRes] = await Promise.all([
-        fetch(`${API_BASE_URL}/locations?openOnly=true`),
+        apiFetch(`${API_BASE_URL}/locations?openOnly=true`),
         authFetch(`/queue/my`),
       ]);
 

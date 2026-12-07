@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as prismaModule from "@/lib/prisma";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
+import { runAfterTasks } from "@/test/after-response";
 import { POST as registerPost } from "./auth/register/route";
 import { POST as inviteOperatorPost } from "./auth/invite-operator/route";
 import { GET as insightsGet } from "./insights/route";
@@ -377,6 +378,7 @@ describe("Queue Manager MVP E2E Multi-Role Journey", () => {
       }),
     );
     expect(joinRes.status).toBe(201);
+    await runAfterTasks(); // alerts are sent after each response (QM-70)
     const joinedEntry = (await joinRes.json()).entry;
     expect(joinedEntry.tokenNumber).toBe(1);
 
@@ -423,6 +425,7 @@ describe("Queue Manager MVP E2E Multi-Role Journey", () => {
       }),
     );
     expect(walkInRes.status).toBe(201);
+    await runAfterTasks(); // alerts are sent after each response (QM-70)
     expect((await walkInRes.json()).entry.tokenNumber).toBe(2);
 
     const liveRes = await liveGet(
@@ -445,6 +448,7 @@ describe("Queue Manager MVP E2E Multi-Role Journey", () => {
       }),
     );
     expect(callRes.status).toBe(200);
+    await runAfterTasks(); // alerts are sent after each response (QM-70)
     expect((await callRes.json()).entry.id).toBe(joinedEntry.id);
 
     const completeRes = await statusPatch(
@@ -462,6 +466,7 @@ describe("Queue Manager MVP E2E Multi-Role Journey", () => {
       { params: Promise.resolve({ id: joinedEntry.id }) },
     );
     expect(completeRes.status).toBe(200);
+    await runAfterTasks(); // alerts are sent after each response (QM-70)
     expect((await completeRes.json()).entry.status).toBe("COMPLETED");
 
     const myRes = await myGet(

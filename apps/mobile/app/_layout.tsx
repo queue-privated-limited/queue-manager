@@ -7,6 +7,8 @@ import { useFonts } from "expo-font";
 import { InstrumentSans_400Regular } from "@expo-google-fonts/instrument-sans/400Regular";
 import { InstrumentSans_500Medium } from "@expo-google-fonts/instrument-sans/500Medium";
 import { InstrumentSans_600SemiBold } from "@expo-google-fonts/instrument-sans/600SemiBold";
+import { wakeServer } from "../src/api/client";
+import { ServerWakeBanner } from "../src/api/ServerWakeBanner";
 import { AuthProvider } from "../src/auth/AuthContext";
 import { colors, fonts } from "../src/ui/theme";
 
@@ -28,6 +30,9 @@ export default function RootLayout() {
   useEffect(() => {
     if (ready) void SplashScreen.hideAsync().catch(() => undefined);
   }, [ready]);
+
+  // QM-70: start waking an idle server straight away, before the fonts or a sign-in.
+  useEffect(() => wakeServer(), []);
 
   if (!ready) return null;
 
@@ -52,6 +57,7 @@ export default function RootLayout() {
           <Stack.Screen name="privacy" options={{ title: "Privacy policy" }} />
           <Stack.Screen name="delete-account" options={{ title: "Delete account" }} />
         </Stack>
+        <ServerWakeBanner />
       </View>
     </AuthProvider>
   );

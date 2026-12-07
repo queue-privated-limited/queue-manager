@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { DeleteAccountRequestSchema, UpdateProfileRequestSchema, type ProfileDto } from "@qm/shared";
 import { deleteAccountData } from "@/lib/account/deleteAccount";
 import { verifyPassword } from "@/lib/auth/password";
-import { dispatchTurnApproachingNotifications } from "@/lib/notifications/dispatcher";
+import { notifyTurnApproachingAfterResponse } from "@/lib/notifications/after-response";
 import { publishQueueUpdate } from "@/lib/queue/events";
 import { requireAuth } from "@/lib/auth/rbac";
 import { apiError, parseJsonBody } from "@/lib/http";
@@ -141,7 +141,7 @@ export async function DELETE(request: Request) {
   // Same as a normal cancel: refresh live views and alert whoever is now near the front.
   for (const queue of result.affectedQueues) {
     publishQueueUpdate(queue.locationId, "cancelled");
-    await dispatchTurnApproachingNotifications(prisma, queue.locationId, queue.queueDate).catch(() => undefined);
+    notifyTurnApproachingAfterResponse(prisma, queue.locationId, queue.queueDate);
   }
   return NextResponse.json({ deleted: true }, { status: 200 });
 }
