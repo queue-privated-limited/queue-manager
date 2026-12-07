@@ -25,7 +25,7 @@ const STATUS: Record<QueueStatus, { label: string; tone: PillTone }> = {
   COMPLETED: { label: "Done", tone: "done" },
   CANCELLED: { label: "Left queue", tone: "done" },
   NO_SHOW: { label: "No-show", tone: "danger" },
-  EXPIRED: { label: "Day closed", tone: "done" },
+  EXPIRED: { label: "Not reached", tone: "done" }, // matches the visit card "Your turn wasn't reached"
 };
 
 /** Sentence-case label and accessible colours for a queue status (QM-52). */

@@ -63,6 +63,7 @@ export async function GET(request: Request) {
         smsConsent: entry.smsConsent,
         notifiedAt: entry.notifiedAt?.toISOString() ?? null,
         createdAt: entry.createdAt.toISOString(),
+        updatedAt: entry.updatedAt.toISOString(),
       };
     }),
   );

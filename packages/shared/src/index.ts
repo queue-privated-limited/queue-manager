@@ -231,6 +231,8 @@ export const QueueEntryDtoSchema = z.object({
   notifiedAt: z.string().datetime().nullable().optional(),
   completedAt: z.string().datetime().nullable().optional(),
   createdAt: z.string().datetime(),
+  /** Last status change; orders visits by when they ended (QM-63). Only on /queue/my. */
+  updatedAt: z.string().datetime().optional(),
 });
 export type QueueEntryDto = z.infer<typeof QueueEntryDtoSchema>;
 
