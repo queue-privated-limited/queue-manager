@@ -38,9 +38,21 @@ export function scrubEvent(event: ErrorEvent): ErrorEvent {
   if (event.message) event.message = redact(event.message);
   if (event.logentry?.message) event.logentry.message = redact(event.logentry.message);
   for (const ex of event.exception?.values ?? []) {
-    if (ex.value) ex.value = redact(ex.value);
+    if (ex.value) ex.value = redact(ex.type?.startsWith("Prisma") ? prismaSummary(ex.value) : ex.value);
+    // Local variables are off by default; clear them anyway, in case an integration adds them.
+    for (const frame of ex.stacktrace?.frames ?? []) delete frame.vars;
   }
   return event;
+}
+
+/**
+ * Prisma errors can quote the whole query, arguments included (a patient's name, free text that no
+ * pattern can recognize). Keep only the first line (the operation) and the last (the cause).
+ */
+export function prismaSummary(value: string): string {
+  const lines = value.split("\n").map((l) => l.trim()).filter(Boolean);
+  if (lines.length <= 2) return lines.join(" ");
+  return `${lines[0]} … ${lines[lines.length - 1]}`;
 }
 
 const EMAIL = /[\w.+-]+@[\w-]+(\.[\w-]+)+/g;

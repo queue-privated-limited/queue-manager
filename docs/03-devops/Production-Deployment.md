@@ -72,6 +72,7 @@ Then execute the multi-role smoke checks in [Staging-Smoke-Test-v0.1.0.md](../05
   - request bodies, headers, cookies, query strings (also stripped from the Next.js request-path context) and `extra` data; only method and path are kept;
   - users and breadcrumbs;
   - emails and phone numbers (9 or more digits) in error text and log messages, which are redacted (`apps/api/src/lib/observability/sentry.ts`).
+  - the queries quoted in Prisma errors, which can contain free text such as a patient's name. Only the first line (the operation) and the last line (the cause) are kept; stack-frame variables are cleared too.
 - Only errors that escape a route handler are reported; a handler that catches an error and returns a 500 itself still logs only to Render.
 - Performance tracing is off.
 - `SENTRY_DEBUG=1` logs the SDK's activity, for troubleshooting.

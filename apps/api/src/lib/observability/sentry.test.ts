@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ErrorEvent } from "@sentry/nextjs";
-import { redact, scrubEvent, sentryOptions } from "./sentry";
+import { prismaSummary, redact, scrubEvent, sentryOptions } from "./sentry";
 
 // QM-66: error tracking is opt-in by environment and never ships patient data.
 describe("sentryOptions", () => {
@@ -83,5 +83,39 @@ describe("scrubEvent on error text", () => {
     } as unknown as ErrorEvent);
     expect(out.exception?.values?.[0]?.value).toBe("no user [email]");
     expect(out.breadcrumbs).toBeUndefined();
+  });
+});
+
+describe("Prisma errors", () => {
+  const validation = [
+    "",
+    "Invalid `prisma.queueEntry.create()` invocation:",
+    "",
+    "{",
+    '  data: { patientName: "Kamla Devi", notes: "diabetic, see Dr Rao" }',
+    "}",
+    "",
+    "Argument `tokenNumber` is missing.",
+  ].join("\n");
+
+  it("keeps only the operation and the cause, never the quoted query", () => {
+    expect(prismaSummary(validation)).toBe("Invalid `prisma.queueEntry.create()` invocation: … Argument `tokenNumber` is missing.");
+  });
+
+  it("is applied to Prisma exceptions in events, and frame variables are cleared", () => {
+    const out = scrubEvent({
+      type: undefined,
+      exception: {
+        values: [
+          {
+            type: "PrismaClientValidationError",
+            value: validation,
+            stacktrace: { frames: [{ function: "create", vars: { name: "Kamla Devi" } }] },
+          },
+        ],
+      },
+    } as unknown as ErrorEvent);
+    expect(JSON.stringify(out)).not.toMatch(/Kamla|diabetic|Rao/);
+    expect(out.exception?.values?.[0]?.value).toContain("Argument `tokenNumber` is missing.");
   });
 });
