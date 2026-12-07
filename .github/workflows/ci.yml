@@ -14,6 +14,7 @@ permissions:
 concurrency:
   # A fixed name, not github.workflow: when Release calls this workflow, github.workflow is the
   # caller's name, and sharing the caller's group would make the two cancel or block each other.
+  # Group names are case-insensitive, so this is the same group the old "CI-<ref>" was.
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
