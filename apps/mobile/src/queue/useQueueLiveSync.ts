@@ -9,6 +9,11 @@ interface UseQueueLiveSyncOptions {
   authFetch: (path: string, init?: ApiRequestInit) => Promise<Response>;
   locationId: string | null | undefined;
   onRefresh: () => void | Promise<void>;
+  /**
+   * The server says this user may no longer see the location (QM-67: an operator was removed).
+   * Sync stops for this location; the caller decides what to show.
+   */
+  onAccessLost?: () => void;
   pollIntervalMs?: number;
 }
 
@@ -34,6 +39,13 @@ export function resolveLiveSyncStatus(
   return next === "reconnecting" && !streamSupported ? "polling" : next;
 }
 
+/** What one event-stream frame asks of the client. */
+export function streamFrameAction(frame: string): "refresh" | "accessLost" | null {
+  if (frame.includes("event: access.revoked")) return "accessLost";
+  if (frame.includes("event: queue.updated")) return "refresh";
+  return null;
+}
+
 /**
  * Subscribes to `GET /api/v1/queue/stream?locationId=...` via authenticated
  * fetch streaming when `ReadableStream` is supported, falling back to bounded
@@ -44,10 +56,13 @@ export function useQueueLiveSync({
   authFetch,
   locationId,
   onRefresh,
+  onAccessLost,
   pollIntervalMs = 15_000,
 }: UseQueueLiveSyncOptions): QueueLiveSyncStatus {
   const onRefreshRef = useRef(onRefresh);
   onRefreshRef.current = onRefresh;
+  const onAccessLostRef = useRef(onAccessLost);
+  onAccessLostRef.current = onAccessLost;
   const [status, setStatus] = useState<QueueLiveSyncStatus>("idle");
 
   useEffect(() => {
@@ -85,6 +100,16 @@ export function useQueueLiveSync({
       }, delayMs);
     };
 
+    // Access to this location is gone: retrying would only repeat the refusal.
+    const stopForLostAccess = () => {
+      if (cancelled) return;
+      cancelled = true;
+      clearPoll();
+      controller?.abort();
+      setStatus("idle");
+      onAccessLostRef.current?.();
+    };
+
     async function connect() {
       if (cancelled) return;
       controller?.abort();
@@ -103,6 +128,11 @@ export function useQueueLiveSync({
             timeoutMs: null,
           },
         );
+
+        if (res.status === 403) {
+          stopForLostAccess();
+          return;
+        }
 
         const stream = res.ok ? openTextStream(res) : null;
         if (!stream) {
@@ -127,8 +157,11 @@ export function useQueueLiveSync({
           const frames = buffer.split("\n\n");
           buffer = frames.pop() ?? "";
           for (const frame of frames) {
-            if (frame.includes("event: queue.updated")) {
-              void onRefreshRef.current();
+            const action = streamFrameAction(frame);
+            if (action === "refresh") void onRefreshRef.current();
+            if (action === "accessLost") {
+              stopForLostAccess();
+              return;
             }
           }
         }

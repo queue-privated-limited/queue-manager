@@ -167,7 +167,6 @@ describe("Auth & RBAC API routes", () => {
         locationId: "loc_1",
         name: "Desk",
         email: "desk@example.com",
-        temporaryPassword: "Password123!",
       }),
     });
 
@@ -305,6 +304,7 @@ describe("Auth & RBAC API routes", () => {
       },
       $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
         fn({
+          $queryRaw: vi.fn().mockResolvedValue([]),
           passwordResetToken: {
             updateMany: vi.fn().mockResolvedValue({ count: 0 }),
           },
@@ -335,6 +335,7 @@ describe("Auth & RBAC API routes", () => {
       .mockResolvedValueOnce({ count: 1 }) // claim this link
       .mockResolvedValueOnce({ count: 2 }); // retire the rest
     const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
       passwordResetToken: { updateMany: tokenUpdateMany },
       user: { update: vi.fn().mockResolvedValue({}) },
       refreshToken: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },

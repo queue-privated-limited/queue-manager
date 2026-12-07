@@ -79,6 +79,7 @@ model User {
   phone        String?   // E.164 (QM-33). Required at USER self-registration (QM-30); optional for providers/operators
   role         Role      @default(USER)
   isVerified   Boolean   @default(false)
+  pendingInviteAt DateTime? // QM-67: invited operator who has not set a password yet; cleared by reset-password
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   deletedAt    DateTime?
@@ -149,7 +150,7 @@ model LocationOperator {
   location   ServiceLocation @relation(fields: [locationId], references: [id], onDelete: Cascade)
   userId     String
   user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  isActive   Boolean         @default(true)
+  isActive   Boolean         @default(true) // QM-67: false once the provider removes the operator; set back by a re-invite
 
   @@unique([locationId, userId])
 }

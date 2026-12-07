@@ -69,7 +69,7 @@ The layout is mobile-first and stays usable from 360px up to wide desktop screen
 
 ## 6. Clinic Tab and Close Day (`QM-67`)
 
-The provider's **Clinic** tab is where a new owner sets up: one card per location, with an "Accepting patients" switch, Edit, and Close day / Reopen. The same Close day / Reopen control sits at the top of the desk for operators and providers.
+The provider's **Clinic** tab is where a new owner sets up: one card per location, with an "Accepting patients" switch, Edit, Close day / Reopen, and the location's operators. The same Close day / Reopen control sits at the top of the desk for operators and providers.
 
 ```text
 Clinic                                   Queue (desk)
@@ -95,6 +95,33 @@ Clinic                                   Queue (desk)
 - The location form has name, optional address and the turn-alert distance (1 to 20). A new location takes the device's time zone.
 - Close day always asks first and says how many people are waiting. A closed day reads "Closed for today. Opens again tomorrow." When the provider's switch is off it reads "Not accepting new patients."; Close day is still offered, to close out the tickets still waiting. Reopening lets people join again but does not give back the places that were lost.
 - The result of every action is announced to screen readers; the confirmation is an alert.
+
+### Operators (`QM-67`)
+
+Each location card ends with an **Operators** section, for the provider only. There is no "delete location" in the app.
+
+```text
+Operators
+Meera                         [Remove]
+meera@clinic.com
+Arjun        [Send new link]  [Remove]
+arjun@clinic.com
+Invite pending. They have not set a password yet.
+[Invite an operator]
+```
+
+| State | Operators section |
+| :--- | :--- |
+| Loading | Spinner, "Loading operators..." |
+| Empty | "No operators yet. You can run this queue yourself from the Queue tab. To hand the desk to someone else, invite them by email..." with **Invite an operator** |
+| Error | Message and "Try again"; an invite or removal that fails shows its reason next to the form or the row, and nothing changes |
+| Success | Rows with name, email and, until a password is set, the invite's state; the outcome of an invite or removal is announced |
+
+- **Invite** asks for a name and an email. No password is typed or shown: the invitee gets an emailed link that works once and expires in 72 hours, and sets their own on the web app's "Set your password" screen.
+- A row whose invite is pending offers **Send new link**, which makes the earlier link stop working. A row with no working link (expired, or the email could not be sent) reads "No working invite link. Send a new one."; an unsent email is also reported in amber when it happens.
+- An email that belongs to a visitor, a clinic owner or another clinic's operator is refused with a message that says to use a different address.
+- **Remove** asks first: "Remove Meera from Rao Clinic OPD? They are signed out on every device and can no longer see or run this queue. You can invite them again later." Inviting them again restores access with the password they already have. Removing someone who never set a password deletes the unused account.
+- A removed operator with the desk open sees "You no longer have access to Rao Clinic OPD. Ask your provider if this is a mistake." and the desk stops reconnecting.
 
 ## 7. Finding a Clinic (`QM-86`)
 

@@ -143,6 +143,11 @@ function createInMemoryPrisma() {
     refreshToken: {
       create: vi.fn(async () => ({ id: nextId("rt") })),
     },
+    // QM-67: an invite retires earlier set-password links and stores a new one.
+    passwordResetToken: {
+      updateMany: vi.fn(async () => ({ count: 0 })),
+      create: vi.fn(async () => ({ id: nextId("prt") })),
+    },
     serviceLocation: {
       findUnique: vi.fn(async ({ where }) =>
         locations.find((l) => l.id === where.id) ?? null,
@@ -365,7 +370,6 @@ describe("Queue Manager MVP E2E Multi-Role Journey", () => {
           locationId,
           name: "Front Desk",
           email: "desk@clinic.example",
-          temporaryPassword: "TempPass123!",
         }),
       }),
     );

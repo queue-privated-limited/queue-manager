@@ -169,4 +169,5 @@ Forgot-password emails a one-time link (valid 15 minutes) to the web app's `/res
 
 Notes:
 - Set both variables **before** a release that people rely on. The forgot-password screen always says "If an account exists… we've sent a reset link", because saying otherwise would reveal which emails have accounts, so the UI can't signal that email is unconfigured.
+- Operator invites (`QM-67`) use the same three settings. Without them the operator is still added, the Clinic tab says the email could not be sent, and **Send new link** retries once email is configured.
 - The link opens the web app (also from a phone), and the reset happens there. The native app has no app links configured. After a successful reset, every other outstanding reset link for the account stops working, and other devices are signed out within 15 minutes (access tokens expire; refresh tokens are revoked at once).

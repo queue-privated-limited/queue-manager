@@ -63,6 +63,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   }, []);
   const { announce, region: announcer } = useAnnouncer("polite");
   const [error, setError] = useState<string | null>(null);
+  const [accessLost, setAccessLost] = useState<string | null>(null);
 
   const [patientName, setPatientName] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
@@ -162,11 +163,21 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     }
   }, [selectedLocationId, loadLiveQueue]);
 
+  // QM-67: the provider removed this operator from the location while the desk was open. Reload
+  // what they may still run; any other location takes over, otherwise the empty state shows.
+  const handleAccessLost = useCallback(() => {
+    const lost = locations.find((l) => l.id === selectedLocationId);
+    void loadLocations().then(() =>
+      setAccessLost(`You no longer have access to ${lost?.name ?? "this location"}. Ask your provider if this is a mistake.`),
+    );
+  }, [locations, selectedLocationId, loadLocations]);
+
   const liveStatus = useQueueLiveSync({
     enabled: Boolean(signedIn && selectedLocationId),
     authFetch,
     locationId: selectedLocationId,
     onRefresh: refreshSelectedQueue,
+    onAccessLost: handleAccessLost,
   });
 
   async function handleRefresh() {
@@ -369,8 +380,8 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   if (locations.length === 0) {
     return (
       <View style={styles.center}>
-        <Text style={error ? styles.error : styles.muted} accessibilityRole={error ? "alert" : undefined}>
-          {error ?? "No service locations are assigned to your account yet. Ask your provider to add you."}
+        <Text style={error ? styles.error : styles.muted} accessibilityRole={error || accessLost ? "alert" : undefined}>
+          {error ?? accessLost ?? "No service locations are assigned to your account yet. Ask your provider to add you."}
         </Text>
         <Button label="Try again" variant="secondary" onPress={() => void loadLocations()} />
       </View>
@@ -707,6 +718,11 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       {error ? (
         <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
           {error}
+        </Text>
+      ) : null}
+      {accessLost ? (
+        <Text style={styles.error} accessibilityRole="alert">
+          {accessLost}
         </Text>
       ) : null}
 

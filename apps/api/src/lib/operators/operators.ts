@@ -1,0 +1,252 @@
+import type { InviteOutcome, OperatorDto, OperatorStatus } from "@qm/shared";
+import type { Prisma, PrismaClient } from "../../../generated/prisma/client";
+import { lockUserRow } from "../account/lockUser";
+import { hashPassword, generateOpaqueToken } from "../auth/password";
+import { issuePasswordToken, retirePasswordTokens } from "../auth/passwordToken";
+import { buildOperatorInviteEmail, INVITE_TTL_MS } from "../email/operatorInvite";
+import { sendEmail } from "../email/resend";
+import { isUniqueConstraintError } from "../prismaErrors";
+
+/** The user columns an operator row is built from; the token filter is "a link that still works". */
+function operatorUserSelect(now: Date) {
+  return {
+    id: true,
+    name: true,
+    email: true,
+    pendingInviteAt: true,
+    passwordResetTokens: { where: { usedAt: null, expiresAt: { gt: now } }, select: { id: true }, take: 1 },
+  } satisfies Prisma.UserSelect;
+}
+
+type OperatorUserRow = Prisma.UserGetPayload<{ select: ReturnType<typeof operatorUserSelect> }>;
+
+/** Pending means no password has been set yet; the link that sets it may have run out. */
+function operatorStatus(pendingInviteAt: Date | null, hasUsableLink: boolean): OperatorStatus {
+  if (pendingInviteAt === null) return "ACTIVE";
+  return hasUsableLink ? "INVITE_PENDING" : "INVITE_EXPIRED";
+}
+
+export function toOperatorDto(user: OperatorUserRow): OperatorDto {
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    status: operatorStatus(user.pendingInviteAt, user.passwordResetTokens.length > 0),
+  };
+}
+
+/** The operators who can run this location's queue now (removed ones are left out). */
+export async function listLocationOperators(
+  prisma: PrismaClient,
+  locationId: string,
+  now: Date = new Date(),
+): Promise<OperatorDto[]> {
+  const rows = await prisma.locationOperator.findMany({
+    where: { locationId, isActive: true, user: { deletedAt: null } },
+    select: { user: { select: operatorUserSelect(now) } },
+    orderBy: { user: { name: "asc" } },
+  });
+  return rows.map((row) => toOperatorDto(row.user));
+}
+
+export type InviteRefusal = {
+  code: "ACCOUNT_DELETED" | "ROLE_CONFLICT" | "OPERATOR_AT_ANOTHER_CLINIC" | "ALREADY_OPERATOR" | "INVITE_IN_PROGRESS";
+  message: string;
+};
+
+export type InviteResult =
+  | { ok: true; operator: OperatorDto; outcome: InviteOutcome }
+  | { ok: false; refusal: InviteRefusal };
+
+const refusal = (code: InviteRefusal["code"], message: string): InviteRefusal => ({ code, message });
+
+const IN_PROGRESS = refusal("INVITE_IN_PROGRESS", "This person is being invited right now. Wait a moment, then check the list.");
+
+type ExistingAccount = { id: string; role: string; deletedAt: Date | null; pendingInviteAt: Date | null };
+
+/** Why this existing account can't be made an operator of the location, or null when it can. */
+async function refusalForExisting(
+  tx: Prisma.TransactionClient,
+  account: ExistingAccount,
+  organizationId: string,
+  locationId: string,
+): Promise<InviteRefusal | null> {
+  if (account.deletedAt) {
+    return refusal("ACCOUNT_DELETED", "This account was deactivated and can't be invited. Use a different email address.");
+  }
+  if (account.role !== "OPERATOR") {
+    return refusal(
+      "ROLE_CONFLICT",
+      "This email already has a visitor or clinic owner account, which can't be turned into an operator. Ask them for a different email address.",
+    );
+  }
+  // An operator account belongs to the clinic that invited it, also after that clinic removed
+  // them: another clinic must not gain a login it didn't create (or grant a stranger access by
+  // mistyping an address) without that person doing anything.
+  const elsewhere = await tx.locationOperator.findFirst({
+    where: { userId: account.id, location: { deletedAt: null, organizationId: { not: organizationId } } },
+    select: { id: true },
+  });
+  if (elsewhere) {
+    return refusal(
+      "OPERATOR_AT_ANOTHER_CLINIC",
+      "This email is already an operator account at another clinic. Ask them for a different email address.",
+    );
+  }
+  if (account.pendingInviteAt === null) {
+    const here = await tx.locationOperator.findFirst({
+      where: { userId: account.id, locationId, isActive: true },
+      select: { id: true },
+    });
+    if (here) return refusal("ALREADY_OPERATOR", "This person is already an operator at this location.");
+  }
+  return null;
+}
+
+/**
+ * Adds `email` as an operator of the location (QM-67). The caller has already checked that the
+ * actor owns the location.
+ *
+ * - No account yet: one is created with a password nobody knows and a 72-hour, single-use
+ *   set-password link is emailed. The token never leaves this function except inside that email.
+ * - An operator who has not set a password yet (first link expired, lost or never delivered):
+ *   earlier links stop working and a fresh one is emailed.
+ * - An operator of this organization who has a password: assigned (or reactivated after a
+ *   removal); nothing is emailed and their password is untouched.
+ * - Refused, never converted or taken over: a visitor or clinic-owner account, and an operator
+ *   account that another organization invited.
+ *
+ * The account is read and checked inside the transaction, under its row lock, so a password set
+ * or another invite at the same moment can't leave two working links or an operator in two clinics.
+ */
+export async function inviteOperator(
+  prisma: PrismaClient,
+  input: { actorId: string; organizationId: string; locationId: string; name: string; email: string },
+  now: Date = new Date(),
+): Promise<InviteResult> {
+  const { actorId, organizationId, locationId, name, email } = input;
+
+  // Only to decide whether a password hash is needed; hashing is slow by design, so it stays
+  // outside the transaction. Nobody ever learns this password.
+  const seen = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+  const unusablePasswordHash = seen ? null : await hashPassword(generateOpaqueToken(32));
+
+  let committed: { refusal: InviteRefusal } | { operator: OperatorDto; rawToken: string | null };
+  try {
+    committed = await prisma.$transaction(async (tx) => {
+      if (seen) await lockUserRow(tx, seen.id);
+      const existing = await tx.user.findUnique({ where: { email } });
+      // The account appeared or went away since the first look: let the owner try again.
+      if (Boolean(existing) !== Boolean(seen)) return { refusal: IN_PROGRESS };
+      if (existing) {
+        const refused = await refusalForExisting(tx, existing, organizationId, locationId);
+        if (refused) return { refusal: refused };
+      }
+
+      const user =
+        existing ??
+        (await tx.user.create({
+          data: { name, email, passwordHash: unusablePasswordHash!, role: "OPERATOR", pendingInviteAt: now },
+        }));
+
+      await tx.locationOperator.upsert({
+        where: { locationId_userId: { locationId, userId: user.id } },
+        update: { isActive: true },
+        create: { locationId, userId: user.id, isActive: true },
+      });
+
+      let rawToken: string | null = null;
+      if (user.pendingInviteAt !== null) {
+        await retirePasswordTokens(tx, user.id, now);
+        rawToken = await issuePasswordToken(tx, user.id, INVITE_TTL_MS, now);
+      }
+
+      await tx.auditLog.create({
+        data: {
+          actorId,
+          action: "OPERATOR_INVITED",
+          entityType: "LocationOperator",
+          entityId: `${locationId}:${user.id}`,
+          metadata: { email, locationId },
+        },
+      });
+
+      return {
+        operator: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          status: operatorStatus(user.pendingInviteAt, rawToken !== null),
+        },
+        rawToken,
+      };
+    });
+  } catch (err) {
+    // Two invites for the same new address at once: the other one created the account.
+    if (isUniqueConstraintError(err)) return { ok: false, refusal: IN_PROGRESS };
+    throw err;
+  }
+
+  if ("refusal" in committed) return { ok: false, refusal: committed.refusal };
+  const { operator, rawToken } = committed;
+  if (!rawToken) return { ok: true, operator, outcome: "ASSIGNED" };
+
+  // Awaited, unlike the reset email: the owner is signed in and needs to know if it wasn't sent.
+  const message = buildOperatorInviteEmail({ to: email, token: rawToken });
+  const sent = message ? await sendEmail(message) : ({ ok: false, error: "EMAIL_NOT_CONFIGURED (WEB_APP_URL)" } as const);
+  if (sent.ok) return { ok: true, operator, outcome: "INVITE_SENT" };
+
+  // Nobody received the link, so it must not stay usable or show as a pending invite.
+  console.warn(`[invite-operator] invite email not sent: ${sent.error}`);
+  await retirePasswordTokens(prisma, operator.id);
+  return {
+    ok: true,
+    operator: { ...operator, status: "INVITE_EXPIRED" },
+    outcome: "INVITE_NOT_SENT",
+  };
+}
+
+/**
+ * Removes an operator from a location (QM-67): the assignment goes inactive, every session of
+ * theirs is revoked, and an audit row is written, in one transaction. Returns false when they
+ * are not an active operator there. Access ends at once because every staff check reads
+ * `isActive`; the caller then ends their open stream with `publishStaffAccessRevoked`.
+ *
+ * An account that never set a password and has no assignment left is deleted: its invite link
+ * must not work any more, and the address is free again for its real owner to register.
+ */
+export async function removeOperator(
+  prisma: PrismaClient,
+  input: { actorId: string; locationId: string; userId: string },
+  now: Date = new Date(),
+): Promise<boolean> {
+  const { actorId, locationId, userId } = input;
+  return prisma.$transaction(async (tx) => {
+    await lockUserRow(tx, userId);
+    const removed = await tx.locationOperator.updateMany({
+      where: { locationId, userId, isActive: true },
+      data: { isActive: false },
+    });
+    if (removed.count === 0) return false;
+
+    await tx.refreshToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } });
+
+    await tx.auditLog.create({
+      data: {
+        actorId,
+        action: "OPERATOR_REMOVED",
+        entityType: "LocationOperator",
+        entityId: `${locationId}:${userId}`,
+        // No email here, so an account deletion has nothing to scrub from this row.
+        metadata: { locationId },
+      },
+    });
+
+    const stillAssigned = await tx.locationOperator.count({ where: { userId, isActive: true } });
+    if (stillAssigned === 0) {
+      // Tokens and assignment rows go with the account (cascade).
+      await tx.user.deleteMany({ where: { id: userId, role: "OPERATOR", pendingInviteAt: { not: null } } });
+    }
+    return true;
+  });
+}

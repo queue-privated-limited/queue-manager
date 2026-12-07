@@ -130,4 +130,88 @@ describe("GET /api/v1/queue/stream (SSE)", () => {
     controller.abort();
     await reader.cancel();
   });
+
+  // QM-67: an open staff stream re-checks access, so it ends even when the removal happened elsewhere.
+  it("ends an operator's stream at the next periodic check once the assignment is inactive", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      let assigned = true;
+      vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+        serviceLocation: {
+          findFirst: vi.fn().mockResolvedValue({ id: "loc_1", organizationId: "org_1", deletedAt: null }),
+        },
+        locationOperator: {
+          findFirst: vi.fn(async () => (assigned ? { id: "lo_1" } : null)),
+        },
+      } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+
+      const { token } = await signAccessToken({ sub: "op_1", email: "op@clinic.example", role: "OPERATOR" });
+      const res = await streamGet(
+        new Request("http://localhost/api/v1/queue/stream?locationId=loc_1", {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+      );
+      expect(res.status).toBe(200);
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      expect(decoder.decode((await reader.read()).value)).toContain("event: connected");
+
+      // Still assigned: the check passes and the stream stays open (the next frame is the ping).
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(decoder.decode((await reader.read()).value)).toContain("event: ping");
+
+      assigned = false;
+      await vi.advanceTimersByTimeAsync(25_000);
+      let text = "";
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        text += decoder.decode(chunk.value);
+      }
+      expect(text).toContain("event: access.revoked");
+
+      // Nothing more is delivered after the end.
+      publishQueueUpdate("loc_1", "call_next");
+      expect((await reader.read()).done).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ends a staff stream without calling it revoked when the access check itself fails", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const findFirst = vi.fn().mockResolvedValue({ id: "loc_1", organizationId: "org_1", deletedAt: null });
+      vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+        serviceLocation: { findFirst },
+      } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+
+      const { token } = await signAccessToken({
+        sub: "sp_1",
+        email: "owner@clinic.example",
+        role: "SERVICE_PROVIDER",
+        organizationId: "org_1",
+      });
+      const res = await streamGet(
+        new Request("http://localhost/api/v1/queue/stream?locationId=loc_1", {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+      );
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      expect(decoder.decode((await reader.read()).value)).toContain("event: connected");
+
+      findFirst.mockRejectedValue(new Error("database unreachable"));
+      await vi.advanceTimersByTimeAsync(25_000);
+      let text = "";
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        text += decoder.decode(chunk.value);
+      }
+      expect(text).not.toContain("access.revoked");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

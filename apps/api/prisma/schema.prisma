@@ -67,6 +67,8 @@ model User {
   phone        String?
   role         Role      @default(USER)
   isVerified   Boolean   @default(false)
+  // QM-67: set while an invited operator has not chosen a password yet; cleared when they do.
+  pendingInviteAt DateTime?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   deletedAt    DateTime?

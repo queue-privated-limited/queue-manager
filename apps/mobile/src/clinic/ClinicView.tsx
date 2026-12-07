@@ -8,10 +8,12 @@ import { Button } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { useAnnouncer } from "../ui/useAnnouncer";
 import { LocationForm } from "./LocationForm";
+import { OperatorsSection } from "./OperatorsSection";
 
 /**
- * The provider's Clinic tab (QM-67): add and edit locations, switch a queue on or off, and close
- * or reopen the day, so a new owner can go from registration to an open queue inside the app.
+ * The provider's Clinic tab (QM-67): add and edit locations, switch a queue on or off, close or
+ * reopen the day, and invite or remove operators, so a new owner can go from registration to an
+ * open queue with front-desk staff inside the app.
  */
 export function ClinicView() {
   const { user, authFetch } = useAuth();
@@ -198,6 +200,8 @@ export function ClinicView() {
                 ) : null}
 
                 <QueueDayControls location={location} onChanged={replaceLocation} />
+
+                <OperatorsSection location={location} />
               </>
             )}
           </View>

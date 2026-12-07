@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { firstParam, forgotPasswordOutcome, resetPasswordError, validateNewPassword } from "./resetPassword";
+import {
+  firstParam,
+  forgotPasswordOutcome,
+  resetPasswordError,
+  setPasswordCopy,
+  unusableLinkHelp,
+  validateNewPassword,
+} from "./resetPassword";
 
 // QM-56: the screen the emailed link opens.
 describe("validateNewPassword", () => {
@@ -43,5 +50,20 @@ describe("resetPasswordError", () => {
     expect(resetPasswordError(400, "INVALID_RESET_TOKEN")).toMatch(/expired or was already used/);
     expect(resetPasswordError(429, "RATE_LIMITED")).toMatch(/Too many attempts/);
     expect(resetPasswordError(500, undefined)).toMatch(/Couldn't reset/);
+  });
+});
+
+// QM-67: an invited operator sets a first password on the same screen.
+describe("set-password wording for an operator invite", () => {
+  it("talks about setting a password, not changing one", () => {
+    expect(setPasswordCopy(true).title).toBe("Set your password");
+    expect(setPasswordCopy(true).done).not.toMatch(/changed|signed out/);
+    expect(setPasswordCopy(false).title).toBe("Choose a new password");
+  });
+
+  it("tells an invitee with a dead link to ask the clinic for a new one", () => {
+    expect(resetPasswordError(400, "INVALID_RESET_TOKEN", true)).toMatch(/Ask the clinic to send a new one/);
+    expect(unusableLinkHelp(true).action).toBe("Email me a link");
+    expect(unusableLinkHelp(false).action).toBe("Request a new link");
   });
 });

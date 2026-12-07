@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { ForgotPasswordRequestSchema } from "@qm/shared";
-import { generateOpaqueToken, hashToken } from "@/lib/auth/password";
+import { issuePasswordToken } from "@/lib/auth/passwordToken";
 import { buildPasswordResetEmail, RESET_LINK_MINUTES } from "@/lib/email/passwordReset";
 import { sendEmail } from "@/lib/email/resend";
 import { apiError, parseJsonBody } from "@/lib/http";
@@ -30,14 +30,7 @@ export async function POST(request: Request) {
     : null;
 
   if (user && !user.deletedAt) {
-    const rawToken = generateOpaqueToken(32);
-    await prisma.passwordResetToken.create({
-      data: {
-        userId: user.id,
-        tokenHash: hashToken(rawToken),
-        expiresAt: new Date(Date.now() + RESET_TTL_MS),
-      },
-    });
+    const rawToken = await issuePasswordToken(prisma, user.id, RESET_TTL_MS);
     // QM-56: email the one-time link. Not awaited, so the slow part (the call to Resend) doesn't
     // make a real account answer noticeably slower than an unknown one. Never return or log rawToken.
     const email = buildPasswordResetEmail({ to: user.email, token: rawToken });

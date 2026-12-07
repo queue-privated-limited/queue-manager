@@ -1,11 +1,16 @@
 import { NextResponse } from "next/server";
-import { InviteOperatorRequestSchema } from "@qm/shared";
-import { hashPassword } from "@/lib/auth/password";
+import { InviteOperatorRequestSchema, type InviteOperatorResponse } from "@qm/shared";
 import { requireRole } from "@/lib/auth/rbac";
 import { apiError, parseJsonBody } from "@/lib/http";
+import { inviteOperator } from "@/lib/operators/operators";
 import { getPrisma } from "@/lib/prisma";
+import { verifyLocationOwner } from "@/lib/queue/access";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
+/**
+ * Invite an operator to a location the caller owns (QM-67). A new operator is emailed a link to
+ * set their own password; the response never carries that link or its token.
+ */
 export async function POST(request: Request) {
   const ip = getClientIp(request);
   const rl = checkRateLimit(`auth:invite:${ip}`, 20, 60_000);
@@ -19,89 +24,30 @@ export async function POST(request: Request) {
   const body = await parseJsonBody(request, InviteOperatorRequestSchema);
   if (!body.ok) return body.response;
 
-  const { locationId, name, email, temporaryPassword } = body.data;
+  const { locationId, name, email } = body.data;
   const prisma = getPrisma();
 
-  const location = await prisma.serviceLocation.findUnique({
-    where: { id: locationId },
+  const access = await verifyLocationOwner(prisma, auth.user, locationId);
+  if (!access.ok) return access.response;
+
+  // Per-owner cap: invites create accounts and send email, so one owner can't do either in bulk.
+  if (!checkRateLimit(`auth:invite:actor:${auth.user.sub}`, 30, 60 * 60_000).allowed) {
+    return apiError(429, "RATE_LIMITED", "Too many invites. Try again in an hour.");
+  }
+  // Per-address cap, like forgot-password (QM-34): invites can't be used to flood one inbox.
+  if (!checkRateLimit(`auth:invite:address:${email}`, 5, 60 * 60_000).allowed) {
+    return apiError(429, "RATE_LIMITED", "Too many invites to this address. Try again in an hour.");
+  }
+
+  const result = await inviteOperator(prisma, {
+    actorId: auth.user.sub,
+    organizationId: access.location.organizationId,
+    locationId,
+    name,
+    email,
   });
+  if (!result.ok) return apiError(409, result.refusal.code, result.refusal.message);
 
-  if (!location || location.deletedAt) {
-    return apiError(404, "LOCATION_NOT_FOUND", "Service location not found");
-  }
-
-  if (
-    !auth.user.organizationId ||
-    location.organizationId !== auth.user.organizationId
-  ) {
-    return apiError(
-      403,
-      "FORBIDDEN",
-      "You do not own this service location",
-    );
-  }
-
-  const existing = await prisma.user.findUnique({ where: { email } });
-  if (existing && existing.deletedAt) {
-    return apiError(409, "ACCOUNT_DELETED", "Cannot invite a deactivated account");
-  }
-  if (existing && existing.role !== "OPERATOR") {
-    return apiError(
-      409,
-      "ROLE_CONFLICT",
-      "Email already belongs to a non-operator account",
-    );
-  }
-
-  const passwordHash = existing ? null : await hashPassword(temporaryPassword);
-
-  const operator = await prisma.$transaction(async (tx) => {
-    const user =
-      existing ??
-      (await tx.user.create({
-        data: {
-          name,
-          email,
-          passwordHash: passwordHash!,
-          role: "OPERATOR",
-        },
-      }));
-
-    await tx.locationOperator.upsert({
-      where: {
-        locationId_userId: { locationId, userId: user.id },
-      },
-      update: { isActive: true },
-      create: {
-        locationId,
-        userId: user.id,
-        isActive: true,
-      },
-    });
-
-    await tx.auditLog.create({
-      data: {
-        actorId: auth.user.sub,
-        action: "OPERATOR_INVITED",
-        entityType: "LocationOperator",
-        entityId: `${locationId}:${user.id}`,
-        metadata: { email, locationId },
-      },
-    });
-
-    return user;
-  });
-
-  return NextResponse.json(
-    {
-      operator: {
-        id: operator.id,
-        name: operator.name,
-        email: operator.email,
-        role: operator.role,
-        locationId,
-      },
-    },
-    { status: 201 },
-  );
+  const response: InviteOperatorResponse = { operator: result.operator, locationId, outcome: result.outcome };
+  return NextResponse.json(response, { status: 201 });
 }
