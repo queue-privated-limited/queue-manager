@@ -123,8 +123,8 @@ async function main() {
   });
 
   // The seed runs on every dev deploy (QM-84), so it must work on any day and on a queue already
-  // in use: the key is per day (idempotencyKey is unique across all dates), and nothing is added
-  // if the demo patient already holds a place today.
+  // in use: no idempotencyKey (it is unique across all dates, and a fixed or guessable one could be
+  // claimed first), and nothing is added if the demo patient already holds a place today.
   const demoEntryToday = await prisma.queueEntry.findFirst({
     where: { locationId: location.id, queueDate, userId: demoUser.id },
     select: { id: true },
@@ -145,7 +145,6 @@ async function main() {
         patientName: demoUser.name,
         phoneNumber: demoUser.phone ?? "+919876543210",
         smsConsent: true,
-        idempotencyKey: `seed-entry-rohit-${queueDate.toISOString().slice(0, 10)}`,
         tokenNumber: 2,
         queueDate,
         entryType: "ONLINE",

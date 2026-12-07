@@ -105,7 +105,7 @@ jobs:
           SEED_DEMO_PASSWORD: ${{ secrets.DEV_SEED_DEMO_PASSWORD }}
         run: |
           npm run db:deploy --workspace=@qm/api
-          # Safe to repeat on any day: keeps the demo clinic, accounts and today's demo queue present.
+          # Safe to repeat on any day: keeps the demo clinic and accounts present, and adds today's demo entries if their tokens are free.
           npm run db:seed --workspace=@qm/api
 
       - name: Deploy this exact commit to dev
