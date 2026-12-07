@@ -11,6 +11,15 @@
         "buildType": "apk"
       }
     },
+    "dev": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://api.dev.shubham-yadav.in/api/v1"
+      }
+    },
     "preview": {
       "distribution": "internal",
       "android": {

@@ -2,6 +2,32 @@
 
 Queue Manager (`apps/api`) deploys to **Render Free Tier** (Docker runtime, supporting long-lived HTTP & SSE `/api/v1/queue/stream`) backed by **Neon Free Tier PostgreSQL**.
 
+## Environments (`QM-84`)
+
+| | Production | Development |
+| --- | --- | --- |
+| API | `https://queue-manager-api-q4co.onrender.com/api/v1` | `https://api.dev.shubham-yadav.in/api/v1` |
+| Web app | `https://queue-manager-web-q4co.onrender.com` | `https://app.dev.shubham-yadav.in` |
+| Render | Production workspace, Blueprint `render.yaml` | Separate dev workspace, Blueprint `render.dev.yaml` |
+| Database | Neon production database | A separate Neon database holding the demo seed only. Never a copy of production. |
+| Messaging | Twilio, push and Resend configured | None: dev never texts, pushes or emails real people |
+| Android build | EAS `production` (AAB) or `preview` (APK) | EAS `dev` (APK) |
+| Deploys | `deploy-migrate.yml` | Dev first, then production only if dev succeeds (QM-84 phase 2; until then dev is deployed by hand) |
+
+Use development for end-to-end and device testing, with the seeded demo accounts (`rohit@example.com`, `operator@rohikar-clinic.example`, `provider@rohikar-clinic.example`). Their password is the `DEV_SEED_DEMO_PASSWORD` secret. The seed runs once phase 2 lands.
+
+**Why a separate Render workspace:** Render's 750 free instance-hours a month are pooled per workspace. If production is kept awake all month (the 5-minute uptime check), it uses about 730 of them. About 20 hours of dev use in the same workspace would then exhaust the pool, and Render suspends every free service until the month resets, production included. The dev workspace has its own pool. The dev API sleeps when idle, so its first request after a quiet period takes about 30-60 seconds.
+
+The `dev` and `preview` APKs share the app id `com.queuemanager.app`, so installing one replaces the other on a phone.
+
+### One-time setup (owner)
+0. **Render:** create a second workspace for dev (free). In it, create a Blueprint from this repo with the path `render.dev.yaml`.
+1. **Neon:** create a database for dev, either a new database in the same project or a new project. Don't branch from production, because a branch copies its data. Paste its pooled connection string into Render as `queue-manager-api-dev` → `DATABASE_URL`, and into GitHub as the Actions secret `DEV_DATABASE_URL`.
+2. **GitHub secrets:**
+   - `RENDER_DEV_DEPLOY_HOOK_URL`: from `queue-manager-api-dev` → Settings → Deploy Hook.
+   - `DEV_SEED_DEMO_PASSWORD`: the demo accounts' password in dev.
+3. **DNS:** CNAMEs at GoDaddy for `api.dev` and `app.dev` → the Render hostnames of the two dev services. Render then issues TLS certificates.
+
 ## 1. Provision Neon PostgreSQL (Free)
 1. Create a free project at [neon.tech](https://neon.tech) (no credit card required) in **AWS Asia Pacific (Singapore)** (`aws-ap-southeast-1`), matching `region: singapore` in [render.yaml](../../render.yaml).
 2. Copy the PostgreSQL connection string (`postgresql://...?sslmode=require`).
