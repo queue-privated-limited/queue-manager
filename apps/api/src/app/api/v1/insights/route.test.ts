@@ -70,7 +70,22 @@ describe("GET /api/v1/insights", () => {
     expect(idorLoc.status).toBe(403);
   });
 
-  it("computes accurate KPIs and writes AuditLog without PII", async () => {
+  const EMPTY_TOTALS = {
+    totalEntries: 0,
+    totalServed: 0,
+    walkInCount: 0,
+    onlineCount: 0,
+    noShowCount: 0,
+    cancelledCount: 0,
+    expiredCount: 0,
+    activeCount: 0,
+    timedVisits: 0,
+    waitSeconds: 0,
+    serviceSeconds: 0,
+  };
+
+  // The SQL itself is checked against a real database in route.db.test.ts.
+  it("returns the summary of the period's totals and writes AuditLog without PII", async () => {
     const { token } = await signAccessToken({
       sub: "sp_1",
       email: "owner@clinic.example",
@@ -79,15 +94,20 @@ describe("GET /api/v1/insights", () => {
     });
 
     const auditCreate = vi.fn().mockResolvedValue({ id: "aud_1" });
-    const t0 = new Date("2026-12-04T10:00:00.000Z");
-    const t1 = new Date("2026-12-04T10:12:00.000Z"); // 12m
-    const t2 = new Date("2026-12-04T10:18:00.000Z"); // 18m
-
-    const findMany = vi.fn().mockResolvedValue([
-      { entryType: "ONLINE", status: "COMPLETED", createdAt: t0, completedAt: t1 },
-      { entryType: "WALK_IN", status: "COMPLETED", createdAt: t0, completedAt: t2 },
-      { entryType: "WALK_IN", status: "NO_SHOW", createdAt: t0, completedAt: null },
-      { entryType: "ONLINE", status: "CANCELLED", createdAt: t0, completedAt: null },
+    const queryRaw = vi.fn().mockResolvedValue([
+      {
+        totalEntries: 6,
+        totalServed: 2,
+        walkInCount: 3,
+        onlineCount: 3,
+        noShowCount: 1,
+        cancelledCount: 1,
+        expiredCount: 1,
+        activeCount: 1,
+        timedVisits: 2,
+        waitSeconds: 30 * 60, // waits of 12 and 18 minutes
+        serviceSeconds: 20 * 60, // visits of 5 and 15 minutes
+      },
     ]);
 
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
@@ -97,7 +117,7 @@ describe("GET /api/v1/insights", () => {
           organizationId: "org_1",
         }),
       },
-      queueEntry: { findMany },
+      $queryRaw: queryRaw,
       auditLog: { create: auditCreate },
     } as unknown as ReturnType<typeof prismaModule.getPrisma>);
 
@@ -107,29 +127,27 @@ describe("GET /api/v1/insights", () => {
       }),
     );
     expect(res.status).toBe(200);
-    expect(findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        select: {
-          entryType: true,
-          status: true,
-          createdAt: true,
-          completedAt: true,
-        },
-      }),
-    );
+    // Scoped to the caller's organization and the location, over 30 clinic days.
+    const values = JSON.stringify(queryRaw.mock.calls[0]?.slice(1));
+    expect(values).toContain('"org_1"');
+    expect(values).toContain('"loc_1"');
+    expect(values).toContain("30");
     const body = await res.json();
     expect(body.insights).toEqual({
       range: "30d",
       locationId: "loc_1",
-      totalEntries: 4,
+      totalEntries: 6,
       totalServed: 2,
-      walkInCount: 2,
-      onlineCount: 2,
+      walkInCount: 3,
+      onlineCount: 3,
       noShowCount: 1,
       cancelledCount: 1,
-      expiredCount: 0,
-      noShowRate: 0.25,
+      expiredCount: 1,
+      activeCount: 1,
+      noShowRate: 0.3333, // 1 of the 3 turns that came up (2 served + 1 no-show)
+      timedVisitCount: 2,
       avgWaitMinutes: 15,
+      avgServiceMinutes: 10,
     });
     expect(auditCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -140,7 +158,7 @@ describe("GET /api/v1/insights", () => {
     });
   });
 
-  it("returns avgWaitMinutes: null and zero rates when empty", async () => {
+  it("returns null averages and a zero rate when empty", async () => {
     const { token } = await signAccessToken({
       sub: "sp_1",
       email: "owner@clinic.example",
@@ -149,7 +167,7 @@ describe("GET /api/v1/insights", () => {
     });
 
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
-      queueEntry: { findMany: vi.fn().mockResolvedValue([]) },
+      $queryRaw: vi.fn().mockResolvedValue([EMPTY_TOTALS]),
       auditLog: { create: vi.fn().mockResolvedValue({ id: "aud_2" }) },
     } as unknown as ReturnType<typeof prismaModule.getPrisma>);
 
@@ -170,8 +188,11 @@ describe("GET /api/v1/insights", () => {
       noShowCount: 0,
       cancelledCount: 0,
       expiredCount: 0,
+      activeCount: 0,
       noShowRate: 0,
+      timedVisitCount: 0,
       avgWaitMinutes: null,
+      avgServiceMinutes: null,
     });
   });
 
@@ -196,7 +217,7 @@ describe("GET /api/v1/insights", () => {
       organizationId: "org_1",
     });
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
-      queueEntry: { findMany: vi.fn().mockResolvedValue([]) },
+      $queryRaw: vi.fn().mockResolvedValue([EMPTY_TOTALS]),
       auditLog: { create: vi.fn().mockResolvedValue({ id: "aud_rl" }) },
     } as unknown as ReturnType<typeof prismaModule.getPrisma>);
 
@@ -215,32 +236,4 @@ describe("GET /api/v1/insights", () => {
     expect(limited.status).toBe(429);
   });
 
-  it("handles COMPLETED without completedAt, negative duration clamping, and active statuses", async () => {
-    const { computeInsightsSummary } = await import("@/lib/insights/compute");
-    const t0 = new Date("2026-12-04T10:00:00.000Z");
-    const earlier = new Date("2026-12-04T09:50:00.000Z");
-
-    const summary = computeInsightsSummary(
-      [
-        { entryType: "ONLINE", status: "COMPLETED", createdAt: t0, completedAt: null },
-        { entryType: "WALK_IN", status: "COMPLETED", createdAt: t0, completedAt: earlier },
-        { entryType: "ONLINE", status: "WAITING", createdAt: t0, completedAt: null },
-      ],
-      "7d",
-      null,
-    );
-    expect(summary).toEqual({
-      range: "7d",
-      locationId: null,
-      totalEntries: 3,
-      totalServed: 2,
-      walkInCount: 1,
-      onlineCount: 2,
-      noShowCount: 0,
-      cancelledCount: 0,
-      expiredCount: 0,
-      noShowRate: 0,
-      avgWaitMinutes: 0,
-    });
-  });
 });

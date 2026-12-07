@@ -18,7 +18,7 @@
          ├── GET /api/v1/health/ready (readiness: SELECT 1 within 8s, else 503; uptime monitor, QM-66)
          ├── Auth Service (Register, Invite Operator, Login, Refresh, Forgot Password)
          ├── Queue Engine (Idempotent Join, Walk-in Add, Next/Call, Complete + Notes)
-         ├── Insights Service (Daily served, avg wait time)
+         ├── Insights Service (served, wait and visit time, no-show rate per clinic day)
          └── Notification Dispatcher (Expo Push / SMS / WhatsApp + NotificationLog)
                │
                ▼
@@ -92,4 +92,5 @@ COMPLETED   ──▶ IN_PROGRESS             reopen, within 10 minutes
   - Reopen clears `closedOn` (`QUEUE_DAY_REOPENED` audit row) and returns `{ location }`. Expired tickets stay expired. Staff can still bring back a no-show on a closed day (`PATCH /queue/:id/status`); only new tickets are refused.
   - `isQueueOpen` is still the provider's manual switch (`PATCH /locations/:id`, provider only) and is not changed by Close day or Reopen. A queue takes joins only when the switch is on **and** the day is not closed.
   - Every location response (`/locations`, `/locations/:id`, `/queue/locations`, `/queue/live`) carries `closedForToday` next to `isQueueOpen`; `closedOn` itself is not exposed. `GET /locations?openOnly=true` leaves out locations closed for today.
+- **Insights (QM-69)**: `GET /insights` aggregates in SQL (`lib/insights/query.ts`), with no row limit, over entries whose `queueDate` is one of the last 7 or 30 queue days of their own location, today included. Wait time (join to call) and service time (call to done) are reported separately; the call time is read from the entry's `AuditLog` rows (`metadata.from` / `metadata.to`), so the status-change audit rows written by call-next and `PATCH /queue/:id/status` are part of the Insights contract (pinned by `insights/audit-contract.test.ts`) until a `calledAt` column replaces them. A no-show is called when next seen, so time away is wait, not visit time. The no-show rate is `NO_SHOW ÷ (COMPLETED + NO_SHOW)`. Insights does not close out earlier days itself; an entry still active on an earlier queue day is counted as expired. Every field is defined in `docs/01-product/KPIs-and-Analytics.md` §3. The SQL is tested against a real Postgres (`insights/route.db.test.ts`, run when `TEST_DATABASE_URL` is set; CI sets it and fails if it is missing).
 - **Notification Trigger (`Should notify user?`)**: When a user's remaining position ahead drops to `<= notifyThreshold` and `notifiedAt IS NULL`, dispatch Push (if registered) and/or SMS/WhatsApp (if `smsConsent = true`), record in `NotificationLog`, and mark `NOTIFIED`. Alerts are sent after the HTTP response (`after()`, QM-70) with all channels in parallel, so join, walk-in, call-next, status and cancel never wait on a provider; a failure is reported to Sentry and never fails the request.

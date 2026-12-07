@@ -29,3 +29,38 @@ Core domain events to emit (can be wired to PostHog / GA4 / Amplitude in `QM-16`
 | `notification_sent` | System | `channel` (`SMS` \| `WHATSAPP`), `queue_position` |
 | `appointment_completed` | `SERVICE_PROVIDER` | `location_id`, `wait_duration_sec`, `has_notes` (`bool`) |
 | `appointment_cancelled` | `USER` \| `OPERATOR` | `location_id`, `reason` |
+
+---
+
+## 3. Insights Tab: What Each Number Means (`QM-69`)
+
+`GET /api/v1/insights?range=7d|30d[&locationId=]` (`SERVICE_PROVIDER` only). Each figure is shown with a label that states exactly what it counts.
+
+**Period.** The last 7 or 30 **clinic days**, today included. A clinic day runs 04:00 to 04:00 in the location's own timezone (`QueueEntry.queueDate`), so a token taken at 00:30 belongs to the day before. With "All locations", each location uses its own current day. Deleted locations are left out.
+
+| Field | Label on the tab | Counts |
+| :--- | :--- | :--- |
+| `totalEntries` | "of N tokens issued" | Every token issued in the period, whatever became of it. Anonymized entries of deleted accounts are included. |
+| `totalServed` | "served" | Entries that are `COMPLETED`. |
+| `avgWaitMinutes` | "min average wait, from joining to being called" | Token issued (`createdAt`) to being called, averaged over timed visits (below). `null` when there are none. |
+| `avgServiceMinutes` | "min average visit, from being called to done" | Being called to `completedAt`, over the same visits. |
+| `timedVisitCount` | "Averages are over the N of M served visits with a recorded call and finish time." | The timed visits (below) that both averages cover. |
+| `noShowRate`, `noShowCount` | "no-shows: X of the Y served or marked no-show" | `NO_SHOW` ÷ (`COMPLETED` + `NO_SHOW`). Entries still in the queue, cancelled, or expired had no turn to miss and are not in the denominator. `0` when the denominator is 0. |
+| `cancelledCount` | "cancelled or removed" | `CANCELLED`: the visitor left the queue, or staff removed the entry. |
+| `expiredCount` | "not served before the day ended" | `EXPIRED` (QM-62, QM-67): waiting, or called but never marked complete, when the day ended. Also an entry still active on an earlier clinic day that hasn't been closed out yet (days are closed lazily, when the desk is next opened). Never a no-show. |
+| `activeCount` | "in the queue now" | `WAITING`, `NOTIFIED` or `IN_PROGRESS` on the location's current clinic day. |
+| `onlineCount`, `walkInCount` | "Tokens issued: online vs walk-in" | All tokens issued, by how they were taken. The two add up to `totalEntries`. |
+
+`totalServed + noShowCount + cancelledCount + expiredCount + activeCount = totalEntries`.
+
+**Timed visits.** A visit is timed when it is `COMPLETED`, has a `completedAt`, and its call is on record. The call time comes from the audit trail (`AuditLog` rows for the entry whose `metadata.to` is `IN_PROGRESS`), which records every status change made at the desk (call-next and `PATCH /queue/:id/status`):
+
+- It is the **first** move to `IN_PROGRESS` since the entry was last `WAITING`, `NOTIFIED` or `NO_SHOW`. Wait is joining (`createdAt`) to that call; visit time is that call to `completedAt`.
+- An undone Start is not the call: the next Start is.
+- A no-show is called when they are next seen, whether they were marked missed while waiting or mid-visit, and whether they went straight back to `IN_PROGRESS` or were brought back into the line first (original token or a new one at the end). The time they were away is wait, not visit time. Example: joined 09:30, called 10:00, marked no-show 10:05, back with the provider 11:00, done 11:10 gives a 90 minute wait and a 10 minute visit.
+- Reopening a completed visit is not a new call, so the time it stayed reopened counts as visit time (at most the 10 minute reopen window plus the rest of the visit).
+- A completed entry with no recorded call (for example seeded history) counts as served but is in neither average; `timedVisitCount` says how many are.
+
+**Known limitation.** There is no `calledAt` column yet; the call time depends on the audit rows above keeping their `entityType`, `entityId` and `metadata.from` / `metadata.to` shape. `apps/api/src/app/api/v1/insights/audit-contract.test.ts` fails if call-next or the status route stops writing it. A follow-up ticket will add the column.
+
+The counts are aggregated in the database, so there is no row limit.
