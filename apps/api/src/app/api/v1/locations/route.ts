@@ -1,47 +1,54 @@
 import { NextResponse } from "next/server";
-import { CreateLocationRequestSchema } from "@qm/shared";
+import { CreateLocationRequestSchema, LocationListQuerySchema } from "@qm/shared";
 import { requireAuth, requireRole } from "@/lib/auth/rbac";
 import { apiError, parseJsonBody } from "@/lib/http";
+import { decodeLocationCursor, listLocations } from "@/lib/locations/list";
 import { getPrisma } from "@/lib/prisma";
 import { LOCATION_SELECT, toLocationDto } from "@/lib/queue/dayClose";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+
+/**
+ * The list is public, so it is limited per IP address (QM-86). One visitor's debounced search box
+ * can send about 170 requests a minute at the very most, and a waiting room shares one address,
+ * with every phone re-reading its rows on each live update, so the limit sits well above both.
+ */
+const LIST_LIMIT_PER_MINUTE = 600;
 
 export async function GET(request: Request) {
+  if (!checkRateLimit(`locations-list:${getClientIp(request)}`, LIST_LIMIT_PER_MINUTE, 60_000).allowed) {
+    return apiError(429, "RATE_LIMITED", "Too many requests. Try again in a minute.");
+  }
+
   const url = new URL(request.url);
-  const openOnly = url.searchParams.get("openOnly") === "true";
-  const mine = url.searchParams.get("mine") === "true";
-  const rawLimit = url.searchParams.get("limit");
-  const parsedLimit = rawLimit && rawLimit.trim() !== "" ? Number(rawLimit) : 20;
-  const limit = Number.isFinite(parsedLimit)
-    ? Math.min(Math.max(Math.trunc(parsedLimit), 1), 100)
-    : 20;
-
-  let organizationId = url.searchParams.get("organizationId") || undefined;
-
-  if (mine) {
+  // Who is asking comes before what they asked: `mine` without a session is 401 whatever else
+  // the query holds.
+  let ownOrganizationId: string | undefined;
+  if (url.searchParams.get("mine") === "true") {
     const auth = await requireAuth(request);
     if (!auth.ok) return auth.response;
     if (!auth.user.organizationId) {
       return apiError(403, "FORBIDDEN", "No organization associated with account");
     }
-    organizationId = auth.user.organizationId;
+    ownOrganizationId = auth.user.organizationId;
   }
 
-  const prisma = getPrisma();
-  const rows = await prisma.serviceLocation.findMany({
-    where: {
-      deletedAt: null,
-      ...(openOnly ? { isQueueOpen: true } : {}),
-      ...(organizationId ? { organizationId } : {}),
-    },
-    orderBy: { createdAt: "desc" },
-    take: limit,
-    select: LOCATION_SELECT,
-  });
-  // QM-67: closed with "Close day" counts as not open for today. Whether that still applies
-  // depends on each location's time zone, so it is checked here rather than in the query.
-  const locations = rows.map((row) => toLocationDto(row)).filter((l) => !openOnly || !l.closedForToday);
+  const query = LocationListQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+  if (!query.success) {
+    return apiError(400, "VALIDATION_ERROR", "Invalid query parameters", query.error.flatten());
+  }
+  const { q, limit, openOnly } = query.data;
 
-  return NextResponse.json({ locations }, { status: 200 });
+  const cursor = query.data.cursor === undefined ? undefined : decodeLocationCursor(query.data.cursor);
+  if (cursor === null) {
+    return apiError(400, "VALIDATION_ERROR", "Invalid cursor");
+  }
+
+  const organizationId = ownOrganizationId ?? query.data.organizationId;
+
+  // QM-86: search, the open filter (QM-67's closed-for-today included) and the order are all
+  // applied in the query, before the page limit.
+  const page = await listLocations(getPrisma(), { q, limit, openOnly, organizationId, cursor });
+  return NextResponse.json(page, { status: 200 });
 }
 
 export async function POST(request: Request) {

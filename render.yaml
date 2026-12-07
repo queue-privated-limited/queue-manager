@@ -44,6 +44,8 @@ services:
       # Error tracking (QM-66): the API's Sentry DSN. Unset means no reports are sent.
       - key: SENTRY_DSN
         sync: false
+      - key: SENTRY_TEST_TOKEN # optional: turns on POST /health/error-test, which throws to prove errors reach Sentry
+        sync: false
       - key: WEB_APP_URL # where the reset link points (the web app's /reset-password screen)
         value: https://queue-manager-web-q4co.onrender.com
 
