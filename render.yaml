@@ -51,9 +51,14 @@ services:
   - type: web
     name: queue-manager-web
     runtime: static
-    buildCommand: npm ci && npm run build --workspace=@qm/shared && npm run build:web --workspace=@qm/mobile
+    # The last step writes /version.json, so a deploy can be confirmed by commit.
+    buildCommand: >-
+      npm ci && npm run build --workspace=@qm/shared && npm run build:web --workspace=@qm/mobile
+      && printf '{"commit":"%s"}' "$RENDER_GIT_COMMIT" > apps/mobile/dist/version.json
     staticPublishPath: ./apps/mobile/dist
-    autoDeployTrigger: commit # static web app: no migrations, so it deploys on every push
+    # QM-87: production changes only on a version tag. deploy-migrate.yml deploys the web app
+    # with its deploy hook, after the API is serving the same commit.
+    autoDeployTrigger: "off"
     previews:
       generation: "off"
     envVars:

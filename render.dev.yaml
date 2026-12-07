@@ -40,7 +40,10 @@ services:
   - type: web
     name: queue-manager-web-dev
     runtime: static
-    buildCommand: npm ci && npm run build --workspace=@qm/shared && npm run build:web --workspace=@qm/mobile
+    # The last step writes /version.json, so a deploy can be confirmed by commit.
+    buildCommand: >-
+      npm ci && npm run build --workspace=@qm/shared && npm run build:web --workspace=@qm/mobile
+      && printf '{"commit":"%s"}' "$RENDER_GIT_COMMIT" > apps/mobile/dist/version.json
     staticPublishPath: ./apps/mobile/dist
     autoDeployTrigger: commit
     domains:
