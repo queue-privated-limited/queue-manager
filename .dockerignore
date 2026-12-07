@@ -10,3 +10,5 @@ apps/api/generated
 .env
 .env.local
 .env.*.local
+# Render copies a service's secret files into the build context. Keep the Sentry upload token out.
+**/SENTRY_AUTH_TOKEN

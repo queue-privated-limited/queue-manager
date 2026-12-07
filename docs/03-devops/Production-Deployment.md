@@ -151,8 +151,35 @@ Then execute the multi-role smoke checks in [Staging-Smoke-Test-v0.1.0.md](../05
   - emails and phone numbers (9 or more digits) in error text and log messages, which are redacted (`apps/api/src/lib/observability/sentry.ts`).
   - the queries quoted in Prisma errors, which can contain free text such as a patient's name. Only the first line (the operation) and the last line (the cause) are kept; stack-frame variables are cleared too.
 - Only errors that escape a route handler are reported; a handler that catches an error and returns a 500 itself still logs only to Render.
-- Performance tracing is off.
+- Performance tracing is off, and the SDK does not hook module loading for it (`enableRuntimeChannelInjection: false`).
 - `SENTRY_DEBUG=1` logs the SDK's activity, for troubleshooting.
+
+**Readable stack traces (source maps, `QM-105`)**
+
+The API runs minified bundles, so without source maps a stack trace reads `.next/server/chunks/_03ypxlaw_negq._.js:1:467`. The Render image build uploads the server source maps to Sentry, and the same error then shows the TypeScript file, line and surrounding code.
+
+- How it works:
+  - `apps/api/next.config.ts` wraps the config in `withSentryConfig`, with the options from `apps/api/src/lib/observability/sentryBuild.ts`. Turbopack gives every server bundle a debug ID; after compiling, the build uploads `.next/server` (bundles and source maps, which contain the source text) to Sentry. An error event carries the debug IDs of the bundles in its stack trace, and Sentry matches the two.
+  - The upload is also filed under the deployed commit (`RENDER_GIT_COMMIT`), the release the running API reports. Matching does not depend on it.
+  - The image ships no `.map` file: the Dockerfile deletes them after the build, and the server never served them.
+- The upload token:
+  - Type: an **Organization Token** (Sentry > Organization Settings > Developer Settings > Organization Tokens > Create New Token). It is the narrowest kind: Sentry fixes its permissions to CI work (the `org:ci` scope: upload source maps, create releases), and they cannot be widened. Do not use a personal token or an internal integration, which can carry any scope. Name it after the environment (for example `render-dev-source-maps`) and create one per environment, so one can be revoked alone. Sentry shows the token once.
+  - Where it goes: on the Render API service, Environment > **Secret Files** > Add file, file name `SENTRY_AUTH_TOKEN`, contents the token and nothing else. Do this for `queue-manager-api-dev` and `queue-manager-api`, each in its own workspace. Then deploy with **Manual Deploy > Clear build cache & deploy**: a secret file is not part of Docker's layer cache key, so an ordinary redeploy of a commit that was already built reuses the cached build step and uploads nothing. Do the same after replacing the token. Later commits build and upload by themselves.
+  - Never add it as an environment variable. Render passes a Docker service's environment variables to the image build as build arguments, and a build argument used by an instruction stays readable in the image's history. A secret file reaches the build as a BuildKit secret mount, which exists only while the one build instruction runs and is in no layer ([Render: Using Secrets with Docker](https://render.com/docs/docker-secrets)).
+  - What remains exposed: Render also mounts a service's secret files in the running container, at `/etc/secrets/SENTRY_AUTH_TOKEN`. That is Render's behaviour and cannot be turned off for one file. The file is not in the image, and Render's documentation tells services to add their user to group 1000 to read secret files, so the API's user (uid 1001, not in that group) should get "permission denied". That is read from the documentation, not tested.
+- Organization (`q-private-limited`), project (`queue-manager-api`) and host (`https://de.sentry.io`, the EU region) are `ARG` defaults in `apps/api/Dockerfile`. They are not secret. To change one for a service, set a Render environment variable of the same name (`SENTRY_ORG`, `SENTRY_PROJECT`, `SENTRY_URL`).
+- Without the token (CI, pull requests, local builds, the GHCR image of a release) the build is the same and logs one line: `[sentry] SENTRY_AUTH_TOKEN is not set: building without uploading source maps.`
+- A failed upload (Sentry unreachable, token revoked) does not fail the deploy. The build logs `[sentry] Source map upload failed, continuing the build without it: <reason>`, and stack traces from that deploy stay minified.
+- Nothing else is sent from a build: the build plugin's telemetry and the Sentry CLI's (`SENTRY_CLI_NO_TELEMETRY`) are both off.
+- What `withSentryConfig` changes besides the upload, in every build:
+  - Stack frames in an event are named relative to the build output (`app:///_next/server/chunks/...` instead of `/app/apps/api/.next/server/chunks/...`), and each event gets a `turbopack` tag and the list of installed packages.
+  - Next.js reports the experimental option `clientTraceMetadata`. It only adds trace `<meta>` tags to pages rendered inside a trace, and tracing is off.
+  - No header, rewrite, tunnel route or browser SDK is added, and the release still comes from `RENDER_GIT_COMMIT` at run time.
+- Verify after a deploy:
+  1. In the Render deploy log, find `[sentry] Uploading source maps to q-private-limited/queue-manager-api at https://de.sentry.io, release <commit>.` followed by `Successfully uploaded source maps to Sentry`. If the build step is marked `CACHED` and neither line is there, the layer was reused: deploy again with the build cache cleared. If the first line ends in `no release (RENDER_GIT_COMMIT is not set)`, the upload still works; it is only not filed under a release.
+  2. Send a test error (`SENTRY_TEST_TOKEN`, above). In the new Sentry issue, the top frame must read `apps/api/src/app/api/v1/health/error-test/route.ts` with the `throw new Error(...)` line shown in context.
+  3. If the frame is still minified, look in Sentry under Settings > Projects > queue-manager-api > Source Maps for a bundle uploaded by that deploy. No bundle means the upload did not run or failed (step 1). A bundle with frames still minified means the event came from a different build than the upload.
+- Local check without a token: `docker build -f apps/api/Dockerfile -t qm-api .` must succeed and print the "not set" line. With a token in a file kept outside the repository: add `--secret id=SENTRY_AUTH_TOKEN,src=<file>`.
 - App crash reporting (Expo) is a separate ticket, done with the next native build.
 
 ## Password reset email (`QM-56`)

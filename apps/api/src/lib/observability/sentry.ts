@@ -13,6 +13,8 @@ export function sentryOptions(env: Record<string, string | undefined> = process.
     // The deployed commit (QM-61), so an error points at the exact code that threw it.
     release: env.RENDER_GIT_COMMIT || undefined,
     tracesSampleRate: 0,
+    // With no tracing there are no spans to record, so the SDK does not hook module loading (QM-105).
+    enableRuntimeChannelInjection: false,
     sendDefaultPii: false,
     debug: env.SENTRY_DEBUG === "1",
     beforeSend: scrubEvent,
