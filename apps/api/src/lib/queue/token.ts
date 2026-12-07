@@ -1,5 +1,6 @@
 import type { EntryType, Gender, PrismaClient, QueueStatus } from "../../../generated/prisma/client";
 import { getLocationQueueDate } from "./date";
+import { isClosedForToday } from "./dayClose";
 import { expireStaleEntries } from "./expire";
 
 export const ACTIVE_QUEUE_STATUSES: QueueStatus[] = [
@@ -67,9 +68,10 @@ export async function allocateQueueEntry(
         name: string;
         timezone: string;
         isQueueOpen: boolean;
+        closedOn: Date | null;
         deletedAt: Date | null;
       }>
-    >`SELECT id, name, timezone, "isQueueOpen", "deletedAt" FROM "ServiceLocation" WHERE id = ${input.locationId} FOR UPDATE`;
+    >`SELECT id, name, timezone, "isQueueOpen", "closedOn", "deletedAt" FROM "ServiceLocation" WHERE id = ${input.locationId} FOR UPDATE`;
 
     const location = lockedRows[0];
     if (!location || location.deletedAt) {
@@ -132,6 +134,17 @@ export async function allocateQueueEntry(
         status: 409,
         code: "QUEUE_CLOSED",
         message: "Queue is currently closed for this location",
+      };
+    }
+
+    // QM-67: ended with "Close day". It applies to that queue day only, so tomorrow's first join
+    // goes through without anyone reopening.
+    if (isClosedForToday(location)) {
+      return {
+        ok: false,
+        status: 409,
+        code: "QUEUE_CLOSED",
+        message: "Queue is closed for today at this location",
       };
     }
 

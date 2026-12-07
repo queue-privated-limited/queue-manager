@@ -4,6 +4,7 @@ import { apiError } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { getLocationQueueDate } from "@/lib/queue/date";
+import { toLocationDto } from "@/lib/queue/dayClose";
 import { expireStaleEntries } from "@/lib/queue/expire";
 import { ACTIVE_QUEUE_STATUSES } from "@/lib/queue/token";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
@@ -92,16 +93,7 @@ export async function GET(request: Request) {
 
   return NextResponse.json(
     {
-      location: {
-        id: access.location.id,
-        organizationId: access.location.organizationId,
-        name: access.location.name,
-        address: access.location.address,
-        timezone: access.location.timezone,
-        isQueueOpen: access.location.isQueueOpen,
-        notifyThreshold: access.location.notifyThreshold,
-        createdAt: access.location.createdAt.toISOString(),
-      },
+      location: toLocationDto(access.location),
       queueDate: queueDate.toISOString().slice(0, 10),
       entries,
       missed,

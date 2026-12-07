@@ -9,6 +9,8 @@ import { POST as locationsPost } from "./locations/route";
 import { GET as notificationsGet } from "./queue/[id]/notifications/route";
 import { PATCH as statusPatch } from "./queue/[id]/status/route";
 import { POST as callNextPost } from "./queue/call-next/route";
+import { POST as closeDayPost } from "./queue/close-day/route";
+import { POST as reopenPost } from "./queue/reopen/route";
 import { POST as joinPost } from "./queue/join/route";
 import { GET as liveGet } from "./queue/live/route";
 import { GET as myGet } from "./queue/my/route";
@@ -42,6 +44,7 @@ function createInMemoryPrisma() {
     address: string | null;
     timezone: string;
     isQueueOpen: boolean;
+    closedOn: Date | null;
     notifyThreshold: number;
     createdAt: Date;
     deletedAt: Date | null;
@@ -131,12 +134,18 @@ function createInMemoryPrisma() {
             (where.deletedAt === undefined || l.deletedAt === where.deletedAt),
         ) ?? null,
       ),
+      update: vi.fn(async ({ where, data }) => {
+        const loc = locations.find((l) => l.id === where.id)!;
+        Object.assign(loc, data);
+        return loc;
+      }),
       create: vi.fn(async ({ data }) => {
         const loc = {
           id: nextId("loc"),
           address: null,
           createdAt: new Date(),
           deletedAt: null,
+          closedOn: null,
           ...data,
         };
         locations.push(loc);
@@ -500,5 +509,48 @@ describe("Queue Manager MVP E2E Multi-Role Journey", () => {
       walkInCount: 1,
       noShowCount: 0,
     });
+
+    // 6. QM-67: the desk closes the day (the walk-in still waiting expires), a second visitor
+    // can't join, the provider reopens and the visitor gets a token.
+    const dayRequest = (token: string) =>
+      new Request("http://localhost/api/v1/queue/day", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ locationId }),
+      });
+    const closeRes = await closeDayPost(dayRequest(spToken));
+    expect(closeRes.status).toBe(200);
+    expect(await closeRes.json()).toMatchObject({ expired: 1, location: { isQueueOpen: true, closedForToday: true } });
+
+    const lateReg = await registerPost(
+      new Request("http://localhost/api/v1/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Meera",
+          email: "meera@example.com",
+          password: "Password123!",
+          phone: "+919876500000",
+          role: "USER",
+        }),
+      }),
+    );
+    const lateToken = (await lateReg.json()).tokens.accessToken as string;
+    const lateJoin = () =>
+      joinPost(
+        new Request("http://localhost/api/v1/queue/join", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${lateToken}` },
+          body: JSON.stringify({ locationId, smsConsent: false, idempotencyKey: "e2e-late-join-0001" }),
+        }),
+      );
+    const refused = await lateJoin();
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).error.code).toBe("QUEUE_CLOSED");
+
+    const reopenRes = await reopenPost(dayRequest(spToken));
+    expect(reopenRes.status).toBe(200);
+    expect((await reopenRes.json()).location.closedForToday).toBe(false);
+    expect((await lateJoin()).status).toBe(201);
   });
 });

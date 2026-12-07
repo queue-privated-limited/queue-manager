@@ -6,6 +6,7 @@ import { Button, Numeral, StatusPill, TextField } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { useQueueLiveSync } from "./useQueueLiveSync";
 import { LiveSyncBanner } from "./LiveSyncBanner";
+import { QueueDayControls } from "./QueueDayControls";
 import { createLatestRequestGuard } from "./latestRequest";
 import { liveQueueState } from "./liveQueueState";
 import { boardEntry } from "./boardEntry";
@@ -32,7 +33,7 @@ async function readApiErrorMessage(res: Response, fallback: string): Promise<str
 }
 
 /** Staff desk (QM-54): Now serving board, live queue rows, walk-in intake (two columns ≥900px). */
-export function OperatorQueueView() {
+export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => void }) {
   const { user, authFetch } = useAuth();
   const signedIn = Boolean(user);
   const wide = useWindowDimensions().width >= 900;
@@ -123,10 +124,13 @@ export function OperatorQueueView() {
           if (queueRequests.isCurrent(request)) setQueueError(message);
           return;
         }
-        const liveData = (await liveRes.json()) as { entries: QueueEntryDto[]; missed?: MissedEntry[] };
+        const liveData = (await liveRes.json()) as { entries: QueueEntryDto[]; missed?: MissedEntry[]; location?: ServiceLocationDto };
         if (!queueRequests.isCurrent(request)) return;
         setEntries(liveData.entries ?? []);
         setMissed(liveData.missed ?? []);
+        // QM-67: another desk or the Clinic tab may have closed or reopened the day.
+        const fresh = liveData.location;
+        if (fresh) setLocations((list) => list.map((l) => (l.id === fresh.id ? fresh : l)));
         setQueueLoaded(true);
         setQueueError(null);
       } catch {
@@ -352,6 +356,16 @@ export function OperatorQueueView() {
 
   const queueState = liveQueueState({ loaded: queueLoaded, error: queueError, count: entries.length });
 
+  // QM-67: a provider with no location yet sets one up in the Clinic tab; there is no one to ask.
+  if (locations.length === 0 && !error && user?.role === "SERVICE_PROVIDER") {
+    return (
+      <View style={styles.center}>
+        <Text style={styles.muted}>You have no locations yet. Add your first one to start a queue.</Text>
+        {onSetUpClinic ? <Button label="Set up your clinic" onPress={onSetUpClinic} /> : null}
+      </View>
+    );
+  }
+
   if (locations.length === 0) {
     return (
       <View style={styles.center}>
@@ -365,6 +379,7 @@ export function OperatorQueueView() {
 
   const { entry: shown, serving } = boardEntry(entries);
   const waitingCount = entries.filter((e) => e.status === "WAITING" || e.status === "NOTIFIED").length;
+  const selectedLocation = locations.find((l) => l.id === selectedLocationId);
 
   const board = (
     <View style={styles.board} accessibilityRole="summary">
@@ -714,6 +729,16 @@ export function OperatorQueueView() {
         </View>
       ) : null}
 
+      {selectedLocation ? (
+        <QueueDayControls
+          location={selectedLocation}
+          waitingCount={waitingCount}
+          onChanged={(updated) => {
+            setLocations((list) => list.map((l) => (l.id === updated.id ? updated : l)));
+            void refreshSelectedQueue();
+          }}
+        />
+      ) : null}
       {board}
       {wide ? (
         <View style={styles.columns}>

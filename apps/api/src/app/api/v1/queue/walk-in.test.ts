@@ -28,7 +28,7 @@ function fakeDb(seed: Array<Partial<Row>> = []) {
     ...r,
   })) as Row[];
   const tx = {
-    $queryRaw: vi.fn(async () => [{ id: "loc_1", name: "Andheri West OPD", timezone: "Asia/Kolkata", isQueueOpen: true, deletedAt: null }]),
+    $queryRaw: vi.fn(async () => [{ id: "loc_1", name: "Andheri West OPD", timezone: "Asia/Kolkata", isQueueOpen: true, closedOn: null, deletedAt: null }]),
     queueEntry: {
       findUnique: vi.fn(async ({ where }: { where: { idempotencyKey: string } }) =>
         rows.find((r) => r.idempotencyKey === where.idempotencyKey) ?? null,

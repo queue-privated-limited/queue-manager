@@ -208,6 +208,8 @@ export const ServiceLocationSchema = z.object({
   address: z.string().nullable(),
   timezone: z.string(),
   isQueueOpen: z.boolean(),
+  /** Ended with "Close day" (QM-67): no joins until the location's next queue day, or a reopen. */
+  closedForToday: z.boolean(),
   notifyThreshold: z.number().int(),
   createdAt: z.string().datetime(),
 });
@@ -356,3 +358,9 @@ export const ApiErrorSchema = z.object({
   }),
 });
 export type ApiError = z.infer<typeof ApiErrorSchema>;
+
+/** Close day and Reopen at the desk (QM-67). */
+export const QueueDayRequestSchema = z.object({
+  locationId: z.string().trim().min(1),
+});
+export type QueueDayRequest = z.infer<typeof QueueDayRequestSchema>;
