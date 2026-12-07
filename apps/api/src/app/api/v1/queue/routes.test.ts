@@ -176,6 +176,7 @@ describe("USER Queue API routes", () => {
             smsConsent: false,
             notifiedAt: null,
             createdAt: new Date("2026-12-04T12:00:00.000Z"),
+            updatedAt: new Date("2026-12-04T12:30:00.000Z"),
             location: { name: "Andheri West OPD", timezone: "Asia/Kolkata" },
           },
         ]),
@@ -194,6 +195,8 @@ describe("USER Queue API routes", () => {
     expect(body.entries[0].locationName).toBe("Andheri West OPD");
     // QM-57: the visitor's own consent choice, so the ticket can say whether alerts are on.
     expect(body.entries[0].smsConsent).toBe(false);
+    // QM-63: lets the app order visits by when they ended, not when they started.
+    expect(body.entries[0].updatedAt).toBe("2026-12-04T12:30:00.000Z");
   });
 
   // QM-62: a ticket left over from an earlier queue day comes back closed, not live.
@@ -214,6 +217,7 @@ describe("USER Queue API routes", () => {
             smsConsent: false,
             notifiedAt: null,
             createdAt: new Date("2026-12-04T12:00:00.000Z"),
+            updatedAt: new Date("2026-12-04T12:00:00.000Z"),
             location: { name: "Andheri West OPD", timezone: "Asia/Kolkata" },
           },
         ]),

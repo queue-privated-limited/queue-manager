@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, StyleSheet, Switch, Text, View } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AccessibilityInfo, ActivityIndicator, Platform, StyleSheet, Switch, Text, View } from "react-native";
 import type { QueueEntryDto, ServiceLocationDto } from "@qm/shared";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
 import { Button, Numeral, StatusPill } from "../ui/components";
@@ -9,7 +9,8 @@ import { LiveSyncBanner } from "./LiveSyncBanner";
 import { ringProgress } from "./ringProgress";
 import { TokenRing } from "./TokenRing";
 import { alertNote, buildJoinRequest, DEFAULT_ALERTS_ON } from "./joinRequest";
-import { dayClosedNotice } from "./dayClosed";
+import { announcement, formatVisitDate, recentVisits, visitOutcome } from "./outcome";
+import { statusPill } from "../ui/statusPill";
 
 const ACTIVE = ["WAITING", "NOTIFIED", "IN_PROGRESS"];
 
@@ -78,6 +79,34 @@ export function QueueUserView() {
     void loadData();
   }, [loadData]);
 
+  // QM-63: announce being called, and how a visit ended, when a refresh shows the change. A live
+  // region that appears already filled is often not read out, so announce explicitly instead.
+  // Native: announceForAccessibility. Web: react-native-web's version is a no-op, so a live region
+  // that is always mounted (empty, visually hidden) gets the text instead.
+  const announcedFrom = useRef<QueueEntryDto[] | null>(null);
+  const [webAnnouncement, setWebAnnouncement] = useState("");
+  const announceTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(() => {
+    if (loading) return;
+    const message = announcement(announcedFrom.current ?? [], entries);
+    announcedFrom.current = entries;
+    if (!message) return;
+    if (Platform.OS !== "web") {
+      AccessibilityInfo.announceForAccessibility(message);
+      return;
+    }
+    // Clear, then set on the next tick so a repeated message is announced again; clear afterwards
+    // so a stale "It's your turn" isn't left in the page. Timers live in a ref so later refreshes
+    // (which re-run this effect) don't cancel them; only a new message or unmounting does.
+    announceTimers.current.forEach(clearTimeout);
+    setWebAnnouncement("");
+    announceTimers.current = [
+      setTimeout(() => setWebAnnouncement(message), 50),
+      setTimeout(() => setWebAnnouncement(""), 5_000),
+    ];
+  }, [entries, loading]);
+  useEffect(() => () => announceTimers.current.forEach(clearTimeout), []);
+
   const activeLocationId = entries.find((e) => ACTIVE.includes(e.status))?.locationId ?? null;
 
   const liveStatus = useQueueLiveSync({
@@ -141,10 +170,18 @@ export function QueueUserView() {
   }
 
   const activeEntries = entries.filter((e) => ACTIVE.includes(e.status));
-  const closedNotice = dayClosedNotice(entries);
+  const outcome = visitOutcome(entries);
+  // Joining where you already hold a ticket can only fail, so don't offer it.
+  const joinable = locations.filter((loc) => !activeEntries.some((e) => e.locationId === loc.id));
+  const history = recentVisits(entries, 5);
 
   return (
     <View style={styles.container}>
+      {Platform.OS === "web" ? (
+        <Text style={styles.visuallyHidden} aria-live="assertive">
+          {webAnnouncement}
+        </Text>
+      ) : null}
       <LiveSyncBanner status={liveStatus} />
       {error ? (
         <View style={styles.errorBox}>
@@ -155,13 +192,33 @@ export function QueueUserView() {
         </View>
       ) : null}
 
-      {closedNotice ? (
-        <View style={styles.notice} accessibilityRole="alert">
-          <Text style={styles.noticeText}>{closedNotice}</Text>
+      {outcome ? (
+        <View style={[styles.notice, outcome.status === "NO_SHOW" && styles.noticeAttention]}>
+          <Text style={styles.noticeTitle} accessibilityRole="header">
+            {outcome.title}
+          </Text>
+          <Text style={styles.noticeText}>{outcome.body}</Text>
         </View>
       ) : null}
 
-      {activeEntries.map((entry) => (
+      {activeEntries.map((entry) =>
+        entry.status === "IN_PROGRESS" ? (
+          // QM-63: being called is the moment that matters most, so it takes over the ticket.
+          <View key={entry.id} style={[styles.ticket, styles.yourTurn]}>
+            <Text style={styles.place} accessibilityRole="header">
+              {entry.locationName ?? "Your queue"}
+            </Text>
+            <View
+              style={styles.yourTurnBody}
+              accessible
+              accessibilityLabel={`It's your turn. Token ${entry.tokenNumber}. Go to the counter now.`}
+            >
+              <Text style={styles.yourTurnTitle}>It's your turn</Text>
+              <Numeral size={type.display.l}>{entry.tokenNumber}</Numeral>
+              <Text style={styles.yourTurnLead}>Go to the counter now.</Text>
+            </View>
+          </View>
+        ) : (
         <View key={entry.id} style={styles.ticket}>
           <Text style={styles.place} accessibilityRole="header">
             {entry.locationName ?? "Your queue"}
@@ -193,12 +250,13 @@ export function QueueUserView() {
             style={styles.leave}
           />
         </View>
-      ))}
+        ),
+      )}
 
       <Text style={styles.sectionTitle} accessibilityRole="header">
         {activeEntries.length === 0 ? "Join a queue" : "Other open queues"}
       </Text>
-      {error || locations.length === 0 ? null : (
+      {error || joinable.length === 0 ? null : (
         <View style={styles.switchRow}>
           <View style={styles.rowText}>
             <Text style={styles.rowTitle}>Text me when my turn is near</Text>
@@ -214,11 +272,13 @@ export function QueueUserView() {
           />
         </View>
       )}
-      {error ? null : locations.length === 0 ? (
-        <Text style={styles.muted}>No queues are open right now. Check back later.</Text>
+      {error ? null : joinable.length === 0 ? (
+        <Text style={styles.muted}>
+          {activeEntries.length > 0 ? "No other queues are open right now." : "No queues are open right now. Check back later."}
+        </Text>
       ) : (
         <View style={styles.list}>
-          {locations.map((loc, i) => (
+          {joinable.map((loc, i) => (
             <View key={loc.id} style={[styles.row, i > 0 && styles.rowDivider]}>
               <View style={styles.rowText}>
                 <Text style={styles.rowTitle}>{loc.name}</Text>
@@ -234,6 +294,32 @@ export function QueueUserView() {
           ))}
         </View>
       )}
+
+      {history.length > 0 ? (
+        <>
+          <Text style={styles.sectionTitle} accessibilityRole="header">
+            Recent visits
+          </Text>
+          <View style={styles.list}>
+            {history.map((v, i) => (
+              <View
+                key={v.id}
+                style={[styles.row, i > 0 && styles.rowDivider]}
+                accessible
+                accessibilityLabel={`${formatVisitDate(v.queueDate)}, ${v.locationName ?? "Queue"}, token ${v.tokenNumber}, ${statusPill(v.status).label}`}
+              >
+                <View style={styles.rowText}>
+                  <Text style={styles.rowTitle}>{v.locationName ?? "Queue"}</Text>
+                  <Text style={styles.rowMuted}>
+                    {formatVisitDate(v.queueDate)}, token {v.tokenNumber}
+                  </Text>
+                </View>
+                <StatusPill status={v.status} />
+              </View>
+            ))}
+          </View>
+        </>
+      ) : null}
     </View>
   );
 }
@@ -272,7 +358,15 @@ const styles = StyleSheet.create({
   rowMuted: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
   centered: { alignSelf: "center" },
   errorBox: { gap: space.s, alignItems: "flex-start" },
+  // Present for screen readers, invisible on screen (web live region, QM-63).
+  visuallyHidden: { position: "absolute", width: 1, height: 1, margin: -1, overflow: "hidden" },
   notice: { backgroundColor: colors.surface, borderRadius: radius.row, padding: space.l, borderLeftWidth: 4, borderLeftColor: colors.controlBorder },
-  noticeText: { fontFamily: fonts.medium, fontSize: type.body, lineHeight: 22, color: colors.ink },
+  noticeAttention: { borderLeftColor: colors.rose },
+  noticeTitle: { fontFamily: fonts.semibold, fontSize: type.title, color: colors.ink, marginBottom: space.xs },
+  noticeText: { fontFamily: fonts.body, fontSize: type.body, lineHeight: 22, color: colors.ink },
+  yourTurn: { borderWidth: 3, borderColor: colors.tealText }, // tealText: 3:1+ on surface; the bright teal is not
+  yourTurnBody: { alignItems: "center", gap: space.s },
+  yourTurnTitle: { fontFamily: fonts.semibold, fontSize: type.heading, color: colors.tealText, textAlign: "center" },
+  yourTurnLead: { fontFamily: fonts.semibold, fontSize: type.title, color: colors.ink, textAlign: "center" },
   error: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose },
 });

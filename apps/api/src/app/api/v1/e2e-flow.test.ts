@@ -69,6 +69,7 @@ function createInMemoryPrisma() {
     notifiedAt: Date | null;
     completedAt: Date | null;
     createdAt: Date;
+    updatedAt: Date; // Prisma @updatedAt: set on create and every update
   }> = [];
   const notificationLogs: Array<{
     id: string;
@@ -234,6 +235,7 @@ function createInMemoryPrisma() {
           notifiedAt: null,
           completedAt: null,
           createdAt: new Date(),
+          updatedAt: new Date(),
           ...data,
         };
         entries.push(entry);
@@ -246,7 +248,7 @@ function createInMemoryPrisma() {
           if (typeof where.status === "string" && e.status !== where.status) continue;
           if (where.status?.in && !where.status.in.includes(e.status)) continue;
           if (where.notifiedAt === null && e.notifiedAt !== null) continue;
-          Object.assign(e, data);
+          Object.assign(e, data, { updatedAt: new Date() });
           count += 1;
         }
         return { count };
