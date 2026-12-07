@@ -122,6 +122,9 @@ model ServiceLocation {
   address         String?
   timezone        String       @default("Asia/Kolkata")
   isQueueOpen     Boolean      @default(true)
+  // QM-67: the queue day ended with "Close day". Joins are refused while it is the current queue
+  // day, so the queue opens again by itself the next day. isQueueOpen stays the manual switch.
+  closedOn        DateTime?    @db.Date
   notifyThreshold Int          @default(2)
   createdAt       DateTime     @default(now())
   deletedAt       DateTime?

@@ -3,6 +3,7 @@ import { CreateLocationRequestSchema } from "@qm/shared";
 import { requireAuth, requireRole } from "@/lib/auth/rbac";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
+import { LOCATION_SELECT, toLocationDto } from "@/lib/queue/dayClose";
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
@@ -26,7 +27,7 @@ export async function GET(request: Request) {
   }
 
   const prisma = getPrisma();
-  const locations = await prisma.serviceLocation.findMany({
+  const rows = await prisma.serviceLocation.findMany({
     where: {
       deletedAt: null,
       ...(openOnly ? { isQueueOpen: true } : {}),
@@ -34,17 +35,11 @@ export async function GET(request: Request) {
     },
     orderBy: { createdAt: "desc" },
     take: limit,
-    select: {
-      id: true,
-      organizationId: true,
-      name: true,
-      address: true,
-      timezone: true,
-      isQueueOpen: true,
-      notifyThreshold: true,
-      createdAt: true,
-    },
+    select: LOCATION_SELECT,
   });
+  // QM-67: closed with "Close day" counts as not open for today. Whether that still applies
+  // depends on each location's time zone, so it is checked here rather than in the query.
+  const locations = rows.map((row) => toLocationDto(row)).filter((l) => !openOnly || !l.closedForToday);
 
   return NextResponse.json({ locations }, { status: 200 });
 }
@@ -77,16 +72,7 @@ export async function POST(request: Request) {
         isQueueOpen: body.data.isQueueOpen,
         notifyThreshold: body.data.notifyThreshold,
       },
-      select: {
-        id: true,
-        organizationId: true,
-        name: true,
-        address: true,
-        timezone: true,
-        isQueueOpen: true,
-        notifyThreshold: true,
-        createdAt: true,
-      },
+      select: LOCATION_SELECT,
     });
 
     await tx.auditLog.create({
@@ -102,5 +88,5 @@ export async function POST(request: Request) {
     return created;
   });
 
-  return NextResponse.json({ location }, { status: 201 });
+  return NextResponse.json({ location: toLocationDto(location) }, { status: 201 });
 }

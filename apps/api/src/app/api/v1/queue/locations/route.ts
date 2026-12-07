@@ -1,17 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/auth/rbac";
 import { getPrisma } from "@/lib/prisma";
-
-const LOCATION_SELECT = {
-  id: true,
-  organizationId: true,
-  name: true,
-  address: true,
-  timezone: true,
-  isQueueOpen: true,
-  notifyThreshold: true,
-  createdAt: true,
-} as const;
+import { LOCATION_SELECT, toLocationDto } from "@/lib/queue/dayClose";
 
 export async function GET(request: Request) {
   const auth = await requireRole(request, ["OPERATOR", "SERVICE_PROVIDER"]);
@@ -31,7 +21,7 @@ export async function GET(request: Request) {
       select: LOCATION_SELECT,
       orderBy: { createdAt: "asc" },
     });
-    return NextResponse.json({ locations }, { status: 200 });
+    return NextResponse.json({ locations: locations.map((l) => toLocationDto(l)) }, { status: 200 });
   }
 
   const assignments = await prisma.locationOperator.findMany({
@@ -50,6 +40,6 @@ export async function GET(request: Request) {
     },
   });
 
-  const locations = assignments.map((a) => a.location);
+  const locations = assignments.map((a) => toLocationDto(a.location));
   return NextResponse.json({ locations }, { status: 200 });
 }

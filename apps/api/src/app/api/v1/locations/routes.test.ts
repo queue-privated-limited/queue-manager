@@ -8,6 +8,7 @@ import {
   PATCH as updateLocation,
 } from "./[id]/route";
 import { expireLocationEntries } from "@/lib/queue/expire";
+import { getLocationQueueDate } from "@/lib/queue/date";
 
 // Day-close expiry (QM-62) has its own tests (lib/queue/expire.test.ts); stub it here.
 vi.mock("@/lib/queue/expire", () => ({
@@ -29,6 +30,7 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
         address: "Mumbai",
         timezone: "Asia/Kolkata",
         isQueueOpen: true,
+        closedOn: null,
         notifyThreshold: 2,
         createdAt: new Date(),
       },
@@ -45,6 +47,39 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({ take: 10 }),
     );
+  });
+
+  // QM-67: a location closed with Close day is hidden from visitors until its next queue day.
+  it("openOnly leaves out locations closed for today and reports closedForToday", async () => {
+    const row = {
+      organizationId: "org_1",
+      address: null,
+      timezone: "Asia/Kolkata",
+      isQueueOpen: true,
+      closedOn: null,
+      notifyThreshold: 2,
+      createdAt: new Date(),
+    };
+    const today = getLocationQueueDate("Asia/Kolkata");
+    const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000);
+    const findMany = vi.fn().mockResolvedValue([
+      { ...row, id: "loc_closed_today", name: "Closed today", closedOn: today },
+      { ...row, id: "loc_closed_yesterday", name: "Closed yesterday", closedOn: yesterday },
+      { ...row, id: "loc_open", name: "Open", closedOn: null },
+    ]);
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      serviceLocation: { findMany },
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+
+    const open = await listLocations(new Request("http://localhost/api/v1/locations?openOnly=true"));
+    const openBody = (await open.json()) as { locations: Array<{ id: string; closedForToday: boolean }> };
+    expect(openBody.locations.map((l) => l.id)).toEqual(["loc_closed_yesterday", "loc_open"]);
+    expect(openBody.locations.every((l) => l.closedForToday === false)).toBe(true);
+
+    const all = await listLocations(new Request("http://localhost/api/v1/locations"));
+    const allBody = (await all.json()) as { locations: Array<{ id: string; closedForToday: boolean }> };
+    expect(allBody.locations.map((l) => l.closedForToday)).toEqual([true, false, false]);
+    expect(allBody.locations[0]).not.toHaveProperty("closedOn");
   });
 
   it("enforces auth and tenant scoping for GET /api/v1/locations?mine=true", async () => {
@@ -87,6 +122,7 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
       address: null,
       timezone: "Asia/Kolkata",
       isQueueOpen: true,
+      closedOn: null,
       notifyThreshold: 2,
       createdAt: new Date(),
     });
@@ -145,6 +181,7 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
       address: "Mumbai",
       timezone: "Asia/Kolkata",
       isQueueOpen: true,
+      closedOn: null,
       notifyThreshold: 2,
       createdAt: new Date(),
     });
@@ -189,6 +226,7 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
       address: "Mumbai",
       timezone: "Asia/Kolkata",
       isQueueOpen: false,
+      closedOn: null,
       notifyThreshold: 2,
       createdAt: new Date(),
     });

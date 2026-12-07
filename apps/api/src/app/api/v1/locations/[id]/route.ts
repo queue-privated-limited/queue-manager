@@ -5,6 +5,7 @@ import { UpdateLocationRequestSchema } from "@qm/shared";
 import { requireRole } from "@/lib/auth/rbac";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
+import { LOCATION_SELECT, toLocationDto } from "@/lib/queue/dayClose";
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -16,23 +17,14 @@ export async function GET(_request: Request, context: RouteContext) {
 
   const location = await prisma.serviceLocation.findFirst({
     where: { id, deletedAt: null },
-    select: {
-      id: true,
-      organizationId: true,
-      name: true,
-      address: true,
-      timezone: true,
-      isQueueOpen: true,
-      notifyThreshold: true,
-      createdAt: true,
-    },
+    select: LOCATION_SELECT,
   });
 
   if (!location) {
     return apiError(404, "LOCATION_NOT_FOUND", "Service location not found");
   }
 
-  return NextResponse.json({ location }, { status: 200 });
+  return NextResponse.json({ location: toLocationDto(location) }, { status: 200 });
 }
 
 export async function PATCH(request: Request, context: RouteContext) {
@@ -81,16 +73,7 @@ export async function PATCH(request: Request, context: RouteContext) {
           ? { notifyThreshold: body.data.notifyThreshold }
           : {}),
       },
-      select: {
-        id: true,
-        organizationId: true,
-        name: true,
-        address: true,
-        timezone: true,
-        isQueueOpen: true,
-        notifyThreshold: true,
-        createdAt: true,
-      },
+      select: LOCATION_SELECT,
     });
 
     await tx.auditLog.create({
@@ -106,7 +89,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     return updated;
   });
 
-  return NextResponse.json({ location }, { status: 200 });
+  return NextResponse.json({ location: toLocationDto(location) }, { status: 200 });
 }
 
 export async function DELETE(request: Request, context: RouteContext) {

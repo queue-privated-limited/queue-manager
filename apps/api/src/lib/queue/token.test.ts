@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { allocateQueueEntry } from "./token";
+import { getLocationQueueDate } from "./date";
 import { expireStaleEntries } from "./expire";
 
 // Day-close expiry (QM-62) has its own tests (lib/queue/expire.test.ts); stub it here.
@@ -15,6 +16,7 @@ interface MockTxOptions {
     timezone: string;
     isQueueOpen: boolean;
     deletedAt: Date | null;
+    closedOn?: Date | null;
   }>;
   existingByKey?: {
     id: string;
@@ -43,7 +45,7 @@ function createMockPrisma(opts: MockTxOptions) {
   );
 
   const tx = {
-    $queryRaw: vi.fn().mockResolvedValue(opts.lockedLocations ?? []),
+    $queryRaw: vi.fn().mockResolvedValue((opts.lockedLocations ?? []).map((l) => ({ closedOn: null, ...l }))),
     queueEntry: {
       findUnique: vi.fn().mockResolvedValue(opts.existingByKey ?? null),
       findFirst: vi.fn().mockResolvedValue(opts.duplicate ?? null),
@@ -178,6 +180,30 @@ describe("allocateQueueEntry", () => {
       entryType: "ONLINE",
     });
     expect(res).toMatchObject({ ok: false, status: 409, code: "QUEUE_CLOSED" });
+  });
+
+  // QM-67: Close day stops joins for that queue day only.
+  it("returns 409 QUEUE_CLOSED while the location is closed for today, and allocates again the next day", async () => {
+    const join = (closedOn: Date) => {
+      const { prisma } = createMockPrisma({
+        lockedLocations: [
+          { id: "loc-1", name: "Clinic", timezone: "UTC", isQueueOpen: true, deletedAt: null, closedOn },
+        ],
+      });
+      return allocateQueueEntry(prisma, {
+        locationId: "loc-1",
+        userId: "user-1",
+        patientName: "Alice",
+        phoneNumber: "+14155551234",
+        smsConsent: true,
+        entryType: "ONLINE",
+      });
+    };
+    const today = getLocationQueueDate("UTC");
+    const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000);
+
+    expect(await join(today)).toMatchObject({ ok: false, status: 409, code: "QUEUE_CLOSED" });
+    expect(await join(yesterday)).toMatchObject({ ok: true, entry: { tokenNumber: 1 } });
   });
 
   it("returns 409 ALREADY_IN_QUEUE when user already has an active entry today", async () => {
