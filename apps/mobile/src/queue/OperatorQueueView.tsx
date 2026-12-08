@@ -12,7 +12,7 @@ import {
 } from "react-native";
 import { type Gender, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
 import { useAuth } from "../auth/AuthContext";
-import { Button, Numeral, StatusPill, TextField } from "../ui/components";
+import { Button, Numeral, StatusPill, TextField, useRevealInScreen } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import {
   accessLostBannerVisible,
@@ -27,7 +27,7 @@ import { QueueDayControls } from "./QueueDayControls";
 import { createLatestRequestGuard } from "./latestRequest";
 import { liveQueueState } from "./liveQueueState";
 import { boardEntry } from "./boardEntry";
-import { bringBackPlacement, undoFor, UNDO_SECONDS } from "./deskUndo";
+import { bringBackPlacement, undoAnchor, undoFor, undoSlot, UNDO_SECONDS, type UndoAnchor } from "./deskUndo";
 import { buildWalkInRequest, createWalkInKey } from "./walkIn";
 import { useAnnouncer } from "../ui/useAnnouncer";
 import type { LiveRefresh } from "./liveSync";
@@ -77,9 +77,29 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   const [notesByEntryId, setNotesByEntryId] = useState<Record<string, string>>({});
   // QM-64: undo after quick desk actions, confirm before removing, bring back today's no-shows.
   const [missed, setMissed] = useState<MissedEntry[]>([]);
-  type UndoOffer = { entryId: string; tokenNumber: number; status: QueueEntryDto["status"]; target: DeskTarget; message: string };
+  type UndoOffer = {
+    entryId: string;
+    tokenNumber: number;
+    status: QueueEntryDto["status"];
+    target: DeskTarget;
+    message: string;
+    /** QM-95: where in the list the action was taken; the bar is drawn there (see undoSlot). */
+    anchor: UndoAnchor;
+  };
   const [undo, setUndo] = useState<UndoOffer | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const undoBarRef = useRef<ComponentRef<typeof View>>(null);
+  const reveal = useRevealInScreen();
+  /**
+   * QM-95: the offer the bar last scrolled into view for. It scrolls once when an offer appears;
+   * a live refresh that only moves the bar does not pull the screen back.
+   */
+  const revealedUndo = useRef<UndoOffer | null>(null);
+  const revealUndoBar = () => {
+    if (!undo || revealedUndo.current === undo) return;
+    revealedUndo.current = undo;
+    reveal(undoBarRef.current);
+  };
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   useEffect(() => () => {
     if (undoTimer.current) clearTimeout(undoTimer.current);
@@ -420,6 +440,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   ) {
     if (!signedIn || !selectedLocationId) return;
     const entryId = entry.id;
+    const anchor = undoAnchor(entries.map((e) => e.id), entryId);
     setError(null);
     setUpdatingEntryId(entryId);
     const endDeskRequest = beginDeskRequest();
@@ -459,7 +480,9 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       setConfirmRemoveId(null);
       const offer = options.isUndo ? null : undoFor(entry.status, status, entry.tokenNumber);
       // The entry is now in `status`; Undo moves it from there to offer.target.
-      if (offer) showUndo({ entryId, tokenNumber: entry.tokenNumber, status: status as QueueEntryDto["status"], ...offer });
+      if (offer) {
+        showUndo({ entryId, tokenNumber: entry.tokenNumber, status: status as QueueEntryDto["status"], ...offer, anchor });
+      }
       else dropUndoFor(entryId);
       await loadLiveQueue(selectedLocationId);
     } catch {
@@ -631,6 +654,22 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     </View>
   );
 
+  // QM-95: Undo shows where the action was taken (in the row's place in the list), not above a
+  // list that may be scrolled out of view; it scrolls into view once if it still isn't visible.
+  const undoAt = undo ? undoSlot(entries.map((e) => e.id), undo.entryId, undo.anchor) : -1;
+  const undoBar = undo ? (
+    <View ref={undoBarRef} onLayout={revealUndoBar} style={styles.undoBar}>
+      <Text style={styles.undoText}>{undo.message}</Text>
+      <Button
+        label="Undo"
+        accessibilityLabel={`Undo: ${undo.message}`}
+        variant="secondary"
+        loading={updatingEntryId === undo.entryId}
+        onPress={() => runUndo(undo)}
+      />
+    </View>
+  ) : null;
+
   const queue = (
     <View style={[styles.column, wide && styles.columnWide]}>
       <View style={styles.queueHeader}>
@@ -679,18 +718,8 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         </Text>
       ) : null}
 
-      {undo ? (
-        <View style={styles.undoBar}>
-          <Text style={styles.undoText}>{undo.message}</Text>
-          <Button
-            label="Undo"
-            accessibilityLabel={`Undo: ${undo.message}`}
-            variant="secondary"
-            loading={updatingEntryId === undo.entryId}
-            onPress={() => runUndo(undo)}
-          />
-        </View>
-      ) : null}
+      {/* With no list to sit in (the last row just left, or it is loading), the bar heads the section. */}
+      {queueState !== "list" ? undoBar : null}
 
       {queueState === "loading" ? (
         <View style={styles.center}>
@@ -708,6 +737,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         <Text style={styles.muted}>No one is in the queue. Add a walk-in to start.</Text>
       ) : (
         <View style={styles.list}>
+          {undoAt === 0 ? <View style={styles.undoSlotTop}>{undoBar}</View> : null}
           {entries.map((entry, i) => {
             const isUpdating = updatingEntryId === entry.id;
             const details = [
@@ -793,6 +823,8 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                     </View>
                   </View>
                 ) : null}
+                {/* QM-95: the Undo bar right below this row, where the row acted on is or was. */}
+                {undoAt === i + 1 ? undoBar : null}
               </View>
             );
           })}
@@ -1005,6 +1037,7 @@ const styles = StyleSheet.create({
     paddingVertical: space.m,
   },
   undoText: { fontFamily: fonts.medium, fontSize: type.body, color: colors.onInk, flexShrink: 1 },
+  undoSlotTop: { paddingTop: space.l },
   issued: {
     alignItems: "center",
     gap: space.xs,

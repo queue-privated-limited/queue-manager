@@ -38,3 +38,32 @@ export const BRING_BACK_MINUTES = 30;
 export function bringBackPlacement(missedAt: string, now: Date = new Date()): "original" | "end" {
   return now.getTime() - new Date(missedAt).getTime() <= BRING_BACK_MINUTES * 60_000 ? "original" : "end";
 }
+
+/**
+ * Where a desk action was taken in the live list (QM-95): the row just above the acted-on row
+ * (null when it was first) and the row's index, recorded when the action starts, so the Undo bar
+ * can take the row's place once a refresh has moved the row out of the list.
+ */
+export type UndoAnchor = { afterId: string | null; index: number };
+
+export function undoAnchor(listedIds: readonly string[], entryId: string): UndoAnchor {
+  const index = listedIds.indexOf(entryId);
+  if (index < 0) return { afterId: null, index: 0 };
+  return { afterId: listedIds[index - 1] ?? null, index };
+}
+
+/**
+ * Where the Undo bar goes in the live list (QM-95): the index, from 0 to the list's length, of
+ * the row it is drawn before. It sits right below the row acted on while that row is still listed
+ * (a started visit, or before the refresh lands), then in the row's place: below the row that was
+ * above it, or at the top if it was first. If that neighbour has gone too, it keeps the row's old
+ * position, so the bar stays near where the operator was looking.
+ */
+export function undoSlot(listedIds: readonly string[], entryId: string, anchor: UndoAnchor): number {
+  const own = listedIds.indexOf(entryId);
+  if (own >= 0) return own + 1;
+  if (anchor.afterId === null) return 0;
+  const above = listedIds.indexOf(anchor.afterId);
+  if (above >= 0) return above + 1;
+  return Math.min(anchor.index, listedIds.length);
+}
