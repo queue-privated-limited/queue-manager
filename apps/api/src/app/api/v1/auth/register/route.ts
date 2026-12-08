@@ -1,12 +1,23 @@
 import { NextResponse } from "next/server";
-import { RegisterRequestSchema } from "@qm/shared";
+import { RegisterRequestSchema, type RegisterRequest } from "@qm/shared";
 import { issueAuthSession } from "@/lib/auth/session";
 import { knownPassword } from "@/lib/auth/accountPassword";
 import { hashPassword } from "@/lib/auth/password";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
 import { isUniqueConstraintError } from "@/lib/prismaErrors";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { checkRateLimit, getClientIp, refundRateLimit } from "@/lib/rate-limit";
+
+/**
+ * QM-76: sign-up answers 409 for an email that already has an account, which tells the caller the
+ * account exists. Sign-up signs the new account in straight away, so that answer stays; instead one
+ * IP gets at most this many of them an hour. Past the cap every sign-up from that IP gets 429, so
+ * the 429 says nothing about the address tried. Sign-ups of new emails don't count.
+ * The cap is generous because Indian mobile carriers put many phones behind one shared IP, and a
+ * visitor who forgot their account should not lock out the others. It slows bulk probing; it can't
+ * stop a prober who rotates IPs. Like every limit here it lives in memory, so a restart resets it.
+ */
+const EMAIL_EXISTS_ANSWERS_PER_HOUR = 20;
 
 function slugifyOrg(name: string): string {
   const base = name
@@ -28,8 +39,26 @@ export async function POST(request: Request) {
   const body = await parseJsonBody(request, RegisterRequestSchema);
   if (!body.ok) return body.response;
 
-  const { name, email, password, dob, phone, role, organizationName, category } =
-    body.data;
+  // Reserve a slot before the lookup (atomically, so a concurrent burst can't all slip under the
+  // cap) and give it back unless this request ends up answering "email exists".
+  const existsKey = `auth:register:exists:${ip}`;
+  if (!checkRateLimit(existsKey, EMAIL_EXISTS_ANSWERS_PER_HOUR, 60 * 60_000).allowed) {
+    // Logged so the cap's effect on real visitors (shared carrier IPs) can be watched after release.
+    console.warn("[register] email-exists cap reached for a client IP; answering 429");
+    return apiError(429, "RATE_LIMITED", "Too many registration attempts");
+  }
+  let answeredEmailExists = false;
+  try {
+    const response = await register(body.data);
+    answeredEmailExists = response.status === 409;
+    return response;
+  } finally {
+    if (!answeredEmailExists) refundRateLimit(existsKey);
+  }
+}
+
+async function register(data: RegisterRequest): Promise<Response> {
+  const { name, email, password, dob, phone, role, organizationName, category } = data;
   const prisma = getPrisma();
 
   const existing = await prisma.user.findUnique({ where: { email } });
