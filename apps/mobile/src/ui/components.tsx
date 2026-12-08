@@ -25,6 +25,7 @@ import {
 } from "react-native";
 import { HeaderHeightContext } from "expo-router/react-navigation";
 import type { QueueStatus } from "@qm/shared";
+import { buttonA11y } from "./buttonA11y";
 import { statusPill } from "./statusPill";
 import { colors, fonts, radius, space, touchTarget, type } from "./theme";
 import { CONTENT_MAX_WIDTH, WIDE_MAX_WIDTH } from "./layout";
@@ -140,14 +141,18 @@ export function Button({
   accessibilityLabel?: string;
 }) {
   const inactive = disabled || loading;
+  // QM-94: the name and states are always set, never undefined, so Android rewrites the
+  // description when loading ends instead of keeping a stale "busy" (see buttonA11y).
+  const a11y = buttonA11y({ label, accessibilityLabel, loading, loadingLabel, disabled });
   return (
     <Pressable
       onPress={onPress}
       disabled={inactive}
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      aria-disabled={inactive}
-      aria-busy={loading}
+      accessibilityLabel={a11y.accessibilityLabel}
+      accessibilityState={a11y.accessibilityState}
+      aria-disabled={a11y.accessibilityState.disabled}
+      aria-busy={a11y.accessibilityState.busy}
       style={({ pressed }) => [
         styles.button,
         buttonVariants[variant],
