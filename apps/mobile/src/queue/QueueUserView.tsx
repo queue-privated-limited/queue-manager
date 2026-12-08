@@ -82,6 +82,16 @@ export function QueueUserView() {
   const [confirmLeaveId, setConfirmLeaveId] = useState<string | null>(null);
   const confirmLeaveRef = useRef<ComponentRef<typeof View>>(null);
   const reveal = useRevealInScreen();
+  /** The confirmation already scrolled into view, so a later layout change does not pull the screen back. */
+  const revealedLeaveId = useRef<string | null>(null);
+  useEffect(() => {
+    if (confirmLeaveId === null) revealedLeaveId.current = null;
+  }, [confirmLeaveId]);
+  const revealLeaveConfirm = () => {
+    if (confirmLeaveId === null || revealedLeaveId.current === confirmLeaveId) return;
+    revealedLeaveId.current = confirmLeaveId;
+    reveal(confirmLeaveRef.current);
+  };
   const [alertsOn, setAlertsOn] = useState(DEFAULT_ALERTS_ON);
   // QM-86: what is typed, and the search actually sent once typing pauses.
   const [searchText, setSearchText] = useState("");
@@ -346,8 +356,9 @@ export function QueueUserView() {
           <StatusPill status={entry.status} style={styles.centered} />
           <Text style={styles.muted}>{alertNote(entry.smsConsent)}</Text>
           {confirmLeaveId === entry.id ? (
-            // QM-97: on a phone this opened below the fold, hiding "Stay in the queue".
-            <View style={styles.confirmBox} ref={confirmLeaveRef} onLayout={() => reveal(confirmLeaveRef.current)}>
+            // QM-97: on a phone this opened below the fold, hiding "Stay in the queue". It scrolls into
+            // view once per opening; a live refresh that moves it later does not pull the screen back.
+            <View style={styles.confirmBox} ref={confirmLeaveRef} onLayout={revealLeaveConfirm}>
               <Text style={styles.confirmText}>
                 Leave the queue? You'll lose token {entry.tokenNumber} and your place in line.
               </Text>
