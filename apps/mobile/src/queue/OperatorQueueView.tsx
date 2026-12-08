@@ -933,7 +933,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   return (
     <View style={styles.container}>
       {announcer}
-      <LiveSyncBanner status={liveStatus} />
+      <LiveSyncBanner status={liveStatus} loadErrorShown={queueError !== null} />
       {error ? (
         <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
           {error}
