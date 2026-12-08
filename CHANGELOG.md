@@ -29,11 +29,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The API image no longer contains source map files, and with tracing off the Sentry SDK no longer hooks module loading. Sentry events name stack frames relative to the build output and carry a `turbopack` tag and the installed package list (`QM-105`).
 - `POST /api/v1/auth/invite-operator` no longer takes `temporaryPassword` and returns `{ operator, locationId, outcome }` (`QM-67`).
 - `GET /api/v1/queue/live` also returns `serverTime`, the server's time when the read began. The desk's new-arrival chime uses it to tell a visitor who just joined from an entry that was already there (`QM-73`).
-
 - **Requests time out, and turn alerts no longer slow the desk (`QM-70`)**:
   - The app's requests had no time limit, so the first one after the server had idled was a silent spinner. Reads now wait up to 20 seconds and are retried twice; writes wait up to 45 seconds and are sent once. While any request has waited more than 4 seconds, every screen shows "Waking up the server".
   - Join, walk-in, call next, status changes and cancel used to wait while SMS, WhatsApp and push alerts were sent one after another. Alerts are now sent after the response, all at once, and a failed send is reported to Sentry.
-- **Production deploys only on version tags (`QM-87`, `QM-101`)**: a merge to `main` deploys the development environment only. Pushing a `vX.Y.Z` tag on `main` releases that commit to production after the same checks CI runs, including the database-backed tests. Both web builds serve `/version.json` so a deploy can be confirmed by commit.
+- **Production deploys only on version tags (`QM-87`, `QM-101`)**: a merge to `main` deploys the development environment only. Pushing a `vX.Y.Z` tag on `main` releases that commit to production once it is confirmed on `main` and already healthy on dev. Both web builds serve `/version.json` so a deploy can be confirmed by commit.
 
 ### Fixed
 - **Sign-up errors and email probing (`QM-76`)**:
