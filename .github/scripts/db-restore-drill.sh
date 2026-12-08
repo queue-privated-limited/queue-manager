@@ -11,8 +11,8 @@
 # the row count of every table in public and the latest applied Prisma migration. The container
 # and every plaintext file are removed on exit, whatever happens.
 #
-# Needs: aws (CLI v2), age, docker, and in the environment R2_ACCOUNT_ID, R2_BUCKET and an R2 token
-# with Object Read only (R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY). The private key is read from
+# Needs: aws (CLI v2), age, docker, and in the environment BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET and
+# a read-only B2 application key for the bucket (BACKUP_S3_ACCESS_KEY_ID, BACKUP_S3_SECRET_ACCESS_KEY). The private key is read from
 # BACKUP_AGE_KEY_FILE, default ~/.config/qm/backup-age.key. Nothing touches production.
 set -euo pipefail
 
@@ -27,22 +27,40 @@ fail() {
 check_env() {
   local name tool
   [ "${GITHUB_ACTIONS:-}" != "true" ] || fail "The restore drill runs locally only: it needs the backup private key, which must never be in GitHub."
-  for name in R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET; do
-    [ -n "${!name:-}" ] || fail "${name} is not set (use a read-only R2 token)."
+  for name in BACKUP_S3_ENDPOINT BACKUP_S3_BUCKET BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY; do
+    [ -n "${!name:-}" ] || fail "${name} is not set (use the read-only B2 key)."
   done
+  s3_region > /dev/null
   for tool in aws age docker; do
     command -v "${tool}" > /dev/null || fail "${tool} is not installed."
   done
   [ -r "${AGE_KEY_FILE}" ] || fail "No age private key at ${AGE_KEY_FILE} (set BACKUP_AGE_KEY_FILE)."
 }
 
-r2() {
-  # Only the R2 token: a profile, session token or region already set in the owner's shell would
+# Backblaze B2's S3 endpoint names its region (https://s3.<region>.backblazeb2.com), and requests
+# must be signed for that region. Another S3-compatible store can set BACKUP_S3_REGION instead.
+s3_region() {
+  if [ -n "${BACKUP_S3_REGION:-}" ]; then
+    printf '%s' "${BACKUP_S3_REGION}"
+    return
+  fi
+  local host="${BACKUP_S3_ENDPOINT#https://}"
+  host="${host%%/*}"
+  case "${host}" in
+    s3.*.backblazeb2.com) host="${host#s3.}"; printf '%s' "${host%.backblazeb2.com}" ;;
+    *) fail "Set BACKUP_S3_REGION: it can't be read from ${BACKUP_S3_ENDPOINT}." ;;
+  esac
+}
+
+s3() {
+  local region
+  region="$(s3_region)"
+  # Only the B2 key: a profile, session token or region already set in the owner's shell would
   # otherwise be mixed in.
-  env -u AWS_PROFILE -u AWS_SESSION_TOKEN -u AWS_REGION AWS_ACCESS_KEY_ID="${R2_ACCESS_KEY_ID}" AWS_SECRET_ACCESS_KEY="${R2_SECRET_ACCESS_KEY}" \
-    AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required \
+  env -u AWS_PROFILE -u AWS_SESSION_TOKEN -u AWS_REGION AWS_ACCESS_KEY_ID="${BACKUP_S3_ACCESS_KEY_ID}" \
+    AWS_SECRET_ACCESS_KEY="${BACKUP_S3_SECRET_ACCESS_KEY}" AWS_DEFAULT_REGION="${region}" AWS_REQUEST_CHECKSUM_CALCULATION=when_required \
     AWS_RESPONSE_CHECKSUM_VALIDATION=when_required \
-    aws s3api "$@" --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+    aws s3api "$@" --endpoint-url "${BACKUP_S3_ENDPOINT}"
 }
 
 # Keys embed a UTC timestamp, so the newest backup is the last key in order.
@@ -50,9 +68,9 @@ newest_key() {
   local key
   # The backticks are a JMESPath literal (an empty list when the bucket is empty), not shell.
   # shellcheck disable=SC2016
-  key="$(r2 list-objects-v2 --bucket "${R2_BUCKET}" --prefix prod/ \
+  key="$(s3 list-objects-v2 --bucket "${BACKUP_S3_BUCKET}" --prefix prod/ \
     --query 'sort_by(Contents || `[]`, &Key)[-1].Key' --output text)"
-  [ -n "${key}" ] && [ "${key}" != "None" ] || fail "No backups under prod/ in ${R2_BUCKET}."
+  [ -n "${key}" ] && [ "${key}" != "None" ] || fail "No backups under prod/ in ${BACKUP_S3_BUCKET}."
   printf '%s' "${key}"
 }
 
@@ -99,11 +117,11 @@ main() {
   enc="${work}/backup.dump.age"
   dump="${work}/backup.dump"
 
-  meta="$(r2 head-object --bucket "${R2_BUCKET}" --key "${key}" \
-    --query '[Metadata.sha256, Metadata.pgmajor]' --output text)" || fail "Could not read ${key} from R2."
+  meta="$(s3 head-object --bucket "${BACKUP_S3_BUCKET}" --key "${key}" \
+    --query '[Metadata.sha256, Metadata.pgmajor]' --output text)" || fail "Could not read ${key} from ${BACKUP_S3_BUCKET}."
   read -r expected major <<< "${meta}"
   case "${major}" in '' | *[!0-9]*) fail "${key} has no pgmajor metadata." ;; esac
-  r2 get-object --bucket "${R2_BUCKET}" --key "${key}" "${enc}" > /dev/null
+  s3 get-object --bucket "${BACKUP_S3_BUCKET}" --key "${key}" "${enc}" > /dev/null
   actual="$(sha256_of "${enc}")"
   [ "${actual}" = "${expected}" ] || fail "sha256 mismatch: downloaded ${actual}, recorded ${expected}."
   echo "Checksum matches (${actual})."

@@ -1,14 +1,15 @@
-name: Database backup (nightly, to Cloudflare R2)
+name: Database backup (nightly, to Backblaze B2)
 
 # QM-79: every night, dump the production database, encrypt it with age to the owner's public key,
-# and upload it to a Cloudflare R2 bucket, so a copy exists outside Neon. The script is
+# and upload it to a Backblaze B2 bucket, so a copy exists outside Neon. The script is
 # .github/scripts/db-backup.sh; retention, alerting, the restore drill and the one-time setup are in
 # docs/03-devops/Production-Deployment.md, section "Database backups".
 #
-# The secrets live in the `production-backup` environment, which only main may use and which needs
+# The secrets and variables live in the `production-backup` environment, which only main may use and which needs
 # no approval, so the schedule can run unattended. They are not in `production`: that environment
 # is for version tags and waits for a reviewer. This job can read the database and write new
-# objects to the bucket, nothing more; the R2 token cannot delete before the bucket lock expires.
+# objects to the bucket: Object Lock (Compliance, 30 days) keeps each stored backup whatever key
+# is used.
 on:
   schedule:
     - cron: "30 20 * * *" # 02:00 IST
@@ -35,10 +36,10 @@ jobs:
       - name: Dump, encrypt and upload
         env:
           BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          BACKUP_S3_ENDPOINT: ${{ vars.BACKUP_S3_ENDPOINT }}
+          BACKUP_S3_BUCKET: ${{ vars.BACKUP_S3_BUCKET }}
+          BACKUP_S3_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          BACKUP_S3_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
           BACKUP_AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
           BACKUP_HEARTBEAT_URL: ${{ secrets.BACKUP_HEARTBEAT_URL }}
         run: .github/scripts/db-backup.sh
