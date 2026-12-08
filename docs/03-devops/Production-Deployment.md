@@ -355,7 +355,7 @@ To restore production for real, follow the same steps by hand, but restore into 
    gh secret set BACKUP_AGE_RECIPIENT --env production-backup --body "$(cat ~/.config/qm/backup-age.pub)"
    gh secret set BACKUP_HEARTBEAT_URL --env production-backup    # optional, from step 5
    ```
-8. **First run:** Actions → Database backup → Run workflow (on `main`). It must end with `Uploaded r2://<bucket>/prod/...`. Then run the restore drill once, and confirm the heartbeat check turned green.
+8. **First run:** Actions → Database backup → Run workflow (on `main`). It must end with `Uploaded r2://***/prod/...` (GitHub shows the bucket name, a secret, as `***`). Then run the restore drill once, and confirm the heartbeat check turned green.
 
 ## Password reset email (`QM-56`)
 
