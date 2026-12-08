@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- **Easily guessed passwords were accepted (`QM-100`)**: sign-up and password reset refused only passwords shorter than 8 characters, so `12345678` was accepted. A new password is now also refused, with the reason shown, when it is one repeated character, a straight run such as `12345678`, `abcdefgh` or `qwertyui`, or one of the most used passwords. The API also refuses passwords found in known data breaches (`400 PASSWORD_BREACHED`), checked against Have I Been Pwned without sending the password: only the first 5 characters of its SHA-1 hash leave the server. If that service is unavailable, sign-up still works.
+
 ## [0.7.0] - 2026-12-09
 
 ### Added

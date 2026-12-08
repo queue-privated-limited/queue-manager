@@ -12,6 +12,7 @@ import { POST as resetPost } from "./reset-password/route";
 import { POST as inviteOperatorPost } from "./invite-operator/route";
 import { GET as meGet } from "./me/route";
 import * as sessionModule from "@/lib/auth/session";
+import { PASSWORD_BREACHED_MESSAGE, isBreachedPassword } from "@/lib/auth/breachedPassword";
 
 describe("Auth & RBAC API routes", () => {
   beforeEach(() => {
@@ -463,5 +464,83 @@ describe("Auth & RBAC API routes", () => {
     const statuses = await registerMany(21, "203.0.113.13", (i) => `race-${i}@example.com`);
     expect(statuses.slice(0, 20).every((s) => s === 409)).toBe(true);
     expect(statuses[20]).toBe(429);
+  });
+});
+
+describe("Passwords that are too common or breached (QM-100)", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.mocked(isBreachedPassword).mockReset().mockResolvedValue(false);
+    resetRateLimiterForTests();
+  });
+
+  const signUp = (password: string) =>
+    registerPost(
+      new Request("http://localhost/api/v1/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Asha", email: "asha@example.com", password, role: "USER", phone: "9876543210" }),
+      }),
+    );
+
+  it("refuses 12345678 at sign-up with the reason, without asking the breach service", async () => {
+    const res = await signUp("12345678");
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error.code).toBe("VALIDATION_ERROR");
+    expect(JSON.stringify(body.error.details)).toContain("too easy to guess");
+    expect(isBreachedPassword).not.toHaveBeenCalled();
+  });
+
+  it("refuses a breached password at sign-up before looking up the email", async () => {
+    const findUnique = vi.fn();
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({ user: { findUnique } } as never);
+    vi.mocked(isBreachedPassword).mockResolvedValueOnce(true);
+    const res = await signUp("Password123!");
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatchObject({ code: "PASSWORD_BREACHED", message: PASSWORD_BREACHED_MESSAGE });
+    expect(findUnique).not.toHaveBeenCalled();
+  });
+
+  it("refuses a breached new password on a valid reset link, and changes nothing", async () => {
+    const $transaction = vi.fn();
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      passwordResetToken: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "prt_1",
+          userId: "u_1",
+          usedAt: null,
+          expiresAt: new Date(Date.now() + 60_000),
+          user: { id: "u_1", deletedAt: null },
+        }),
+      },
+      $transaction,
+    } as never);
+    vi.mocked(isBreachedPassword).mockResolvedValueOnce(true);
+    const res = await resetPost(
+      new Request("http://localhost/api/v1/auth/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: "c".repeat(32), newPassword: "Password123!" }),
+      }),
+    );
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe("PASSWORD_BREACHED");
+    expect($transaction).not.toHaveBeenCalled();
+  });
+
+  it("does not ask the breach service for a reset without a valid link", async () => {
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      passwordResetToken: { findUnique: vi.fn().mockResolvedValue(null) },
+    } as never);
+    const res = await resetPost(
+      new Request("http://localhost/api/v1/auth/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: "d".repeat(32), newPassword: "Password123!" }),
+      }),
+    );
+    expect((await res.json()).error.code).toBe("INVALID_RESET_TOKEN");
+    expect(isBreachedPassword).not.toHaveBeenCalled();
   });
 });

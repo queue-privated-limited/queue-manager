@@ -107,7 +107,7 @@ export default function ResetPasswordScreen() {
             ) : null}
             <TextField
               label={copy.passwordLabel}
-              hint="At least 8 characters"
+              hint="At least 8 characters, and not a common password"
               value={password}
               onChangeText={setPassword}
               error={errors.password}

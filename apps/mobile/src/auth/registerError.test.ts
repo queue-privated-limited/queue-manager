@@ -15,6 +15,8 @@ describe("registerErrorMessage (QM-76)", () => {
 
   it("asks to check the form on a rejected field, and blames the server otherwise", () => {
     expect(registerErrorMessage(400, "VALIDATION_ERROR")).toMatch(/Check the form/);
+    // QM-100: a breached password gets its own reason, not "check the form".
+    expect(registerErrorMessage(400, "PASSWORD_BREACHED")).toMatch(/appeared in a data breach/);
     expect(registerErrorMessage(503, undefined)).toMatch(/problem on our side/);
   });
 });

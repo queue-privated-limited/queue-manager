@@ -6,6 +6,7 @@ import { apiFetch } from "../src/api/client";
 import { API_BASE_URL, useAuth } from "../src/auth/AuthContext";
 import { goHomeAfterAuth } from "../src/auth/goHomeAfterAuth";
 import { readApiErrorCode, registerErrorMessage } from "../src/auth/registerError";
+import { newPasswordMessage } from "../src/auth/resetPassword";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Button, Screen, TextField } from "../src/ui/components";
 import { fieldErrors } from "../src/ui/fieldErrors";
@@ -51,7 +52,7 @@ export default function RegisterScreen() {
         ...(byField.name ? { name: "Enter your full name (at least 2 characters)." } : {}),
         ...(byField.email ? { email: "Enter a valid email address, like name@example.com." } : {}),
         ...(byField.phone ? { phone: byField.phone } : {}),
-        ...(byField.password ? { password: "Use at least 8 characters." } : {}),
+        ...(byField.password ? { password: newPasswordMessage(parsed.error.issues.filter((i) => i.path[0] === "password")) } : {}),
         ...(byField.organizationName ? { organizationName: "Enter your clinic or organization name." } : {}),
       });
       return;
@@ -138,7 +139,7 @@ export default function RegisterScreen() {
         ) : null}
         <TextField
           label="Password"
-          hint="At least 8 characters"
+          hint="At least 8 characters, and not a common password"
           value={password}
           onChangeText={setPassword}
           error={errors.password}

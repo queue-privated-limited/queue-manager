@@ -19,8 +19,13 @@ describe("validateNewPassword", () => {
   it("checks length and that both entries match", () => {
     const token = "a".repeat(64);
     expect(validateNewPassword(token, "short", "short")).toEqual({ password: "Use at least 8 characters." });
-    expect(validateNewPassword(token, "Password123", "Password124")).toEqual({ confirm: "The passwords don't match." });
-    expect(validateNewPassword(token, "Password123", "Password123")).toEqual({});
+    // QM-100: a guessable password says why, before any request is made.
+    expect(validateNewPassword(token, "12345678", "12345678")).toEqual({
+      password: "This password is too easy to guess. Try a few unrelated words, or a longer phrase.",
+    });
+    expect(resetPasswordError(400, "PASSWORD_BREACHED")).toMatch(/appeared in a data breach/);
+    expect(validateNewPassword(token, "tiffin-monsoon-7", "tiffin-monsoon-8")).toEqual({ confirm: "The passwords don't match." });
+    expect(validateNewPassword(token, "tiffin-monsoon-7", "tiffin-monsoon-7")).toEqual({});
   });
 });
 

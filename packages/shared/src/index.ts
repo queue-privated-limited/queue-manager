@@ -53,11 +53,63 @@ export const PhoneSchema = z.string().transform((value, ctx) => {
   return normalized;
 });
 
+/**
+ * Passwords people choose (QM-100). Following NIST SP 800-63B: at least 8 characters, no
+ * composition rules, and a refusal with a reason for passwords that are trivially guessable.
+ * This check runs on the phone as well as the server, so it stays small: one repeated
+ * character, a straight run of digits, letters or a keyboard row, or one of the most used
+ * passwords. The API also refuses passwords that appear in known breaches (Pwned Passwords).
+ */
+export const PASSWORD_MIN_LENGTH = 8;
+export const PASSWORD_TOO_SHORT_MESSAGE = "Use at least 8 characters.";
+export const PASSWORD_TOO_COMMON_MESSAGE =
+  "This password is too easy to guess. Try a few unrelated words, or a longer phrase.";
+/** The API's answer (code PASSWORD_BREACHED) for a password found in a known data breach. */
+export const PASSWORD_BREACHED_MESSAGE =
+  "This password has appeared in a data breach, so it isn't safe to use. Choose a different one.";
+
+const COMMON_PASSWORDS = new Set([
+  "password", "password1", "password12", "password123", "password@123", "passw0rd", "pass@123",
+  "iloveyou", "iloveyou1", "sunshine", "princess", "football", "baseball", "superman",
+  "starwars", "trustno1", "whatever", "welcome1", "welcome123", "welcome@123", "letmein1",
+  "admin123", "admin@123", "administrator", "qwerty123", "qwerty12", "1q2w3e4r", "1q2w3e4r5t",
+  "1qaz2wsx", "zaq12wsx", "zaq1zaq1", "123qweasd", "abcd1234", "12341234", "12121212",
+  "11223344", "123123123", "147258369", "123654789", "india123", "india@123", "changeme",
+  "computer", "michelle", "jennifer", "1234qwer", "q1w2e3r4", "aa123456", "asdf1234",
+]);
+
+const RUNS = [
+  "01234567890",
+  "abcdefghijklmnopqrstuvwxyz",
+  "qwertyuiop",
+  "asdfghjkl",
+  "zxcvbnm",
+];
+
+/** True when the whole password is one character repeated, or a run read forwards or backwards. */
+function isTrivialPattern(lower: string): boolean {
+  if (new Set(lower).size === 1) return true;
+  return RUNS.some((run) => run.includes(lower) || [...run].reverse().join("").includes(lower));
+}
+
+/** True for a password anyone would try first (QM-100). Case does not matter. */
+export function isTooCommonPassword(password: string): boolean {
+  const lower = password.toLowerCase();
+  return COMMON_PASSWORDS.has(lower) || isTrivialPattern(lower);
+}
+
+/** A password someone is choosing now: sign-up, reset, or an invited operator's first one. */
+export const NewPasswordSchema = z
+  .string()
+  .min(PASSWORD_MIN_LENGTH, PASSWORD_TOO_SHORT_MESSAGE)
+  .max(128)
+  .refine((value) => !isTooCommonPassword(value), PASSWORD_TOO_COMMON_MESSAGE);
+
 export const RegisterRequestSchema = z
   .object({
     name: z.string().trim().min(2).max(120),
     email: z.string().trim().email().toLowerCase(),
-    password: z.string().min(8).max(128),
+    password: NewPasswordSchema,
     dob: z.string().date().optional(),
     phone: PhoneSchema.optional(),
     role: SelfRegisterRoleSchema.default("USER"),
@@ -101,7 +153,7 @@ export type ForgotPasswordRequest = z.infer<typeof ForgotPasswordRequestSchema>;
 
 export const ResetPasswordRequestSchema = z.object({
   token: z.string().min(16),
-  newPassword: z.string().min(8).max(128),
+  newPassword: NewPasswordSchema,
 });
 export type ResetPasswordRequest = z.infer<typeof ResetPasswordRequestSchema>;
 

@@ -3,6 +3,7 @@ import { ResetPasswordRequestSchema } from "@qm/shared";
 import { hashPassword, hashToken } from "@/lib/auth/password";
 import { setKnownPassword } from "@/lib/auth/accountPassword";
 import { lockUserRow } from "@/lib/account/lockUser";
+import { PASSWORD_BREACHED_MESSAGE, isBreachedPassword } from "@/lib/auth/breachedPassword";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
@@ -36,6 +37,11 @@ export async function POST(request: Request) {
       "INVALID_RESET_TOKEN",
       "Password reset token is invalid or expired",
     );
+  }
+
+  // QM-100: after the token check, so a request without a valid link never reaches the service.
+  if (await isBreachedPassword(body.data.newPassword)) {
+    return apiError(400, "PASSWORD_BREACHED", PASSWORD_BREACHED_MESSAGE);
   }
 
   const newHash = await hashPassword(body.data.newPassword);
