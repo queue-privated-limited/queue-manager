@@ -27,6 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - The API image no longer contains source map files, and with tracing off the Sentry SDK no longer hooks module loading. Sentry events name stack frames relative to the build output and carry a `turbopack` tag and the installed package list (`QM-105`).
 - `POST /api/v1/auth/invite-operator` no longer takes `temporaryPassword` and returns `{ operator, locationId, outcome }` (`QM-67`).
+- `GET /api/v1/queue/live` also returns `serverTime`, the server's time when the read began. The desk's new-arrival chime uses it to tell a visitor who just joined from an entry that was already there (`QM-73`).
 
 ### Fixed
 - **Sign-up errors and email probing (`QM-76`)**:

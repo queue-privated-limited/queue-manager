@@ -182,13 +182,18 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           if (queueRequests.isCurrent(request)) setQueueError(message);
           return;
         }
-        const liveData = (await liveRes.json()) as { entries: QueueEntryDto[]; missed?: MissedEntry[]; location?: ServiceLocationDto };
+        const liveData = (await liveRes.json()) as {
+          entries: QueueEntryDto[];
+          missed?: MissedEntry[];
+          location?: ServiceLocationDto;
+          serverTime?: string;
+        };
         if (!queueRequests.isCurrent(request)) return;
         const nextEntries = liveData.entries ?? [];
         const nextMissed = liveData.missed ?? [];
         // QM-73: chime for visitors who joined since the last read. A first load or another
         // location only records what is there.
-        const arrivals = arrivalWatch.readLanded(locationId, nextEntries, nextMissed, Date.now());
+        const arrivals = arrivalWatch.readLanded(locationId, nextEntries, nextMissed, liveData.serverTime);
         if (arrivals.length > 0 && !chimeQuiet(Date.now(), walkInRequests)) {
           chime?.play();
           const tokens = arrivals.map((e) => e.tokenNumber).sort((a, b) => a - b);
@@ -212,19 +217,24 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     void loadLocations();
   }, [loadLocations]);
 
+  // QM-73: on a location switch only, what the desk saw is forgotten: a load at another location
+  // may be dropped or fail, so coming back here starts afresh too. Declared before the load below
+  // so it runs first.
+  useEffect(() => {
+    arrivalWatch.reset();
+  }, [selectedLocationId, arrivalWatch]);
+
   useEffect(() => {
     // A different location starts unloaded, so its first render is "loading", not "empty",
     // and any response still in flight for the previous location is dropped.
     queueRequests.invalidate();
-    // A load at another location may be dropped or fail, so coming back here starts afresh too.
-    arrivalWatch.reset();
     setQueueLoaded(false);
     setQueueError(null);
     setEntries([]);
     if (selectedLocationId) {
       void loadLiveQueue(selectedLocationId);
     }
-  }, [selectedLocationId, loadLiveQueue, queueRequests, arrivalWatch]);
+  }, [selectedLocationId, loadLiveQueue, queueRequests]);
 
   const refreshSelectedQueue = useCallback(
     (refresh?: LiveRefresh) => {

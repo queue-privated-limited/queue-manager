@@ -36,6 +36,10 @@ export async function GET(request: Request) {
   // QM-62: close out earlier queue days before showing today's desk.
   await expireStaleEntries(prisma, access.location);
   const queueDate = getLocationQueueDate(access.location.timezone);
+  // QM-73: taken before the reads, so every entry that existed then, listed or not (only 20
+  // no-shows are), was created before it. The desk tells a visitor who joined later from one
+  // brought back by this time, on the server's clock rather than the device's.
+  const serverTime = new Date().toISOString();
   const rows = await prisma.queueEntry.findMany({
     where: {
       locationId,
@@ -97,6 +101,7 @@ export async function GET(request: Request) {
       queueDate: queueDate.toISOString().slice(0, 10),
       entries,
       missed,
+      serverTime,
     },
     { status: 200 },
   );

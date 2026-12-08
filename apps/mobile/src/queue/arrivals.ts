@@ -12,8 +12,8 @@ import type { QueueStatus } from "@qm/shared";
  * the front is notified straight away) that this desk had not seen at the same location, in the
  * queue or under "Missed today", and did not add itself (its own walk-ins). A visitor brought
  * back from "Missed today" keeps their entry id, so they are not new; nor is an entry whose status
- * changed. An entry created before `notBefore` (ms) is not new either: it was in the queue before
- * the desk started watching, e.g. a no-show older than the 20 the missed list holds.
+ * changed. An entry created before `notBefore` (ms, server clock) is not new either: it was in the
+ * queue before the desk started watching, e.g. a no-show beyond the 20 the missed list holds.
  */
 export function newArrivals<T extends { id: string; status: QueueStatus; createdAt?: string }>(
   seenIds: ReadonlySet<string> | null,
@@ -45,19 +45,17 @@ function createdBefore(createdAt: string | undefined, notBefore: number | undefi
 export type ArrivalReadCause = "event" | "catchUp" | "desk";
 
 /**
- * Margin on the start of watching for an entry's `createdAt`, which is the server's clock: a
- * device clock that runs fast must not hide a visitor who just joined.
- */
-export const ARRIVAL_CLOCK_MARGIN_MS = 10 * 60_000;
-
-/**
  * What the desk has seen, across its overlapping re-reads. Only the newest re-read lands (the
  * others are dropped), so an event is remembered until a re-read lands: a desk reload that
- * replaces the event's re-read still finds the visitor new. A catch-up re-read forgets it, since
- * what it finds may have happened while nothing was listening.
+ * replaces the event's re-read, or follows one that failed, still finds the visitor new. A
+ * catch-up re-read forgets it, since what it finds may have happened while nothing was listening.
+ *
+ * The first re-read at a location sets the start of watching: its `serverTime`, the server's time
+ * of that read (`GET /queue/live`, QM-73). `createdAt` is on the same clock, so the device clock
+ * plays no part. A response without it (an API from before QM-73) leaves the check out.
  */
 export function createArrivalWatch() {
-  let seen: { locationId: string; ids: Set<string>; since: number } | null = null;
+  let seen: { locationId: string; ids: Set<string>; since: number | undefined } | null = null;
   let pendingEvent = false;
   const ownIds = new Set<string>();
 
@@ -81,17 +79,20 @@ export function createArrivalWatch() {
       locationId: string,
       entries: ReadonlyArray<T>,
       missed: ReadonlyArray<{ id: string }>,
-      now: number,
+      serverTime: string | undefined,
     ): T[] {
       const sameLocation = seen?.locationId === locationId;
       const arrivals = newArrivals(sameLocation ? seen!.ids : null, entries, {
         cause: pendingEvent ? "event" : "resync",
         sameLocation,
         ownIds,
-        notBefore: sameLocation ? seen!.since - ARRIVAL_CLOCK_MARGIN_MS : undefined,
+        notBefore: sameLocation ? seen!.since : undefined,
       });
       pendingEvent = false;
-      if (!sameLocation) seen = { locationId, ids: new Set(), since: now };
+      if (!sameLocation) {
+        const since = serverTime ? Date.parse(serverTime) : NaN;
+        seen = { locationId, ids: new Set(), since: Number.isFinite(since) ? since : undefined };
+      }
       for (const e of [...entries, ...missed]) seen!.ids.add(e.id);
       return arrivals;
     },
