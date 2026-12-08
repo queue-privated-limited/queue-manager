@@ -1,4 +1,9 @@
-import { ResetPasswordRequestSchema } from "@qm/shared";
+import {
+  PASSWORD_BREACHED_MESSAGE,
+  PASSWORD_TOO_COMMON_MESSAGE,
+  PASSWORD_TOO_SHORT_MESSAGE,
+  ResetPasswordRequestSchema,
+} from "@qm/shared";
 
 export type ResetErrors = { form?: string; password?: string; confirm?: string };
 
@@ -6,9 +11,21 @@ export type ResetErrors = { form?: string; password?: string; confirm?: string }
 export function validateNewPassword(token: string | undefined, password: string, confirm: string): ResetErrors {
   if (!token || token.length < 16) return { form: "This reset link is incomplete. Request a new one." };
   const parsed = ResetPasswordRequestSchema.safeParse({ token, newPassword: password });
-  if (!parsed.success) return { password: "Use at least 8 characters." };
+  if (!parsed.success) return { password: newPasswordMessage(parsed.error.issues) };
   if (password !== confirm) return { confirm: "The passwords don't match." };
   return {};
+}
+
+/**
+ * App copy for a new password the shared rule refused (QM-100): the reason when it is too easy
+ * to guess, otherwise the length rule.
+ */
+export function newPasswordMessage(issues: ReadonlyArray<{ message: string }>): string {
+  // A short password can break both rules; the length rule is the one to fix first.
+  if (issues.some((issue) => issue.message === PASSWORD_TOO_SHORT_MESSAGE)) return PASSWORD_TOO_SHORT_MESSAGE;
+  return issues.some((issue) => issue.message === PASSWORD_TOO_COMMON_MESSAGE)
+    ? PASSWORD_TOO_COMMON_MESSAGE
+    : PASSWORD_TOO_SHORT_MESSAGE;
 }
 
 /** What the forgot-password screen says for a response. Only a 200 says a link was sent. */
@@ -28,6 +45,7 @@ export function firstParam(value: string | string[] | undefined): string | undef
 /** App copy for a failed reset. */
 export function resetPasswordError(status: number, code: string | undefined, invite = false): string {
   if (code === "INVALID_RESET_TOKEN") return unusableLinkHelp(invite).text;
+  if (code === "PASSWORD_BREACHED") return PASSWORD_BREACHED_MESSAGE;
   if (status === 429) return "Too many attempts. Wait a minute, then try again.";
   return "Couldn't reset your password. Try again in a moment.";
 }

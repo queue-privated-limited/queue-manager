@@ -1,3 +1,5 @@
+import { PASSWORD_BREACHED_MESSAGE } from "@qm/shared";
+
 /**
  * The message the sign-up screen shows for a failed request (QM-76). Before this, every failure
  * said the email might already be registered, even a server error or a rejected field.
@@ -8,6 +10,7 @@ export function registerErrorMessage(status: number, code: string | undefined): 
     // mobile carrier's IP, so point people who already have an account to the way back in.
     return "Too many sign-up attempts from this network. If you already have an account, sign in or reset your password. Otherwise, try again later.";
   }
+  if (status === 400 && code === "PASSWORD_BREACHED") return PASSWORD_BREACHED_MESSAGE;
   if (status === 409 && code === "EMAIL_EXISTS") {
     return "An account with this email already exists. Sign in, or reset your password if you've forgotten it.";
   }

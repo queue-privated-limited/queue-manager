@@ -7,6 +7,11 @@ import {
   LOCATION_SEARCH_MAX_LENGTH,
   LOCATION_SEARCH_MAX_WORDS,
   LocationListQuerySchema,
+  NewPasswordSchema,
+  PASSWORD_TOO_COMMON_MESSAGE,
+  PASSWORD_TOO_SHORT_MESSAGE,
+  ResetPasswordRequestSchema,
+  isTooCommonPassword,
   PhoneSchema,
   ProfileDtoSchema,
   RegisterRequestSchema,
@@ -263,5 +268,47 @@ describe("@qm/shared schemas", () => {
       timestamp: new Date().toISOString(),
     });
     expect(parsed.status).toBe("ok");
+  });
+});
+
+describe("NewPasswordSchema (QM-100)", () => {
+  const messageFor = (password: string) => {
+    const result = NewPasswordSchema.safeParse(password);
+    return result.success ? null : result.error.issues[0]?.message;
+  };
+
+  it("refuses the password from the bug report and other most-used passwords, in any case", () => {
+    for (const password of ["12345678", "password", "PASSWORD1", "Password123", "iloveyou", "India@123"]) {
+      expect(messageFor(password), password).toBe(PASSWORD_TOO_COMMON_MESSAGE);
+    }
+  });
+
+  it("refuses one repeated character and straight runs, forwards or backwards", () => {
+    for (const password of [
+      "aaaaaaaa", "00000000", "23456789", "1234567890", "9876543210", "87654321", "abcdefgh",
+      "hgfedcba", "qwertyui", "QWERTYUIOP", "poiuytrewq", "asdfghjkl",
+    ]) {
+      expect(isTooCommonPassword(password), password).toBe(true);
+      expect(messageFor(password), password).toBe(PASSWORD_TOO_COMMON_MESSAGE);
+    }
+  });
+
+  it("says what is missing when the password is too short", () => {
+    expect(messageFor("abc12")).toBe(PASSWORD_TOO_SHORT_MESSAGE);
+  });
+
+  it("accepts ordinary passwords that are not on the list", () => {
+    for (const password of ["correct-horse-1", "Password123!", "tiffin box monsoon", "12345679x", "qwertyuix"]) {
+      expect(messageFor(password), password).toBeNull();
+    }
+  });
+
+  it("applies to sign-up and to a reset", () => {
+    expect(
+      RegisterRequestSchema.safeParse({ name: "Asha", email: "asha@example.com", password: "12345678" }).success,
+    ).toBe(false);
+    expect(
+      ResetPasswordRequestSchema.safeParse({ token: "t".repeat(32), newPassword: "12345678" }).success,
+    ).toBe(false);
   });
 });

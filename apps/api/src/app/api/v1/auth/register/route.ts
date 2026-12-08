@@ -3,6 +3,7 @@ import { RegisterRequestSchema, type RegisterRequest } from "@qm/shared";
 import { issueAuthSession } from "@/lib/auth/session";
 import { knownPassword } from "@/lib/auth/accountPassword";
 import { hashPassword } from "@/lib/auth/password";
+import { PASSWORD_BREACHED_MESSAGE, isBreachedPassword } from "@/lib/auth/breachedPassword";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
 import { isUniqueConstraintError } from "@/lib/prismaErrors";
@@ -38,6 +39,11 @@ export async function POST(request: Request) {
 
   const body = await parseJsonBody(request, RegisterRequestSchema);
   if (!body.ok) return body.response;
+
+  // QM-100: before the email lookup, so this answer says nothing about whether the email exists.
+  if (await isBreachedPassword(body.data.password)) {
+    return apiError(400, "PASSWORD_BREACHED", PASSWORD_BREACHED_MESSAGE);
+  }
 
   // Reserve a slot before the lookup (atomically, so a concurrent burst can't all slip under the
   // cap) and give it back unless this request ends up answering "email exists".
