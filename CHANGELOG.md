@@ -36,6 +36,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Tickets are re-read when the app returns to the foreground, and at least once a minute while the app is open, so one missed update can no longer leave a ticket out of date. After a lost connection the app retries every few seconds instead of waiting up to a minute: a browser catches up the moment the network is back, the Android app within about 15 seconds (up to 45 if the connection died without an error).
   - Listening to more clinics does not re-read the public clinic list more often: only an update at a clinic where the visitor is waiting does.
   - `GET /api/v1/queue/stream` accepts `locationId` up to 10 times for a visitor, so one connection covers all their clinics. Staff streams still take one.
+- **Production only runs released code (`QM-106`)**:
+  - On 2026-12-07, saving an environment variable in the Render dashboard rebuilt the production API from the head of `main`, ahead of the release and of the database's migrations. Requests that read a location or a user failed for about nine minutes, and no monitor alerted.
+  - The production API and web app now build a `production` branch instead of `main`. Only a version-tag release moves that branch, to the tagged commit, after the database is migrated. A rebuild started from the dashboard gets the last release.
+  - `GET /api/v1/health/ready` returns 503 with `"schema": "behind"` when the database has not had every migration the running build was shipped with, and reports `"schema": "current"` when it has. A database that is ahead of the code still counts as ready.
+  - A production release now waits for `/health/ready` before it deploys the web app, and needs a new Actions secret, `PRODUCTION_BRANCH_DEPLOY_KEY`.
+  - The deployment guide says how to change a production environment variable without shipping other code, and what each dashboard button deploys.
 
 ## [0.6.0] - 2026-12-07
 

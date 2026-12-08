@@ -4,6 +4,12 @@ services:
     runtime: docker
     plan: free
     region: singapore # co-locate with Neon aws-ap-southeast-1
+    # QM-106: production builds the `production` branch, never `main`. Only the production job of
+    # .github/workflows/deploy-migrate.yml moves that branch, to the released commit, after the
+    # database is migrated for it. So a rebuild started from the dashboard (a manual deploy, an
+    # environment variable saved with a deploy, a Blueprint sync) gets released code, not the
+    # unreleased head of `main`. This file is still read from `main`, the Blueprint's own branch.
+    branch: production
     dockerfilePath: ./apps/api/Dockerfile
     dockerContext: .
     healthCheckPath: /api/v1/health
@@ -58,6 +64,7 @@ services:
   - type: web
     name: queue-manager-web
     runtime: static
+    branch: production # QM-106: released code only, like the API above
     # The last step writes /version.json, so a deploy can be confirmed by commit.
     buildCommand: >-
       npm ci && npm run build --workspace=@qm/shared && npm run build:web --workspace=@qm/mobile

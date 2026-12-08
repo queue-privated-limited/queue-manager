@@ -12,7 +12,7 @@ Queue Manager (`apps/api`) deploys to **Render Free Tier** (Docker runtime, supp
 | Database | Neon production database | A separate Neon database holding only the dev seed (Goregaon East clinics, QM-85). Never a copy of production. |
 | Messaging | Twilio, push and Resend configured | Email only, through its own send-only Resend key (`RESEND_API_KEY`, `EMAIL_FROM` on the dev API): password resets and operator invites go to whatever address is entered. Dev never sends SMS, WhatsApp or push |
 | Android build | EAS `production` (AAB) or `preview` (APK) | EAS `dev` (APK) |
-| Deploys | Only when a version tag `vX.Y.Z` is pushed (QM-87): migrate, then deploy the API and the web app at the tagged commit | On every merge to `main` that can change the API: migrate, seed, deploy, wait for `/health` and `/health/ready`. The dev web app deploys on every commit |
+| Deploys | Only when a version tag `vX.Y.Z` is pushed (QM-87): migrate, then deploy the API and the web app at the tagged commit. Both services build the `production` branch, which only that release moves (QM-106) | On every merge to `main` that can change the API: migrate, seed, deploy, wait for `/health` and `/health/ready`. The dev web app deploys on every commit |
 
 Use development for end-to-end and device testing, with the dev demo accounts: the visitor `visitor@queue-manager-dev.example`, and for each seeded clinic `owner@<slug>.example` and `desk@<slug>.example` (see section 3, QM-85). Their password is the `DEV_SEED_DEMO_PASSWORD` secret.
 
@@ -86,33 +86,89 @@ After a deploy, confirm with `curl -sI https://queue-manager-web-q4co.onrender.c
 
 ## 3. Migrations & Deploys (`QM-61`, `QM-87`)
 
-Nothing auto-deploys to production (`autoDeployTrigger: "off"` for both the API and the web app in `render.yaml`). **Actions → Migrate & Deploy (dev on merge, production on tag)** (`.github/workflows/deploy-migrate.yml`) does all of it:
+Nothing auto-deploys to production (`autoDeployTrigger: "off"` for both the API and the web app in `render.yaml`), and both production services build the `production` branch, not `main` (`branch: production`, QM-106; see "The `production` branch" below). **Actions → Migrate & Deploy (dev on merge, production on tag)** (`.github/workflows/deploy-migrate.yml`) does all of it:
 
 - **A merge to `main`** that can change the API image or schema (`apps/api`, `packages/shared`, `package.json`, `package-lock.json`, `tsconfig.base.json`, `.dockerignore`, `render.yaml`, `render.dev.yaml`, or the workflow itself) migrates, seeds and deploys **dev**, then waits until dev serves the commit with its database ready. Production is not touched.
-- **A version tag** (`vX.Y.Z`) releases that commit to **production**. The job does five things:
+- **A version tag** (`vX.Y.Z`) releases that commit to **production**. The job does six things:
 
-1. **Preflight.** Checks the `DATABASE_URL`, `RENDER_DEPLOY_HOOK_URL` and `RENDER_WEB_DEPLOY_HOOK_URL` secrets *before* touching the database. The tag must be a `vX.Y.Z` tag on a commit on `main`, and it must not be older than what production already runs (no rollback by tag). If production cannot report its version, the release stops; when production is down, start the workflow manually from the tag with `production_down` ticked.
+1. **Preflight.** Checks the `DATABASE_URL`, `RENDER_DEPLOY_HOOK_URL`, `RENDER_WEB_DEPLOY_HOOK_URL` and `PRODUCTION_BRANCH_DEPLOY_KEY` secrets *before* touching the database. The tag must be a `vX.Y.Z` tag on a commit on `main`, and it must not be older than what production already runs (no rollback by tag). If production cannot report its version, the release stops; when production is down, start the workflow manually from the tag with `production_down` ticked. The `production` branch must exist, the release must only move it forward, and the deploy key must be able to write (`.github/scripts/production-branch.sh check`).
 2. **Dev check.** Waits up to 30 minutes until dev is healthy on a commit that covers the release: the tagged commit itself, a later one, or an earlier one when nothing since then changed the API. A release whose API changes were never deployed to dev does not reach production. The check covers the dev API; the dev web app deploys on its own on every commit.
 3. **Migrate.** Runs `prisma migrate deploy` against Neon.
-4. **Deploy the API.** Calls the Render deploy hook with `&ref=<that commit>` and polls `/api/v1/health` until it reports that commit (from Render's `RENDER_GIT_COMMIT`).
-5. **Deploy the web app.** Only after the API is serving the release, calls the web app's deploy hook with the same commit and polls `/version.json` (written by the web build) until it reports it.
+4. **Move the `production` branch.** Fast-forwards it to the tagged commit (`production-branch.sh move`). This comes after the migration, so the head of `production` is always code the production database has the schema for.
+5. **Deploy the API.** Calls the Render deploy hook with `&ref=<that commit>` and polls `/api/v1/health` until it reports that commit (from Render's `RENDER_GIT_COMMIT`). Then `/api/v1/health/ready` must answer 200: the database is reachable and has every migration the build ships with. If it reports the schema as behind three checks in a row, the run fails at once instead of waiting: the service's `DATABASE_URL` is then not the database the job migrated.
+6. **Deploy the web app.** Only after the API is serving the release and is ready, calls the web app's deploy hook with the same commit and polls `/version.json` (written by the web build) until it reports it.
 
-If a build or health check fails, that step turns the run red within 30 minutes (20 for the web app) instead of passing silently. Each environment deploys one run at a time, and none is cancelled mid-migration.
+If a build, health check or readiness check fails, that step turns the run red within 30 minutes (20 for the web app) instead of passing silently. Each environment deploys one run at a time, and none is cancelled mid-migration.
 
 **Releasing.** Test the sprint's work on dev (web at `app.dev.shubham-yadav.in`, phone with the EAS `dev` APK). Merge the release-prep PR (version bump and changelog), then push the tag: `git tag vX.Y.Z <commit on main> && git push origin vX.Y.Z`. The tag also starts the Release workflow, which publishes the Docker image and the GitHub release.
 
 **Urgent fixes.** Merge the fix to `main`, confirm it on dev, and push a patch tag (`vX.Y.(Z+1)`). That releases everything on `main` up to the tag, so keep `main` releasable; if it isn't, revert the unfinished work first.
 
-**What still applies at merge time.** Render syncs `render.yaml` from `main` when it changes. Settings that take effect without a deploy (response headers, redirect rules, environment variable values) reach production when the change merges, not when a tag is pushed. Treat a `render.yaml` change as a production change and review it that way.
+**What still applies at merge time.** Render syncs `render.yaml` from `main` when it changes (the Blueprint's own branch stays `main`; only the services build `production`). Settings that take effect without a deploy (response headers, redirect rules, environment variable values) reach production when the change merges, not when a tag is pushed. Render's documentation also says a sync redeploys the services whose configuration changed; that deploy builds the head of `production`, so it is the released code with the new settings. Treat a `render.yaml` change as a production change and review it that way.
+
+### The `production` branch (`QM-106`)
+
+On 2026-12-07 an environment variable was saved on the production API with **Save and deploy**. Render rebuilt the head of `main`, which was ahead of the release and needed three migrations production had not had, and every request that read a location or a user failed for about nine minutes. `/health` and `/health/ready` both stayed green.
+
+Since then the production API and web app build the `production` branch (`branch: production` in `render.yaml`):
+
+- Nobody commits to it and nothing merges into it. Its head is always the commit of the last release.
+- Only the production job moves it (step 4 above), with a deploy key, and only forward.
+- Whatever starts a build of a production service, the build is of released code that the database is already migrated for.
+
+**What the Render dashboard does to a production service now**
+
+| Action | What it deploys |
+| --- | --- |
+| Manual Deploy → Deploy latest commit | Rebuilds the head of `production`: the last release. |
+| Manual Deploy → Clear build cache & deploy | The same, with an empty build cache. |
+| Manual Deploy → Restart service | The commit already running, with the environment variables it already had. New values are not picked up. |
+| Environment → Save, rebuild, and deploy | A new build of the head of `production`, with the new values. |
+| Environment → Save and deploy | Render documents this as the existing build with the new values. On 2026-12-07 it built the head of the branch instead. Either way it is now the last release. |
+| Environment → Save only | Nothing until the next deploy. |
+| Rollback | The chosen earlier deploy's build, without rebuilding. |
+| Manual Deploy → Deploy a specific commit | **Any commit in the repository, released or not. Never use it on production**, and the same goes for `render deploys create --commit` with anything but a released commit. This is the one way left to ship unreleased code by hand. |
+
+Two limits:
+
+- If the last release run went red after step 4, the head of `production` is that release even though production may still serve the one before. Finish or fix that release before using any deploy button.
+- A dashboard deploy of one service does not redeploy the other. The release deploys the API first and the web app second, for a reason.
+
+**Changing a production environment variable**
+
+1. Note the running commit: `curl -s https://queue-manager-api-q4co.onrender.com/api/v1/health | jq -r .commit` (for the web app, `/version.json`).
+2. In the dashboard, edit the value and choose **Save only**.
+3. Deploy exactly that commit from the [Render CLI](https://render.com/docs/cli): `render deploys create <service id> --commit <the commit from step 1> --wait`. The service id (`srv-...`) is in the service's dashboard URL and in `render services`.
+4. Check it: `/api/v1/health` reports the same commit, and `curl -s -o /dev/null -w '%{http_code}\n' https://queue-manager-api-q4co.onrender.com/api/v1/health/ready` prints `200`.
+
+Naming the commit means the result does not depend on where a branch points. The dashboard's save-and-deploy buttons now also end on released code (table above), but this is the procedure to follow. A variable set in `render.yaml` is changed there instead, in a pull request: a value typed in the dashboard is overwritten by the next Blueprint sync.
+
+**If it goes wrong** (production serves something unexpected, or `/health/ready` is 503 with `"schema": "behind"`): deploy the last release again with `render deploys create <service id> --commit <last released commit> --wait`. The last released commit is the head of `production`: `git ls-remote origin refs/heads/production`.
+
+**Rolling back.** Render's rollback (or `render deploys create ... --commit <older release>`) puts older code on a newer schema, which is safe only while migrations follow the expand-then-contract rule below. The `production` branch still points at the newer release afterwards, so a dashboard deploy would bring that release back: leave the buttons alone until a fix is released, or move the branch back by hand as a repository admin (`git fetch origin production && git push --force-with-lease origin <older release commit>:production`). The next release moves it forward again.
+
+**One-time setup (owner)**, in this order, because Render must never see `branch: production` before the branch exists:
+
+1. Create the branch at the commit production runs: `git push origin <commit /health reports>:refs/heads/production`.
+2. Create a key pair for the workflow: `ssh-keygen -t ed25519 -N "" -C qm-production-branch -f qm-production-branch`. Add `qm-production-branch.pub` under GitHub → repository Settings → Deploy keys with **Allow write access**, add the contents of `qm-production-branch` as the Actions secret `PRODUCTION_BRANCH_DEPLOY_KEY`, then delete both files.
+3. Protect the branch: GitHub → Settings → Rules → Rulesets → new branch ruleset targeting `production` with **Restrict updates**, **Restrict deletions** and **Block force pushes**, and a bypass list of **Deploy keys** and the repository admin role (for a manual move back after a rollback).
+   - What the key can do: a deploy key with write access can push to any branch or tag the rules allow, not only `production`, and it does not expire. Anyone holding it could push to `main` or push a version tag, which starts a release. So the rules for `main` and for `v*` tags must **not** list Deploy keys as a bypass, and the key must exist nowhere but the Actions secret.
+   - Optional, and tighter: keep the secret in a GitHub Environment named `production` that only `v*` tags may deploy from, and add `environment: production` to the production job. Other workflow runs then cannot read it.
+   - To replace the key, repeat step 2 and delete the old deploy key.
+4. In the Render dashboard, set **Settings → Build & Deploy → Branch** to `production` on `queue-manager-api` and on `queue-manager-web`. If Render starts a deploy, it must be of the commit from step 1.
+5. Merge the change that sets `branch: production` in `render.yaml`. The Blueprint sync then finds the services already on that branch.
+6. Confirm in the dashboard that both services show Branch `production` and Auto-Deploy **Off**, and that `/api/v1/health` and `/version.json` still report the commit from step 1.
+
+The dev services (`render.dev.yaml`) keep building `main`: dev is where `main` is meant to run, and its database is migrated on every merge.
 
 **Migration rule (expand, then contract).** The previous API version keeps serving between the migration and the deploy, so every migration must work with both versions:
 - Add columns as nullable or with a default; add tables freely.
 - Never rename or drop a column the live code reads in the same release. First ship the code that stops using it, and wait for that run to finish green (deployed and serving). Only then drop the column in a later migration.
 
 **Operating notes:**
-- Don't roll back by pushing or re-running an older tag: the preflight refuses a tag older than what production runs. Roll back by reverting on `main` and tagging a patch release, or use Render's rollback when it's safe for the current schema.
-- A red run *after* the migrate step means the schema is ahead of the code. Fix forward quickly: the old code is still serving against the new schema, which is fine only if the migration was backward-compatible.
-- After changing `render.yaml`, confirm in the Render dashboard that Auto-Deploy is **Off** for both the production API and the production web app (Blueprint sync).
+- Don't roll back by pushing or re-running an older tag: the preflight refuses a tag older than what production runs, or one that would move the `production` branch backwards. Roll back by reverting on `main` and tagging a patch release, or use Render's rollback when it's safe for the current schema (see "Rolling back" above).
+- A red run *after* the migrate step means the schema is ahead of the code. Fix forward quickly: the old code is still serving against the new schema, which is fine only if the migration was backward-compatible. `/health/ready` stays 200 in that state: a database ahead of the code is expected during every release.
+- After changing `render.yaml`, confirm in the Render dashboard that Auto-Deploy is **Off** and Branch is `production` for both the production API and the production web app (Blueprint sync).
 
 Dev is seeded on every run with `db:seed:dev` (it needs the `DEV_SEED_DEMO_PASSWORD` secret each time): the clinics, dental clinics and small hospitals of Goregaon East from OpenStreetMap, each with a demo owner and front-desk account (`owner@<slug>.example`, `desk@<slug>.example`), plus one demo visitor (`visitor@queue-manager-dev.example`). The list is in `apps/api/src/lib/dev/devClinics.ts` (QM-85). Every listing's address says it is a test listing. That script refuses to run without `SEED_DEV_DATA=true`, which only the dev job sets, so production never gets this data, and dev does not get the production demo clinic; the `seed` input only adds a **production** seed. To re-run a release, or to seed production demo data (`seed: true`, needs `SEED_DEMO_PASSWORD`), start the workflow manually from the Actions tab and choose the version **tag** as the ref. A manual run from `main` only redeploys dev. To run migrations locally:
 
@@ -132,14 +188,34 @@ Then execute the multi-role smoke checks in [Staging-Smoke-Test-v0.1.0.md](../05
 
 **Health endpoints**
 - `GET /api/v1/health` is liveness. It never touches the database. Render's health check and the deploy workflow use it. It deliberately ignores the database: Neon's free compute sleeps when idle and takes a few seconds to wake, which must not fail a deploy or restart a healthy API.
-- `GET /api/v1/health/ready` is readiness. It runs `SELECT 1` within 8 seconds (enough for a Neon cold start; database connections also give up after 10 seconds) and returns `503 { "status": "unavailable", "db": "unreachable" }` otherwise. The cause goes to Render logs, never into the response.
+- `GET /api/v1/health/ready` is readiness. Within 8 seconds (enough for a Neon cold start; database connections also give up after 10 seconds) it checks two things, with two small queries:
+  - The database answers. If not: `503 { "status": "unavailable", "db": "unreachable" }`.
+  - The database has every migration the running build was shipped with (`QM-106`). If not: `503 { "status": "unavailable", "db": "connected", "schema": "behind" }`. This is what the 2026-12-07 outage was: code newer than the schema.
+  - Otherwise `200 { "status": "ok", "db": "connected", "schema": "current" }`.
+  - The cause (the connection error, or the names of the missing migrations) goes to Render logs as `[health/ready] ...`, never into the response.
+  - How it knows: `next build` records the folder names under `apps/api/prisma/migrations` in the server bundle (`apps/api/next.config.ts`), since the image has no `prisma/` folder. The route compares them with the rows of `_prisma_migrations` that finished and were not rolled back. A build without the list answers 503 with `"schema": "unknown"`.
+  - A database that is **ahead** of the code is ready. Every release migrates first and deploys second, so the old code runs against the newer schema for a few minutes; migrations the build does not know are ignored.
+  - The production release waits for a 200 here before it deploys the web app (section 3).
 
 **Uptime alerts (UptimeRobot, free)**, with email alerts to the founder's address:
 
 | Monitor | URL | Interval | Why |
 | --- | --- | --- | --- |
 | API up | `https://queue-manager-api-q4co.onrender.com/api/v1/health` | 5 min | Alerts when the API is down. Also keeps the free Render instance from sleeping (one service running all month fits Render's 750 free hours). |
-| Database reachable | `https://queue-manager-api-q4co.onrender.com/api/v1/health/ready` | 60 min | Alerts when Neon is down or misconfigured. Hourly, so the checks don't keep Neon's free compute awake; each check therefore wakes Neon, which is why the timeout is 8 seconds. One slow wake can still send a false alert, so check whether the next hour's check recovers. |
+| Database reachable, schema current | `https://queue-manager-api-q4co.onrender.com/api/v1/health/ready` | **15 min** (was 60) | Alerts when Neon is down or misconfigured, or when the database is behind the code. A check after a quiet period wakes Neon, which is why the timeout is 8 seconds. One slow wake can still send a false alert, so check whether the next check recovers. |
+
+**Why 15 minutes for the readiness monitor (`QM-106`).** At 60 minutes, an outage like 2026-12-07 (nine minutes) ends before the monitor looks, and a longer one runs for up to an hour unnoticed. The limit on going faster is Neon's free plan: 100 compute-hours a month per project, and its compute stays awake for 5 minutes after each query before it sleeps again ([Neon plans](https://neon.com/docs/introduction/plans)). Every check therefore costs about 5 minutes of compute when nobody else is using the database:
+
+| Interval | Neon compute the monitor alone can use in a month (0.25 CU) | Longest unnoticed outage |
+| --- | --- | --- |
+| 60 min | about 15 of the 100 compute-hours | 60 min |
+| 30 min | about 30 | 30 min |
+| **15 min** | about 61 | 15 min |
+| 5 min | about 182: the database never sleeps, and the allowance runs out around day 17, which suspends the database | 5 min |
+
+These are upper bounds: while people are using the app the database is awake anyway. Set 15 minutes, look at Neon's compute usage after the first week, and go to 30 if the month would not fit. On a paid Neon plan, use 5 minutes.
+
+The monitor is the second line. A schema that is behind the code can only begin with a deploy, and both ways of deploying now check for it at once: the release waits for `/health/ready`, and the environment-variable procedure in section 3 ends with the same check. After any manual deploy, run that check yourself.
 
 **Error tracking (Sentry, free Developer plan)**
 - Set `SENTRY_DSN` on the Render API service. Leave it unset to send nothing.
@@ -166,7 +242,7 @@ The API runs minified bundles, so without source maps a stack trace reads `.next
   - Type: an **Organization Token** (Sentry > Organization Settings > Developer Settings > Organization Tokens > Create New Token). It is the narrowest kind: Sentry fixes its permissions to CI work (the `org:ci` scope: upload source maps, create releases), and they cannot be widened. Do not use a personal token or an internal integration, which can carry any scope. Name it after the environment (for example `render-dev-source-maps`) and create one per environment, so one can be revoked alone. Sentry shows the token once.
   - Where it goes: on the Render API service, Environment > **Secret Files** > Add file, file name `SENTRY_AUTH_TOKEN`, contents the token and nothing else. Do this for `queue-manager-api-dev` and `queue-manager-api`, each in its own workspace, and choose **Save only**. A secret file is not part of Docker's layer cache key, so redeploying a commit that was already built reuses the cached build step and uploads nothing; a new commit rebuilds that step because its `RENDER_GIT_COMMIT` differs.
     - Dev: then use **Manual Deploy > Clear build cache & deploy** (dev builds `main`, which is what dev runs anyway).
-    - Production: never deploy from the dashboard. Every dashboard deploy builds the head of `main`, untagged and unmigrated (`QM-106`, which took production down on 2026-12-07). The next version-tag deploy uploads by itself. To upload for the commit already running, run `render deploys create <service id> --commit <the commit /health reports> --clear-cache --wait` from the Render CLI, which rebuilds exactly that commit.
+    - Production: the next version-tag deploy uploads by itself. To upload for the commit already running, run `render deploys create <service id> --commit <the commit /health reports> --clear-cache --wait` from the Render CLI, which rebuilds exactly that commit. (A dashboard deploy now builds the head of `production`, the last release, and no longer the head of `main`: see "The `production` branch" in section 3.)
     - Do the same after replacing the token.
   - Never add it as an environment variable. Render passes a Docker service's environment variables to the image build as build arguments, and a build argument used by an instruction stays readable in the image's history. A secret file reaches the build as a BuildKit secret mount, which exists only while the one build instruction runs and is in no layer ([Render: Using Secrets with Docker](https://render.com/docs/docker-secrets)).
   - What remains exposed: Render also mounts a service's secret files in the running container, at `/etc/secrets/SENTRY_AUTH_TOKEN`. That is Render's behaviour and cannot be turned off for one file. The file is not in the image, and Render's documentation tells services to add their user to group 1000 to read secret files, so the API's user (uid 1001, not in that group) should get "permission denied". That is read from the documentation, not tested.

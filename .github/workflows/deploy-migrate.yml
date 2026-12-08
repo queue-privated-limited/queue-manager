@@ -5,6 +5,11 @@ name: Migrate & Deploy (dev on merge, production on tag)
 # when a version tag (vX.Y.Z) is pushed: the tag's commit must already be healthy on dev, then
 # production is migrated and the API and web app are deployed at exactly that commit.
 #
+# QM-106: the production Render services build the `production` branch, not `main`. This workflow
+# is the only thing that moves that branch: to the released commit, after the migration and before
+# the deploy. A rebuild started from the Render dashboard therefore gets released code that the
+# database is already migrated for, never the unreleased head of `main`.
+#
 # QM-61: the API never auto-deploys (render.yaml autoDeployTrigger: off). The database is migrated
 # first, then exactly that commit is deployed and the run waits until it is served, so new code
 # never runs against an old schema. Migrations must stay backward-compatible (expand, then
@@ -225,6 +230,12 @@ jobs:
           fi
           echo "Production reports: ${LIVE:-unknown}. Releasing ${GITHUB_REF_NAME} (${GITHUB_SHA})."
 
+      - name: Preflight (the production branch can be moved forward to this release)
+        env:
+          PRODUCTION_BRANCH_DEPLOY_KEY: ${{ secrets.PRODUCTION_BRANCH_DEPLOY_KEY }}
+        # Still before the database is touched: a missing branch or key stops the release here.
+        run: bash .github/scripts/production-branch.sh check
+
       - name: Wait until dev is healthy on this release
         run: |
           # The release must have run on dev first. Dev deploys only on API changes, so it may sit
@@ -279,6 +290,14 @@ jobs:
             npm run db:seed --workspace=@qm/api
           fi
 
+      - name: Move the production branch to this commit
+        env:
+          PRODUCTION_BRANCH_DEPLOY_KEY: ${{ secrets.PRODUCTION_BRANCH_DEPLOY_KEY }}
+        # QM-106: only after the migration, so the head of `production` is always code this
+        # database has the schema for. Pushed with a deploy key, which starts no workflow here:
+        # none of them runs on a push to this branch.
+        run: bash .github/scripts/production-branch.sh move
+
       - name: Deploy this exact commit to the production API
         env:
           RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
@@ -290,21 +309,49 @@ jobs:
           curl -fsS -X POST "${HOOK_URL}${SEP}ref=${GITHUB_SHA}" > /dev/null
           echo "API deploy hook triggered for ${GITHUB_SHA}."
 
-      - name: Wait until the production API serves this commit
+      - name: Wait until the production API serves this commit and its database is ready
         run: |
           # /health reports Render's RENDER_GIT_COMMIT. A failed build or health check never reaches
           # this commit, so the run turns red instead of passing silently.
+          # /health/ready then has to answer 200: the database is reachable and has every migration
+          # this build ships with (QM-106). The web app is not deployed against an API that is not.
           DEADLINE=$((SECONDS + 1800))
+          SERVED=no
+          WRONG_SCHEMA=0
+          BODY="$(mktemp)"
           while [ "${SECONDS}" -lt "${DEADLINE}" ]; do
             LIVE="$(curl -fsS --connect-timeout 10 --max-time 60 "${API_HEALTH_URL}" | jq -r '.commit // empty' 2>/dev/null || true)"
             if [ "${LIVE}" = "${GITHUB_SHA}" ]; then
-              echo "The production API is serving ${GITHUB_SHA}."
-              exit 0
+              SERVED=yes
+              READY="$(curl -s -o "${BODY}" -w '%{http_code}' --connect-timeout 10 --max-time 30 "${API_HEALTH_URL}/ready" || true)"
+              if [ "${READY}" = "200" ]; then
+                echo "The production API is serving ${GITHUB_SHA} and its database is ready."
+                exit 0
+              fi
+              SCHEMA="$(jq -r '.schema // empty' "${BODY}" 2>/dev/null || true)"
+              echo "Production serves ${GITHUB_SHA} but /health/ready returned ${READY} ${SCHEMA:+(schema: ${SCHEMA}) }[${SECONDS}s]"
+              # An unreachable database can recover (a cold start). A schema that is behind this
+              # build cannot: this job has just migrated, so the API is reading another database
+              # than the one in the DATABASE_URL secret. Waiting 30 minutes would only hide it.
+              if [ "${SCHEMA}" = "behind" ] || [ "${SCHEMA}" = "unknown" ]; then
+                WRONG_SCHEMA=$((WRONG_SCHEMA + 1))
+                if [ "${WRONG_SCHEMA}" -ge 3 ]; then
+                  echo "::error::The production API serves ${GITHUB_SHA} and reports its database schema as ${SCHEMA}, three checks in a row. It is live in that state. Check that the service's DATABASE_URL names the database this job migrated, and the Render logs for [health/ready]."
+                  exit 1
+                fi
+              else
+                WRONG_SCHEMA=0
+              fi
+            else
+              echo "Waiting for ${GITHUB_SHA} (production reports: ${LIVE:-unknown}) [${SECONDS}s]"
             fi
-            echo "Waiting for ${GITHUB_SHA} (production reports: ${LIVE:-unknown}) [${SECONDS}s]"
             sleep 30
           done
-          echo "::error::The production API did not start serving ${GITHUB_SHA} within 30 minutes. The schema is migrated; check the Render deploy logs."
+          if [ "${SERVED}" = "yes" ]; then
+            echo "::error::The production API serves ${GITHUB_SHA} but /health/ready did not return 200 within 30 minutes: the database is unreachable or is missing a migration this build needs. The API is live in that state; check the Render logs for [health/ready] now."
+          else
+            echo "::error::The production API did not start serving ${GITHUB_SHA} within 30 minutes. The schema is migrated; check the Render deploy logs."
+          fi
           exit 1
 
       - name: Deploy this exact commit to the production web app

@@ -15,7 +15,7 @@
    ├── Auth, Rate-Limit & RBAC Middleware (JWT verify + Role & Tenant guard)
    └── /api/v1/* Route Handlers
          ├── GET /api/v1/health (liveness: Render health check, deploy check; no DB)
-         ├── GET /api/v1/health/ready (readiness: SELECT 1 within 8s, else 503; uptime monitor, QM-66)
+         ├── GET /api/v1/health/ready (readiness: database reachable and not behind the build's migrations within 8s, else 503; uptime monitor and release check, QM-66, QM-106)
          ├── POST /api/v1/health/error-test (throws on purpose to prove errors reach Sentry; 404 unless SENTRY_TEST_TOKEN matches, QM-66)
          ├── Auth Service (Register, Invite Operator, Login, Refresh, Forgot Password)
          ├── Queue Engine (Idempotent Join, Walk-in Add, Next/Call, Complete + Notes)
