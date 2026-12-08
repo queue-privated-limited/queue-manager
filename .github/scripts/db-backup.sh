@@ -114,13 +114,30 @@ server_major() {
   major_from_version_num "${num}"
 }
 
+# age from its official release, pinned by checksum: Ubuntu 24.04's age (1.1) can't encrypt to the
+# post-quantum keys (age1pq..., added in age 1.3) that age-keygen makes by default since 1.4.
+AGE_VERSION=v1.4.0
+AGE_SHA256=63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd
+
+install_age() {
+  local tgz="${RUNNER_TEMP:-/tmp}/age.tar.gz"
+  curl -fsSL --retry 3 -o "${tgz}" \
+    "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz" \
+    || fail "Could not download age ${AGE_VERSION}."
+  echo "${AGE_SHA256}  ${tgz}" | sha256sum -c --quiet - || fail "age ${AGE_VERSION} download does not match its pinned checksum."
+  sudo tar -xzf "${tgz}" -C /usr/local/bin --strip-components=1 --no-same-owner age/age
+  rm -f "${tgz}"
+  [ "$(/usr/local/bin/age --version)" = "${AGE_VERSION}" ] || fail "Installed age is not ${AGE_VERSION}."
+}
+
 # pg_dump refuses a server newer than itself, and the runner's client is whatever Ubuntu ships,
 # so install the client of the server's major from the PostgreSQL project's apt repository.
 install_tools() {
   local major="$1"
   export DEBIAN_FRONTEND=noninteractive
+  install_age
   sudo apt-get update -qq > /dev/null
-  sudo apt-get install -y -qq postgresql-common age > /dev/null
+  sudo apt-get install -y -qq postgresql-common > /dev/null
   sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y > /dev/null
   sudo apt-get install -y -qq "postgresql-client-${major}" > /dev/null
   [ -x "/usr/lib/postgresql/${major}/bin/pg_dump" ] || fail "postgresql-client-${major} did not install pg_dump."
@@ -146,7 +163,7 @@ dump_database() {
 
 encrypt() {
   local in="$1" out="$2"
-  age -r "${BACKUP_AGE_RECIPIENT}" -o "${out}" "${in}" || fail "age encryption failed."
+  /usr/local/bin/age -r "${BACKUP_AGE_RECIPIENT}" -o "${out}" "${in}" || fail "age encryption failed."
   shred -u "${in}"
 }
 
