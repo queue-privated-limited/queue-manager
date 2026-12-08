@@ -1,5 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Switch, Text, View, useWindowDimensions } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import {
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+  useWindowDimensions,
+} from "react-native";
 import { type Gender, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
 import { useAuth } from "../auth/AuthContext";
 import { Button, Numeral, StatusPill, TextField } from "../ui/components";
@@ -20,6 +30,12 @@ import { boardEntry } from "./boardEntry";
 import { bringBackPlacement, undoFor, UNDO_SECONDS } from "./deskUndo";
 import { buildWalkInRequest, createWalkInKey } from "./walkIn";
 import { useAnnouncer } from "../ui/useAnnouncer";
+import type { LiveRefresh } from "./liveSync";
+import { chimeQuiet, newArrivals } from "./arrivals";
+import { browserChime, browserStorage, readFlag, SHORTCUTS_OFF_KEY, writeFlag } from "./chime";
+import { isTypingTarget, type DeskShortcut } from "./deskShortcuts";
+import { useChimeUnlock, useDeskShortcuts } from "./useDeskShortcuts";
+import { ShortcutHelp } from "./ShortcutHelp";
 
 type MissedEntry = { id: string; tokenNumber: number; patientName: string; entryType: string; missedAt: string };
 type DeskTarget = "WAITING" | "IN_PROGRESS" | "COMPLETED" | "NO_SHOW" | "CANCELLED";
@@ -69,6 +85,38 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     if (undoTimer.current) clearTimeout(undoTimer.current);
   }, []);
   const { announce, region: announcer } = useAnnouncer("polite");
+  // QM-73: keyboard shortcuts and a chime when a visitor joins, both web only.
+  const isWeb = Platform.OS === "web";
+  const [chime] = useState(() => (isWeb ? browserChime() : null));
+  useChimeUnlock(chime);
+  const [chimeOn, setChimeOn] = useState(() => !(chime?.muted ?? true));
+  const [shortcutsOn, setShortcutsOn] = useState(() => !readFlag(browserStorage(), SHORTCUTS_OFF_KEY));
+  const [helpOpen, setHelpOpen] = useState(false);
+  const helpButton = useRef<ComponentRef<typeof Pressable>>(null);
+  const nameField = useRef<ComponentRef<typeof TextInput>>(null);
+  // Every entry id this desk has seen at the location, so only visitors who just joined chime.
+  const seen = useRef<{ locationId: string; ids: Set<string> } | null>(null);
+  // Entries this desk added itself (walk-ins): never a "new visitor".
+  const ownWalkIns = useRef(new Set<string>()).current;
+  // The desk's own requests in flight: a key press does nothing meanwhile, so a quick double
+  // press never calls twice (a ref, since state only changes on the next render).
+  const deskRequests = useRef({ inFlight: 0 }).current;
+  // The desk's own walk-ins in flight and when the last one settled. The stream's event for a
+  // walk-in can arrive before its response names the entry, so the chime stays quiet meanwhile.
+  const walkInRequests = useRef({ inFlight: 0, lastSettledAt: null as number | null }).current;
+  const beginDeskRequest = useCallback(
+    (walkIn = false) => {
+      deskRequests.inFlight += 1;
+      if (walkIn) walkInRequests.inFlight += 1;
+      return () => {
+        deskRequests.inFlight -= 1;
+        if (!walkIn) return;
+        walkInRequests.inFlight -= 1;
+        walkInRequests.lastSettledAt = Date.now();
+      };
+    },
+    [deskRequests, walkInRequests],
+  );
   const [error, setError] = useState<string | null>(null);
   const [accessLost, setAccessLost] = useState<{ banner: AccessLostBanner; message: string } | null>(null);
 
@@ -119,7 +167,8 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   }, [signedIn]);
 
   const loadLiveQueue = useCallback(
-    async (locationId: string) => {
+    /** `cause` is "event" only for a re-read the server's stream asked for (QM-73: the chime). */
+    async (locationId: string, cause: LiveRefresh["cause"] = "resync") => {
       if (!signedIn) return;
       const request = queueRequests.start();
       // queueError is cleared only on success, so a persistent failure doesn't flash a
@@ -135,8 +184,26 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         }
         const liveData = (await liveRes.json()) as { entries: QueueEntryDto[]; missed?: MissedEntry[]; location?: ServiceLocationDto };
         if (!queueRequests.isCurrent(request)) return;
-        setEntries(liveData.entries ?? []);
-        setMissed(liveData.missed ?? []);
+        const nextEntries = liveData.entries ?? [];
+        const nextMissed = liveData.missed ?? [];
+        // QM-73: chime for visitors who joined since the last read. A first load or another
+        // location only records what is there.
+        const sameLocation = seen.current?.locationId === locationId;
+        const arrivals = newArrivals(sameLocation ? seen.current!.ids : null, nextEntries, {
+          cause,
+          sameLocation,
+          ownIds: ownWalkIns,
+        });
+        const ids = sameLocation ? seen.current!.ids : new Set<string>();
+        for (const e of [...nextEntries, ...nextMissed]) ids.add(e.id);
+        seen.current = { locationId, ids };
+        if (arrivals.length > 0 && !chimeQuiet(Date.now(), walkInRequests)) {
+          chime?.play();
+          const tokens = arrivals.map((e) => e.tokenNumber).sort((a, b) => a - b);
+          announce(tokens.length === 1 ? `New visitor: token ${tokens[0]}.` : `New visitors: tokens ${tokens.join(", ")}.`);
+        }
+        setEntries(nextEntries);
+        setMissed(nextMissed);
         // QM-67: another desk or the Clinic tab may have closed or reopened the day.
         const fresh = liveData.location;
         if (fresh) setLocations((list) => list.map((l) => (l.id === fresh.id ? fresh : l)));
@@ -146,7 +213,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         if (queueRequests.isCurrent(request)) setQueueError("Network error while loading live queue.");
       }
     },
-    [signedIn, queueRequests],
+    [signedIn, queueRequests, ownWalkIns, walkInRequests, chime, announce],
   );
 
   useEffect(() => {
@@ -165,11 +232,16 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     }
   }, [selectedLocationId, loadLiveQueue, queueRequests]);
 
-  const refreshSelectedQueue = useCallback(() => {
-    if (selectedLocationId) {
-      return loadLiveQueue(selectedLocationId);
-    }
-  }, [selectedLocationId, loadLiveQueue]);
+  const refreshSelectedQueue = useCallback(
+    (refresh?: LiveRefresh) => {
+      if (selectedLocationId) {
+        // An event that absorbed a catch-up re-read is read as a catch-up: no chime for it.
+        const cause = refresh?.cause === "event" && !refresh.catchUp ? "event" : "resync";
+        return loadLiveQueue(selectedLocationId, cause);
+      }
+    },
+    [selectedLocationId, loadLiveQueue],
+  );
 
   // QM-67: the server refused this location while the desk was open. Reload what the operator may
   // still run. Only if that confirms the location is gone does sync stop: another location takes
@@ -240,6 +312,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     setIntakeError(null);
     setDuplicatePhone(null);
     setSubmitting(true);
+    const endDeskRequest = beginDeskRequest(true);
     try {
       const res = await authFetch(`/queue/walk-in`, {
         method: "POST",
@@ -260,6 +333,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         return;
       }
       const { entry } = (await res.json()) as { entry: QueueEntryDto };
+      ownWalkIns.add(entry.id);
       setIssued({ tokenNumber: entry.tokenNumber, patientName: entry.patientName ?? request.body.patientName, positionAhead: entry.positionAhead });
       announce(`Token ${entry.tokenNumber} issued to ${request.body.patientName}.`);
       setPatientName("");
@@ -272,6 +346,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       // The key is kept, so pressing Issue token again returns this same token if it was created.
       setIntakeError("Network error while adding walk-in. Press Issue token again without changing the form: if the token was created, you'll get the same one.");
     } finally {
+      endDeskRequest();
       setSubmitting(false);
     }
   }
@@ -280,6 +355,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     if (!signedIn || !selectedLocationId) return;
     setError(null);
     setCallingNext(true);
+    const endDeskRequest = beginDeskRequest();
     try {
       const res = await authFetch(`/queue/call-next`, {
         method: "POST",
@@ -296,6 +372,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     } catch {
       setError("Network error while calling next token.");
     } finally {
+      endDeskRequest();
       setCallingNext(false);
     }
   }
@@ -336,6 +413,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     const entryId = entry.id;
     setError(null);
     setUpdatingEntryId(entryId);
+    const endDeskRequest = beginDeskRequest();
     try {
       const note = notesByEntryId[entryId]?.trim();
       const res = await authFetch(`/queue/${entryId}/status`, {
@@ -378,11 +456,102 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     } catch {
       setError("Network error while updating token status.");
     } finally {
+      endDeskRequest();
       setUpdatingEntryId(null);
       // An undo's bar stays up (with its spinner) until the request settles, then goes.
       if (options.isUndo) dropUndoFor(entryId);
     }
   }
+
+  function runUndo(offer: UndoOffer) {
+    // Keep the bar up while the undo is in flight; stop it timing out underneath.
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    undoTimer.current = null;
+    void handleStatusUpdate({ id: offer.entryId, tokenNumber: offer.tokenNumber, status: offer.status }, offer.target, {
+      isUndo: true,
+    });
+  }
+
+  /** Focus goes back to the button that opened the list, unless the operator is typing in a field. */
+  function closeHelp(returnFocus = true) {
+    setHelpOpen(false);
+    if (returnFocus) helpButton.current?.focus();
+  }
+
+  function setChime(on: boolean) {
+    chime?.setMuted(!on);
+    setChimeOn(on);
+    announce(on ? "New-arrival chime on." : "New-arrival chime off.");
+  }
+
+  function setShortcuts(on: boolean) {
+    writeFlag(browserStorage(), SHORTCUTS_OFF_KEY, !on);
+    setShortcutsOn(on);
+  }
+
+  /**
+   * QM-73: a key does what its button does, and nothing where the button is missing or busy.
+   * Returns false only for an Esc with nothing to close, so the browser still gets it.
+   */
+  function handleShortcut(shortcut: DeskShortcut, target: unknown): boolean {
+    const busy = deskRequests.inFlight > 0 || updatingEntryId !== null;
+    const loaded = queueLoaded && Boolean(selectedLocationId);
+    switch (shortcut) {
+      case "escape":
+        if (helpOpen) closeHelp(!isTypingTarget(target));
+        else if (confirmRemoveId) setConfirmRemoveId(null);
+        else return false;
+        return true;
+      case "toggleHelp":
+        if (helpOpen) closeHelp();
+        else setHelpOpen(true);
+        return true;
+      case "toggleChime":
+        if (chime) setChime(!chimeOn);
+        return true;
+      case "walkIn":
+        nameField.current?.focus();
+        return true;
+      case "refresh":
+        if (!refreshing) {
+          announce("Refreshing the queue.");
+          void handleRefresh();
+        }
+        return true;
+      case "callNext":
+        if (loaded && !callingNext && !busy) {
+          announce("Calling the next token.");
+          void handleCallNext();
+        }
+        return true;
+    }
+    if (!loaded || busy) return true;
+    // The rest act on a token; the result is announced with its Undo offer.
+    const byToken = (a: QueueEntryDto, b: QueueEntryDto) => a.tokenNumber - b.tokenNumber;
+    const { entry: onBoard, serving } = boardEntry(entries);
+    switch (shortcut) {
+      case "start": {
+        const next = entries.filter((e) => e.status === "WAITING" || e.status === "NOTIFIED").sort(byToken)[0];
+        if (next) void handleStatusUpdate(next, "IN_PROGRESS");
+        else announce("No one is waiting.");
+        return true;
+      }
+      case "complete":
+        if (onBoard && serving) void handleStatusUpdate(onBoard, "COMPLETED");
+        else announce("No token is being served.");
+        return true;
+      case "noShow":
+        if (onBoard) void handleStatusUpdate(onBoard, "NO_SHOW");
+        else announce("No token on the board.");
+        return true;
+      case "undo":
+        if (undo) runUndo(undo);
+        else announce("Nothing to undo.");
+        return true;
+    }
+    return true;
+  }
+  useDeskShortcuts(isWeb && shortcutsOn && !loading && locations.length > 0, handleShortcut);
 
   if (loading) {
     return (
@@ -463,14 +632,37 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         >
           Live queue
         </Text>
-        <Button
-          label="Refresh"
-          loadingLabel="Refreshing..."
-          variant="secondary"
-          loading={refreshing}
-          onPress={() => void handleRefresh()}
-        />
+        <View style={styles.headerActions}>
+          {isWeb ? (
+            <Pressable
+              ref={helpButton}
+              onPress={() => (helpOpen ? closeHelp() : setHelpOpen(true))}
+              accessibilityRole="button"
+              aria-expanded={helpOpen}
+              style={({ pressed }) => [styles.textButton, pressed && styles.textButtonPressed]}
+            >
+              <Text style={styles.textButtonLabel}>Keyboard shortcuts (?)</Text>
+            </Pressable>
+          ) : null}
+          <Button
+            label="Refresh"
+            loadingLabel="Refreshing..."
+            variant="secondary"
+            loading={refreshing}
+            onPress={() => void handleRefresh()}
+          />
+        </View>
       </View>
+
+      {helpOpen ? (
+        <ShortcutHelp
+          shortcutsOn={shortcutsOn}
+          onShortcutsOnChange={setShortcuts}
+          chimeOn={chimeOn}
+          onChimeOnChange={setChime}
+          onClose={() => closeHelp()}
+        />
+      ) : null}
 
       {queueError && queueLoaded ? (
         <Text style={styles.error} accessibilityRole="alert">
@@ -486,17 +678,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
             accessibilityLabel={`Undo: ${undo.message}`}
             variant="secondary"
             loading={updatingEntryId === undo.entryId}
-            onPress={() => {
-              const current = undo;
-              // Keep the bar up while the undo is in flight; stop it timing out underneath.
-              if (undoTimer.current) clearTimeout(undoTimer.current);
-              undoTimer.current = null;
-              void handleStatusUpdate(
-                { id: current.entryId, tokenNumber: current.tokenNumber, status: current.status },
-                current.target,
-                { isUndo: true },
-              );
-            }}
+            onPress={() => runUndo(undo)}
           />
         </View>
       ) : null}
@@ -671,7 +853,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           </Text>
         </View>
       ) : null}
-      <TextField label="Name" value={patientName} onChangeText={setPatientName} autoComplete="off" />
+      <TextField ref={nameField} label="Name" value={patientName} onChangeText={setPatientName} autoComplete="off" />
       <TextField
         label="Phone number (optional)"
         hint="Needed only for SMS and WhatsApp alerts. Indian numbers don't need +91."
@@ -850,7 +1032,11 @@ const styles = StyleSheet.create({
   columnWide: { flex: 1 },
   queueColumn: { flex: 1.4, minWidth: 0 },
   panel: { backgroundColor: colors.surface, borderRadius: radius.panel, padding: space.l },
-  queueHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space.m },
+  queueHeader: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: space.m },
+  headerActions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.s },
+  textButton: { minHeight: 44, justifyContent: "center", paddingHorizontal: space.s },
+  textButtonPressed: { opacity: 0.85 },
+  textButtonLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink, textDecorationLine: "underline" },
   sectionTitle: { fontFamily: fonts.semibold, fontSize: type.title, color: colors.ink },
   list: { backgroundColor: colors.surface, borderRadius: radius.row, paddingHorizontal: space.l },
   row: { paddingVertical: space.l, gap: space.m },

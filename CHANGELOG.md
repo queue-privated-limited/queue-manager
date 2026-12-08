@@ -18,6 +18,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - `GET /api/v1/locations` takes `q` and `cursor`, returns `hasMore` and `nextCursor`, lists by name, and applies the open filter before the page limit so pages are full. It is limited to 600 requests a minute per IP address.
 
 - **Nightly off-site database backups (`QM-79`)**: every night at 02:00 IST a workflow dumps the production database with the `pg_dump` of the server's own major version, encrypts it with `age` to a key kept offline, and uploads it to a Cloudflare R2 bucket, where each copy is locked for 30 days and deleted after 31. Each upload is read back and checked. A failed run emails the owner and an optional heartbeat catches a run that never started. `.github/scripts/db-restore-drill.sh` restores the newest backup into a throwaway container for the monthly restore drill.
+- **Desk keyboard shortcuts and a new-arrival chime (`QM-73`)**:
+  - On the web, the desk takes single keys: `N` call next, `S` start, `C` complete, `X` no-show, `U` undo, `W` walk-in Name field, `R` refresh, `M` mute the chime and `?` for the list. Keys are ignored while typing in a field and with Ctrl, Cmd or Alt held. Remove has no key and still asks first.
+  - "Keyboard shortcuts (?)" in the Live queue header opens the list, which has a switch to turn shortcuts off; the choice is remembered in the browser.
+  - The desk plays a short chime and announces "New visitor: token N" when a visitor joins. It stays quiet on the first load, after switching location, on a catch-up re-read and for the desk's own walk-ins. Muting is remembered in the browser.
 - **Readable stack traces in Sentry (`QM-105`)**: the API's image build uploads its source maps to Sentry, so an error shows the TypeScript file, line and code instead of a minified bundle. The upload needs a Sentry organization token in a Render secret file named `SENTRY_AUTH_TOKEN`; a build without it only skips the upload.
 
 ### Changed
