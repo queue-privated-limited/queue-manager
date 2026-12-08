@@ -5,6 +5,17 @@ name: Migrate & Deploy (dev on merge, production on tag)
 # when a version tag (vX.Y.Z) is pushed: the tag's commit must already be healthy on dev, then
 # production is migrated and the API and web app are deployed at exactly that commit.
 #
+# QM-106: the production Render services build the `production` branch, not `main`. This workflow
+# is the only thing that moves that branch: to the released commit, after the migration and before
+# the deploy. A rebuild started from the Render dashboard therefore gets released code that the
+# database is already migrated for, never the unreleased head of `main`.
+#
+# The branch is pushed with a deploy key, because GitHub refuses a push from the workflow's own
+# token when the commits change a file under .github/workflows. That key can write to the
+# repository, so it is kept apart: it is a secret of the `production` environment (version tags
+# only), and the two jobs that read it check out the repository and run one script. They install
+# nothing and run no other action, so no dependency code ever shares a runner with the key.
+#
 # QM-61: the API never auto-deploys (render.yaml autoDeployTrigger: off). The database is migrated
 # first, then exactly that commit is deployed and the run waits until it is served, so new code
 # never runs against an old schema. Migrations must stay backward-compatible (expand, then
@@ -36,6 +47,12 @@ on:
 
 permissions:
   contents: read
+
+# One production release at a time, across all of its jobs, and never cancelled mid-migration.
+# Runs for main (dev) each get their own group here; the dev job has its own below.
+concurrency:
+  group: ${{ startsWith(github.ref, 'refs/tags/v') && 'production-migrate-deploy' || format('migrate-deploy-{0}', github.run_id) }}
+  cancel-in-progress: false
 
 env:
   API_HEALTH_URL: https://queue-manager-api-q4co.onrender.com/api/v1/health
@@ -144,16 +161,18 @@ jobs:
           echo "::error::Dev did not become healthy on ${GITHUB_SHA} within 30 minutes."
           exit 1
 
-  production:
-    # QM-87: production deploys only from a version tag (a push of vX.Y.Z, or a manual run started
-    # from that tag). Merges to main never reach this job.
+  # QM-87: production deploys only from a version tag (a push of vX.Y.Z, or a manual run started
+  # from that tag). Merges to main never reach these jobs: each one needs the one before it.
+  #
+  #   production-preflight      checks, no secrets used beyond testing that they are set
+  #   production-branch-check   the deploy key works and the branch can move forward (key job)
+  #   production-migrate        installs dependencies and migrates the database (no key)
+  #   production-branch-move    fast-forwards `production` to this commit (key job)
+  #   production-deploy         deploys the API, waits for readiness, deploys the web app
+  production-preflight:
     if: startsWith(github.ref, 'refs/tags/v')
-    # One production deploy at a time; never cancel a run mid-migration.
-    concurrency:
-      group: production-migrate-deploy
-      cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -256,8 +275,50 @@ jobs:
             fi
             sleep 30
           done
-          echo "::error::Dev was not healthy on ${GITHUB_SHA} within 30 minutes; production was not touched. Check the dev run for this commit, then re-run this job."
+          echo "::error::Dev was not healthy on ${GITHUB_SHA} within 30 minutes; production was not touched. Check the dev run for this commit, then re-run the failed jobs."
           exit 1
+
+  production-branch-check:
+    # Still before the database is touched: a missing branch or key stops the release here.
+    # KEY JOB: checkout and one script only. Do not add `npm ci`, other actions or other steps.
+    needs: production-preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check that the production branch can be moved forward to this release
+        env:
+          PRODUCTION_BRANCH_DEPLOY_KEY: ${{ secrets.PRODUCTION_BRANCH_DEPLOY_KEY }}
+        run: bash .github/scripts/production-branch.sh check
+
+  production-migrate:
+    # Runs dependency code (npm ci, Prisma), so it never sees the deploy key.
+    needs: production-branch-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Refuse a stale re-run (a newer release has shipped)
+        run: |
+          # "Re-run failed jobs" starts here without repeating the preflight. If a later release
+          # has moved `production` past this commit since, this run must not migrate or deploy.
+          git fetch --quiet origin production
+          SHIPPED="$(git rev-parse FETCH_HEAD)"
+          if ! git merge-base --is-ancestor "${SHIPPED}" "${GITHUB_SHA}"; then
+            echo "::error::The production branch is at ${SHIPPED}, which is not an ancestor of ${GITHUB_SHA}: a newer release has shipped since this run started. Do not re-run this one."
+            exit 1
+          fi
 
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -279,6 +340,42 @@ jobs:
             npm run db:seed --workspace=@qm/api
           fi
 
+  production-branch-move:
+    # QM-106: only after the migration, so the head of `production` is always code this database
+    # has the schema for. The push starts no workflow: none of them runs on a push to this branch.
+    # KEY JOB: checkout and one script only. Do not add `npm ci`, other actions or other steps.
+    needs: production-migrate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Move the production branch to this commit
+        env:
+          PRODUCTION_BRANCH_DEPLOY_KEY: ${{ secrets.PRODUCTION_BRANCH_DEPLOY_KEY }}
+        run: bash .github/scripts/production-branch.sh move
+
+  production-deploy:
+    # No checkout: these steps only call the deploy hooks and poll the public endpoints.
+    needs: production-branch-move
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Refuse a stale re-run (the production branch is not at this commit)
+        run: |
+          # "Re-run failed jobs" can start here, long after the checks. Deploy only what the
+          # branch says is released: if a later release has moved it on, this run is over.
+          SHIPPED="$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/production | cut -f1)"
+          if [ "${SHIPPED}" != "${GITHUB_SHA}" ]; then
+            echo "::error::The production branch is at ${SHIPPED:-unknown}, not ${GITHUB_SHA}: this is not the current release. Do not re-run this one; release a new tag instead."
+            exit 1
+          fi
+
       - name: Deploy this exact commit to the production API
         env:
           RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
@@ -290,21 +387,49 @@ jobs:
           curl -fsS -X POST "${HOOK_URL}${SEP}ref=${GITHUB_SHA}" > /dev/null
           echo "API deploy hook triggered for ${GITHUB_SHA}."
 
-      - name: Wait until the production API serves this commit
+      - name: Wait until the production API serves this commit and its database is ready
         run: |
           # /health reports Render's RENDER_GIT_COMMIT. A failed build or health check never reaches
           # this commit, so the run turns red instead of passing silently.
+          # /health/ready then has to answer 200: the database is reachable and has every migration
+          # this build ships with (QM-106). The web app is not deployed against an API that is not.
           DEADLINE=$((SECONDS + 1800))
+          SERVED=no
+          WRONG_SCHEMA=0
+          BODY="$(mktemp)"
           while [ "${SECONDS}" -lt "${DEADLINE}" ]; do
             LIVE="$(curl -fsS --connect-timeout 10 --max-time 60 "${API_HEALTH_URL}" | jq -r '.commit // empty' 2>/dev/null || true)"
             if [ "${LIVE}" = "${GITHUB_SHA}" ]; then
-              echo "The production API is serving ${GITHUB_SHA}."
-              exit 0
+              SERVED=yes
+              READY="$(curl -s -o "${BODY}" -w '%{http_code}' --connect-timeout 10 --max-time 30 "${API_HEALTH_URL}/ready" || true)"
+              if [ "${READY}" = "200" ]; then
+                echo "The production API is serving ${GITHUB_SHA} and its database is ready."
+                exit 0
+              fi
+              SCHEMA="$(jq -r '.schema // empty' "${BODY}" 2>/dev/null || true)"
+              echo "Production serves ${GITHUB_SHA} but /health/ready returned ${READY} ${SCHEMA:+(schema: ${SCHEMA}) }[${SECONDS}s]"
+              # An unreachable database can recover (a cold start). A schema that is behind this
+              # build cannot: this release has just migrated, so the API is reading another database
+              # than the one in the DATABASE_URL secret. Waiting 30 minutes would only hide it.
+              if [ "${SCHEMA}" = "behind" ] || [ "${SCHEMA}" = "unknown" ]; then
+                WRONG_SCHEMA=$((WRONG_SCHEMA + 1))
+                if [ "${WRONG_SCHEMA}" -ge 3 ]; then
+                  echo "::error::The production API serves ${GITHUB_SHA} and reports its database schema as ${SCHEMA}, three checks in a row. It is live in that state. Check that the service's DATABASE_URL names the database this release migrated, and the Render logs for [health/ready]."
+                  exit 1
+                fi
+              else
+                WRONG_SCHEMA=0
+              fi
+            else
+              echo "Waiting for ${GITHUB_SHA} (production reports: ${LIVE:-unknown}) [${SECONDS}s]"
             fi
-            echo "Waiting for ${GITHUB_SHA} (production reports: ${LIVE:-unknown}) [${SECONDS}s]"
             sleep 30
           done
-          echo "::error::The production API did not start serving ${GITHUB_SHA} within 30 minutes. The schema is migrated; check the Render deploy logs."
+          if [ "${SERVED}" = "yes" ]; then
+            echo "::error::The production API serves ${GITHUB_SHA} but /health/ready did not return 200 within 30 minutes: the database is unreachable or is missing a migration this build needs. The API is live in that state; check the Render logs for [health/ready] now."
+          else
+            echo "::error::The production API did not start serving ${GITHUB_SHA} within 30 minutes. The schema is migrated; check the Render deploy logs."
+          fi
           exit 1
 
       - name: Deploy this exact commit to the production web app
