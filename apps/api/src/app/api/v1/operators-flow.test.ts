@@ -462,7 +462,7 @@ describe("operator management", () => {
       expect((await register(email)).status).toBe(201);
     });
 
-    it("counts the 72 hours from the latest invite, and a forgot-password link does not extend them", async () => {
+    it("counts the 72 hours from the latest invite", async () => {
       await invite(email);
       await runAfterTasks();
       later(48 * HOUR_MS);
@@ -473,15 +473,32 @@ describe("operator management", () => {
       expect((await operators()).map((o) => o.status)).toEqual(["INVITE_PENDING"]);
       await runAfterTasks();
 
-      // Anyone can ask forgot-password for a link; that must not keep the invite alive.
-      later(24 * HOUR_MS - 60_000);
-      const user = state.users[0]!;
-      state.tokens.push({ id: "prt_own", userId: user.id, tokenHash: "own", expiresAt: new Date(Date.now() + HOUR_MS), usedAt: null });
-      later(60_000);
+      later(24 * HOUR_MS);
       expect(await operators()).toEqual([]);
       await runAfterTasks();
       expect(state.users).toEqual([]);
       expect(state.tokens).toEqual([]);
+    });
+
+    it("keeps an invite first sent long ago while its latest link still works (re-sent before renewals existed)", async () => {
+      await invite(email);
+      await runAfterTasks();
+      const user = state.users[0]!;
+      // As production can hold it: pendingInviteAt from the first invite 5 days ago, and a link
+      // issued by a re-invite an hour ago that still works.
+      user.pendingInviteAt = new Date(Date.now() - 5 * 24 * HOUR_MS);
+      state.tokens[0]!.usedAt = new Date();
+      state.tokens.push({ id: "prt_resent", userId: user.id, tokenHash: "resent", expiresAt: new Date(Date.now() + 71 * HOUR_MS), usedAt: null });
+
+      later(11 * 60_000);
+      expect((await operators()).map((o) => o.status)).toEqual(["INVITE_PENDING"]);
+      await runAfterTasks();
+      expect(state.users).toEqual([user]);
+      const res = await register(email);
+      expect(res.status).toBe(409);
+      expect(await errorCode(res)).toBe("EMAIL_EXISTS");
+      expect(state.users).toEqual([user]);
+      expect(state.links).toHaveLength(1);
     });
 
     it("keeps the refused-invite trail when an invite is cancelled, and erases old address hashes after 90 days", async () => {
@@ -514,11 +531,19 @@ describe("operator management", () => {
       expect(await errorCode(res)).toBe("ROLE_CONFLICT");
     });
 
-    it("lets the address register at any time, which cancels the invite: its link dies and the clinic no longer lists it", async () => {
+    it("answers sign-up with 409 while the invite is live, and lets the address register once it lapsed, cancelling it", async () => {
       await invite(email);
       const token = emailedToken();
       const invitedId = state.users[0]!.id;
 
+      // Sign-up verifies no email, so it must not cancel a clinic's invite that can still be accepted.
+      const early = await register(email);
+      expect(early.status).toBe(409);
+      expect(await errorCode(early)).toBe("EMAIL_EXISTS");
+      expect(state.users.map((u) => u.id)).toEqual([invitedId]);
+      expect((await operators()).map((o) => o.status)).toEqual(["INVITE_PENDING"]);
+
+      later(72 * HOUR_MS);
       const res = await register(email);
       expect(res.status).toBe(201);
       expect(state.users).toEqual([expect.objectContaining({ email, role: "USER", pendingInviteAt: null })]);
@@ -533,6 +558,30 @@ describe("operator management", () => {
         ]),
       );
       expect(JSON.stringify(state.audit)).not.toContain(email);
+    });
+
+    it("refuses the 21st invite to one address in an hour across clinics, each clinic within its own 5", async () => {
+      const visitor = state.addUser("visitor@example.com", "USER");
+      for (const n of [2, 3, 4, 5]) state.addLocation(`loc_c${n}`, `org_c${n}`);
+      // Each clinic from its own IP, so the per-IP limit (20 a minute) is not what stops the 21st.
+      const from = async (n: number) =>
+        n === 1
+          ? invite(visitor.email, { headers: { ...(await owner()), "CF-Connecting-IP": "203.0.113.1" } })
+          : invite(visitor.email, {
+              locationId: `loc_c${n}`,
+              headers: { ...(await bearer(`sp_c${n}`, "SERVICE_PROVIDER", `org_c${n}`)), "CF-Connecting-IP": `203.0.113.${n}` },
+            });
+      for (const n of [1, 2, 3, 4]) {
+        for (let i = 0; i < 5; i += 1) expect(await errorCode(await from(n))).toBe("ROLE_CONFLICT");
+      }
+      const res = await from(5);
+      expect(res.status).toBe(429);
+      expect(await errorCode(res)).toBe("RATE_LIMITED");
+      expect(refusals().at(-1)).toMatchObject({
+        actorId: "sp_c5",
+        entityId: inviteAddressHash(visitor.email),
+        metadata: { reason: "RATE_LIMITED_ADDRESS_ALL_CLINICS", organizationId: "org_c5", locationId: "loc_c5" },
+      });
     });
 
     it("never lets sign-up take over an operator who set a password", async () => {

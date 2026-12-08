@@ -10,6 +10,8 @@ import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 /** At most this many refused invites per owner an hour get an audit row (QM-104). */
 const REFUSALS_AUDITED_PER_HOUR = 100;
+/** Invites to one address an hour from all clinics together (QM-104); each clinic has 5 of its own. */
+const INVITES_PER_ADDRESS_PER_HOUR = 20;
 
 /**
  * Invite an operator to a location the caller owns (QM-67). A new operator is emailed a link to
@@ -70,6 +72,15 @@ export async function POST(request: Request) {
     return refused(
       organizationId,
       "RATE_LIMITED_ADDRESS",
+      apiError(429, "RATE_LIMITED", "Too many invites to this address. Try again in an hour."),
+    );
+  }
+  // And an overall cap for the address across every clinic, so many clinics together can't flood
+  // one inbox either (checked after the clinic's own, so a clinic over its limit doesn't use it up).
+  if (!checkRateLimit(`auth:invite:address:${email}`, INVITES_PER_ADDRESS_PER_HOUR, 60 * 60_000).allowed) {
+    return refused(
+      organizationId,
+      "RATE_LIMITED_ADDRESS_ALL_CLINICS",
       apiError(429, "RATE_LIMITED", "Too many invites to this address. Try again in an hour."),
     );
   }

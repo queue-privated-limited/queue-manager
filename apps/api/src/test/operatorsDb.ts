@@ -120,6 +120,7 @@ export function createOperatorsDb() {
           role: UserRow["role"];
           deletedAt: null;
           pendingInviteAt: { lte: Date };
+          passwordResetTokens: { none: { usedAt: null; expiresAt: { gt: Date } } };
         };
         take: number;
       }) =>
@@ -129,7 +130,8 @@ export function createOperatorsDb() {
               u.role === where.role &&
               u.deletedAt === null &&
               u.pendingInviteAt !== null &&
-              u.pendingInviteAt <= where.pendingInviteAt.lte,
+              u.pendingInviteAt <= where.pendingInviteAt.lte &&
+              !tokens.some((t) => t.userId === u.id && t.usedAt === null && t.expiresAt > where.passwordResetTokens.none.expiresAt.gt),
           )
           .sort((a, b) => a.pendingInviteAt!.getTime() - b.pendingInviteAt!.getTime())
           .slice(0, take)
@@ -198,6 +200,9 @@ export function createOperatorsDb() {
       count: async ({ where }: { where: LinkWhere }) => links.filter((l) => matchLink(l, where)).length,
     },
     passwordResetToken: {
+      /** Only "links that still work for this account" (QM-104 lapsed invites). */
+      count: async ({ where }: { where: { userId: string; usedAt: null; expiresAt: { gt: Date } } }) =>
+        tokens.filter((t) => t.userId === where.userId && t.usedAt === null && t.expiresAt > where.expiresAt.gt).length,
       create: async ({ data }: { data: Omit<TokenRow, "id" | "usedAt"> }) => {
         const token = { id: nextId("prt"), usedAt: null, ...data };
         tokens.push(token);

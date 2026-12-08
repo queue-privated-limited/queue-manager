@@ -5,7 +5,7 @@ import { knownPassword } from "@/lib/auth/accountPassword";
 import { hashPassword } from "@/lib/auth/password";
 import { PASSWORD_BREACHED_MESSAGE, isBreachedPassword } from "@/lib/auth/breachedPassword";
 import { apiError, parseJsonBody } from "@/lib/http";
-import { cancelInviteForRegistration, isUnacceptedInvite, sweepLapsedInvitesAfterResponse } from "@/lib/operators/operators";
+import { cancelInviteForRegistration, isLapsedInvite, sweepLapsedInvitesAfterResponse } from "@/lib/operators/operators";
 import { getPrisma } from "@/lib/prisma";
 import { isUniqueConstraintError } from "@/lib/prismaErrors";
 import { checkRateLimit, getClientIp, refundRateLimit } from "@/lib/rate-limit";
@@ -70,10 +70,12 @@ async function register(data: RegisterRequest): Promise<Response> {
 
   sweepLapsedInvitesAfterResponse(prisma);
 
-  // QM-104: an address that has only an operator invite nobody accepted is not taken. Signing up
-  // cancels the invite (below, under the account's row lock); any other account answers 409.
+  // QM-104: an address whose only account is a lapsed operator invite is not taken. Signing up
+  // cancels that invite (below, decided again under the account's row lock). A live invite
+  // answers 409 like any account: sign-up doesn't verify the email, so it must not be able to
+  // cancel a clinic's invite that may still be accepted.
   const existing = await prisma.user.findUnique({ where: { email } });
-  if (existing && !isUnacceptedInvite(existing)) {
+  if (existing && !(await isLapsedInvite(prisma, existing, new Date()))) {
     return apiError(409, "EMAIL_EXISTS", "An account with this email already exists");
   }
 
@@ -81,7 +83,7 @@ async function register(data: RegisterRequest): Promise<Response> {
 
   try {
     const created = await prisma.$transaction(async (tx) => {
-      // The invitee set a password in the meantime: that account is theirs, and stays untouched.
+      // No longer a lapsed invite (a password was set or a new invite sent): it stays untouched.
       if (existing && !(await cancelInviteForRegistration(tx, existing.id, new Date()))) return null;
 
       const user = await tx.user.create({

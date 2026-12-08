@@ -13,17 +13,33 @@ import { sendEmail } from "../email/resend";
 import { isUniqueConstraintError } from "../prismaErrors";
 import { workingAssignmentWhere, workingOperatorsWhere } from "../queue/access";
 
+/** A set-password link that still works. */
+const usableLinkWhere = (now: Date) => ({ usedAt: null, expiresAt: { gt: now } }) satisfies Prisma.PasswordResetTokenWhereInput;
+
+async function hasUsableLink(db: Pick<Prisma.TransactionClient, "passwordResetToken">, userId: string, now: Date): Promise<boolean> {
+  return (await db.passwordResetToken.count({ where: { userId, ...usableLinkWhere(now) } })) > 0;
+}
+
 /**
  * QM-104: an invite nobody accepted holds the address for 72 hours and no longer. It has lapsed
- * once the account is still waiting for its first password and the last invite was sent at least
- * INVITE_TTL_MS ago (only a clinic's invite restarts that clock). A forgot-password link does not
- * extend it, or anyone could keep an invite alive by asking for links; one still open when the
- * invite lapses dies with the account, and the invitee can simply sign up.
+ * once the account is still waiting for its first password, the last invite was sent at least
+ * INVITE_TTL_MS ago (every invite restarts that clock), and no set-password link still works.
+ * The link condition matters for invites re-sent before `renewedInvite` existed: their
+ * pending-invite time is the first invite's, but their latest link may still be live.
  * A lapsed invite counts as no account: the clinic's list leaves it out, another clinic may
- * invite the address afresh, and `sweepLapsedInvites` deletes it.
+ * invite the address afresh, sign-up may take it, and `sweepLapsedInvites` deletes it.
  */
-export function inviteLapsed(invitedAt: Date | null, now: Date): boolean {
-  return invitedAt !== null && now.getTime() - invitedAt.getTime() >= INVITE_TTL_MS;
+export function inviteLapsed(invitedAt: Date | null, usableLink: boolean, now: Date): boolean {
+  return invitedAt !== null && !usableLink && now.getTime() - invitedAt.getTime() >= INVITE_TTL_MS;
+}
+
+/** The same test on an account read from the database, its links counted with `db`. */
+export async function isLapsedInvite(
+  db: Pick<Prisma.TransactionClient, "passwordResetToken">,
+  account: AccountState,
+  now: Date,
+): Promise<boolean> {
+  return isUnacceptedInvite(account) && inviteLapsed(account.pendingInviteAt, await hasUsableLink(db, account.id, now), now);
 }
 
 /** The user columns an operator row is built from; the token filter is "a link that still works". */
@@ -33,7 +49,7 @@ function operatorUserSelect(now: Date) {
     name: true,
     email: true,
     pendingInviteAt: true,
-    passwordResetTokens: { where: { usedAt: null, expiresAt: { gt: now } }, select: { id: true }, take: 1 },
+    passwordResetTokens: { where: usableLinkWhere(now), select: { id: true }, take: 1 },
   } satisfies Prisma.UserSelect;
 }
 
@@ -69,7 +85,7 @@ export async function listLocationOperators(
     orderBy: { user: { name: "asc" } },
   });
   return rows
-    .filter(({ user }) => !inviteLapsed(user.pendingInviteAt, now))
+    .filter(({ user }) => !inviteLapsed(user.pendingInviteAt, user.passwordResetTokens.length > 0, now))
     .map((row) => toOperatorDto(row.user));
 }
 
@@ -107,19 +123,20 @@ async function cancelInvite(
 }
 
 /**
- * Sign-up with an address that has only an unaccepted invite (QM-104): the invite is cancelled,
- * whenever that is, so the address's owner can register. Runs inside the sign-up transaction,
- * before the new account is created. Returns false when the address belongs to a real account
- * after all (the invitee set a password a moment ago, or it was never an invite): that account
- * is not touched, and sign-up answers that the email is taken.
+ * Sign-up with an address whose only account is a lapsed invite (QM-104): the invite is
+ * cancelled so the address's owner can register. A live invite is not: sign-up has no email
+ * verification, so letting it cancel one would let anyone disrupt a clinic's onboarding.
+ * Runs inside the sign-up transaction, before the new account is created, and decides under the
+ * account's row lock (the lock reset-password takes before it sets a password). Returns false
+ * when the account is not a lapsed invite there (the invitee set a password, a new invite was
+ * sent, or it was never an invite): it is not touched, and sign-up answers that the email is taken.
  */
 export async function cancelInviteForRegistration(tx: Prisma.TransactionClient, userId: string, now: Date): Promise<boolean> {
-  // The lock reset-password takes before it sets a password, so exactly one of the two wins.
   await lockUserRow(tx, userId);
   const account = await tx.user.findUnique({ where: { id: userId } });
   // Gone already (swept, or another sign-up): the address is free, or the create reports it taken.
   if (!account) return true;
-  if (!isUnacceptedInvite(account)) return false;
+  if (!(await isLapsedInvite(tx, account, now))) return false;
   await cancelInvite(tx, account, "ADDRESS_REGISTERED", now);
   return true;
 }
@@ -128,8 +145,7 @@ export async function cancelInviteForRegistration(tx: Prisma.TransactionClient, 
 async function cancelIfLapsed(tx: Prisma.TransactionClient, userId: string, now: Date): Promise<boolean> {
   await lockUserRow(tx, userId);
   const account = await tx.user.findUnique({ where: { id: userId } });
-  if (!account || !isUnacceptedInvite(account)) return false;
-  if (!inviteLapsed(account.pendingInviteAt, now)) return false;
+  if (!account || !(await isLapsedInvite(tx, account, now))) return false;
   await cancelInvite(tx, account, "LAPSED", now);
   return true;
 }
@@ -147,6 +163,7 @@ export async function sweepLapsedInvites(prisma: PrismaClient, now: Date = new D
       role: "OPERATOR",
       deletedAt: null,
       pendingInviteAt: { lte: new Date(now.getTime() - INVITE_TTL_MS) },
+      passwordResetTokens: { none: usableLinkWhere(now) },
     },
     select: { id: true },
     orderBy: { pendingInviteAt: "asc" },
@@ -185,17 +202,23 @@ let lastSweepAt = 0;
 
 /**
  * Runs `sweepLapsedInvites` once the response has gone out, at most every 10 minutes per API
- * process. Sign-up, invites and the operator list call it, so lapsed invites are deleted without
- * a cron job. Until a sweep reaches one, a lapsed invite already behaves as gone: sign-up and
- * other clinics' invites take the address, and the list leaves it out.
+ * process, then `eraseOldRefusedAddresses`. Sign-up, invites and the operator list call it, so
+ * both happen without a cron job, but only while those endpoints get traffic. Until a sweep
+ * reaches one, a lapsed invite already behaves as gone: sign-up and other clinics' invites take
+ * the address, and the list leaves it out.
  */
 export function sweepLapsedInvitesAfterResponse(prisma: PrismaClient): void {
   const now = Date.now();
   if (now - lastSweepAt < SWEEP_INTERVAL_MS) return;
   after(async () => {
+    // Separately, so a failed sweep doesn't skip the retention erasure.
     try {
       const cancelled = await sweepLapsedInvites(prisma);
       if (cancelled > 0) console.info(`[operators] deleted ${cancelled} lapsed operator invite(s)`);
+    } catch (err) {
+      Sentry.captureException(err);
+    }
+    try {
       await eraseOldRefusedAddresses(prisma);
     } catch (err) {
       Sentry.captureException(err);
@@ -215,7 +238,8 @@ export type InviteRefusalReason =
   | "FORBIDDEN"
   | "LOCATION_NOT_FOUND"
   | "RATE_LIMITED_OWNER"
-  | "RATE_LIMITED_ADDRESS";
+  | "RATE_LIMITED_ADDRESS"
+  | "RATE_LIMITED_ADDRESS_ALL_CLINICS";
 
 /**
  * Records a refused invite (QM-104): who tried, for which organization and location, and why.
@@ -354,8 +378,7 @@ export async function inviteOperator(
       // just invites again below (fresh link, same account).
       if (
         existing &&
-        isUnacceptedInvite(existing) &&
-        inviteLapsed(existing.pendingInviteAt, now) &&
+        (await isLapsedInvite(tx, existing, now)) &&
         (await operatorOwner(tx, existing)) !== organizationId
       ) {
         await cancelInvite(tx, existing, "LAPSED", now);

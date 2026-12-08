@@ -15,6 +15,7 @@ import { testDatabaseUrl } from "@/test/testDatabase";
 import {
   inviteOperator,
   listLocationOperators,
+  cancelInviteForRegistration,
   eraseOldRefusedAddresses,
   recordInviteRefusal,
   removeOperator,
@@ -422,11 +423,15 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
       await db.passwordResetToken.updateMany({ where: { userId }, data: { expiresAt: new Date(Date.now() - 1000) } });
     };
 
-    it("lets the address register while the invite is pending, deleting the invite, its link and its assignment", async () => {
+    it("answers sign-up with 409 while the invite is live, and once it lapsed deletes the invite, its link and its assignment", async () => {
       const email = address("registers");
       const { operator } = await invited("a", "a1", email);
       const token = lastToken();
 
+      expect(await register(email)).toBe(409);
+      expect(await listedAs("a1", email)).toBe("INVITE_PENDING");
+
+      await age(operator.id, HOURS_72);
       expect(await register(email)).toBe(201);
       const account = await db.user.findUniqueOrThrow({ where: { email } });
       expect(account).toMatchObject({ role: "USER", pendingInviteAt: null, operatorOrganizationId: null });
@@ -441,15 +446,45 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
       expect(invitedRow.metadata).toBeNull();
     });
 
-    it("gives the address to exactly one of sign-up and the invitee setting a password at the same moment", async () => {
-      const email = address("signup_race");
+    describe("sign-up's recheck under the lock", () => {
+      const recheck = (userId: string) => db.$transaction((tx) => cancelInviteForRegistration(tx, userId, new Date()));
+
+      it("refuses an account whose invitee set a password after sign-up first looked, and leaves it as it was", async () => {
+        const email = address("recheck_password");
+        const { operator } = await invited("a", "a1", email);
+        await age(operator.id, HOURS_72);
+        // Sign-up saw a lapsed invite; the invitee then set a password (pendingInviteAt cleared).
+        await upsertWithKnownPassword(db, { email, hash: "salt:hash", update: {}, create: { name: "Desk", role: "OPERATOR" } });
+        const before = await db.user.findUniqueOrThrow({ where: { id: operator.id } });
+
+        expect(await recheck(operator.id)).toBe(false);
+        expect(await db.user.findUniqueOrThrow({ where: { id: operator.id } })).toEqual(before);
+        expect(await db.locationOperator.count({ where: { userId: operator.id, isActive: true } })).toBe(1);
+      });
+
+      it("refuses an invite that is not lapsed (re-sent since sign-up looked), and leaves it as it was", async () => {
+        const email = address("recheck_live");
+        const { operator } = await invited("a", "a1", email);
+        const before = await db.user.findUniqueOrThrow({ where: { id: operator.id } });
+
+        expect(await recheck(operator.id)).toBe(false);
+        expect(await db.user.findUniqueOrThrow({ where: { id: operator.id } })).toEqual(before);
+        expect(await liveLinks(operator.id)).toBe(1);
+      });
+    });
+
+    it("never deletes an invite first sent long ago whose latest link still works", async () => {
+      const email = address("old_but_live");
       const { operator } = await invited("a", "a1", email);
-      const token = lastToken();
-      const [signUp, setPw] = await Promise.all([register(email), setPassword(token)]);
-      expect([`201 400`, `409 200`]).toContain(`${signUp} ${setPw}`);
-      const account = await db.user.findUniqueOrThrow({ where: { email } });
-      expect(account.role).toBe(setPw === 200 ? "OPERATOR" : "USER");
-      if (setPw === 200) expect(account.id).toBe(operator.id);
+      // As production can hold it after re-invites sent before renewals: 5 days old, link 1 hour old.
+      await db.user.update({ where: { id: operator.id }, data: { pendingInviteAt: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000) } });
+      await db.passwordResetToken.updateMany({ where: { userId: operator.id }, data: { createdAt: new Date(Date.now() - 60 * 60 * 1000) } });
+
+      while ((await sweepLapsedInvites(db)) > 0);
+      expect(await db.user.findUnique({ where: { id: operator.id } })).not.toBeNull();
+      expect(await listedAs("a1", email)).toBe("INVITE_PENDING");
+      expect(await register(email)).toBe(409);
+      expect(outcome(await invite("b", "b1", email))).toBe("OPERATOR_AT_ANOTHER_CLINIC");
     });
 
     it("lets another clinic invite the address once the first invite has lapsed", async () => {
@@ -466,7 +501,7 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
       expect(await listedAs("b1", email)).toBe("INVITE_PENDING");
     });
 
-    it("sweeps lapsed invites, even one with a forgot-password link, and not a recent one or an operator with a password", async () => {
+    it("sweeps only lapsed invites: not a recent one, one with a working link, or an operator with a password", async () => {
       const lapsed = (await invited("a", "a1", address("sweep_lapsed"))).operator;
       const recent = (await invited("a", "a1", address("sweep_recent"))).operator;
       const ownLink = (await invited("a", "a1", address("sweep_own_link"))).operator;
@@ -474,7 +509,7 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
       await setPassword(lastToken());
       await age(lapsed.id, HOURS_72 + 1000);
       await age(ownLink.id, HOURS_72 + 1000);
-      // Anyone can ask forgot-password for a link; it must not keep the invite alive.
+      // A link that still works (here one asked for on forgot-password) keeps the invite.
       await db.passwordResetToken.create({
         data: { userId: ownLink.id, tokenHash: `own_sweep_${run}`, expiresAt: new Date(Date.now() + 60_000) },
       });
@@ -482,7 +517,7 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
       // A real database may hold other lapsed invites; sweep until none is left.
       while ((await sweepLapsedInvites(db)) > 0);
       const left = await db.user.findMany({ where: { id: { in: [lapsed.id, recent.id, ownLink.id, active.id] } }, select: { id: true } });
-      expect(left.map((u) => u.id).sort()).toEqual([recent.id, active.id].sort());
+      expect(left.map((u) => u.id).sort()).toEqual([recent.id, ownLink.id, active.id].sort());
       expect(await register(address("sweep_lapsed"))).toBe(201);
     });
 
