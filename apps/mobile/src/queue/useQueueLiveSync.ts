@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AppState, Platform, type AppStateStatus } from "react-native";
 import type { ApiRequestInit } from "../api/apiFetch";
 import type { AccessLostOutcome } from "./accessLost";
-import { createLiveSync, type LiveRefresh, type QueueLiveSyncStatus } from "./liveSync";
+import { locationSetKey, runLiveSync, type LiveRefresh, type QueueLiveSyncStatus } from "./liveSync";
 import { onNetworkBack } from "./networkBack";
 
 export type { LiveRefresh, QueueLiveSyncStatus } from "./liveSync";
@@ -48,35 +48,36 @@ export function useQueueLiveSync({
   const [status, setStatus] = useState<QueueLiveSyncStatus>("idle");
 
   // The set of locations, not the array's identity, decides when the stream is reopened.
-  const locationKey = JSON.stringify(locationIds);
+  const locationKey = locationSetKey(locationIds);
 
   useEffect(() => {
     // Reset on every (re)subscription so a previous set's state never lingers.
     setStatus("idle");
     if (!enabled) return;
 
-    const sync = createLiveSync({
-      authFetch,
-      locationIds: [...locationIdsRef.current],
-      onRefresh: (refresh) => onRefreshRef.current(refresh),
-      onAccessLost: () => onAccessLostRef.current?.() ?? "retry",
-      onStatus: setStatus,
-      // Web fetch exposes readable streams; corrected once a response shows otherwise.
-      streamSupported: Platform.OS === "web",
-      pollIntervalMs,
-    });
-    sync.start();
-
-    const appState = AppState.addEventListener("change", (nextState: AppStateStatus) => {
-      if (nextState === "active") sync.wake("foreground");
-    });
-    const removeNetworkListener = onNetworkBack(() => sync.wake("online"));
-
-    return () => {
-      sync.stop();
-      appState.remove();
-      removeNetworkListener();
-    };
+    return runLiveSync(
+      {
+        authFetch,
+        locationIds: [...locationIdsRef.current],
+        onRefresh: (refresh) => onRefreshRef.current(refresh),
+        onAccessLost: () => onAccessLostRef.current?.() ?? "retry",
+        onStatus: setStatus,
+        // Browsers stream. Native does too with Expo's fetch, the global one in SDK 58, which
+        // answers on the response headers. The first response confirms it; a runtime that never
+        // answers is left to the periodic re-read.
+        streamSupported: Platform.OS === "web",
+        pollIntervalMs,
+      },
+      {
+        onForeground: (listener) => {
+          const subscription = AppState.addEventListener("change", (next: AppStateStatus) => {
+            if (next === "active") listener();
+          });
+          return () => subscription.remove();
+        },
+        onNetworkBack,
+      },
+    );
   }, [enabled, authFetch, locationKey, pollIntervalMs]);
 
   return status;

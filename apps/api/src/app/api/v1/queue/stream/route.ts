@@ -66,17 +66,15 @@ export async function GET(request: Request) {
   /** The first location: a staff stream's only one. */
   let locationId: string;
   if (!isStaff) {
-    // Each location gets the check a single one always got. One that is gone has no updates to
-    // send, so it is left out instead of costing the visitor the updates of the others.
-    const found = await Promise.all(
-      requested.map((id) =>
-        prisma.serviceLocation.findFirst({
-          where: { id, deletedAt: null },
-          select: { id: true },
-        }),
-      ),
-    );
-    locationIds = requested.filter((_, index) => found[index]);
+    // Each location gets the check a single one always got, in one query. One that is gone has
+    // no updates to send, so it is left out instead of costing the visitor the updates of the
+    // others. The order asked for is kept.
+    const found = await prisma.serviceLocation.findMany({
+      where: { id: { in: requested }, deletedAt: null },
+      select: { id: true },
+    });
+    const existing = new Set(found.map((location) => location.id));
+    locationIds = requested.filter((id) => existing.has(id));
     const firstFound = locationIds[0];
     if (firstFound === undefined) {
       return apiError(404, "LOCATION_NOT_FOUND", "Service location not found");

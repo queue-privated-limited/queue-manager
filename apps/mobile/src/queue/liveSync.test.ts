@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createLiveSync,
   frameLocationId,
+  locationSetKey,
   mergeRefresh,
   reconnectDelayMs,
   resolveLiveSyncStatus,
+  runLiveSync,
   streamFrameAction,
   streamPath,
   type LiveRefresh,
@@ -591,5 +593,186 @@ describe("createLiveSync", () => {
     expect(t.paths).toHaveLength(1);
     expect(t.refreshes).toEqual(["resync"]);
     expect(t.statuses).toEqual(["live"]);
+  });
+});
+
+// The native app. With Expo's fetch (the global one in SDK 58) a stream answers on its headers and
+// is read like a browser's. React Native's own fetch only answers when the response ends, which
+// for a stream is never.
+describe("a runtime not known to stream (native)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const neverAnswers = () => {
+    const signals: AbortSignal[] = [];
+    const authFetch = (_path: string, init?: { signal?: AbortSignal | null }) => {
+      if (init?.signal) signals.push(init.signal);
+      return new Promise<Response>(() => undefined);
+    };
+    return { signals, authFetch };
+  };
+
+  it("streams once the first response shows it can", async () => {
+    const t = setup({ streamSupported: false });
+    t.sync.start();
+    await settle();
+    expect(t.statuses).toEqual(["live"]);
+    t.streams[0]!.send("queue.updated", { locationId: "clinic_a" });
+    await settle();
+    expect(t.refreshes).toEqual(["resync", "event"]);
+    // Confirmed to stream, so a drop is a drop: it is retried, and shown as reconnecting.
+    t.streams[0]!.end();
+    await settle();
+    expect(t.statuses).toEqual(["live", "reconnecting"]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(t.paths).toHaveLength(2);
+    t.sync.stop();
+  });
+
+  it("stops opening streams when the first one is never answered, and polls instead", async () => {
+    const { signals, authFetch } = neverAnswers();
+    const t = setup({ streamSupported: false, authFetch });
+    t.sync.start();
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(signals).toHaveLength(1);
+    expect(signals[0]!.aborted).toBe(true);
+    expect(t.statuses).toEqual(["polling"]);
+
+    const before = t.refreshes.length;
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    // Ten minutes on: not one more stream, and the tickets re-read every 15 seconds.
+    expect(signals).toHaveLength(1);
+    expect(t.refreshes.length - before).toBe(40);
+    expect(t.statuses).toEqual(["polling"]);
+    t.sync.stop();
+  });
+
+  it("tries a stream once more each time the app comes back", async () => {
+    const { signals, authFetch } = neverAnswers();
+    const t = setup({ streamSupported: false, authFetch });
+    t.sync.start();
+    await vi.advanceTimersByTimeAsync(45_000);
+    t.sync.wake("foreground");
+    await settle();
+    expect(signals).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(signals).toHaveLength(2);
+    expect(signals[1]!.aborted).toBe(true);
+    t.sync.stop();
+  });
+});
+
+describe("a re-read that never settles", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("stops holding up the next one after a minute", async () => {
+    let calls = 0;
+    const t = setup({
+      onRefresh: () => {
+        calls += 1;
+        return calls === 1 ? new Promise<void>(() => undefined) : undefined;
+      },
+    });
+    t.sync.start();
+    await settle();
+    t.streams[0]!.send("queue.updated", { locationId: "clinic_a" });
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(calls).toBe(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(calls).toBe(2);
+    t.sync.stop();
+  });
+});
+
+describe("locationSetKey", () => {
+  // The hook reopens the stream when this key changes, and only then.
+  it("is the same for the same locations in a new array, and differs when the set changes", () => {
+    const ids = ["clinic_a", "clinic_b"];
+    expect(locationSetKey([...ids])).toBe(locationSetKey(ids));
+    expect(locationSetKey(["clinic_a"])).not.toBe(locationSetKey(ids));
+    expect(locationSetKey([])).not.toBe(locationSetKey(["clinic_a"]));
+  });
+});
+
+// What the hook does with a live sync: the wiring between the app's signals and `wake`.
+describe("runLiveSync", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  function run(overrides: Partial<LiveSyncOptions> = {}) {
+    const listeners = { foreground: new Set<() => void>(), online: new Set<() => void>() };
+    const listen = (set: Set<() => void>) => (listener: () => void) => {
+      set.add(listener);
+      return () => void set.delete(listener);
+    };
+    const paths: string[] = [];
+    const signals: AbortSignal[] = [];
+    const refreshes: RefreshCause[] = [];
+    const stop = runLiveSync(
+      {
+        authFetch: async (path, init) => {
+          paths.push(path);
+          if (init?.signal) signals.push(init.signal);
+          return fakeStream(init?.signal).response;
+        },
+        locationIds: ["clinic_a"],
+        onRefresh: (request) => void refreshes.push(request.cause),
+        onStatus: () => undefined,
+        streamSupported: true,
+        ...overrides,
+      },
+      { onForeground: listen(listeners.foreground), onNetworkBack: listen(listeners.online) },
+    );
+    const fire = (set: Set<() => void>) => [...set].forEach((listener) => listener());
+    return { stop, listeners, paths, signals, refreshes, fire };
+  }
+
+  it("opens the stream, and re-reads when the app comes back to the front", async () => {
+    const t = run();
+    await settle();
+    expect(t.paths).toEqual(["/queue/stream?locationId=clinic_a"]);
+    expect(t.refreshes).toEqual(["resync"]);
+    t.fire(t.listeners.foreground);
+    await settle();
+    expect(t.refreshes).toEqual(["resync", "resync"]);
+    expect(t.paths).toHaveLength(1);
+    t.stop();
+  });
+
+  it("replaces the stream when the network comes back", async () => {
+    const t = run();
+    await settle();
+    t.fire(t.listeners.online);
+    await settle();
+    expect(t.signals[0]!.aborted).toBe(true);
+    expect(t.paths).toHaveLength(2);
+    t.stop();
+  });
+
+  // QM-91: signed in with nothing to listen to still catches up on coming back.
+  it("with no location opens nothing, and still re-reads on coming back", async () => {
+    const t = run({ locationIds: [] });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(t.paths).toEqual([]);
+    expect(t.refreshes).toEqual([]);
+    t.fire(t.listeners.foreground);
+    await settle();
+    expect(t.refreshes).toEqual(["resync"]);
+    t.stop();
+  });
+
+  it("ends everything on stop: the stream, the timers and both listeners", async () => {
+    const t = run();
+    await settle();
+    expect(t.listeners.foreground.size).toBe(1);
+    expect(t.listeners.online.size).toBe(1);
+    t.stop();
+    expect(t.signals[0]!.aborted).toBe(true);
+    expect(t.listeners.foreground.size).toBe(0);
+    expect(t.listeners.online.size).toBe(0);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(t.paths).toHaveLength(1);
+    expect(t.refreshes).toEqual(["resync"]);
   });
 });

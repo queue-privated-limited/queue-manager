@@ -282,7 +282,15 @@ export function QueueUserView() {
           <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
             {error.message}
           </Text>
-          <Button label="Try again" variant="secondary" onPress={() => void loadData()} />
+          <Button
+            label="Try again"
+            variant="secondary"
+            onPress={() => {
+              // A failed join or leave is not cleared by a load, so the tap clears it.
+              setError(null);
+              void loadData();
+            }}
+          />
         </View>
       ) : null}
 

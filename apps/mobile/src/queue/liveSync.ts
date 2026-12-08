@@ -55,6 +55,11 @@ const QUIET_ON_WAKE_MS = 30_000;
 const PENDING_ON_WAKE_MS = 5_000;
 /** A stream that lasted this long was healthy, so the next drop starts the waits over. */
 const HEALTHY_STREAM_MS = 10_000;
+/**
+ * A re-read that has not settled after this long no longer holds up the next one. The app's
+ * requests all have a deadline well inside it (QM-70), so this only matters if a loader hangs.
+ */
+const REFRESH_STALL_MS = 60_000;
 
 /**
  * How long to wait before reconnecting. A network that went away (airplane mode, a tunnel) comes
@@ -169,6 +174,14 @@ export function createLiveSync(options: LiveSyncOptions): LiveSync {
   let lastHeardAt = 0;
   /** When the connection in use became live; null while it has not answered, or there is none. */
   let liveSince: number | null = null;
+  /**
+   * True once a response on this runtime gave a readable stream. Until then, on a runtime not
+   * known to stream, a connection that never answers is read as "can't stream" (React Native's
+   * own fetch only answers when the response ends), not as a network fault.
+   */
+  let streamConfirmed = false;
+  /** Streaming was given up after an unanswered connection; coming back to the app tries once more. */
+  let gaveUpUnanswered = false;
   let refreshing = false;
   let queued: LiveRefresh | null = null;
 
@@ -202,13 +215,20 @@ export function createLiveSync(options: LiveSyncOptions): LiveSync {
     }
     refreshing = true;
     recheckTimer = clear(recheckTimer);
+    let settled = false;
     const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(stall);
+      if (stopped) return;
       refreshing = false;
       const next = queued;
       queued = null;
       if (next) refresh(next);
       else scheduleRecheck();
     };
+    // A loader that never settles must not end the periodic re-read for good.
+    const stall = setTimeout(done, REFRESH_STALL_MS);
     // The screen's loader shows its own failures; whether it worked or not, the next one may run.
     Promise.resolve()
       .then(() => onRefresh(request))
@@ -242,6 +262,15 @@ export function createLiveSync(options: LiveSyncOptions): LiveSync {
     silenceTimer = setTimeout(() => {
       if (stopped || controller !== own) return;
       own.abort();
+      if (liveSince === null && !streamConfirmed && !options.streamSupported) {
+        // No answer at all, on a runtime never seen to stream: opening another would only be
+        // abandoned the same way, so the periodic re-read carries on alone.
+        controller = null;
+        streamSupported = false;
+        gaveUpUnanswered = true;
+        report("polling");
+        return;
+      }
       retryLater(false);
     }, silenceMs);
   }
@@ -266,6 +295,7 @@ export function createLiveSync(options: LiveSyncOptions): LiveSync {
     reconnectTimer = clear(reconnectTimer);
     controller?.abort();
     liveSince = null;
+    gaveUpUnanswered = false;
     if (stopped) return;
     const own = new AbortController();
     controller = own;
@@ -312,6 +342,7 @@ export function createLiveSync(options: LiveSyncOptions): LiveSync {
       }
 
       streamSupported = true;
+      streamConfirmed = true;
       liveSince = lastHeardAt = Date.now();
       report("live");
       // Whatever changed while no stream was listening.
@@ -368,6 +399,8 @@ export function createLiveSync(options: LiveSyncOptions): LiveSync {
       if (stopped) return;
       refresh({ cause: "resync" });
       if (!hasStream) return;
+      // A stream that then connects re-reads once more, on purpose: what changed between this
+      // read and the new stream listening would otherwise be missed.
       const now = Date.now();
       // Reconnect now when the stream is waiting to be retried, when the network just came back
       // (a connection from before may be dead without showing it), when a live stream has gone
@@ -376,11 +409,39 @@ export function createLiveSync(options: LiveSyncOptions): LiveSync {
       const waiting = reconnectTimer !== null;
       const quiet = liveSince !== null && now - lastHeardAt > QUIET_ON_WAKE_MS;
       const unanswered = controller !== null && liveSince === null && now - connectStartedAt > PENDING_ON_WAKE_MS;
-      if (waiting || reason === "online" || quiet || unanswered) {
+      // After giving up on a runtime that never answered, each return to the app tries once more.
+      if (waiting || reason === "online" || quiet || unanswered || gaveUpUnanswered) {
         attempt = 0;
         void connect();
       }
     },
     stop,
+  };
+}
+
+/** The same locations in the same order give the same key, so a new array of the same ids changes nothing. */
+export function locationSetKey(locationIds: readonly string[]): string {
+  return JSON.stringify(locationIds);
+}
+
+/** Where the app learns it is in front again and that the network is back. Each returns its remover. */
+export interface LiveSyncSignals {
+  onForeground(listener: () => void): () => void;
+  onNetworkBack(listener: () => void): () => void;
+}
+
+/**
+ * Starts a live sync and wakes it on those signals. Returns the function that ends all of it:
+ * the stream, the timers and both listeners.
+ */
+export function runLiveSync(options: LiveSyncOptions, signals: LiveSyncSignals): () => void {
+  const sync = createLiveSync(options);
+  sync.start();
+  const removeForeground = signals.onForeground(() => sync.wake("foreground"));
+  const removeNetworkBack = signals.onNetworkBack(() => sync.wake("online"));
+  return () => {
+    sync.stop();
+    removeForeground();
+    removeNetworkBack();
   };
 }

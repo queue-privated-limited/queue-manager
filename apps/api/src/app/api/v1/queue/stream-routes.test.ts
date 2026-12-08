@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QUEUE_STREAM_MAX_LOCATIONS } from "@qm/shared";
 import { signAccessToken } from "@/lib/auth/jwt";
 import * as prismaModule from "@/lib/prisma";
-import { publishQueueUpdate } from "@/lib/queue/events";
+import { publishQueueUpdate, queueUpdateListenerCount } from "@/lib/queue/events";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { GET as streamGet } from "./stream/route";
 
@@ -80,7 +80,7 @@ describe("GET /api/v1/queue/stream (SSE)", () => {
 
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
       serviceLocation: {
-        findFirst: vi.fn().mockResolvedValue(null),
+        findMany: vi.fn().mockResolvedValue([]),
       },
     } as unknown as ReturnType<typeof prismaModule.getPrisma>);
 
@@ -101,7 +101,7 @@ describe("GET /api/v1/queue/stream (SSE)", () => {
 
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
       serviceLocation: {
-        findFirst: vi.fn().mockResolvedValue({ id: "loc_1" }),
+        findMany: vi.fn().mockResolvedValue([{ id: "loc_1" }]),
       },
     } as unknown as ReturnType<typeof prismaModule.getPrisma>);
 
@@ -219,15 +219,16 @@ describe("GET /api/v1/queue/stream (SSE)", () => {
   // QM-90: a visitor holds tickets at several clinics, and one stream carries all of them.
   describe("several locations in one visitor stream", () => {
     const visitor = () => signAccessToken({ sub: "u_1", email: "user@example.com", role: "USER" });
-    /** Only these locations exist. */
-    const mockLocations = (...existing: string[]) =>
+    /** Only these locations exist. Returns the lookup, which answers in the database's order, not the request's. */
+    const mockLocations = (...existing: string[]) => {
+      const findMany = vi.fn(async ({ where }: { where: { id: { in: string[] }; deletedAt: null } }) =>
+        existing.filter((id) => where.id.in.includes(id)).map((id) => ({ id })),
+      );
       vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
-        serviceLocation: {
-          findFirst: vi.fn(async ({ where }: { where: { id: string } }) =>
-            existing.includes(where.id) ? { id: where.id } : null,
-          ),
-        },
+        serviceLocation: { findMany },
       } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+      return findMany;
+    };
     const open = (query: string, token: string, signal?: AbortSignal) =>
       streamGet(
         new Request(`http://localhost/api/v1/queue/stream?${query}`, {
@@ -263,6 +264,42 @@ describe("GET /api/v1/queue/stream (SSE)", () => {
       controller.abort();
       await reader.cancel();
     });
+
+    it("checks every location in one query, leaves deleted ones out and keeps the order asked for", async () => {
+      const findMany = mockLocations("loc_a", "loc_b", "loc_c");
+      const { token } = await visitor();
+      const controller = new AbortController();
+      const res = await open("locationId=loc_c&locationId=loc_a", token, controller.signal);
+      const reader = res.body!.getReader();
+      expect(new TextDecoder().decode((await reader.read()).value)).toContain('"locationIds":["loc_c","loc_a"]');
+      expect(findMany).toHaveBeenCalledTimes(1);
+      expect(findMany).toHaveBeenCalledWith({
+        where: { id: { in: ["loc_c", "loc_a"] }, deletedAt: null },
+        select: { id: true },
+      });
+      controller.abort();
+      await reader.cancel();
+    });
+
+    it.each(["the request is aborted", "the reader cancels"] as const)(
+      "stops listening to every location when %s",
+      async (how) => {
+        mockLocations("loc_a", "loc_b");
+        const { token } = await visitor();
+        const controller = new AbortController();
+        const res = await open("locationId=loc_a&locationId=loc_b", token, controller.signal);
+        const reader = res.body!.getReader();
+        await reader.read();
+        expect(queueUpdateListenerCount("loc_a")).toBe(1);
+        expect(queueUpdateListenerCount("loc_b")).toBe(1);
+
+        if (how === "the request is aborted") controller.abort();
+        else await reader.cancel();
+        expect(queueUpdateListenerCount("loc_a")).toBe(0);
+        expect(queueUpdateListenerCount("loc_b")).toBe(0);
+        if (how === "the request is aborted") await reader.cancel();
+      },
+    );
 
     it("leaves out a location that no longer exists, and is 404 only when none exists", async () => {
       mockLocations("loc_a");
