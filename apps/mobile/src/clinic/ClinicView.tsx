@@ -236,7 +236,8 @@ const styles = StyleSheet.create({
   panel: { backgroundColor: colors.surface, borderRadius: radius.panel, padding: space.l, gap: space.l },
   sectionTitle: { fontFamily: fonts.semibold, fontSize: type.title, color: colors.ink },
   lead: { fontFamily: fonts.body, fontSize: type.body, lineHeight: 24, color: colors.muted },
-  cardHeader: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: space.m },
+  // Wraps so a long clinic name takes the full width and Edit moves below it, instead of the name breaking mid-word.
+  cardHeader: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", justifyContent: "space-between", gap: space.m },
   cardTitle: { flexShrink: 1, gap: space.xs },
   meta: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
   switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.m, minHeight: 44 },

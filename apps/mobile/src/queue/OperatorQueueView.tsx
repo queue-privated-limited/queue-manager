@@ -774,11 +774,15 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                   <Numeral size={36} style={styles.rowToken}>
                     {entry.tokenNumber}
                   </Numeral>
+                  {/* The pill sits under the name, not beside it: beside it, a long name on a phone was squeezed
+                      into a narrow column and broke mid-word (QM-99). */}
                   <View style={styles.rowText}>
                     <Text style={styles.rowName}>{entry.patientName}</Text>
-                    <Text style={styles.rowMeta}>{details}</Text>
+                    <View style={styles.rowMetaLine}>
+                      <Text style={styles.rowMeta}>{details}</Text>
+                      <StatusPill status={entry.status} />
+                    </View>
                   </View>
-                  <StatusPill status={entry.status} />
                 </View>
                 {entry.status === "IN_PROGRESS" ? (
                   <TextField
@@ -875,6 +879,9 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                           : "Missed over 30 minutes ago: gets a new token at the end"}
                       </Text>
                     </View>
+                  </View>
+                  {/* Below the name, like the queue rows' actions, so the name keeps the full row width. */}
+                  <View style={styles.actions}>
                     <Button
                       label={label}
                       accessibilityLabel={`${label}: token ${m.tokenNumber}`}
@@ -1106,9 +1113,10 @@ const styles = StyleSheet.create({
   rowDivider: { borderTopWidth: 1, borderTopColor: colors.line },
   rowTop: { flexDirection: "row", alignItems: "center", gap: space.m },
   rowToken: { minWidth: 44, textAlign: "center" },
-  rowText: { flex: 1, gap: 2 },
+  rowText: { flex: 1, minWidth: 0, gap: 2 },
   rowName: { fontFamily: fonts.semibold, fontSize: type.body, color: colors.ink },
   rowMeta: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
+  rowMetaLine: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.s, rowGap: space.xs },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: space.s },
   fieldLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink },
   choiceGroup: { gap: space.xs },
