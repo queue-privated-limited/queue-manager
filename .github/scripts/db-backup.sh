@@ -114,10 +114,8 @@ server_major() {
   major_from_version_num "${num}"
 }
 
-# pg_dump refuses a server newer than itself, and the runner's client is whatever Ubuntu ships,
-# so install the client of the server's major from the PostgreSQL project's apt repository.
 # age from its official release, pinned by checksum: Ubuntu 24.04's age (1.1) can't encrypt to the
-# post-quantum keys (age1pq...) that age-keygen makes by default since 1.3.
+# post-quantum keys (age1pq..., added in age 1.3) that age-keygen makes by default since 1.4.
 AGE_VERSION=v1.4.0
 AGE_SHA256=63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd
 
@@ -127,11 +125,13 @@ install_age() {
     "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz" \
     || fail "Could not download age ${AGE_VERSION}."
   echo "${AGE_SHA256}  ${tgz}" | sha256sum -c --quiet - || fail "age ${AGE_VERSION} download does not match its pinned checksum."
-  sudo tar -xzf "${tgz}" -C /usr/local/bin --strip-components=1 age/age
+  sudo tar -xzf "${tgz}" -C /usr/local/bin --strip-components=1 --no-same-owner age/age
   rm -f "${tgz}"
   [ "$(/usr/local/bin/age --version)" = "${AGE_VERSION}" ] || fail "Installed age is not ${AGE_VERSION}."
 }
 
+# pg_dump refuses a server newer than itself, and the runner's client is whatever Ubuntu ships,
+# so install the client of the server's major from the PostgreSQL project's apt repository.
 install_tools() {
   local major="$1"
   export DEBIAN_FRONTEND=noninteractive

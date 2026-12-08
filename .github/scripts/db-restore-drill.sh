@@ -34,6 +34,10 @@ check_env() {
   for tool in aws age docker; do
     command -v "${tool}" > /dev/null || fail "${tool} is not installed."
   done
+  # Post-quantum identities (AGE-SECRET-KEY-PQ-...) need age 1.3 or newer.
+  case "$(age --version)" in
+    v0.* | v1.[0-2].* | v1.[0-2]) fail "age $(age --version) is too old for the backup key; install 1.3 or newer (brew upgrade age)." ;;
+  esac
   [ -r "${AGE_KEY_FILE}" ] || fail "No age private key at ${AGE_KEY_FILE} (set BACKUP_AGE_KEY_FILE)."
 }
 
