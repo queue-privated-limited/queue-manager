@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-09
+
 ### Added
 - **Error-tracking check (`QM-66`)**: `POST /api/v1/health/error-test` throws on purpose so a deploy can prove errors reach Sentry. It is off unless `SENTRY_TEST_TOKEN` is set and the caller sends the same value.
 - **Clinic tab and Close day (`QM-67`)**:
@@ -16,7 +18,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Clinic search and paging (`QM-86`)**:
   - Visitors can search clinics by name or by a word in the address, and load more with "Show more clinics", so every listed clinic can be found and joined (before, only the 20 newest were shown).
   - `GET /api/v1/locations` takes `q` and `cursor`, returns `hasMore` and `nextCursor`, lists by name, and applies the open filter before the page limit so pages are full. It is limited to 600 requests a minute per IP address.
-
 - **Nightly off-site database backups (`QM-79`)**: every night at 02:00 IST a workflow dumps the production database with the `pg_dump` of the server's own major version, encrypts it with `age` (v1.4.0, pinned) to a post-quantum key kept offline, and uploads it to a Backblaze B2 bucket, where Object Lock keeps each copy for 30 days and a lifecycle rule removes it after 31. Each upload is read back and checked. A failed run emails the owner and an optional heartbeat catches a run that never started. `.github/scripts/db-restore-drill.sh` restores the newest backup into a throwaway container for the monthly restore drill.
 - **Desk keyboard shortcuts and a new-arrival chime (`QM-73`)**:
   - On the web, the desk takes single keys: `N` call next, `S` start, `C` complete, `X` no-show, `U` undo, `W` walk-in Name field, `R` refresh, `M` mute the chime and `?` for the list. Keys are ignored while typing in a field and with Ctrl, Cmd or Alt held. Remove has no key and still asks first.
@@ -28,6 +29,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The API image no longer contains source map files, and with tracing off the Sentry SDK no longer hooks module loading. Sentry events name stack frames relative to the build output and carry a `turbopack` tag and the installed package list (`QM-105`).
 - `POST /api/v1/auth/invite-operator` no longer takes `temporaryPassword` and returns `{ operator, locationId, outcome }` (`QM-67`).
 - `GET /api/v1/queue/live` also returns `serverTime`, the server's time when the read began. The desk's new-arrival chime uses it to tell a visitor who just joined from an entry that was already there (`QM-73`).
+
+- **Requests time out, and turn alerts no longer slow the desk (`QM-70`)**:
+  - The app's requests had no time limit, so the first one after the server had idled was a silent spinner. Reads now wait up to 20 seconds and are retried twice; writes wait up to 45 seconds and are sent once. While any request has waited more than 4 seconds, every screen shows "Waking up the server".
+  - Join, walk-in, call next, status changes and cancel used to wait while SMS, WhatsApp and push alerts were sent one after another. Alerts are now sent after the response, all at once, and a failed send is reported to Sentry.
+- **Production deploys only on version tags (`QM-87`, `QM-101`)**: a merge to `main` deploys the development environment only. Pushing a `vX.Y.Z` tag on `main` releases that commit to production after the same checks CI runs, including the database-backed tests. Both web builds serve `/version.json` so a deploy can be confirmed by commit.
 
 ### Fixed
 - **Sign-up errors and email probing (`QM-76`)**:
@@ -53,6 +59,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - `GET /api/v1/health/ready` returns 503 with `"schema": "behind"` when the database has not had every migration the running build was shipped with, and reports `"schema": "current"` when it has. A database that is ahead of the code still counts as ready.
   - A production release now waits for `/health/ready` before it deploys the web app, and needs a new secret, `PRODUCTION_BRANCH_DEPLOY_KEY`, kept in a `production` GitHub environment that only version tags can use. The two jobs that read it run no dependency code.
   - The deployment guide says how to change a production environment variable without shipping other code, and what each dashboard button deploys.
+
+### Security
+- **Content-Security-Policy and HSTS on the web app (`QM-78`)**: the web app only loads its own scripts, fonts and images and only talks to its own API. Inline scripts and `eval` are blocked. Browsers are told to use HTTPS only.
 
 ## [0.6.0] - 2026-12-07
 
