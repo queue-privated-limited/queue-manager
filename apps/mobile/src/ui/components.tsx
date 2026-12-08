@@ -1,4 +1,13 @@
-import { useContext, useState, type ComponentRef, type ReactNode, type Ref } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+  type Ref,
+} from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -19,6 +28,19 @@ import type { QueueStatus } from "@qm/shared";
 import { statusPill } from "./statusPill";
 import { colors, fonts, radius, space, touchTarget, type } from "./theme";
 import { CONTENT_MAX_WIDTH, WIDE_MAX_WIDTH } from "./layout";
+import { revealScrollY } from "./reveal";
+
+/** Scrolls the current Screen so a block that just appeared is fully visible (QM-97). */
+type Reveal = (node: ComponentRef<typeof View> | null) => void;
+const RevealContext = createContext<Reveal>(() => undefined);
+
+/**
+ * For a block that opens in place, such as an inline confirmation: call the returned function
+ * from the block's onLayout with its ref, and the screen scrolls just enough to show all of it.
+ */
+export function useRevealInScreen(): Reveal {
+  return useContext(RevealContext);
+}
 
 /**
  * Page scaffold: paper ground, a centred column, scrolls when content is tall.
@@ -35,15 +57,51 @@ export function Screen({
 }) {
   // Height of the navigation header above this screen, or 0 outside a navigator.
   const headerHeight = useContext(HeaderHeightContext) ?? 0;
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const scrollY = useRef(0);
+  const viewportHeight = useRef(0);
+  const reveal = useCallback<Reveal>((node) => {
+    if (!node) return;
+    if (Platform.OS === "web") {
+      // react-native-web renders a View as a DOM element.
+      (node as unknown as { scrollIntoView?: (options: object) => void }).scrollIntoView?.({
+        block: "nearest",
+        behavior: "smooth",
+      });
+      return;
+    }
+    const content = scrollRef.current?.getInnerViewRef();
+    if (!content) return;
+    node.measureLayout(
+      content,
+      (_x: number, top: number, _width: number, height: number) => {
+        const y = revealScrollY(
+          { top, height },
+          { scrollY: scrollY.current, viewportHeight: viewportHeight.current },
+          space.l,
+        );
+        if (y !== null) scrollRef.current?.scrollTo({ y, animated: true });
+      },
+      () => undefined,
+    );
+  }, []);
   const scroll = (
     // "handled": on native, a tap on a button while the keyboard is open reaches the button
     // instead of only dismissing the keyboard.
     <ScrollView
+      ref={scrollRef}
       style={styles.screen}
       contentContainerStyle={[styles.screenContent, { maxWidth: wide ? WIDE_MAX_WIDTH : CONTENT_MAX_WIDTH }, style]}
       keyboardShouldPersistTaps="handled"
+      onScroll={(e) => {
+        scrollY.current = e.nativeEvent.contentOffset.y;
+      }}
+      scrollEventThrottle={32}
+      onLayout={(e) => {
+        viewportHeight.current = e.nativeEvent.layout.height;
+      }}
     >
-      {children}
+      <RevealContext.Provider value={reveal}>{children}</RevealContext.Provider>
     </ScrollView>
   );
   if (Platform.OS === "web") return scroll;
