@@ -17,7 +17,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Visitors can search clinics by name or by a word in the address, and load more with "Show more clinics", so every listed clinic can be found and joined (before, only the 20 newest were shown).
   - `GET /api/v1/locations` takes `q` and `cursor`, returns `hasMore` and `nextCursor`, lists by name, and applies the open filter before the page limit so pages are full. It is limited to 600 requests a minute per IP address.
 
+- **Readable stack traces in Sentry (`QM-105`)**: the API's image build uploads its source maps to Sentry, so an error shows the TypeScript file, line and code instead of a minified bundle. The upload needs a Sentry organization token in a Render secret file named `SENTRY_AUTH_TOKEN`; a build without it only skips the upload.
+
 ### Changed
+- The API image no longer contains source map files, and with tracing off the Sentry SDK no longer hooks module loading. Sentry events name stack frames relative to the build output and carry a `turbopack` tag and the installed package list (`QM-105`).
 - `POST /api/v1/auth/invite-operator` no longer takes `temporaryPassword` and returns `{ operator, locationId, outcome }` (`QM-67`).
 
 ### Fixed
