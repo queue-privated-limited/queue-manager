@@ -24,7 +24,8 @@ RUN npm run db:generate --workspace=@qm/api
 ARG SENTRY_ORG=q-private-limited
 ARG SENTRY_PROJECT=queue-manager-api
 ARG SENTRY_URL=https://de.sentry.io
-# The commit being deployed, which the running API reports as its release.
+# The commit being deployed, which the running API reports as its release. Declaring it before the
+# build step is deliberate: every new commit rebuilds and uploads, even a docs-only one.
 ARG RENDER_GIT_COMMIT
 # The token is a secret mount (on Render: a secret file named SENTRY_AUTH_TOKEN). It exists only
 # while this instruction runs and is in no image layer, unlike a build argument.

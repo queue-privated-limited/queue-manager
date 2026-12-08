@@ -11,6 +11,9 @@ const ANNOUNCED = "QM_SENTRY_BUILD_ANNOUNCED";
  * apps/api/Dockerfile). Without it (CI, local builds) the build is the same, minus the upload.
  * Organization, project and host come from SENTRY_ORG, SENTRY_PROJECT and SENTRY_URL, which the
  * Dockerfile sets.
+ *
+ * Writes to the env it is given (process.env by default): SENTRY_CLI_NO_TELEMETRY when uploading,
+ * and a marker so the summary line is printed once per build.
  */
 export function sentryBuildOptions(env: Record<string, string | undefined> = process.env): SentryBuildOptions {
   const authToken = env.SENTRY_AUTH_TOKEN?.trim() || undefined;
