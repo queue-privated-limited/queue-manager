@@ -28,7 +28,10 @@ export type QueueLiveSyncStatus = "idle" | "live" | "polling" | "reconnecting";
  * - `resync`: nothing said so. This is a catch-up or the periodic check, so it should re-read only
  *   what the stream stands for.
  */
-export type LiveRefresh = { cause: "event"; locationIds: readonly string[] } | { cause: "resync" };
+export type LiveRefresh =
+  /** `catchUp`: a resync was merged into this event, so it may also show changes nothing announced. */
+  | { cause: "event"; locationIds: readonly string[]; catchUp?: true }
+  | { cause: "resync" };
 
 export const LIVE_SYNC_DEFAULTS = {
   /** The periodic re-read while the stream is not live. */
@@ -120,11 +123,17 @@ export function streamPath(locationIds: readonly string[]): string {
   return `/queue/stream?${locationIds.map((id) => `locationId=${encodeURIComponent(id)}`).join("&")}`;
 }
 
-/** Refreshes asked for while one is running become one: an event outranks a resync, and events add up. */
+/**
+ * Refreshes asked for while one is running become one: an event outranks a resync, and events add
+ * up. An event that absorbed a resync is marked `catchUp`, so the screen can tell its re-read also
+ * picks up what changed while nothing was listening (QM-73: no chime for those).
+ */
 export function mergeRefresh(a: LiveRefresh | null, b: LiveRefresh): LiveRefresh {
-  if (!a || a.cause === "resync") return b.cause === "event" ? b : (a ?? b);
-  if (b.cause === "resync") return a;
-  return { cause: "event", locationIds: [...new Set([...a.locationIds, ...b.locationIds])] };
+  if (!a) return b;
+  if (a.cause === "resync") return b.cause === "event" ? { ...b, catchUp: true } : a;
+  if (b.cause === "resync") return { ...a, catchUp: true };
+  const locationIds = [...new Set([...a.locationIds, ...b.locationIds])];
+  return a.catchUp || b.catchUp ? { cause: "event", locationIds, catchUp: true } : { cause: "event", locationIds };
 }
 
 export interface LiveSyncOptions {

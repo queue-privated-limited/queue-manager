@@ -83,12 +83,19 @@ describe("mergeRefresh", () => {
   it("lets an event outrank a resync, whichever came first", () => {
     expect(mergeRefresh(null, resync)).toEqual(resync);
     expect(mergeRefresh(resync, resync)).toEqual(resync);
-    expect(mergeRefresh(resync, event("a"))).toEqual(event("a"));
-    expect(mergeRefresh(event("a"), resync)).toEqual(event("a"));
+    expect(mergeRefresh(null, event("a"))).toEqual(event("a"));
+    expect(mergeRefresh(resync, event("a"))).toEqual({ ...event("a"), catchUp: true });
+    expect(mergeRefresh(event("a"), resync)).toEqual({ ...event("a"), catchUp: true });
   });
 
   it("adds up the locations of several events, each once", () => {
     expect(mergeRefresh(event("a"), event("b", "a"))).toEqual(event("a", "b"));
+  });
+
+  // QM-73: the desk chimes for an event, but not for what a catch-up re-read finds.
+  it("keeps the mark of an absorbed resync through later events", () => {
+    const merged = mergeRefresh(mergeRefresh(resync, event("a")), event("b"));
+    expect(merged).toEqual({ cause: "event", locationIds: ["a", "b"], catchUp: true });
   });
 });
 
@@ -508,8 +515,8 @@ describe("createLiveSync", () => {
 
       finish.shift()!();
       await settle();
-      // One re-read for all three, and it still says which clinics changed.
-      expect(asked.slice(1)).toEqual([{ cause: "event", locationIds: ["clinic_a", "clinic_b"] }]);
+      // One re-read for all three, and it still says which clinics changed, and that it is also a catch-up.
+      expect(asked.slice(1)).toEqual([{ cause: "event", locationIds: ["clinic_a", "clinic_b"], catchUp: true }]);
       finish.shift()!();
       await settle();
       expect(asked).toHaveLength(2);

@@ -62,6 +62,33 @@ The layout is mobile-first and stays usable from 360px up to wide desktop screen
 - **Sizing:** targets are at least 44×44px; colour contrast meets WCAG AA.
 - **Page titles:** each route sets `document.title`, e.g. "Login · Queue Manager".
 
+### Desk keyboard shortcuts and new-arrival chime (`QM-73`)
+
+On the web, the staff desk takes single-key shortcuts. A key does what its button does, and nothing when that button is missing or busy; `N`, `S`, `C`, `X` and `U` do nothing while one of the desk's own requests is in flight, so a double press never calls twice.
+
+| Key | Action |
+| :--- | :--- |
+| `N` | Call next |
+| `S` | Start the lowest waiting token |
+| `C` | Complete the token being served (the one on the board) |
+| `X` | Mark the token on the board as no-show; Undo is offered as for the button |
+| `U` | Undo the last action while its Undo bar is showing |
+| `W` | Move focus to the walk-in Name field |
+| `R` | Refresh the queue |
+| `M` | Turn the new-arrival chime off or on |
+| `?` | Show or hide the shortcut list |
+| `Esc` | Close the shortcut list, or cancel a pending Remove |
+
+- **When keys are ignored:** while focus is in a text field, text area, select or editable element (Esc still works there), with Ctrl, Cmd or Alt held, and on a held-down key. Remove has no key, so it always asks first. `/`, `'`, F6, Space and Enter are left to the browser and screen readers.
+- **Shortcut list:** "Keyboard shortcuts (?)" in the Live queue header opens the same list as `?`. It is a dialog; focus moves to Close and returns to the button when it closes.
+- **Turning shortcuts off (WCAG 2.1.4):** the list has a "Keyboard shortcuts on" switch, remembered in the browser. While off, only Esc works.
+- **Esc in a field:** closes the list but leaves focus in the field.
+- **Screen readers:** each keyed action is announced politely, e.g. "Calling the next token.", "No one is waiting.", "Nothing to undo."; Start, Complete and No-show are announced with their Undo offer.
+- **New-arrival chime:** a short two-note tone (Web Audio, no sound file) and a polite announcement "New visitor: token N" when a visitor joins this desk's location. It plays for an entry that is waiting (Waiting, or already Notified: a visitor who joins near the front is notified at once) and that this desk had not seen at this location, in the queue or under "Missed today", once a live update from the server says the queue changed. If the desk reloads the queue itself (an action, Refresh) before that update's re-read lands, the desk's reload still chimes for the visitor. It does not play on the first load, after switching location, on a catch-up re-read (reconnecting, returning to the tab, the periodic check), for a visitor brought back from "Missed today", for an entry created before the desk's first read at the location (`serverTime` from `GET /queue/live`, so the device clock plays no part), or for the desk's own walk-ins, and it stays quiet while the desk's own walk-in is in flight and for 2 seconds after (the stream's update can arrive before the desk knows the new entry). A live update that was merged with a catch-up re-read counts as a catch-up.
+- **Sound needs a click first:** browsers allow audio only after a click or key press on the page; until then the chime is silent and the announcement still happens.
+- **Muting:** `M` or the "Chime when a visitor joins" switch in the shortcut list. The choice is remembered in the browser (`localStorage`); if storage is blocked, the chime starts on and a mute lasts for the page view.
+- **Native app:** no shortcuts and no chime; the announcement is made there too.
+
 ## 5. Web-Specific Notes
 
 - **Sessions (ADR-003, `QM-60`):** a browser reload keeps the user signed in (refresh token in the tab's `sessionStorage`), while closing the tab ends the session. Sessions refresh automatically before the 15-minute access token runs out. If the session can't be renewed, the welcome screen says "Your session ended. Sign in again to continue."

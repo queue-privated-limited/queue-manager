@@ -280,6 +280,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
       },
     } as unknown as ReturnType<typeof prismaModule.getPrisma>);
 
+    const before = Date.now();
     const ok = await liveGet(
       new Request("http://localhost/api/v1/queue/live?locationId=loc_1", {
         headers: { Authorization: `Bearer ${token}` },
@@ -287,6 +288,9 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
     );
     expect(ok.status).toBe(200);
     const body = await ok.json();
+    // QM-73: the server's time of the read, for the desk's new-arrival chime.
+    expect(Date.parse(body.serverTime)).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(body.serverTime)).toBeLessThanOrEqual(Date.now());
     expect(body.entries).toHaveLength(2);
     expect(body.entries[0].positionAhead).toBe(0);
     expect(body.entries[1].positionAhead).toBe(1);
