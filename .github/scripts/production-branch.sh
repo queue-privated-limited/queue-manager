@@ -12,6 +12,9 @@
 # Needs GITHUB_SHA, GITHUB_REPOSITORY and PRODUCTION_BRANCH_DEPLOY_KEY, the private half of a
 # deploy key with write access. The workflow's own token is not used: GitHub refuses a push from it
 # when the commits being added change a file under .github/workflows, which a release often does.
+#
+# The key can write to the repository, so this script runs in jobs of its own that do nothing else
+# (see deploy-migrate.yml). Keep it free of anything but git and ssh: no npm, no downloaded tools.
 set -euo pipefail
 
 MODE="${1:-}"
@@ -19,7 +22,7 @@ BRANCH="production"
 : "${GITHUB_SHA:?GITHUB_SHA is required}" "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 
 if [ -z "${PRODUCTION_BRANCH_DEPLOY_KEY:-}" ]; then
-  echo "::error::PRODUCTION_BRANCH_DEPLOY_KEY secret is not set. It is the private key of a deploy key with write access, used to move the ${BRANCH} branch (docs/03-devops/Production-Deployment.md, section 3)."
+  echo "::error::PRODUCTION_BRANCH_DEPLOY_KEY secret is not set. It is the private key of a deploy key with write access, used to move the ${BRANCH} branch, and belongs in the 'production' environment's secrets (docs/03-devops/Production-Deployment.md, section 3)."
   exit 1
 fi
 
@@ -61,7 +64,7 @@ case "${MODE}" in
   move)
     # No force: a push that is not a fast-forward is refused, and the release stops before deploying.
     if ! git push "${REMOTE}" "${GITHUB_SHA}:refs/heads/${BRANCH}"; then
-      echo "::error::Could not move the ${BRANCH} branch to ${GITHUB_SHA}. The database is migrated and nothing was deployed: the previous version is still serving. Fix the cause (deploy key, branch ruleset), then re-run this job."
+      echo "::error::Could not move the ${BRANCH} branch to ${GITHUB_SHA}. The database is migrated and nothing was deployed: the previous version is still serving. Fix the cause (deploy key, branch ruleset), then re-run the failed jobs."
       exit 1
     fi
     echo "The ${BRANCH} branch now points at ${GITHUB_SHA}."
