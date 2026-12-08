@@ -127,7 +127,7 @@ describe("Auth & RBAC API routes", () => {
       user: {
         findUnique: vi
           .fn()
-          .mockResolvedValue({ id: "u_v", name: "Victim", email: "victim@example.com", deletedAt: null }),
+          .mockResolvedValue({ id: "u_v", name: "Victim", email: "victim@example.com", deletedAt: null, pendingInviteAt: null }),
       },
       passwordResetToken: { create },
       $transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) => work(db)),

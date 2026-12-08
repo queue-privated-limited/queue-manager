@@ -6,7 +6,7 @@ import { apiError, parseJsonBody } from "@/lib/http";
 import { inviteOperator, recordInviteRefusal, sweepLapsedInvitesAfterResponse, type InviteRefusalReason } from "@/lib/operators/operators";
 import { getPrisma } from "@/lib/prisma";
 import { verifyLocationOwner } from "@/lib/queue/access";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { checkRateLimit, getClientIp, refundRateLimit } from "@/lib/rate-limit";
 
 /** At most this many refused invites per owner an hour get an audit row (QM-104). */
 const REFUSALS_AUDITED_PER_HOUR = 100;
@@ -64,20 +64,24 @@ export async function POST(request: Request) {
   if (!checkRateLimit(`auth:invite:actor:${auth.user.sub}`, 30, 60 * 60_000).allowed) {
     return refused(organizationId, "RATE_LIMITED_OWNER", apiError(429, "RATE_LIMITED", "Too many invites. Try again in an hour."));
   }
-  // Per-address cap, like forgot-password (QM-34): invites can't be used to flood one inbox.
-  // Counted per inviting organization (QM-104), so one clinic can't use up another's invites to
-  // the same person. Across clinics the inbox is still safe: only the clinic whose invite holds
-  // the address can send it another link, until that invite lapses.
-  if (!checkRateLimit(`auth:invite:address:${organizationId}:${email}`, 5, 60 * 60_000).allowed) {
+  // Per-address caps, like forgot-password (QM-34): invites can't be used to flood one inbox.
+  // QM-104: 5 an hour per inviting organization, so one clinic can't use up another's invites to
+  // the same person, and 20 an hour across all clinics, so many clinics together can't flood it
+  // either. They guard the inbox, so they count only invites that email a link: a slot is
+  // reserved before the invite (atomically, so a burst can't slip past) and given back for any
+  // other outcome (refused, assigned without an email, email not sent, an error). Otherwise
+  // refused attempts by anyone would use up a real clinic's invites to that address.
+  const ownKey = `auth:invite:address:${organizationId}:${email}`;
+  if (!checkRateLimit(ownKey, 5, 60 * 60_000).allowed) {
     return refused(
       organizationId,
       "RATE_LIMITED_ADDRESS",
       apiError(429, "RATE_LIMITED", "Too many invites to this address. Try again in an hour."),
     );
   }
-  // And an overall cap for the address across every clinic, so many clinics together can't flood
-  // one inbox either (checked after the clinic's own, so a clinic over its limit doesn't use it up).
-  if (!checkRateLimit(`auth:invite:address:${email}`, INVITES_PER_ADDRESS_PER_HOUR, 60 * 60_000).allowed) {
+  const sharedKey = `auth:invite:address:${email}`;
+  if (!checkRateLimit(sharedKey, INVITES_PER_ADDRESS_PER_HOUR, 60 * 60_000).allowed) {
+    refundRateLimit(ownKey);
     return refused(
       organizationId,
       "RATE_LIMITED_ADDRESS_ALL_CLINICS",
@@ -85,17 +89,26 @@ export async function POST(request: Request) {
     );
   }
 
-  const result = await inviteOperator(prisma, {
-    actorId: auth.user.sub,
-    organizationId,
-    locationId,
-    name,
-    email,
-  });
-  if (!result.ok) {
-    return refused(organizationId, result.refusal.code, apiError(409, result.refusal.code, result.refusal.message));
-  }
+  let emailed = false;
+  try {
+    const result = await inviteOperator(prisma, {
+      actorId: auth.user.sub,
+      organizationId,
+      locationId,
+      name,
+      email,
+    });
+    if (!result.ok) {
+      return refused(organizationId, result.refusal.code, apiError(409, result.refusal.code, result.refusal.message));
+    }
+    emailed = result.outcome === "INVITE_SENT";
 
-  const response: InviteOperatorResponse = { operator: result.operator, locationId, outcome: result.outcome };
-  return NextResponse.json(response, { status: 201 });
+    const response: InviteOperatorResponse = { operator: result.operator, locationId, outcome: result.outcome };
+    return NextResponse.json(response, { status: 201 });
+  } finally {
+    if (!emailed) {
+      refundRateLimit(ownKey);
+      refundRateLimit(sharedKey);
+    }
+  }
 }

@@ -7,11 +7,11 @@ import { POST } from "./route";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-function setup(user: { id: string; name: string; email: string; deletedAt: Date | null } | null) {
+function setup(user: { id: string; name: string; email: string; deletedAt: Date | null; pendingInviteAt?: Date | null } | null) {
   const create = vi.fn(async (_args: { data: { tokenHash: string } }) => ({}));
   const db = {
     $queryRaw: vi.fn(async () => []),
-    user: { findUnique: vi.fn(async () => user) },
+    user: { findUnique: vi.fn(async () => user && { pendingInviteAt: null, ...user }) },
     passwordResetToken: { create },
     $transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) => work(db)),
   };
@@ -35,6 +35,20 @@ describe("POST /api/v1/auth/forgot-password", () => {
     vi.restoreAllMocks();
     resetRateLimiterForTests();
     process.env.WEB_APP_URL = "https://app.example.com";
+  });
+
+  // QM-104: a link from here would keep an unaccepted invite from lapsing, and anyone can ask.
+  it("issues no link and sends nothing for an invite nobody accepted, with the same generic answer", async () => {
+    const invited = setup({ id: "u_2", name: "Desk", email: "desk@clinic.example", deletedAt: null, pendingInviteAt: new Date() });
+    const res = await forgot("desk@clinic.example");
+    await flush();
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(invited.create).not.toHaveBeenCalled();
+    expect(invited.send).not.toHaveBeenCalled();
+
+    setup(null);
+    expect(await (await forgot("nobody@example.com")).json()).toEqual(body);
   });
 
   it("emails a link whose token matches the stored hash", async () => {
@@ -97,7 +111,7 @@ describe("POST /api/v1/auth/forgot-password", () => {
       passwordResetToken: { create },
     };
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
-      user: { findUnique: vi.fn(async () => ({ id: "u_1", name: "Rohit", email: "rohit@example.com", deletedAt: null })) },
+      user: { findUnique: vi.fn(async () => ({ id: "u_1", name: "Rohit", email: "rohit@example.com", deletedAt: null, pendingInviteAt: null })) },
       passwordResetToken: { create },
       $transaction: vi.fn(async (work: (t: typeof tx) => Promise<unknown>) => work(tx)),
     } as never);

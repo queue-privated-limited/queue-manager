@@ -521,6 +521,29 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
       expect(await register(address("sweep_lapsed"))).toBe(201);
     });
 
+    it("gives an unaccepted invite no forgot-password link, so a request can't keep it from lapsing", async () => {
+      const email = address("forgot_pending");
+      const { operator } = await invited("a", "a1", email);
+      await db.user.update({ where: { id: operator.id }, data: { pendingInviteAt: new Date(Date.now() - 4 * 24 * 60 * 60 * 1000) } });
+      await db.passwordResetToken.updateMany({ where: { userId: operator.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+      send.mockClear();
+
+      const res = await forgotPasswordPost(
+        new Request("http://localhost/api/v1/auth/forgot-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email }),
+        }),
+      );
+      expect(res.status).toBe(200);
+      // Only the invite's own (expired) link: no new one.
+      expect(await db.passwordResetToken.count({ where: { userId: operator.id } })).toBe(1);
+      expect(send).not.toHaveBeenCalled();
+      expect(await listedAs("a1", email)).toBeNull();
+      while ((await sweepLapsedInvites(db)) > 0);
+      expect(await db.user.findUnique({ where: { id: operator.id } })).toBeNull();
+    });
+
     it("erases the address hash from refused invites older than the retention period, keeping the rest of the row", async () => {
       const row = (daysAgo: number) =>
         db.auditLog.create({
