@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ComponentRef } from "react";
 import { Link, useRouter } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { AuthResponseSchema, RegisterRequestSchema, type SelfRegisterRole } from "@qm/shared";
@@ -10,6 +10,8 @@ import { newPasswordMessage } from "../src/auth/resetPassword";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Button, Screen, TextField } from "../src/ui/components";
 import { fieldErrors } from "../src/ui/fieldErrors";
+import { firstShownError } from "../src/ui/formErrors";
+import { RevealFirstError } from "../src/ui/RevealFirstError";
 import { layout } from "../src/ui/layout";
 import { colors, fonts, radius, space, type } from "../src/ui/theme";
 
@@ -17,6 +19,10 @@ const ROLE_OPTIONS: Array<{ value: SelfRegisterRole; label: string; hint: string
   { value: "USER", label: "I'm visiting", hint: "Join queues and get turn alerts" },
   { value: "SERVICE_PROVIDER", label: "I run a clinic or counter", hint: "Manage queues and staff" },
 ];
+
+/** Error keys top to bottom as the form shows them; the form error sits right above the button (QM-96). */
+const ERROR_ORDER = ["name", "email", "phone", "password", "organizationName", "_form"] as const;
+type ErrorKey = (typeof ERROR_ORDER)[number];
 
 export default function RegisterScreen() {
   const router = useRouter();
@@ -29,7 +35,24 @@ export default function RegisterScreen() {
   const [organizationName, setOrganizationName] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
+  // Counts failed submits: each one scrolls its first error into view and announces it (QM-96).
+  const [failure, setFailure] = useState(0);
   useDocumentTitle("Create account");
+
+  // Each error's block: the whole field (label, input and error), or the form error above the button.
+  const refs = {
+    name: useRef<ComponentRef<typeof View>>(null),
+    email: useRef<ComponentRef<typeof View>>(null),
+    phone: useRef<ComponentRef<typeof View>>(null),
+    password: useRef<ComponentRef<typeof View>>(null),
+    organizationName: useRef<ComponentRef<typeof View>>(null),
+    _form: useRef<ComponentRef<typeof View>>(null),
+  } satisfies Record<ErrorKey, unknown>;
+
+  function fail(next: Record<string, string>) {
+    setErrors(next);
+    setFailure((n) => n + 1);
+  }
 
   // Enter (onSubmitEditing) bypasses the disabled button, so guard against double submits.
   const inFlight = useRef(false);
@@ -48,7 +71,7 @@ export default function RegisterScreen() {
     if (!parsed.success) {
       // Show app copy, not raw schema messages (the phone message is already written for users).
       const byField = fieldErrors(parsed.error.issues);
-      setErrors({
+      fail({
         ...(byField.name ? { name: "Enter your full name (at least 2 characters)." } : {}),
         ...(byField.email ? { email: "Enter a valid email address, like name@example.com." } : {}),
         ...(byField.phone ? { phone: byField.phone } : {}),
@@ -69,13 +92,13 @@ export default function RegisterScreen() {
       if (!res.ok) {
         // Read before any JSON parse of a success body: a proxy's error page isn't JSON, and
         // that must not be reported as "No connection".
-        setErrors({ _form: registerErrorMessage(res.status, await readApiErrorCode(res)) });
+        fail({ _form: registerErrorMessage(res.status, await readApiErrorCode(res)) });
         return;
       }
       await signIn(AuthResponseSchema.parse(await res.json()));
       goHomeAfterAuth(router);
     } catch {
-      setErrors({ _form: "No connection. Check your internet and try again." });
+      fail({ _form: "No connection. Check your internet and try again." });
     } finally {
       inFlight.current = false;
       setSubmitting(false);
@@ -84,15 +107,17 @@ export default function RegisterScreen() {
 
   return (
     <Screen>
+      <RevealFirstError
+        failure={failure}
+        target={() => {
+          const key = firstShownError(errors, ERROR_ORDER);
+          return key ? { node: refs[key].current, message: errors[key] ?? "" } : null;
+        }}
+      />
       <View style={[layout.formColumn, styles.form]}>
         <Text style={styles.title} accessibilityRole="header">
           Create account
         </Text>
-        {errors._form ? (
-          <Text style={styles.formError} accessibilityRole="alert" accessibilityLiveRegion="polite">
-            {errors._form}
-          </Text>
-        ) : null}
 
         <View style={styles.roles} accessibilityRole="radiogroup" accessibilityLabel="Account type">
           {ROLE_OPTIONS.map((option) => {
@@ -114,8 +139,9 @@ export default function RegisterScreen() {
           })}
         </View>
 
-        <TextField label="Full name" value={name} onChangeText={setName} error={errors.name} autoComplete="name" onSubmitEditing={handleSubmit} />
+        <TextField containerRef={refs.name} errorKey={failure} label="Full name" value={name} onChangeText={setName} error={errors.name} autoComplete="name" onSubmitEditing={handleSubmit} />
         <TextField
+          containerRef={refs.email} errorKey={failure}
           label="Email"
           value={email}
           onChangeText={setEmail}
@@ -127,6 +153,7 @@ export default function RegisterScreen() {
         />
         {role === "USER" ? (
           <TextField
+            containerRef={refs.phone} errorKey={failure}
             label="Phone number"
             hint="For turn alerts by SMS or WhatsApp. Indian numbers don't need +91."
             value={phone}
@@ -138,6 +165,7 @@ export default function RegisterScreen() {
           />
         ) : null}
         <TextField
+          containerRef={refs.password} errorKey={failure}
           label="Password"
           hint="At least 8 characters, and not a common password"
           value={password}
@@ -149,6 +177,7 @@ export default function RegisterScreen() {
         />
         {role === "SERVICE_PROVIDER" ? (
           <TextField
+            containerRef={refs.organizationName} errorKey={failure}
             label="Clinic or organization name"
             value={organizationName}
             onChangeText={setOrganizationName}
@@ -157,6 +186,15 @@ export default function RegisterScreen() {
           />
         ) : null}
 
+        {errors._form ? (
+          // Next to the button the person just tapped (QM-96). Keyed by the failed submit, so
+          // the same message after another tap is announced again.
+          <View key={failure} ref={refs._form}>
+            <Text style={styles.formError} accessibilityRole="alert" accessibilityLiveRegion="polite">
+              {errors._form}
+            </Text>
+          </View>
+        ) : null}
         <Button label="Create account" loadingLabel="Creating account..." loading={submitting} onPress={handleSubmit} />
         <Text style={styles.note}>
           By creating an account, you agree to how we handle your data as described in our{" "}

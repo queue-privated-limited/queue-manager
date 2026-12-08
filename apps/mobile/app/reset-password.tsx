@@ -13,8 +13,13 @@ import {
 } from "../src/auth/resetPassword";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Button, Screen, TextField } from "../src/ui/components";
+import { firstShownError } from "../src/ui/formErrors";
 import { layout } from "../src/ui/layout";
+import { RevealFirstError } from "../src/ui/RevealFirstError";
 import { colors, fonts, space, type } from "../src/ui/theme";
+
+/** Error keys top to bottom as the form shows them; the form error sits right above the button (QM-96). */
+const ERROR_ORDER = ["password", "confirm", "form"] as const satisfies ReadonlyArray<keyof ResetErrors>;
 
 /** Opened from the password reset email (QM-56) or an operator invite (QM-67): set a password with the one-time token. */
 export default function ResetPasswordScreen() {
@@ -31,18 +36,29 @@ export default function ResetPasswordScreen() {
   const [linkUnusable, setLinkUnusable] = useState(false);
   const [done, setDone] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // Counts failed submits: each one scrolls its first error into view and announces it (QM-96).
+  const [failure, setFailure] = useState(0);
   useDocumentTitle(copy.title);
 
   // Enter (onSubmitEditing) bypasses the disabled button, so guard against double submits.
   const inFlight = useRef(false);
   const confirmRef = useRef<ComponentRef<typeof TextInput>>(null);
+  // Each error's block: the whole field (label, input and error), or the form error above the button.
+  const errorRefs = {
+    password: useRef<ComponentRef<typeof View>>(null),
+    confirm: useRef<ComponentRef<typeof View>>(null),
+    form: useRef<ComponentRef<typeof View>>(null),
+  } satisfies Record<(typeof ERROR_ORDER)[number], unknown>;
 
   async function handleSubmit() {
     if (inFlight.current) return;
     const invalid = validateNewPassword(token, password, confirm);
     setErrors(invalid);
     setLinkUnusable(Boolean(invalid.form));
-    if (Object.keys(invalid).length > 0) return;
+    if (Object.keys(invalid).length > 0) {
+      setFailure((n) => n + 1);
+      return;
+    }
 
     inFlight.current = true;
     setSubmitting(true);
@@ -56,6 +72,7 @@ export default function ResetPasswordScreen() {
         const body = (await res.json().catch(() => null)) as { error?: { code?: string } } | null;
         setErrors({ form: resetPasswordError(res.status, body?.error?.code, invite) });
         setLinkUnusable(body?.error?.code === "INVALID_RESET_TOKEN");
+        setFailure((n) => n + 1);
         return;
       }
       setDone(true);
@@ -70,6 +87,7 @@ export default function ResetPasswordScreen() {
       }
     } catch {
       setErrors({ form: "No connection. Check your internet and try again." });
+      setFailure((n) => n + 1);
     } finally {
       inFlight.current = false;
       setSubmitting(false);
@@ -78,6 +96,13 @@ export default function ResetPasswordScreen() {
 
   return (
     <Screen style={styles.screen}>
+      <RevealFirstError
+        failure={failure}
+        target={() => {
+          const key = firstShownError(errors, ERROR_ORDER);
+          return key ? { node: errorRefs[key].current, message: errors[key] ?? "" } : null;
+        }}
+      />
       <View style={[layout.formColumn, styles.form]}>
         <Text style={styles.title} accessibilityRole="header">
           {copy.title}
@@ -93,19 +118,9 @@ export default function ResetPasswordScreen() {
           </>
         ) : (
           <>
-            {errors.form ? (
-              <View style={styles.formErrorBox}>
-                <Text style={styles.formError} accessibilityRole="alert" accessibilityLiveRegion="polite">
-                  {errors.form}
-                </Text>
-                {linkUnusable ? (
-                  <Link href="/forgot-password" style={styles.link}>
-                    {unusableLinkHelp(invite).action}
-                  </Link>
-                ) : null}
-              </View>
-            ) : null}
             <TextField
+              containerRef={errorRefs.password}
+              errorKey={failure}
               label={copy.passwordLabel}
               hint="At least 8 characters, and not a common password"
               value={password}
@@ -118,6 +133,8 @@ export default function ResetPasswordScreen() {
             />
             <TextField
               ref={confirmRef}
+              containerRef={errorRefs.confirm}
+              errorKey={failure}
               label={copy.confirmLabel}
               value={confirm}
               onChangeText={setConfirm}
@@ -127,6 +144,20 @@ export default function ResetPasswordScreen() {
               returnKeyType="go"
               onSubmitEditing={() => void handleSubmit()}
             />
+            {errors.form ? (
+              // Next to the button the person just tapped (QM-96). Keyed by the failed submit, so
+              // the same message after another tap is announced again.
+              <View key={failure} ref={errorRefs.form} style={styles.formErrorBox}>
+                <Text style={styles.formError} accessibilityRole="alert" accessibilityLiveRegion="polite">
+                  {errors.form}
+                </Text>
+                {linkUnusable ? (
+                  <Link href="/forgot-password" style={styles.link}>
+                    {unusableLinkHelp(invite).action}
+                  </Link>
+                ) : null}
+              </View>
+            ) : null}
             <Button
               label={copy.submit}
               loadingLabel="Saving..."
