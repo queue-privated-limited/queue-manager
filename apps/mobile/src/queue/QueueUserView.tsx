@@ -584,7 +584,9 @@ const styles = StyleSheet.create({
     paddingVertical: space.m,
     minHeight: 56,
   },
-  rowText: { flex: 1, minWidth: 160, gap: 2 },
+  // flex: 1 starts the text at zero width, so this minimum is what makes the row wrap: on a phone a long
+  // clinic name keeps the full width and the button or pill moves below it, instead of the name breaking mid-word (QM-99).
+  rowText: { flex: 1, minWidth: 240, gap: 2 },
   rowTitle: { fontFamily: fonts.semibold, fontSize: type.body, color: colors.ink },
   muted: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted, textAlign: "center" },
   rowMuted: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
