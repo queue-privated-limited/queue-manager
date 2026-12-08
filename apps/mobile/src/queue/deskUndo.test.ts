@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { bringBackPlacement, BRING_BACK_MINUTES, undoAnchor, undoFor, undoSlot, UNDO_SECONDS } from "./deskUndo";
+import {
+  bringBackPlacement,
+  BRING_BACK_MINUTES,
+  revealUndoNow,
+  undoAnchor,
+  undoFor,
+  undoSlot,
+  UNDO_SECONDS,
+} from "./deskUndo";
 
 // QM-64: every quick desk action can be taken back for a few seconds.
 describe("undoFor", () => {
@@ -62,5 +70,20 @@ describe("undoSlot", () => {
   it("keeps the old position when the row above has gone too", () => {
     expect(undoSlot(["a", "d", "e"], "c", undoAnchor(before, "c"))).toBe(2);
     expect(undoSlot(["a"], "d", undoAnchor(before, "d"))).toBe(1); // never past the end
+  });
+});
+
+describe("revealUndoNow", () => {
+  it("keeps revealing while the action's own refresh may still move the bar", () => {
+    expect(revealUndoNow(true, false)).toBe(true);
+    expect(revealUndoNow(true, true)).toBe(true); // an Undo in flight from the bar
+  });
+
+  it("reveals once more after settling, in the bar's final place", () => {
+    expect(revealUndoNow(false, false)).toBe(true);
+  });
+
+  it("then leaves the screen alone when live refreshes move the bar", () => {
+    expect(revealUndoNow(false, true)).toBe(false);
   });
 });

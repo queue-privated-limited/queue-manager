@@ -67,3 +67,14 @@ export function undoSlot(listedIds: readonly string[], entryId: string, anchor: 
   if (above >= 0) return above + 1;
   return Math.min(anchor.index, listedIds.length);
 }
+
+/**
+ * Whether the Undo bar should scroll into view now (QM-95). While the desk action that made the
+ * offer is still settling, its refresh may yet move the bar (the row leaves the list), so every
+ * layout reveals it. Once settled it is revealed one more time, in its final place; after that a
+ * live refresh that only moves the bar does not pull the screen back. Revealing a bar that is
+ * already visible does not scroll.
+ */
+export function revealUndoNow(settling: boolean, revealedAfterSettling: boolean): boolean {
+  return settling || !revealedAfterSettling;
+}

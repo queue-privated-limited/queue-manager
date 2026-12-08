@@ -27,7 +27,15 @@ import { QueueDayControls } from "./QueueDayControls";
 import { createLatestRequestGuard } from "./latestRequest";
 import { liveQueueState } from "./liveQueueState";
 import { boardEntry } from "./boardEntry";
-import { bringBackPlacement, undoAnchor, undoFor, undoSlot, UNDO_SECONDS, type UndoAnchor } from "./deskUndo";
+import {
+  bringBackPlacement,
+  revealUndoNow,
+  undoAnchor,
+  undoFor,
+  undoSlot,
+  UNDO_SECONDS,
+  type UndoAnchor,
+} from "./deskUndo";
 import { buildWalkInRequest, createWalkInKey } from "./walkIn";
 import { useAnnouncer } from "../ui/useAnnouncer";
 import type { LiveRefresh } from "./liveSync";
@@ -91,15 +99,22 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   const undoBarRef = useRef<ComponentRef<typeof View>>(null);
   const reveal = useRevealInScreen();
   /**
-   * QM-95: the offer the bar last scrolled into view for. It scrolls once when an offer appears;
-   * a live refresh that only moves the bar does not pull the screen back.
+   * QM-95: the offer the bar has been scrolled into view for after its own action settled. Until
+   * then (the action's refresh may still move the bar) every layout reveals it; after that, live
+   * refreshes that only move the bar do not pull the screen back (see revealUndoNow).
    */
   const revealedUndo = useRef<UndoOffer | null>(null);
+  const undoSettling = undo !== null && updatingEntryId === undo.entryId;
   const revealUndoBar = () => {
-    if (!undo || revealedUndo.current === undo) return;
-    revealedUndo.current = undo;
+    if (!undo || !revealUndoNow(undoSettling, revealedUndo.current === undo)) return;
+    if (!undoSettling) revealedUndo.current = undo;
     reveal(undoBarRef.current);
   };
+  // Once the action's refresh is in, the bar is where it will stay: show it there once more.
+  useEffect(() => {
+    revealUndoBar();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [undo, undoSettling]);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   useEffect(() => () => {
     if (undoTimer.current) clearTimeout(undoTimer.current);
@@ -655,10 +670,15 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   );
 
   // QM-95: Undo shows where the action was taken (in the row's place in the list), not above a
-  // list that may be scrolled out of view; it scrolls into view once if it still isn't visible.
+  // list that may be scrolled out of view, and scrolls into view if it still isn't visible.
   const undoAt = undo ? undoSlot(entries.map((e) => e.id), undo.entryId, undo.anchor) : -1;
   const undoBar = undo ? (
-    <View ref={undoBarRef} onLayout={revealUndoBar} style={styles.undoBar}>
+    <View
+      key="undo"
+      ref={undoBarRef}
+      onLayout={revealUndoBar}
+      style={[styles.undoBar, queueState === "list" && styles.undoBarInList]}
+    >
       <Text style={styles.undoText}>{undo.message}</Text>
       <Button
         label="Undo"
@@ -737,8 +757,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         <Text style={styles.muted}>No one is in the queue. Add a walk-in to start.</Text>
       ) : (
         <View style={styles.list}>
-          {undoAt === 0 ? <View style={styles.undoSlotTop}>{undoBar}</View> : null}
-          {entries.map((entry, i) => {
+          {entries.flatMap((entry, i) => {
             const isUpdating = updatingEntryId === entry.id;
             const details = [
               entry.entryType === "WALK_IN" ? "Walk-in" : "Online",
@@ -747,7 +766,9 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
             ]
               .filter(Boolean)
               .join(", ");
-            return (
+            return [
+              // QM-95: the Undo bar sits as a keyed sibling just above the row at its slot.
+              ...(undoAt === i ? [undoBar] : []),
               <View key={entry.id} style={[styles.row, i > 0 && styles.rowDivider]}>
                 <View style={styles.rowTop}>
                   <Numeral size={36} style={styles.rowToken}>
@@ -823,10 +844,10 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                     </View>
                   </View>
                 ) : null}
-                {/* QM-95: the Undo bar right below this row, where the row acted on is or was. */}
-                {undoAt === i + 1 ? undoBar : null}
-              </View>
-            );
+              </View>,
+              // After the last row; one flat list keeps the bar's identity (and focus) when it moves.
+              ...(i === entries.length - 1 && undoAt === entries.length ? [undoBar] : []),
+            ];
           })}
         </View>
       )}
@@ -1037,7 +1058,7 @@ const styles = StyleSheet.create({
     paddingVertical: space.m,
   },
   undoText: { fontFamily: fonts.medium, fontSize: type.body, color: colors.onInk, flexShrink: 1 },
-  undoSlotTop: { paddingTop: space.l },
+  undoBarInList: { marginVertical: space.m },
   issued: {
     alignItems: "center",
     gap: space.xs,
