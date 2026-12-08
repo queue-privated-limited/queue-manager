@@ -5,6 +5,7 @@ import { AuthResponseSchema, RegisterRequestSchema, type SelfRegisterRole } from
 import { apiFetch } from "../src/api/client";
 import { API_BASE_URL, useAuth } from "../src/auth/AuthContext";
 import { goHomeAfterAuth } from "../src/auth/goHomeAfterAuth";
+import { readApiErrorCode, registerErrorMessage } from "../src/auth/registerError";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Button, Screen, TextField } from "../src/ui/components";
 import { fieldErrors } from "../src/ui/fieldErrors";
@@ -64,17 +65,13 @@ export default function RegisterScreen() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(parsed.data),
       });
-      const data: unknown = await res.json();
       if (!res.ok) {
-        setErrors({
-          _form:
-            res.status === 429
-              ? "Too many attempts. Wait a few minutes, then try again."
-              : "Couldn't create the account. That email may already be registered. Try signing in instead.",
-        });
+        // Read before any JSON parse of a success body: a proxy's error page isn't JSON, and
+        // that must not be reported as "No connection".
+        setErrors({ _form: registerErrorMessage(res.status, await readApiErrorCode(res)) });
         return;
       }
-      await signIn(AuthResponseSchema.parse(data));
+      await signIn(AuthResponseSchema.parse(await res.json()));
       goHomeAfterAuth(router);
     } catch {
       setErrors({ _form: "No connection. Check your internet and try again." });

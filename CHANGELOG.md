@@ -24,6 +24,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `POST /api/v1/auth/invite-operator` no longer takes `temporaryPassword` and returns `{ operator, locationId, outcome }` (`QM-67`).
 
 ### Fixed
+- **Sign-up errors and email probing (`QM-76`)**:
+  - The sign-up screen said "That email may already be registered" for every failure, including server errors and rejected fields. It now shows the real reason. A proxy's error page is no longer reported as "No connection".
+  - Sign-up says when an email already has an account, so it could be used to test which emails are registered. One IP now gets at most 20 of those answers an hour, then `429` for every sign-up. The limit is high so visitors sharing a mobile carrier's IP aren't blocked. The "too many attempts" message points to sign-in and password reset.
 - **First live update after opening the queue arrived late (`QM-107`)**: in a browser, the first change the desk made after a visitor or operator opened the queue could take up to about 15 seconds to show; later ones were instant. On the HTTP/3 path through the proxy in front of the API, the first small pieces of the live stream were held back. The stream now opens with 8 KB of padding; on dev the first update then arrived in under a second.
 - **Insights numbers (`QM-69`)**:
   - Average wait is now the time from joining to being called; the time with the provider is shown separately as the average visit. Before, "average wait" included the visit.

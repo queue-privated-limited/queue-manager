@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { signAccessToken } from "@/lib/auth/jwt";
 import { hashPassword } from "@/lib/auth/password";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
@@ -11,6 +11,7 @@ import { POST as refreshPost } from "./refresh/route";
 import { POST as resetPost } from "./reset-password/route";
 import { POST as inviteOperatorPost } from "./invite-operator/route";
 import { GET as meGet } from "./me/route";
+import * as sessionModule from "@/lib/auth/session";
 
 describe("Auth & RBAC API routes", () => {
   beforeEach(() => {
@@ -372,5 +373,95 @@ describe("Auth & RBAC API routes", () => {
       where: { userId: "u_1", revokedAt: null },
       data: { revokedAt: expect.any(Date) },
     });
+  });
+  // QM-76: sign-up answers 409 for a registered email, so it could be used to test which emails
+  // have accounts. One IP gets at most 20 of those answers an hour; new emails don't count. The
+  // per-IP limit of 10 sign-ups a minute also applies, so the clock moves on a minute per 10 calls.
+  const registerAs = (email: string, ip: string) =>
+    registerPost(
+      new Request("http://localhost/api/v1/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
+        body: JSON.stringify({ name: "Probe", email, password: "Password123!", role: "USER", phone: "9876543210" }),
+      }),
+    );
+
+  async function registerMany(count: number, ip: string, email: (i: number) => string): Promise<number[]> {
+    const statuses: number[] = [];
+    for (let i = 0; i < count; i++) {
+      if (i > 0 && i % 10 === 0) vi.setSystemTime(Date.now() + 61_000);
+      statuses.push((await registerAs(email(i), ip)).status);
+    }
+    return statuses;
+  }
+
+  function mockRegisterDb(registered: (email: string) => boolean) {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      user: {
+        findUnique: vi.fn(async ({ where }: { where: { email: string } }) =>
+          registered(where.email) ? { id: "u_x", email: where.email } : null,
+        ),
+      },
+      $transaction: vi.fn(async () => ({ user: { id: "u_new", name: "Probe", email: "new@example.com", role: "USER" }, organizationId: null })),
+    } as never);
+    vi.spyOn(sessionModule, "issueAuthSession").mockResolvedValue({ accessToken: "a", refreshToken: "r" } as never);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("stops answering 'email exists' to one IP after 20 in an hour, without affecting other IPs", async () => {
+    mockRegisterDb((email) => email.startsWith("taken"));
+    const statuses = await registerMany(21, "203.0.113.10", (i) => `taken-${i}@example.com`);
+    expect(statuses.slice(0, 20).every((s) => s === 409)).toBe(true);
+    expect(statuses[20]).toBe(429);
+    // Past the cap even a new email gets 429, so the 429 itself says nothing about the address.
+    expect((await registerAs("new@example.com", "203.0.113.10")).status).toBe(429);
+    expect((await registerAs("taken-0@example.com", "198.51.100.20")).status).toBe(409);
+    // An hour later the IP is answered again.
+    vi.setSystemTime(Date.now() + 60 * 60_000);
+    expect((await registerAs("taken-0@example.com", "203.0.113.10")).status).toBe(409);
+  });
+
+  it("does not let a concurrent burst of probes past the 'email exists' cap", async () => {
+    mockRegisterDb(() => true);
+    await registerMany(16, "203.0.113.11", (i) => `taken-${i}@example.com`);
+    vi.setSystemTime(Date.now() + 61_000);
+    const statuses = (await Promise.all(Array.from({ length: 9 }, (_, i) => registerAs(`burst-${i}@example.com`, "203.0.113.11")))).map(
+      (r) => r.status,
+    );
+    expect(statuses.filter((s) => s === 409)).toHaveLength(4);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(5);
+  });
+
+  it("does not count new-account sign-ups toward the 'email exists' cap", async () => {
+    mockRegisterDb((email) => email.startsWith("taken"));
+    expect((await registerMany(10, "203.0.113.12", (i) => `new-${i}@example.com`)).every((s) => s === 201)).toBe(true);
+    vi.setSystemTime(Date.now() + 61_000);
+    expect((await registerMany(20, "203.0.113.12", (i) => `taken-${i}@example.com`)).every((s) => s === 409)).toBe(true);
+  });
+
+  it("gives the slot back when sign-up fails with a server error", async () => {
+    mockRegisterDb((email) => email.startsWith("taken"));
+    const prisma = prismaModule.getPrisma() as unknown as { $transaction: ReturnType<typeof vi.fn> };
+    prisma.$transaction.mockRejectedValue(new Error("database unavailable"));
+    for (let i = 0; i < 25; i++) {
+      if (i > 0 && i % 10 === 0) vi.setSystemTime(Date.now() + 61_000);
+      await expect(registerAs(`new-${i}@example.com`, "203.0.113.14")).rejects.toThrow("database unavailable");
+    }
+    vi.setSystemTime(Date.now() + 61_000);
+    expect((await registerAs("taken-0@example.com", "203.0.113.14")).status).toBe(409);
+  });
+
+  it("counts a duplicate caught by the unique constraint as an 'email exists' answer", async () => {
+    mockRegisterDb(() => false);
+    const prisma = prismaModule.getPrisma() as unknown as { $transaction: ReturnType<typeof vi.fn> };
+    prisma.$transaction.mockRejectedValue(Object.assign(new Error("Unique constraint failed"), { code: "P2002" }));
+    const statuses = await registerMany(21, "203.0.113.13", (i) => `race-${i}@example.com`);
+    expect(statuses.slice(0, 20).every((s) => s === 409)).toBe(true);
+    expect(statuses[20]).toBe(429);
   });
 });
