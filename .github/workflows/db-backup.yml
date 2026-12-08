@@ -8,7 +8,8 @@ name: Database backup (nightly, to Backblaze B2)
 # The secrets and variables live in the `production-backup` environment, which only main may use and which needs
 # no approval, so the schedule can run unattended. They are not in `production`: that environment
 # is for version tags and waits for a reviewer. This job can read the database and write new
-# objects to the bucket: Object Lock (Compliance, 30 days) keeps each backup whatever key is used.
+# objects to the bucket: Object Lock (Compliance, 30 days) keeps each stored backup whatever key
+# is used.
 on:
   schedule:
     - cron: "30 20 * * *" # 02:00 IST

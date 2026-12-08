@@ -291,11 +291,11 @@ Neon's free plan keeps about a day of history and nothing outside Neon. Every ni
   4. Uploads it as `prod/YYYY/MM/qm-prod-YYYYMMDDTHHMMSSZ-pg<major>.dump.age`, with the file's sha256, the Postgres major and the commit as object metadata, then reads the object back and fails unless its size and sha256 match.
   5. Pings the heartbeat URL, if one is set.
 - The log shows only the object key, its size and sha256. No connection string or key is printed.
-- The secrets are in the `production-backup` environment, not `production`: `production` only allows version tags and waits for approval, so a schedule could never use it. `production-backup` allows `main` only and has no reviewers.
+- The secrets and variables are in the `production-backup` environment, not `production`: `production` only allows version tags and waits for approval, so a schedule could never use it. `production-backup` allows `main` only and has no reviewers.
 
 **Retention**
 - A B2 lifecycle rule hides objects under `prod/` 30 days after upload and deletes them a day later, so about 30 nightly backups exist at any time.
-- Object Lock, in Compliance mode with a 30-day default retention, keeps every backup for 30 days. Nobody can delete or overwrite one earlier, including someone holding the upload key or the account owner. A stolen key can add objects but cannot destroy the history. (Object Lock can only be turned on when the bucket is created.)
+- Object Lock, in Compliance mode with a 30-day default retention, keeps every backup for 30 days. Nobody can delete or overwrite one earlier, including someone holding the upload key or the account owner. A stolen key cannot destroy backups already stored. It can still hide the newest objects (the data stays, under the lock), and if the key can change bucket retention it could stop future uploads being locked, so after a suspected leak delete the key in B2, check the bucket's Object Lock setting and make a new key. (Object Lock can only be turned on when the bucket is created.)
 - Storage is well inside B2's free 10 GB while the dump is small. Check the bucket size in the dashboard now and then.
 
 **Keys**
