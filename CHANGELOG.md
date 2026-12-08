@@ -24,6 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `POST /api/v1/auth/invite-operator` no longer takes `temporaryPassword` and returns `{ operator, locationId, outcome }` (`QM-67`).
 
 ### Fixed
+- **First live update after opening the queue arrived about 11 seconds late (`QM-107`)**: in a browser, the first change the desk made after a visitor or operator opened the queue took about 11 seconds to show; later ones were instant. The proxy in front of the API held back the first small pieces of the live stream. The stream now opens with 8 KB of padding, and the first update arrives in under a second.
 - **Insights numbers (`QM-69`)**:
   - Average wait is now the time from joining to being called; the time with the provider is shown separately as the average visit. Before, "average wait" included the visit.
   - The no-show rate is no-shows out of the people served or marked no-show, not out of every token.

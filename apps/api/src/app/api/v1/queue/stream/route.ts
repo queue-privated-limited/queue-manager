@@ -7,6 +7,15 @@ import { subscribeQueueUpdates, subscribeStaffAccessRevoked } from "@/lib/queue/
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 const HEARTBEAT_INTERVAL_MS = 25_000;
+/**
+ * Bytes of padding sent ahead of the first event (QM-107). The API sits behind a proxy that
+ * serves browsers over HTTP/3, and on that path the small frames after `connected` were held
+ * back for about 15 seconds from the start of the stream, so a visitor's first update arrived
+ * late. With the stream opened by 8 KB the next frame arrives at once (measured on dev). It is a
+ * server-sent-events comment line, which every client ignores.
+ */
+const STREAM_PADDING_BYTES = 8192;
+const STREAM_PADDING = `: ${" ".repeat(STREAM_PADDING_BYTES)}\n\n`;
 
 /**
  * How often an open staff stream checks that its user may still see the location (QM-67). A
@@ -109,11 +118,11 @@ export async function GET(request: Request) {
         request.signal.removeEventListener("abort", closeAll);
       };
 
-      const send = (event: string, data: unknown) => {
+      const send = (event: string, data: unknown, prefix = "") => {
         if (closed) return;
         try {
           controller.enqueue(
-            encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
+            encoder.encode(`${prefix}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
           );
         } catch {
           closeAll();
@@ -145,7 +154,8 @@ export async function GET(request: Request) {
         return;
       }
 
-      send("connected", { locationId, locationIds });
+      // One chunk: the padding, then the event.
+      send("connected", { locationId, locationIds }, STREAM_PADDING);
 
       unsubscribes = locationIds.map((id) =>
         subscribeQueueUpdates(id, (event) => {
