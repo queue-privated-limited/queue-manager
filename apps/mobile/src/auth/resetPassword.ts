@@ -21,6 +21,8 @@ export function validateNewPassword(token: string | undefined, password: string,
  * to guess, otherwise the length rule.
  */
 export function newPasswordMessage(issues: ReadonlyArray<{ message: string }>): string {
+  // A short password can break both rules; the length rule is the one to fix first.
+  if (issues.some((issue) => issue.message === PASSWORD_TOO_SHORT_MESSAGE)) return PASSWORD_TOO_SHORT_MESSAGE;
   return issues.some((issue) => issue.message === PASSWORD_TOO_COMMON_MESSAGE)
     ? PASSWORD_TOO_COMMON_MESSAGE
     : PASSWORD_TOO_SHORT_MESSAGE;

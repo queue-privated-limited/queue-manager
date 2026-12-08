@@ -19,6 +19,8 @@ describe("validateNewPassword", () => {
   it("checks length and that both entries match", () => {
     const token = "a".repeat(64);
     expect(validateNewPassword(token, "short", "short")).toEqual({ password: "Use at least 8 characters." });
+    // Too short and too common at once: the length rule comes first.
+    expect(validateNewPassword(token, "1234", "1234")).toEqual({ password: "Use at least 8 characters." });
     // QM-100: a guessable password says why, before any request is made.
     expect(validateNewPassword(token, "12345678", "12345678")).toEqual({
       password: "This password is too easy to guess. Try a few unrelated words, or a longer phrase.",

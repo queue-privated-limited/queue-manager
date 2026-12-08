@@ -13,4 +13,12 @@ vi.mock("@/lib/auth/breachedPassword", async (importOriginal) => ({
   isBreachedPassword: vi.fn(async () => false),
 }));
 
-afterEach(() => dropAfterTasks());
+afterEach(async () => {
+  dropAfterTasks();
+  // A test that queued a breached answer and failed before using it must not pass it on.
+  const { isBreachedPassword } = await import("@/lib/auth/breachedPassword");
+  // breachedPassword.test.ts unmocks the module to test the real one; leave that alone.
+  if (vi.isMockFunction(isBreachedPassword)) {
+    vi.mocked(isBreachedPassword).mockReset().mockResolvedValue(false);
+  }
+});
