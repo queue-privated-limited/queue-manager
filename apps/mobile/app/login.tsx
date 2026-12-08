@@ -8,8 +8,14 @@ import { goHomeAfterAuth } from "../src/auth/goHomeAfterAuth";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Button, Screen, TextField } from "../src/ui/components";
 import { fieldErrors } from "../src/ui/fieldErrors";
+import { firstShownError } from "../src/ui/formErrors";
+import { RevealFirstError } from "../src/ui/RevealFirstError";
 import { layout } from "../src/ui/layout";
 import { colors, fonts, space, type } from "../src/ui/theme";
+
+/** Error keys top to bottom as the form shows them; the form error sits right above the button (QM-96). */
+const ERROR_ORDER = ["email", "password", "_form"] as const;
+type ErrorKey = (typeof ERROR_ORDER)[number];
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -18,11 +24,24 @@ export default function LoginScreen() {
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
+  // Counts failed submits: each one scrolls its first error into view and announces it (QM-96).
+  const [failure, setFailure] = useState(0);
   useDocumentTitle("Sign in");
 
   // Enter (onSubmitEditing) bypasses the disabled button, so guard against double submits.
   const inFlight = useRef(false);
   const passwordRef = useRef<ComponentRef<typeof TextInput>>(null);
+  // Each error's block: the whole field (label, input and error), or the form error above the button.
+  const errorRefs = {
+    email: useRef<ComponentRef<typeof View>>(null),
+    password: useRef<ComponentRef<typeof View>>(null),
+    _form: useRef<ComponentRef<typeof View>>(null),
+  } satisfies Record<ErrorKey, unknown>;
+
+  function fail(next: Record<string, string>) {
+    setErrors(next);
+    setFailure((n) => n + 1);
+  }
 
   async function handleSubmit() {
     if (inFlight.current) return;
@@ -30,7 +49,7 @@ export default function LoginScreen() {
     const parsed = LoginRequestSchema.safeParse({ email, password });
     if (!parsed.success) {
       const byField = fieldErrors(parsed.error.issues);
-      setErrors({
+      fail({
         ...(byField.email ? { email: "Enter the email you signed up with." } : {}),
         ...(byField.password ? { password: "Enter your password." } : {}),
       });
@@ -47,7 +66,7 @@ export default function LoginScreen() {
       });
       const data: unknown = await res.json();
       if (!res.ok) {
-        setErrors({
+        fail({
           _form:
             res.status === 429
               ? "Too many attempts. Wait a few minutes, then try again."
@@ -58,7 +77,7 @@ export default function LoginScreen() {
       await signIn(AuthResponseSchema.parse(data));
       goHomeAfterAuth(router);
     } catch {
-      setErrors({ _form: "No connection. Check your internet and try again." });
+      fail({ _form: "No connection. Check your internet and try again." });
     } finally {
       inFlight.current = false;
       setSubmitting(false);
@@ -67,16 +86,20 @@ export default function LoginScreen() {
 
   return (
     <Screen style={styles.screen}>
+      <RevealFirstError
+        failure={failure}
+        target={() => {
+          const key = firstShownError(errors, ERROR_ORDER);
+          return key ? { node: errorRefs[key].current, message: errors[key] ?? "" } : null;
+        }}
+      />
       <View style={[layout.formColumn, styles.form]}>
         <Text style={styles.title} accessibilityRole="header">
           Sign in
         </Text>
-        {errors._form ? (
-          <Text style={styles.formError} accessibilityRole="alert" accessibilityLiveRegion="polite">
-            {errors._form}
-          </Text>
-        ) : null}
         <TextField
+          containerRef={errorRefs.email}
+          errorKey={failure}
           label="Email"
           value={email}
           onChangeText={setEmail}
@@ -90,6 +113,8 @@ export default function LoginScreen() {
         />
         <TextField
           ref={passwordRef}
+          containerRef={errorRefs.password}
+          errorKey={failure}
           label="Password"
           value={password}
           onChangeText={setPassword}
@@ -99,6 +124,15 @@ export default function LoginScreen() {
           returnKeyType="go"
           onSubmitEditing={handleSubmit}
         />
+        {errors._form ? (
+          // Next to the button the person just tapped (QM-96). Keyed by the failed submit, so
+          // the same message after another tap is announced again.
+          <View key={failure} ref={errorRefs._form}>
+            <Text style={styles.formError} accessibilityRole="alert" accessibilityLiveRegion="polite">
+              {errors._form}
+            </Text>
+          </View>
+        ) : null}
         <Button label="Sign in" loadingLabel="Signing in..." loading={submitting} onPress={handleSubmit} />
         <Link href="/forgot-password" style={styles.link}>
           Forgot your password?
