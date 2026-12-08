@@ -7,6 +7,17 @@ import { subscribeQueueUpdates, subscribeStaffAccessRevoked } from "@/lib/queue/
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 const HEARTBEAT_INTERVAL_MS = 25_000;
+/**
+ * Bytes of padding sent ahead of the first event (QM-107). Browsers reach the API over HTTP/3
+ * through a proxy, and on that path the small frames after `connected` were held back until
+ * about 15 seconds into the stream, so the first update arrived late (curl over HTTP/2 was not
+ * affected). With the stream opened by 8 KB the next frame arrived in 0.4 seconds, in one run on
+ * dev with this one size. It is a server-sent-events comment, which the app's parser ignores.
+ * It only helps while the response is sent as is: the `no-transform` header below matters,
+ * because compressed, the padding is a few bytes.
+ */
+const STREAM_PADDING_BYTES = 8192;
+const STREAM_PADDING = `: ${" ".repeat(STREAM_PADDING_BYTES)}\n\n`;
 
 /**
  * How often an open staff stream checks that its user may still see the location (QM-67). A
@@ -109,11 +120,11 @@ export async function GET(request: Request) {
         request.signal.removeEventListener("abort", closeAll);
       };
 
-      const send = (event: string, data: unknown) => {
+      const send = (event: string, data: unknown, prefix = "") => {
         if (closed) return;
         try {
           controller.enqueue(
-            encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
+            encoder.encode(`${prefix}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
           );
         } catch {
           closeAll();
@@ -145,7 +156,8 @@ export async function GET(request: Request) {
         return;
       }
 
-      send("connected", { locationId, locationIds });
+      // One chunk: the padding, then the event.
+      send("connected", { locationId, locationIds }, STREAM_PADDING);
 
       unsubscribes = locationIds.map((id) =>
         subscribeQueueUpdates(id, (event) => {
