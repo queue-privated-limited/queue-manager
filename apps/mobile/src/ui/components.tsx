@@ -1,6 +1,8 @@
-import { useState, type ComponentRef, type ReactNode, type Ref } from "react";
+import { useContext, useState, type ComponentRef, type ReactNode, type Ref } from "react";
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,6 +14,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from "react-native";
+import { HeaderHeightContext } from "expo-router/react-navigation";
 import type { QueueStatus } from "@qm/shared";
 import { statusPill } from "./statusPill";
 import { colors, fonts, radius, space, touchTarget, type } from "./theme";
@@ -30,7 +33,9 @@ export function Screen({
   style?: StyleProp<ViewStyle>;
   wide?: boolean;
 }) {
-  return (
+  // Height of the navigation header above this screen, or 0 outside a navigator.
+  const headerHeight = useContext(HeaderHeightContext) ?? 0;
+  const scroll = (
     // "handled": on native, a tap on a button while the keyboard is open reaches the button
     // instead of only dismissing the keyboard.
     <ScrollView
@@ -40,6 +45,16 @@ export function Screen({
     >
       {children}
     </ScrollView>
+  );
+  if (Platform.OS === "web") return scroll;
+  // QM-92: the app draws edge to edge on Android, so the window no longer shrinks for the
+  // keyboard and a focused field ended up underneath it. Padding the screen by the keyboard's
+  // height shrinks the scroll view, which then keeps the focused field in view. The offset is the
+  // header, because this view's position is measured below it.
+  return (
+    <KeyboardAvoidingView style={styles.screen} behavior="padding" keyboardVerticalOffset={headerHeight}>
+      {scroll}
+    </KeyboardAvoidingView>
   );
 }
 
