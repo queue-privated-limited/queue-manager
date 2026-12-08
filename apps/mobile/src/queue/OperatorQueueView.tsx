@@ -31,7 +31,7 @@ import { bringBackPlacement, undoFor, UNDO_SECONDS } from "./deskUndo";
 import { buildWalkInRequest, createWalkInKey } from "./walkIn";
 import { useAnnouncer } from "../ui/useAnnouncer";
 import type { LiveRefresh } from "./liveSync";
-import { chimeQuiet, newArrivals } from "./arrivals";
+import { chimeQuiet, createArrivalWatch, type ArrivalReadCause } from "./arrivals";
 import { browserChime, browserStorage, readFlag, SHORTCUTS_OFF_KEY, writeFlag } from "./chime";
 import { isTypingTarget, type DeskShortcut } from "./deskShortcuts";
 import { useChimeUnlock, useDeskShortcuts } from "./useDeskShortcuts";
@@ -94,10 +94,9 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   const [helpOpen, setHelpOpen] = useState(false);
   const helpButton = useRef<ComponentRef<typeof Pressable>>(null);
   const nameField = useRef<ComponentRef<typeof TextInput>>(null);
-  // Every entry id this desk has seen at the location, so only visitors who just joined chime.
-  const seen = useRef<{ locationId: string; ids: Set<string> } | null>(null);
-  // Entries this desk added itself (walk-ins): never a "new visitor".
-  const ownWalkIns = useRef(new Set<string>()).current;
+  // What this desk has seen at the location and its own walk-ins, so only visitors who just
+  // joined chime.
+  const arrivalWatch = useRef(createArrivalWatch()).current;
   // The desk's own requests in flight: a key press does nothing meanwhile, so a quick double
   // press never calls twice (a ref, since state only changes on the next render).
   const deskRequests = useRef({ inFlight: 0 }).current;
@@ -167,10 +166,11 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   }, [signedIn]);
 
   const loadLiveQueue = useCallback(
-    /** `cause` is "event" only for a re-read the server's stream asked for (QM-73: the chime). */
-    async (locationId: string, cause: LiveRefresh["cause"] = "resync") => {
+    /** `cause` tells the new-arrival chime why the queue is re-read (QM-73); see ArrivalReadCause. */
+    async (locationId: string, cause: ArrivalReadCause = "desk") => {
       if (!signedIn) return;
       const request = queueRequests.start();
+      arrivalWatch.readStarted(cause);
       // queueError is cleared only on success, so a persistent failure doesn't flash a
       // spinner or re-announce the alert on every poll.
       try {
@@ -188,15 +188,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         const nextMissed = liveData.missed ?? [];
         // QM-73: chime for visitors who joined since the last read. A first load or another
         // location only records what is there.
-        const sameLocation = seen.current?.locationId === locationId;
-        const arrivals = newArrivals(sameLocation ? seen.current!.ids : null, nextEntries, {
-          cause,
-          sameLocation,
-          ownIds: ownWalkIns,
-        });
-        const ids = sameLocation ? seen.current!.ids : new Set<string>();
-        for (const e of [...nextEntries, ...nextMissed]) ids.add(e.id);
-        seen.current = { locationId, ids };
+        const arrivals = arrivalWatch.readLanded(locationId, nextEntries, nextMissed, Date.now());
         if (arrivals.length > 0 && !chimeQuiet(Date.now(), walkInRequests)) {
           chime?.play();
           const tokens = arrivals.map((e) => e.tokenNumber).sort((a, b) => a - b);
@@ -213,7 +205,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         if (queueRequests.isCurrent(request)) setQueueError("Network error while loading live queue.");
       }
     },
-    [signedIn, queueRequests, ownWalkIns, walkInRequests, chime, announce],
+    [signedIn, queueRequests, arrivalWatch, walkInRequests, chime, announce],
   );
 
   useEffect(() => {
@@ -224,19 +216,26 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     // A different location starts unloaded, so its first render is "loading", not "empty",
     // and any response still in flight for the previous location is dropped.
     queueRequests.invalidate();
+    // A load at another location may be dropped or fail, so coming back here starts afresh too.
+    arrivalWatch.reset();
     setQueueLoaded(false);
     setQueueError(null);
     setEntries([]);
     if (selectedLocationId) {
       void loadLiveQueue(selectedLocationId);
     }
-  }, [selectedLocationId, loadLiveQueue, queueRequests]);
+  }, [selectedLocationId, loadLiveQueue, queueRequests, arrivalWatch]);
 
   const refreshSelectedQueue = useCallback(
     (refresh?: LiveRefresh) => {
       if (selectedLocationId) {
-        // An event that absorbed a catch-up re-read is read as a catch-up: no chime for it.
-        const cause = refresh?.cause === "event" && !refresh.catchUp ? "event" : "resync";
+        // From live sync: an event that absorbed a catch-up re-read is read as a catch-up, with
+        // no chime. Called with nothing (Close day, Reopen), it is the desk's own reload.
+        const cause: ArrivalReadCause = !refresh
+          ? "desk"
+          : refresh.cause === "event" && !refresh.catchUp
+            ? "event"
+            : "catchUp";
         return loadLiveQueue(selectedLocationId, cause);
       }
     },
@@ -333,7 +332,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         return;
       }
       const { entry } = (await res.json()) as { entry: QueueEntryDto };
-      ownWalkIns.add(entry.id);
+      arrivalWatch.addOwn(entry.id);
       setIssued({ tokenNumber: entry.tokenNumber, patientName: entry.patientName ?? request.body.patientName, positionAhead: entry.positionAhead });
       announce(`Token ${entry.tokenNumber} issued to ${request.body.patientName}.`);
       setPatientName("");
