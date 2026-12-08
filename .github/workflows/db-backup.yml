@@ -1,0 +1,44 @@
+name: Database backup (nightly, to Cloudflare R2)
+
+# QM-79: every night, dump the production database, encrypt it with age to the owner's public key,
+# and upload it to a Cloudflare R2 bucket, so a copy exists outside Neon. The script is
+# .github/scripts/db-backup.sh; retention, alerting, the restore drill and the one-time setup are in
+# docs/03-devops/Production-Deployment.md, section "Database backups".
+#
+# The secrets live in the `production-backup` environment, which only main may use and which needs
+# no approval, so the schedule can run unattended. They are not in `production`: that environment
+# is for version tags and waits for a reviewer. This job can read the database and write new
+# objects to the bucket, nothing more; the R2 token cannot delete before the bucket lock expires.
+on:
+  schedule:
+    - cron: "30 20 * * *" # 02:00 IST
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Back up the production database
+    runs-on: ubuntu-24.04
+    environment: production-backup
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Dump, encrypt and upload
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          BACKUP_AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
+          BACKUP_HEARTBEAT_URL: ${{ secrets.BACKUP_HEARTBEAT_URL }}
+        run: .github/scripts/db-backup.sh

@@ -278,6 +278,85 @@ The API runs minified bundles, so without source maps a stack trace reads `.next
 - Local check without a token: `docker build -f apps/api/Dockerfile -t qm-api .` must succeed and print the "not set" line. With a token in a file kept outside the repository: add `--secret id=SENTRY_AUTH_TOKEN,src=<file>`.
 - App crash reporting (Expo) is a separate ticket, done with the next native build.
 
+## Database backups (`QM-79`)
+
+Neon's free plan keeps about a day of history and nothing outside Neon. Every night a copy of the production database is also kept in a Cloudflare R2 bucket, encrypted so that only the owner can read it.
+
+**What runs, and when**
+- `.github/workflows/db-backup.yml` runs at 20:30 UTC (02:00 IST) every day, and from **Actions → Database backup → Run workflow** at any time. Runs never overlap and are never cancelled.
+- It runs `.github/scripts/db-backup.sh`, which:
+  1. Reads the server's major version (`SHOW server_version_num`) and installs `pg_dump` of exactly that major from the PostgreSQL apt repository (PGDG). A `pg_dump` older than the server refuses to run, and the runner's own is whatever Ubuntu ships.
+  2. Runs `pg_dump -Fc --no-owner --no-privileges` against Neon's **direct** host (the pooler cannot serve `pg_dump`), then checks with `pg_restore --list` that the archive reads and holds `_prisma_migrations` data.
+  3. Encrypts it with `age` to the owner's public key and shreds the plaintext.
+  4. Uploads it as `prod/YYYY/MM/qm-prod-YYYYMMDDTHHMMSSZ-pg<major>.dump.age`, with the file's sha256, the Postgres major and the commit as object metadata, then reads the object back and fails unless its size and sha256 match.
+  5. Pings the heartbeat URL, if one is set.
+- The log shows only the object key, its size and sha256. No connection string or key is printed.
+- The secrets are in the `production-backup` environment, not `production`: `production` only allows version tags and waits for approval, so a schedule could never use it. `production-backup` allows `main` only and has no reviewers.
+
+**Retention**
+- An R2 lifecycle rule deletes objects under `prod/` 31 days after upload, so about 30 nightly backups exist at any time.
+- An R2 bucket lock rule keeps every object under `prod/` for 30 days. Nobody can delete or overwrite one earlier, including someone holding the upload token. A stolen token can add objects but cannot destroy the history.
+- Storage is well inside R2's free 10 GB while the dump is small. Check the bucket size in the dashboard now and then.
+
+**Keys**
+- Backups are encrypted to an age public key (`BACKUP_AGE_RECIPIENT`). The matching private key exists only offline: on the owner's machine (`~/.config/qm/backup-age.key`, mode 600) and in one offline copy (a password manager entry or a printed copy in a safe place).
+- The private key is never put in GitHub, Render, R2, a chat or an agent session. **If it is lost, every backup is unreadable.** If it may have leaked, generate a new pair, replace `BACKUP_AGE_RECIPIENT`, and treat the backups made under the old key as exposed (they expire within 31 days).
+- R2 tokens: the workflow's token has Object Read & Write on this bucket only. The restore drill uses a separate Object Read only token kept on the owner's machine.
+
+**Alerting**
+- A failed run emails the owner (GitHub's default notification for failed scheduled workflows; check Settings → Notifications → Actions on the owner's account).
+- A run that never happens sends nothing. GitHub disables scheduled workflows in a public repository after 60 days without repository activity, and can delay or drop scheduled runs under load. The optional heartbeat catches this: a healthchecks.io check that expects a ping every day alerts when one does not arrive. If it alerts, look at the Actions tab; re-enable the workflow if GitHub disabled it.
+- A failed ping does not fail the run (the backup is already uploaded); it shows as a warning, and healthchecks.io alerts once the grace period passes.
+
+**Monthly restore drill**
+A backup that has never been restored is not known to work. Once a month, on the owner's machine (needs Docker, `aws` CLI v2 and `age`: `brew install awscli age`):
+
+```bash
+export R2_ACCOUNT_ID=<account id> R2_BUCKET=<bucket>
+read -rs R2_ACCESS_KEY_ID && export R2_ACCESS_KEY_ID          # the read-only token
+read -rs R2_SECRET_ACCESS_KEY && export R2_SECRET_ACCESS_KEY
+.github/scripts/db-restore-drill.sh                            # or pass a key, e.g. prod/2026/12/qm-prod-...-pg17.dump.age
+```
+
+It takes the newest object under `prod/`, checks its sha256 against the one recorded at upload, decrypts it with `~/.config/qm/backup-age.key` (or `BACKUP_AGE_KEY_FILE`), restores it into a throwaway `postgres:<major>-alpine` container with `pg_restore --exit-on-error`, and prints the row count of every table and the latest applied migration. Compare those with production (the latest migration should be the newest folder under `apps/api/prisma/migrations` of the last release). The container and every decrypted file are removed when it exits. It refuses to run inside GitHub Actions.
+
+To restore production for real, follow the same steps by hand, but restore into a **new** Neon branch or database (direct connection string) with `pg_restore --no-owner --no-privileges --exit-on-error -d "<direct url>" <file>`, check it, and only then point `DATABASE_URL` at it. Never restore over the live database.
+
+**One-time setup (owner)**
+1. **Key pair**, on the owner's machine:
+   ```bash
+   mkdir -p ~/.config/qm && chmod 700 ~/.config/qm
+   age-keygen -o ~/.config/qm/backup-age.key          # prints "Public key: age1..."
+   age-keygen -y ~/.config/qm/backup-age.key > ~/.config/qm/backup-age.pub
+   ```
+   Store a second, offline copy of `backup-age.key` now.
+2. **R2 bucket** (Cloudflare dashboard → R2): create a bucket, e.g. `qm-db-backups`, location hint Asia-Pacific. In its Settings:
+   - Object lifecycle rules → add: prefix `prod/`, delete objects 31 days after upload.
+   - Bucket lock rules → add: prefix `prod/`, retention 30 days.
+3. **R2 tokens** (R2 → Manage API tokens): one with **Object Read & Write**, applied to this bucket only, for the workflow; one with **Object Read only**, same bucket, for the drill. Note the account ID shown on the R2 overview page.
+4. **Neon:** in the production project, Connect → turn **Connection pooling off** → copy the connection string. Its host has no `-pooler`, and it must end in `sslmode=require`. A read-only role is enough if you create one; the owner role also works.
+5. **Healthchecks.io (optional, free):** create a check with period 1 day and grace 6 hours, with email alerts, and copy its ping URL.
+6. **GitHub environment** `production-backup`, deployable from `main` only, no reviewers:
+   ```bash
+   gh api -X PUT repos/queue-privated-limited/queue-manager/environments/production-backup \
+     -F 'deployment_branch_policy[protected_branches]=false' \
+     -F 'deployment_branch_policy[custom_branch_policies]=true'
+   gh api -X POST repos/queue-privated-limited/queue-manager/environments/production-backup/deployment-branch-policies \
+     -f name=main -f type=branch
+   ```
+7. **Secrets.** `gh secret set` without `--body` asks for the value, so it stays out of shell history. Only the public key and the bucket name are passed on the command line:
+   ```bash
+   # from a clone of this repository
+   gh secret set BACKUP_DATABASE_URL --env production-backup     # the direct Neon string from step 4
+   gh secret set R2_ACCOUNT_ID --env production-backup
+   gh secret set R2_ACCESS_KEY_ID --env production-backup        # the Read & Write token
+   gh secret set R2_SECRET_ACCESS_KEY --env production-backup
+   gh secret set R2_BUCKET --env production-backup --body qm-db-backups
+   gh secret set BACKUP_AGE_RECIPIENT --env production-backup --body "$(cat ~/.config/qm/backup-age.pub)"
+   gh secret set BACKUP_HEARTBEAT_URL --env production-backup    # optional, from step 5
+   ```
+8. **First run:** Actions → Database backup → Run workflow (on `main`). It must end with `Uploaded r2://<bucket>/prod/...`. Then run the restore drill once, and confirm the heartbeat check turned green.
+
 ## Password reset email (`QM-56`)
 
 Forgot-password emails a one-time link (valid 15 minutes) to the web app's `/reset-password` screen through [Resend](https://resend.com). Until `RESEND_API_KEY`, `EMAIL_FROM` and `WEB_APP_URL` are all set, no email is sent and the API logs `reset email not sent: EMAIL_NOT_CONFIGURED`.
