@@ -1,4 +1,4 @@
-import type { ApiRequestInit } from "../api/apiFetch";
+import { API_FETCH_DEFAULTS, type ApiRequestInit } from "../api/apiFetch";
 import { askAccessLost, isRevocation, readErrorCode, type AccessLostOutcome } from "./accessLost";
 import { openTextStream } from "./streamReader";
 
@@ -55,11 +55,23 @@ const QUIET_ON_WAKE_MS = 30_000;
 const PENDING_ON_WAKE_MS = 5_000;
 /** A stream that lasted this long was healthy, so the next drop starts the waits over. */
 const HEALTHY_STREAM_MS = 10_000;
+/** The longest one read through `apiFetch` can take: every attempt timing out, and the waits between. */
+const SLOWEST_READ_MS =
+  API_FETCH_DEFAULTS.readAttempts * (API_FETCH_DEFAULTS.readTimeoutMs + 2 * API_FETCH_DEFAULTS.retryDelayMs);
 /**
- * A re-read that has not settled after this long no longer holds up the next one. The app's
- * requests all have a deadline well inside it (QM-70), so this only matters if a loader hangs.
+ * A re-read that has not settled after this long no longer holds up the next one: twice the
+ * slowest single read (about two minutes), so a loader that is merely slow against a server
+ * waking up is waited for. One that makes several slow reads in a row can still outlast it, and
+ * one that hangs always does; the next re-read then runs alongside it, which is why each loader
+ * must drop older answers itself.
  */
-const REFRESH_STALL_MS = 60_000;
+const REFRESH_STALL_MS = 2 * SLOWEST_READ_MS;
+/**
+ * How many first connections may go unanswered, on a runtime never seen to stream, before it is
+ * taken as unable to stream. One is not enough: a server waking from idle can take about a
+ * minute to answer, longer than the silence limit.
+ */
+const UNANSWERED_BEFORE_GIVING_UP = 2;
 
 /**
  * How long to wait before reconnecting. A network that went away (airplane mode, a tunnel) comes
@@ -121,8 +133,10 @@ export interface LiveSyncOptions {
   /** The locations one stream listens to. With none there is no stream and no periodic re-read. */
   locationIds: readonly string[];
   /**
-   * Re-read the screen's data. It should settle when the read is done: refreshes never overlap,
-   * so an older answer can't land on top of a newer one.
+   * Re-read the screen's data, and settle when the read is done. The next re-read waits for
+   * that, so they do not normally overlap; but one that takes longer than about two minutes
+   * (`REFRESH_STALL_MS`) is no longer waited for. The loader must therefore drop an older
+   * answer that arrives after a newer one itself.
    */
   onRefresh: (refresh: LiveRefresh) => void | Promise<void>;
   /**
@@ -180,8 +194,11 @@ export function createLiveSync(options: LiveSyncOptions): LiveSync {
    * own fetch only answers when the response ends), not as a network fault.
    */
   let streamConfirmed = false;
-  /** Streaming was given up after an unanswered connection; coming back to the app tries once more. */
+  /** First connections that got no answer, while the runtime is not yet known to stream. */
+  let unansweredConnects = 0;
+  /** Streaming was given up after unanswered connections; coming back to the app tries once more. */
   let gaveUpUnanswered = false;
+  let stallTimer: Timer | null = null;
   let refreshing = false;
   let queued: LiveRefresh | null = null;
 
@@ -220,6 +237,7 @@ export function createLiveSync(options: LiveSyncOptions): LiveSync {
       if (settled) return;
       settled = true;
       clearTimeout(stall);
+      if (stallTimer === stall) stallTimer = null;
       if (stopped) return;
       refreshing = false;
       const next = queued;
@@ -229,6 +247,7 @@ export function createLiveSync(options: LiveSyncOptions): LiveSync {
     };
     // A loader that never settles must not end the periodic re-read for good.
     const stall = setTimeout(done, REFRESH_STALL_MS);
+    stallTimer = stall;
     // The screen's loader shows its own failures; whether it worked or not, the next one may run.
     Promise.resolve()
       .then(() => onRefresh(request))
@@ -262,9 +281,11 @@ export function createLiveSync(options: LiveSyncOptions): LiveSync {
     silenceTimer = setTimeout(() => {
       if (stopped || controller !== own) return;
       own.abort();
-      if (liveSince === null && !streamConfirmed && !options.streamSupported) {
-        // No answer at all, on a runtime never seen to stream: opening another would only be
-        // abandoned the same way, so the periodic re-read carries on alone.
+      const neverAnswered = liveSince === null && !streamConfirmed && !options.streamSupported;
+      if (neverAnswered) unansweredConnects += 1;
+      if (neverAnswered && unansweredConnects >= UNANSWERED_BEFORE_GIVING_UP) {
+        // No answer at all, more than once, on a runtime never seen to stream: opening another
+        // would only be abandoned the same way, so the periodic re-read carries on alone.
         controller = null;
         streamSupported = false;
         gaveUpUnanswered = true;
@@ -385,6 +406,7 @@ export function createLiveSync(options: LiveSyncOptions): LiveSync {
     reconnectTimer = clear(reconnectTimer);
     recheckTimer = clear(recheckTimer);
     silenceTimer = clear(silenceTimer);
+    stallTimer = clear(stallTimer);
     controller?.abort();
     controller = null;
   }

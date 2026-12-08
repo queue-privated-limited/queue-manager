@@ -629,7 +629,7 @@ describe("a runtime not known to stream (native)", () => {
     t.sync.stop();
   });
 
-  it("stops opening streams when the first one is never answered, and polls instead", async () => {
+  it("stops opening streams when the first two are never answered, and polls instead", async () => {
     const { signals, authFetch } = neverAnswers();
     const t = setup({ streamSupported: false, authFetch });
     t.sync.start();
@@ -637,11 +637,15 @@ describe("a runtime not known to stream (native)", () => {
     expect(signals).toHaveLength(1);
     expect(signals[0]!.aborted).toBe(true);
     expect(t.statuses).toEqual(["polling"]);
+    // One more try a second later, given up after another 45 seconds.
+    await vi.advanceTimersByTimeAsync(46_000);
+    expect(signals).toHaveLength(2);
+    expect(signals[1]!.aborted).toBe(true);
 
     const before = t.refreshes.length;
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     // Ten minutes on: not one more stream, and the tickets re-read every 15 seconds.
-    expect(signals).toHaveLength(1);
+    expect(signals).toHaveLength(2);
     expect(t.refreshes.length - before).toBe(40);
     expect(t.statuses).toEqual(["polling"]);
     t.sync.stop();
@@ -651,13 +655,56 @@ describe("a runtime not known to stream (native)", () => {
     const { signals, authFetch } = neverAnswers();
     const t = setup({ streamSupported: false, authFetch });
     t.sync.start();
-    await vi.advanceTimersByTimeAsync(45_000);
+    await vi.advanceTimersByTimeAsync(91_000);
+    expect(signals).toHaveLength(2);
     t.sync.wake("foreground");
     await settle();
-    expect(signals).toHaveLength(2);
+    expect(signals).toHaveLength(3);
     await vi.advanceTimersByTimeAsync(10 * 60_000);
-    expect(signals).toHaveLength(2);
-    expect(signals[1]!.aborted).toBe(true);
+    expect(signals).toHaveLength(3);
+    expect(signals[2]!.aborted).toBe(true);
+    t.sync.stop();
+  });
+
+  // A server waking from idle can take about a minute to answer the first request.
+  it("streams when the first connection goes unanswered and the next one answers, without a foreground", async () => {
+    let calls = 0;
+    const t = setup({ streamSupported: false });
+    const answer = t.authFetch.getMockImplementation()!;
+    t.authFetch.mockImplementation((path, init) => {
+      calls += 1;
+      return calls === 1 ? new Promise<Response>(() => undefined) : answer(path, init);
+    });
+    t.sync.start();
+    await vi.advanceTimersByTimeAsync(46_000);
+    expect(calls).toBe(2);
+    expect(t.statuses).toEqual(["polling", "live"]);
+    t.streams[0]!.send("queue.updated", { locationId: "clinic_a" });
+    await settle();
+    expect(t.refreshes.at(-1)).toBe("event");
+    t.sync.stop();
+  });
+
+  it("retries an unanswered connection as a network fault once the runtime has streamed", async () => {
+    let hang = false;
+    const t = setup({ streamSupported: false });
+    const answer = t.authFetch.getMockImplementation()!;
+    t.authFetch.mockImplementation((path, init) => {
+      if (!hang) return answer(path, init);
+      t.paths.push(path);
+      return new Promise<Response>(() => undefined);
+    });
+    t.sync.start();
+    await settle();
+    expect(t.statuses).toEqual(["live"]);
+    hang = true;
+    t.streams[0]!.end();
+    await settle();
+    expect(t.statuses).toEqual(["live", "reconnecting"]);
+    // Each unanswered attempt is given 45 seconds, then retried: never given up as "can't stream".
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(t.paths.length).toBeGreaterThan(5);
+    expect(t.statuses).toEqual(["live", "reconnecting"]);
     t.sync.stop();
   });
 });
@@ -666,22 +713,54 @@ describe("a re-read that never settles", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it("stops holding up the next one after a minute", async () => {
+  // 3 x (20 s + 2 s) is the slowest single read; the limit is twice that.
+  const STALL_MS = 132_000;
+
+  it("is waited for through a slow read, then stops holding up the next one", async () => {
     let calls = 0;
+    let finishFirst: () => void = () => undefined;
     const t = setup({
+      // The fake stream sends no pings; keep the silence limit out of this.
+      silenceMs: 60 * 60_000,
       onRefresh: () => {
         calls += 1;
-        return calls === 1 ? new Promise<void>(() => undefined) : undefined;
+        return calls === 1 ? new Promise<void>((resolve) => (finishFirst = resolve)) : undefined;
       },
     });
     t.sync.start();
     await settle();
     t.streams[0]!.send("queue.updated", { locationId: "clinic_a" });
-    await vi.advanceTimersByTimeAsync(59_000);
+    // Longer than one read's worst case (63 s): still waited for.
+    await vi.advanceTimersByTimeAsync(STALL_MS - 1_000);
     expect(calls).toBe(1);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(calls).toBe(2);
+
+    // The first one finishing late starts nothing: the next re-read is the periodic one.
+    finishFirst();
+    await settle();
+    expect(calls).toBe(2);
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(calls).toBe(2);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(calls).toBe(3);
     t.sync.stop();
+  });
+
+  it("leaves no timer behind when the sync stops", async () => {
+    let calls = 0;
+    const t = setup({
+      onRefresh: () => {
+        calls += 1;
+        return new Promise<void>(() => undefined);
+      },
+    });
+    t.sync.start();
+    await settle();
+    t.sync.stop();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(calls).toBe(1);
   });
 });
 
