@@ -5,6 +5,7 @@ import { knownPassword } from "@/lib/auth/accountPassword";
 import { hashPassword } from "@/lib/auth/password";
 import { PASSWORD_BREACHED_MESSAGE, isBreachedPassword } from "@/lib/auth/breachedPassword";
 import { apiError, parseJsonBody } from "@/lib/http";
+import { cancelInviteForRegistration, isUnacceptedInvite, sweepLapsedInvitesAfterResponse } from "@/lib/operators/operators";
 import { getPrisma } from "@/lib/prisma";
 import { isUniqueConstraintError } from "@/lib/prismaErrors";
 import { checkRateLimit, getClientIp, refundRateLimit } from "@/lib/rate-limit";
@@ -67,8 +68,12 @@ async function register(data: RegisterRequest): Promise<Response> {
   const { name, email, password, dob, phone, role, organizationName, category } = data;
   const prisma = getPrisma();
 
+  sweepLapsedInvitesAfterResponse(prisma);
+
+  // QM-104: an address that has only an operator invite nobody accepted is not taken. Signing up
+  // cancels the invite (below, under the account's row lock); any other account answers 409.
   const existing = await prisma.user.findUnique({ where: { email } });
-  if (existing) {
+  if (existing && !isUnacceptedInvite(existing)) {
     return apiError(409, "EMAIL_EXISTS", "An account with this email already exists");
   }
 
@@ -76,6 +81,9 @@ async function register(data: RegisterRequest): Promise<Response> {
 
   try {
     const created = await prisma.$transaction(async (tx) => {
+      // The invitee set a password in the meantime: that account is theirs, and stays untouched.
+      if (existing && !(await cancelInviteForRegistration(tx, existing.id, new Date()))) return null;
+
       const user = await tx.user.create({
         data: {
           name,
@@ -107,6 +115,9 @@ async function register(data: RegisterRequest): Promise<Response> {
 
       return { user, organizationId };
     });
+    if (!created) {
+      return apiError(409, "EMAIL_EXISTS", "An account with this email already exists");
+    }
 
     const session = await issueAuthSession(prisma, {
       id: created.user.id,

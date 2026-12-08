@@ -57,7 +57,7 @@ describe("operator status", () => {
 describe("inviteOutcomeMessage", () => {
   it("says what happened for each outcome", () => {
     expect(inviteOutcomeMessage("INVITE_SENT", operator())).toBe(
-      "Invite sent to meera@clinic.example. The link to set a password works once and expires in 72 hours.",
+      "Invite sent to meera@clinic.example. The link to set a password works once and expires in 72 hours. If it is not used by then, the invite is cancelled.",
     );
     expect(inviteOutcomeMessage("INVITE_NOT_SENT", operator())).toMatch(/could not be sent. Use Send new link/);
     expect(inviteOutcomeMessage("ASSIGNED", operator())).toBe("Meera already has an account and can now run this queue.");

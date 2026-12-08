@@ -21,7 +21,15 @@ export function unknownPassword(passwordHash: string, now: Date) {
   return { passwordHash, pendingInviteAt: now } satisfies Prisma.UserUpdateInput;
 }
 
-type PasswordStore = Pick<Prisma.TransactionClient, "user" | "passwordResetToken">;
+/**
+ * Column values for an invited account that is invited again before setting a password: the
+ * invite is still pending, and its 72 hours (QM-104) count from now.
+ */
+export function renewedInvite(now: Date) {
+  return { pendingInviteAt: now } satisfies Prisma.UserUpdateInput;
+}
+
+type PasswordStore =Pick<Prisma.TransactionClient, "user" | "passwordResetToken">;
 
 /**
  * Gives an existing account a known password. Every set-password link still outstanding stops

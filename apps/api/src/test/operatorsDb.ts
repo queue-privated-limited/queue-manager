@@ -31,7 +31,7 @@ type LocationRow = {
 type LinkRow = { id: string; locationId: string; userId: string; isActive: boolean };
 type TokenRow = { id: string; userId: string; tokenHash: string; expiresAt: Date; usedAt: Date | null };
 type SessionRow = { id: string; userId: string; revokedAt: Date | null };
-type AuditRow = { actorId: string | null; action: string; entityType: string; entityId: string; metadata?: unknown };
+type AuditRow = { actorId: string | null; action: string; entityType: string; entityId: string; metadata?: unknown; createdAt?: Date };
 
 type LinkWhere = {
   locationId?: string;
@@ -111,6 +111,29 @@ export function createOperatorsDb() {
       update: async ({ where, data }: { where: { id: string }; data: Partial<UserRow> }) => ({
         ...Object.assign(userOf(where.id), data),
       }),
+      /** Only the shape the lapsed-invite sweep uses (QM-104). */
+      findMany: async ({
+        where,
+        take,
+      }: {
+        where: {
+          role: UserRow["role"];
+          deletedAt: null;
+          pendingInviteAt: { lte: Date };
+        };
+        take: number;
+      }) =>
+        users
+          .filter(
+            (u) =>
+              u.role === where.role &&
+              u.deletedAt === null &&
+              u.pendingInviteAt !== null &&
+              u.pendingInviteAt <= where.pendingInviteAt.lte,
+          )
+          .sort((a, b) => a.pendingInviteAt!.getTime() - b.pendingInviteAt!.getTime())
+          .slice(0, take)
+          .map((u) => ({ id: u.id })),
       delete: async ({ where }: { where: { id: string } }) => {
         const user = userOf(where.id);
         users.splice(users.indexOf(user), 1);
@@ -203,6 +226,12 @@ export function createOperatorsDb() {
       },
     },
     refreshToken: {
+      // A sign-up's session (QM-104 tests register over an invite).
+      create: async ({ data }: { data: { userId: string } }) => {
+        const session = { id: nextId("rt"), userId: data.userId, revokedAt: null };
+        sessions.push(session);
+        return session;
+      },
       updateMany: async ({ where, data }: { where: { userId: string; revokedAt: null }; data: Partial<SessionRow> }) => {
         const hit = sessions.filter((s) => s.userId === where.userId && s.revokedAt === null);
         hit.forEach((s) => Object.assign(s, data));
@@ -218,12 +247,28 @@ export function createOperatorsDb() {
         where,
         data,
       }: {
-        where: { action: string; entityId: { endsWith: string } };
-        data: { metadata: unknown };
+        where: {
+          action: string;
+          entityType?: string;
+          entityId: { endsWith: string } | { not: string } | string;
+          createdAt?: { lt: Date };
+        };
+        data: { metadata?: unknown; entityId?: string };
       }) => {
-        const hit = audit.filter((row) => row.action === where.action && row.entityId.endsWith(where.entityId.endsWith));
+        const filter = where.entityId;
+        const entityMatches = (entityId: string) =>
+          typeof filter === "string" ? entityId === filter : "not" in filter ? entityId !== filter.not : entityId.endsWith(filter.endsWith);
+        const hit = audit.filter(
+          (row) =>
+            row.action === where.action &&
+            (where.entityType === undefined || row.entityType === where.entityType) &&
+            entityMatches(row.entityId) &&
+            // Rows here carry no creation time unless a test gives one: they count as new.
+            (where.createdAt === undefined || (row.createdAt !== undefined && row.createdAt < where.createdAt.lt)),
+        );
         // A column set to Prisma.DbNull reads back as null.
-        hit.forEach((row) => Object.assign(row, { metadata: data.metadata === Prisma.DbNull ? null : data.metadata }));
+        const values = "metadata" in data ? { ...data, metadata: data.metadata === Prisma.DbNull ? null : data.metadata } : data;
+        hit.forEach((row) => Object.assign(row, values));
         return { count: hit.length };
       },
     },

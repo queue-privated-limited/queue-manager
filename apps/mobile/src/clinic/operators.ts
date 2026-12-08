@@ -45,7 +45,7 @@ export function canResendInvite(status: OperatorDto["status"]): boolean {
 /** What to tell the owner after an invite, by what the API did. */
 export function inviteOutcomeMessage(outcome: InviteOutcome, operator: Pick<OperatorDto, "name" | "email">): string {
   if (outcome === "INVITE_SENT") {
-    return `Invite sent to ${operator.email}. The link to set a password works once and expires in 72 hours.`;
+    return `Invite sent to ${operator.email}. The link to set a password works once and expires in 72 hours. If it is not used by then, the invite is cancelled.`;
   }
   if (outcome === "INVITE_NOT_SENT") {
     return `${operator.name} was added, but the email to ${operator.email} could not be sent. Use Send new link to try again.`;

@@ -267,7 +267,7 @@ export function OperatorsSection({ location }: { location: ServiceLocationDto })
               />
               <TextField
                 label="Operator's email"
-                hint="We email them a link to set their own password. It works once and expires in 72 hours."
+                hint="We email them a link to set their own password. It works once and expires in 72 hours; an invite not used by then is cancelled."
                 value={form.email}
                 onChangeText={(email) => setForm((f) => ({ ...f, email }))}
                 error={formErrors.email}

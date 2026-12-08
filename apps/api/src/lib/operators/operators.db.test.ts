@@ -2,14 +2,25 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { PrismaClient } from "../../../generated/prisma/client";
 import { POST as forgotPasswordPost } from "@/app/api/v1/auth/forgot-password/route";
+import { POST as registerPost } from "@/app/api/v1/auth/register/route";
 import { POST as resetPasswordPost } from "@/app/api/v1/auth/reset-password/route";
+import { deleteAccountData } from "@/lib/account/deleteAccount";
+import { inviteAddressHash } from "@/lib/audit/inviteRefusal";
 import { upsertWithKnownPassword } from "@/lib/auth/accountPassword";
 import * as resendModule from "@/lib/email/resend";
 import * as prismaModule from "@/lib/prisma";
 import { verifyLocationStaffAccess, workingAssignmentWhere } from "@/lib/queue/access";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { testDatabaseUrl } from "@/test/testDatabase";
-import { inviteOperator, listLocationOperators, removeOperator, type InviteResult } from "./operators";
+import {
+  inviteOperator,
+  listLocationOperators,
+  eraseOldRefusedAddresses,
+  recordInviteRefusal,
+  removeOperator,
+  sweepLapsedInvites,
+  type InviteResult,
+} from "./operators";
 
 /**
  * QM-67: operator invites and removals against a real Postgres. The row locks, the cascade when
@@ -87,7 +98,7 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
 
   afterAll(async () => {
     await db.auditLog.deleteMany({
-      where: { OR: [{ entityId: { startsWith: run } }, { entityId: { in: [...invitedIds] } }] },
+      where: { OR: [{ entityId: { startsWith: run } }, { entityId: { in: [...invitedIds] } }, { actorId: { startsWith: run } }] },
     });
     await db.user.deleteMany({ where: { email: { endsWith: `@${run}.example` } } });
     await db.organization.deleteMany({ where: { id: { startsWith: run } } });
@@ -391,5 +402,130 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
     expect(outcome(await invite("a", "a1", email))).toBe("INVITE_NOT_SENT");
     expect(await setPassword(lastToken())).toBe(400);
     expect((await db.passwordResetToken.findUniqueOrThrow({ where: { id: ownId } })).usedAt).toBeNull();
+  });
+  // QM-104: an unaccepted invite must not hold the address.
+  describe("unaccepted invites", () => {
+    const HOURS_72 = 72 * 60 * 60 * 1000;
+    const register = async (email: string) =>
+      (
+        await registerPost(
+          new Request("http://localhost/api/v1/auth/register", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: "Asha", email, password: "MyOwnPassword1", role: "USER", phone: "+919876543210" }),
+          }),
+        )
+      ).status;
+    /** Makes the invite as old as `ms` and its links run out, as 72 hours of waiting would. */
+    const age = async (userId: string, ms: number) => {
+      await db.user.update({ where: { id: userId }, data: { pendingInviteAt: new Date(Date.now() - ms) } });
+      await db.passwordResetToken.updateMany({ where: { userId }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    };
+
+    it("lets the address register while the invite is pending, deleting the invite, its link and its assignment", async () => {
+      const email = address("registers");
+      const { operator } = await invited("a", "a1", email);
+      const token = lastToken();
+
+      expect(await register(email)).toBe(201);
+      const account = await db.user.findUniqueOrThrow({ where: { email } });
+      expect(account).toMatchObject({ role: "USER", pendingInviteAt: null, operatorOrganizationId: null });
+      expect(account.id).not.toBe(operator.id);
+      expect(await db.user.findUnique({ where: { id: operator.id } })).toBeNull();
+      expect(await db.locationOperator.count({ where: { userId: operator.id } })).toBe(0);
+      expect(await setPassword(token)).toBe(400);
+      expect(await listedAs("a1", email)).toBeNull();
+      const cancelled = await db.auditLog.findFirstOrThrow({ where: { action: "OPERATOR_INVITE_CANCELLED", entityId: operator.id } });
+      expect(cancelled.metadata).toEqual({ reason: "ADDRESS_REGISTERED", organizationId: id("org_a") });
+      const invitedRow = await db.auditLog.findFirstOrThrow({ where: { action: "OPERATOR_INVITED", entityId: `${id("a1")}:${operator.id}` } });
+      expect(invitedRow.metadata).toBeNull();
+    });
+
+    it("gives the address to exactly one of sign-up and the invitee setting a password at the same moment", async () => {
+      const email = address("signup_race");
+      const { operator } = await invited("a", "a1", email);
+      const token = lastToken();
+      const [signUp, setPw] = await Promise.all([register(email), setPassword(token)]);
+      expect([`201 400`, `409 200`]).toContain(`${signUp} ${setPw}`);
+      const account = await db.user.findUniqueOrThrow({ where: { email } });
+      expect(account.role).toBe(setPw === 200 ? "OPERATOR" : "USER");
+      if (setPw === 200) expect(account.id).toBe(operator.id);
+    });
+
+    it("lets another clinic invite the address once the first invite has lapsed", async () => {
+      const email = address("lapsed_other");
+      const { operator } = await invited("a", "a1", email);
+      expect(outcome(await invite("b", "b1", email))).toBe("OPERATOR_AT_ANOTHER_CLINIC");
+
+      await age(operator.id, HOURS_72);
+      const fresh = await invited("b", "b1", email);
+      expect(fresh.outcome).toBe("INVITE_SENT");
+      expect(fresh.operator.id).not.toBe(operator.id);
+      expect((await db.user.findUniqueOrThrow({ where: { email } })).operatorOrganizationId).toBe(id("org_b"));
+      expect(await listedAs("a1", email)).toBeNull();
+      expect(await listedAs("b1", email)).toBe("INVITE_PENDING");
+    });
+
+    it("sweeps lapsed invites, even one with a forgot-password link, and not a recent one or an operator with a password", async () => {
+      const lapsed = (await invited("a", "a1", address("sweep_lapsed"))).operator;
+      const recent = (await invited("a", "a1", address("sweep_recent"))).operator;
+      const ownLink = (await invited("a", "a1", address("sweep_own_link"))).operator;
+      const active = (await invited("a", "a1", address("sweep_active"))).operator;
+      await setPassword(lastToken());
+      await age(lapsed.id, HOURS_72 + 1000);
+      await age(ownLink.id, HOURS_72 + 1000);
+      // Anyone can ask forgot-password for a link; it must not keep the invite alive.
+      await db.passwordResetToken.create({
+        data: { userId: ownLink.id, tokenHash: `own_sweep_${run}`, expiresAt: new Date(Date.now() + 60_000) },
+      });
+
+      // A real database may hold other lapsed invites; sweep until none is left.
+      while ((await sweepLapsedInvites(db)) > 0);
+      const left = await db.user.findMany({ where: { id: { in: [lapsed.id, recent.id, ownLink.id, active.id] } }, select: { id: true } });
+      expect(left.map((u) => u.id).sort()).toEqual([recent.id, active.id].sort());
+      expect(await register(address("sweep_lapsed"))).toBe(201);
+    });
+
+    it("erases the address hash from refused invites older than the retention period, keeping the rest of the row", async () => {
+      const row = (daysAgo: number) =>
+        db.auditLog.create({
+          data: {
+            actorId: id("owner_b"),
+            action: "OPERATOR_INVITE_REFUSED",
+            entityType: "InviteAddress",
+            entityId: inviteAddressHash(address(`old_${daysAgo}`)),
+            metadata: { reason: "ROLE_CONFLICT", organizationId: id("org_b"), locationId: id("b1") },
+            createdAt: new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000),
+          },
+        });
+      const old = await row(91);
+      const young = await row(89);
+      await eraseOldRefusedAddresses(db);
+      expect((await db.auditLog.findUniqueOrThrow({ where: { id: old.id } })).entityId).toBe("erased");
+      expect((await db.auditLog.findUniqueOrThrow({ where: { id: old.id } })).metadata).toEqual(old.metadata);
+      expect((await db.auditLog.findUniqueOrThrow({ where: { id: young.id } })).entityId).toBe(young.entityId);
+    });
+
+    it("keeps a refused invite's address only as a hash, erased when that address's account is deleted", async () => {
+      const visitor = await db.user.create({
+        data: { id: id("refused_visitor"), name: "Visitor", email: address("refused_visitor"), passwordHash: "x", role: "USER" },
+      });
+      await recordInviteRefusal(db, {
+        actorId: id("owner_a"),
+        organizationId: id("org_a"),
+        locationId: id("a1"),
+        email: visitor.email,
+        reason: "ROLE_CONFLICT",
+      });
+      const where = { action: "OPERATOR_INVITE_REFUSED", actorId: id("owner_a") };
+      expect(await db.auditLog.findFirstOrThrow({ where })).toMatchObject({
+        entityType: "InviteAddress",
+        entityId: inviteAddressHash(visitor.email),
+        metadata: { reason: "ROLE_CONFLICT", organizationId: id("org_a"), locationId: id("a1") },
+      });
+
+      await db.$transaction((tx) => deleteAccountData(tx, visitor.id));
+      expect((await db.auditLog.findFirstOrThrow({ where })).entityId).toBe("erased");
+    });
   });
 });
