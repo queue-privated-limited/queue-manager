@@ -11,6 +11,7 @@ import { wakeServer } from "../src/api/client";
 import { ServerWakeBanner } from "../src/api/ServerWakeBanner";
 import { AuthProvider } from "../src/auth/AuthContext";
 import { colors, fonts } from "../src/ui/theme";
+import { StatusBar } from "expo-status-bar";
 
 // Keep the splash up until the brand fonts are ready (QM-52).
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
@@ -58,6 +59,9 @@ export default function RootLayout() {
           <Stack.Screen name="delete-account" options={{ title: "Delete account" }} />
         </Stack>
         <ServerWakeBanner />
+        {/* QM-93: the app has one light theme, so the status bar always needs dark icons. Without
+            this, a phone in dark mode drew white clock and battery icons on the white header. */}
+        <StatusBar style="dark" />
       </View>
     </AuthProvider>
   );
