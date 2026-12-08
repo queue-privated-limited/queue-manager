@@ -16,7 +16,26 @@ COPY apps/api apps/api
 COPY tsconfig.base.json ./
 RUN npm run build --workspace=@qm/shared
 RUN npm run db:generate --workspace=@qm/api
-RUN npm run build --workspace=@qm/api
+
+# Source maps for Sentry (QM-105). The build uploads them when it is given an upload token, so a
+# stack trace in Sentry shows the TypeScript file and line. Without the token the build is the
+# same, minus the upload.
+# These three are not secret. A Render environment variable of the same name overrides one.
+ARG SENTRY_ORG=q-private-limited
+ARG SENTRY_PROJECT=queue-manager-api
+ARG SENTRY_URL=https://de.sentry.io
+# The commit being deployed, which the running API reports as its release. Declaring it before the
+# build step is deliberate: every new commit rebuilds and uploads, even a docs-only one.
+ARG RENDER_GIT_COMMIT
+# The token is a secret mount (on Render: a secret file named SENTRY_AUTH_TOKEN). It exists only
+# while this instruction runs and is in no image layer, unlike a build argument.
+RUN --mount=type=secret,id=SENTRY_AUTH_TOKEN \
+    if [ -s /run/secrets/SENTRY_AUTH_TOKEN ]; then \
+      SENTRY_AUTH_TOKEN="$(cat /run/secrets/SENTRY_AUTH_TOKEN)" && export SENTRY_AUTH_TOKEN; \
+    fi && \
+    npm run build --workspace=@qm/api
+# Sentry has the source maps now (or nobody does). The server does not read them, so none ships.
+RUN find apps/api/.next/standalone apps/api/.next/static -name '*.map' -delete
 
 FROM base AS runner
 ENV NODE_ENV=production

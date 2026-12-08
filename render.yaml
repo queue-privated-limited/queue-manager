@@ -46,6 +46,11 @@ services:
         sync: false
       - key: SENTRY_TEST_TOKEN # optional: turns on POST /health/error-test, which throws to prove errors reach Sentry
         sync: false
+      # Source maps (QM-105): the image build uploads them to Sentry when the service has a secret
+      # file named SENTRY_AUTH_TOKEN (Dashboard > Environment > Secret Files). A Blueprint cannot
+      # declare secret files, and the token must not be an environment variable: Render passes those
+      # to the image build as build arguments, and one the Dockerfile uses can be read from the image.
+      # Organization, project and host are defaults in apps/api/Dockerfile.
       - key: WEB_APP_URL # where the reset link points (the web app's /reset-password screen)
         value: https://queue-manager-web-q4co.onrender.com
 

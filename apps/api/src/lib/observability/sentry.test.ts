@@ -14,6 +14,13 @@ describe("sentryOptions", () => {
       sentryOptions({ SENTRY_DSN: "https://k@o1.ingest.sentry.io/1", RENDER_GIT_COMMIT: "abc123", NODE_ENV: "production" }),
     ).toMatchObject({ release: "abc123", environment: "production", tracesSampleRate: 0, sendDefaultPii: false });
   });
+
+  // QM-105: with tracing off, the SDK must not patch module loading to emit spans nobody records.
+  it("does not install the tracing module hooks", () => {
+    expect(sentryOptions({ SENTRY_DSN: "https://k@o1.ingest.sentry.io/1" })).toMatchObject({
+      enableRuntimeChannelInjection: false,
+    });
+  });
 });
 
 describe("scrubEvent", () => {
