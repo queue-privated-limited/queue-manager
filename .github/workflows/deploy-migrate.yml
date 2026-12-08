@@ -172,7 +172,10 @@ jobs:
   production-preflight:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      actions: read # QM-110: read CI and Release runs to confirm this commit passed the tests
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -243,6 +246,42 @@ jobs:
             fi
           fi
           echo "Production reports: ${LIVE:-unknown}. Releasing ${GITHUB_REF_NAME} (${GITHUB_SHA})."
+
+      - name: Wait until this commit has passed CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # QM-110: the Release workflow's tests run beside this one, not before it, so check the
+          # result here before anything touches production. Either counts: CI on the push to main
+          # for this exact commit (it can be cancelled when a later merge lands, see ci.yml's
+          # concurrency), or the Release workflow's verify job for this tag, which runs the same
+          # ci.yml and is never cancelled that way. API errors are retried until the deadline.
+          DEADLINE=$((SECONDS + 1800))
+          while [ "${SECONDS}" -lt "${DEADLINE}" ]; do
+            CI_OK="$(gh api "repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&event=push&branch=main&status=success" \
+              -q '.total_count' 2>/dev/null || echo 0)"
+            if [ "${CI_OK:-0}" -gt 0 ]; then
+              echo "CI passed on main for ${GITHUB_SHA}."
+              exit 0
+            fi
+            RUN="$(gh api "repos/${REPO}/actions/workflows/release.yml/runs?head_sha=${GITHUB_SHA}&event=push" \
+              -q "[.workflow_runs[] | select(.head_branch == \"${GITHUB_REF_NAME}\")][0].id // empty" 2>/dev/null || true)"
+            VERIFY=""
+            if [ -n "${RUN}" ]; then
+              VERIFY="$(gh api "repos/${REPO}/actions/runs/${RUN}/jobs" \
+                -q '[.jobs[] | select(.name | startswith("verify"))] | if length == 0 then "" elif all(.conclusion == "success") then "success" elif any(.conclusion != null and .conclusion != "success" and .conclusion != "skipped") then "failed" else "" end' \
+                2>/dev/null || true)"
+            fi
+            case "${VERIFY}" in
+              success) echo "The Release workflow's tests passed for ${GITHUB_REF_NAME} (${GITHUB_SHA})."; exit 0 ;;
+              failed) echo "::error::The Release workflow's tests failed for ${GITHUB_REF_NAME}; production was not touched."; exit 1 ;;
+            esac
+            echo "Waiting for CI on ${GITHUB_SHA} (release run: ${RUN:-not found yet}) [${SECONDS}s]"
+            sleep 30
+          done
+          echo "::error::No passing CI run for ${GITHUB_SHA} within 30 minutes; production was not touched."
+          exit 1
 
       - name: Wait until dev is healthy on this release
         run: |
