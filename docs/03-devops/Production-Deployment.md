@@ -287,7 +287,7 @@ Neon's free plan keeps about a day of history and nothing outside Neon. Every ni
 - It runs `.github/scripts/db-backup.sh`, which:
   1. Reads the server's major version (`SHOW server_version_num`) and installs `pg_dump` of exactly that major from the PostgreSQL apt repository (PGDG). A `pg_dump` older than the server refuses to run, and the runner's own is whatever Ubuntu ships.
   2. Runs `pg_dump -Fc --no-owner --no-privileges` against Neon's **direct** host (the pooler cannot serve `pg_dump`), then checks with `pg_restore --list` that the archive reads and holds `_prisma_migrations` data.
-  3. Encrypts it with `age` to the owner's public key and shreds the plaintext.
+  3. Encrypts it with `age` to the owner's public key and shreds the plaintext. The job installs age v1.4.0 from its GitHub release, pinned by SHA-256: Ubuntu's own age (1.1) cannot encrypt to the post-quantum keys (`age1pq…`) that `age-keygen` makes by default since 1.3. To update age, change `AGE_VERSION` and `AGE_SHA256` in the script (the digest is on the release asset).
   4. Uploads it as `prod/YYYY/MM/qm-prod-YYYYMMDDTHHMMSSZ-pg<major>.dump.age`, with the file's sha256, the Postgres major and the commit as object metadata, then reads the object back and fails unless its size and sha256 match.
   5. Pings the heartbeat URL, if one is set.
 - The log shows only the object key, its size and sha256. No connection string or key is printed.
@@ -326,7 +326,7 @@ To restore production for real, follow the same steps by hand, but restore into 
 1. **Key pair**, on the owner's machine:
    ```bash
    mkdir -p ~/.config/qm && chmod 700 ~/.config/qm
-   age-keygen -o ~/.config/qm/backup-age.key          # prints "Public key: age1..."
+   age-keygen -o ~/.config/qm/backup-age.key          # age 1.3+ makes a post-quantum key (age1pq...) by default
    age-keygen -y ~/.config/qm/backup-age.key > ~/.config/qm/backup-age.pub
    ```
    Store a second, offline copy of `backup-age.key` now.
