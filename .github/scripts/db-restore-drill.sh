@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# QM-79: prove the newest (or a given) production backup can be restored. Run it on the owner's
+# machine once a month, never in GitHub Actions: it needs the age private key, which never leaves
+# that machine. See docs/03-devops/Production-Deployment.md, section "Database backups".
+#
+#   db-restore-drill.sh            restore the newest object under prod/
+#   db-restore-drill.sh <key>      restore that object, e.g. prod/2026/12/qm-prod-...-pg17.dump.age
+#
+# It downloads the object, checks its sha256 against the one recorded at upload, decrypts it,
+# restores it into a throwaway postgres:<major>-alpine container with --exit-on-error, and prints
+# the row count of every table in public and the latest applied Prisma migration. The container
+# and every plaintext file are removed on exit, whatever happens.
+#
+# Needs: aws (CLI v2), age, docker, and in the environment R2_ACCOUNT_ID, R2_BUCKET and an R2 token
+# with Object Read only (R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY). The private key is read from
+# BACKUP_AGE_KEY_FILE, default ~/.config/qm/backup-age.key. Nothing touches production.
+set -euo pipefail
+
+AGE_KEY_FILE="${BACKUP_AGE_KEY_FILE:-${HOME}/.config/qm/backup-age.key}"
+CONTAINER="qm-restore-drill-$$"
+
+fail() {
+  echo "error: $*" >&2
+  exit 1
+}
+
+check_env() {
+  local name tool
+  [ "${GITHUB_ACTIONS:-}" != "true" ] || fail "The restore drill runs locally only: it needs the backup private key, which must never be in GitHub."
+  for name in R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET; do
+    [ -n "${!name:-}" ] || fail "${name} is not set (use a read-only R2 token)."
+  done
+  for tool in aws age docker; do
+    command -v "${tool}" > /dev/null || fail "${tool} is not installed."
+  done
+  [ -r "${AGE_KEY_FILE}" ] || fail "No age private key at ${AGE_KEY_FILE} (set BACKUP_AGE_KEY_FILE)."
+}
+
+r2() {
+  # Only the R2 token: a profile, session token or region already set in the owner's shell would
+  # otherwise be mixed in.
+  env -u AWS_PROFILE -u AWS_SESSION_TOKEN -u AWS_REGION AWS_ACCESS_KEY_ID="${R2_ACCESS_KEY_ID}" AWS_SECRET_ACCESS_KEY="${R2_SECRET_ACCESS_KEY}" \
+    AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required \
+    AWS_RESPONSE_CHECKSUM_VALIDATION=when_required \
+    aws s3api "$@" --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+}
+
+# Keys embed a UTC timestamp, so the newest backup is the last key in order.
+newest_key() {
+  local key
+  # The backticks are a JMESPath literal (an empty list when the bucket is empty), not shell.
+  # shellcheck disable=SC2016
+  key="$(r2 list-objects-v2 --bucket "${R2_BUCKET}" --prefix prod/ \
+    --query 'sort_by(Contents || `[]`, &Key)[-1].Key' --output text)"
+  [ -n "${key}" ] && [ "${key}" != "None" ] || fail "No backups under prod/ in ${R2_BUCKET}."
+  printf '%s' "${key}"
+}
+
+sha256_of() {
+  if command -v sha256sum > /dev/null; then
+    sha256sum "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+
+wait_for_postgres() {
+  local i
+  for i in $(seq 1 60); do
+    # pg_isready is true during the image's init run too; a query on the final server is not.
+    if docker exec "${CONTAINER}" psql -U postgres -XAtqc 'SELECT 1' > /dev/null 2>&1; then
+      sleep 2
+      docker exec "${CONTAINER}" psql -U postgres -XAtqc 'SELECT 1' > /dev/null 2>&1 && return 0
+    fi
+    sleep 1
+  done
+  fail "The throwaway postgres container did not start within ${i} seconds."
+}
+
+# Rows in every table of public, generic so new models need no change here.
+COUNT_SQL="SELECT table_name, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text::bigint
+FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1"
+MIGRATION_SQL="SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name DESC LIMIT 1"
+
+drill_psql() {
+  docker exec "${CONTAINER}" psql -U postgres -d drill -X -v ON_ERROR_STOP=1 "$@"
+}
+
+main() {
+  local key work enc dump meta expected major actual
+  check_env
+  key="${1:-$(newest_key)}"
+  echo "Backup: ${key}"
+
+  work="$(mktemp -d)"
+  chmod 700 "${work}"
+  # shellcheck disable=SC2064 # expand now: work is local to main
+  trap "docker rm -f '${CONTAINER}' > /dev/null 2>&1 || true; rm -rf '${work}'" EXIT
+  enc="${work}/backup.dump.age"
+  dump="${work}/backup.dump"
+
+  meta="$(r2 head-object --bucket "${R2_BUCKET}" --key "${key}" \
+    --query '[Metadata.sha256, Metadata.pgmajor]' --output text)" || fail "Could not read ${key} from R2."
+  read -r expected major <<< "${meta}"
+  case "${major}" in '' | *[!0-9]*) fail "${key} has no pgmajor metadata." ;; esac
+  r2 get-object --bucket "${R2_BUCKET}" --key "${key}" "${enc}" > /dev/null
+  actual="$(sha256_of "${enc}")"
+  [ "${actual}" = "${expected}" ] || fail "sha256 mismatch: downloaded ${actual}, recorded ${expected}."
+  echo "Checksum matches (${actual})."
+
+  (umask 077 && age -d -i "${AGE_KEY_FILE}" -o "${dump}" "${enc}") || fail "Could not decrypt with ${AGE_KEY_FILE}."
+  rm -f "${enc}"
+
+  docker run -d --name "${CONTAINER}" -e POSTGRES_PASSWORD="drill-$$-${RANDOM}" \
+    "postgres:${major}-alpine" > /dev/null
+  wait_for_postgres
+  docker exec "${CONTAINER}" createdb -U postgres drill
+  docker cp "${dump}" "${CONTAINER}:/tmp/backup.dump" > /dev/null
+  rm -f "${dump}"
+  docker exec "${CONTAINER}" pg_restore -U postgres -d drill --no-owner --no-privileges --exit-on-error /tmp/backup.dump \
+    || fail "pg_restore failed: this backup does not restore cleanly."
+  echo "Restored into postgres:${major}-alpine."
+
+  echo
+  echo "Rows per table:"
+  drill_psql -AtF $'\t' -c "${COUNT_SQL}" | awk -F'\t' '{ printf "  %-28s %s\n", $1, $2 }'
+  echo
+  echo "Latest migration: $(drill_psql -Atc "${MIGRATION_SQL}")"
+  echo
+  echo "Restore drill passed for ${key}."
+}
+
+main "$@"
