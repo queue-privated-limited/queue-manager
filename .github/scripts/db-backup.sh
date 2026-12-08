@@ -52,6 +52,21 @@ check_database_url() {
   esac
 }
 
+# Moves the password out of the connection string into PGPASSWORD, which libpq reads, and sets
+# DB_URL to the string without it. Every client then gets DB_URL, so the password never appears in
+# a command line (the process list). Python reads the URL from the environment, not from argv.
+split_password() {
+  PGPASSWORD="$(python3 -c 'import os, urllib.parse as u
+print(u.unquote(u.urlsplit(os.environ["BACKUP_DATABASE_URL"]).password or ""), end="")')"
+  export PGPASSWORD
+  DB_URL="$(python3 -c 'import os, urllib.parse as u
+p = u.urlsplit(os.environ["BACKUP_DATABASE_URL"])
+cred, _, host = p.netloc.rpartition("@")
+user = cred.split(":", 1)[0]
+print(u.urlunsplit((p.scheme, (user + "@" if user else "") + host, p.path, p.query, p.fragment)), end="")')"
+  [ -n "${DB_URL}" ] || fail "Could not read BACKUP_DATABASE_URL."
+}
+
 check_age_recipient() {
   case "$1" in
     age1?*) ;;
@@ -65,6 +80,7 @@ check_env() {
     [ -n "${!name:-}" ] || fail "${name} is not set. It belongs in the 'production-backup' environment's secrets (docs/03-devops/Production-Deployment.md, Database backups)."
   done
   check_database_url "${BACKUP_DATABASE_URL}"
+  split_password
   check_age_recipient "${BACKUP_AGE_RECIPIENT}"
 }
 
@@ -83,7 +99,7 @@ server_major() {
     sudo apt-get update -qq > /dev/null
     sudo apt-get install -y -qq postgresql-client > /dev/null
   fi
-  num="$(psql -XAtq -d "${BACKUP_DATABASE_URL}" -c 'SHOW server_version_num')" \
+  num="$(psql -XAtq -d "${DB_URL}" -c 'SHOW server_version_num')" \
     || fail "Could not connect to the database with BACKUP_DATABASE_URL."
   major_from_version_num "${num}"
 }
@@ -110,7 +126,7 @@ object_key() {
 
 dump_database() {
   local major="$1" out="$2" bin="/usr/lib/postgresql/$1/bin"
-  "${bin}/pg_dump" -Fc --no-owner --no-privileges -f "${out}" -d "${BACKUP_DATABASE_URL}" \
+  "${bin}/pg_dump" -Fc --no-owner --no-privileges -f "${out}" -d "${DB_URL}" \
     || fail "pg_dump failed."
   # The archive must be readable and hold the migrations table: proof it is this app's database.
   # No grep -q: it would stop reading early and pipefail would report pg_restore's SIGPIPE.

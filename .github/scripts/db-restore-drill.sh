@@ -37,7 +37,9 @@ check_env() {
 }
 
 r2() {
-  AWS_ACCESS_KEY_ID="${R2_ACCESS_KEY_ID}" AWS_SECRET_ACCESS_KEY="${R2_SECRET_ACCESS_KEY}" \
+  # Only the R2 token: a profile, session token or region already set in the owner's shell would
+  # otherwise be mixed in.
+  env -u AWS_PROFILE -u AWS_SESSION_TOKEN -u AWS_REGION AWS_ACCESS_KEY_ID="${R2_ACCESS_KEY_ID}" AWS_SECRET_ACCESS_KEY="${R2_SECRET_ACCESS_KEY}" \
     AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required \
     AWS_RESPONSE_CHECKSUM_VALIDATION=when_required \
     aws s3api "$@" --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
@@ -46,8 +48,10 @@ r2() {
 # Keys embed a UTC timestamp, so the newest backup is the last key in order.
 newest_key() {
   local key
+  # The backticks are a JMESPath literal (an empty list when the bucket is empty), not shell.
+  # shellcheck disable=SC2016
   key="$(r2 list-objects-v2 --bucket "${R2_BUCKET}" --prefix prod/ \
-    --query 'sort_by(Contents, &Key)[-1].Key' --output text)"
+    --query 'sort_by(Contents || `[]`, &Key)[-1].Key' --output text)"
   [ -n "${key}" ] && [ "${key}" != "None" ] || fail "No backups under prod/ in ${R2_BUCKET}."
   printf '%s' "${key}"
 }
