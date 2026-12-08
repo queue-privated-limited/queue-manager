@@ -288,7 +288,7 @@ export function QueueUserView() {
     <View style={styles.container}>
       {announcer}
       {clinicAnnouncer}
-      <LiveSyncBanner status={liveStatus} />
+      <LiveSyncBanner status={liveStatus} loadErrorShown={error?.from === "load"} />
       {error ? (
         <View style={styles.errorBox}>
           <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">

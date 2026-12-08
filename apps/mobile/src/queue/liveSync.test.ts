@@ -6,6 +6,7 @@ import {
   mergeRefresh,
   reconnectDelayMs,
   resolveLiveSyncStatus,
+  showReconnectingBanner,
   runLiveSync,
   streamFrameAction,
   streamPath,
@@ -30,6 +31,22 @@ describe("reconnectDelayMs", () => {
   it("waits a minute after the server refused the stream, which trying sooner would not change", () => {
     expect(reconnectDelayMs(1, true)).toBe(60_000);
     expect(reconnectDelayMs(9, true)).toBe(60_000);
+  });
+});
+
+describe("showReconnectingBanner (QM-98)", () => {
+  it("shows the banner while the stream reconnects", () => {
+    expect(showReconnectingBanner("reconnecting", false)).toBe(true);
+  });
+
+  it("leaves it out while the screen already says loading failed, so one outage shows one message", () => {
+    expect(showReconnectingBanner("reconnecting", true)).toBe(false);
+  });
+
+  it("never shows it in the other states", () => {
+    for (const status of ["idle", "live", "polling"] as const) {
+      expect(showReconnectingBanner(status, false)).toBe(false);
+    }
   });
 });
 

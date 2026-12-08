@@ -89,6 +89,15 @@ export function reconnectDelayMs(attempt: number, refused: boolean): number {
 }
 
 /**
+ * Whether to show the "Reconnecting…" banner. Not while the screen already shows that loading
+ * failed: that message has the Try again button, and two banners for one outage read as two
+ * problems (QM-98).
+ */
+export function showReconnectingBanner(status: QueueLiveSyncStatus, loadErrorShown: boolean): boolean {
+  return status === "reconnecting" && !loadErrorShown;
+}
+
+/**
  * A dropped stream only counts as "reconnecting" where streaming works at all. A runtime whose
  * fetch can't read response streams only ever polls, and must not show a reconnecting banner.
  */
