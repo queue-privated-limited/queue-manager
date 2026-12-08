@@ -280,7 +280,7 @@ The API runs minified bundles, so without source maps a stack trace reads `.next
 
 ## Database backups (`QM-79`)
 
-Neon's free plan keeps about a day of history and nothing outside Neon. Every night a copy of the production database is also kept in a Cloudflare R2 bucket, encrypted so that only the owner can read it.
+Neon's free plan keeps about a day of history and nothing outside Neon. Every night a copy of the production database is also kept in a Backblaze B2 bucket (through B2's S3-compatible API), encrypted so that only the owner can read it.
 
 **What runs, and when**
 - `.github/workflows/db-backup.yml` runs at 20:30 UTC (02:00 IST) every day, and from **Actions → Database backup → Run workflow** at any time. Runs never overlap and are never cancelled.
@@ -294,14 +294,14 @@ Neon's free plan keeps about a day of history and nothing outside Neon. Every ni
 - The secrets are in the `production-backup` environment, not `production`: `production` only allows version tags and waits for approval, so a schedule could never use it. `production-backup` allows `main` only and has no reviewers.
 
 **Retention**
-- An R2 lifecycle rule deletes objects under `prod/` 31 days after upload, so about 30 nightly backups exist at any time.
-- An R2 bucket lock rule keeps every object under `prod/` for 30 days. Nobody can delete or overwrite one earlier, including someone holding the upload token. A stolen token can add objects but cannot destroy the history.
-- Storage is well inside R2's free 10 GB while the dump is small. Check the bucket size in the dashboard now and then.
+- A B2 lifecycle rule hides objects under `prod/` 30 days after upload and deletes them a day later, so about 30 nightly backups exist at any time.
+- Object Lock, in Compliance mode with a 30-day default retention, keeps every backup for 30 days. Nobody can delete or overwrite one earlier, including someone holding the upload key or the account owner. A stolen key can add objects but cannot destroy the history. (Object Lock can only be turned on when the bucket is created.)
+- Storage is well inside B2's free 10 GB while the dump is small. Check the bucket size in the dashboard now and then.
 
 **Keys**
 - Backups are encrypted to an age public key (`BACKUP_AGE_RECIPIENT`). The matching private key exists only offline: on the owner's machine (`~/.config/qm/backup-age.key`, mode 600) and in one offline copy (a password manager entry or a printed copy in a safe place).
-- The private key is never put in GitHub, Render, R2, a chat or an agent session. **If it is lost, every backup is unreadable.** If it may have leaked, generate a new pair, replace `BACKUP_AGE_RECIPIENT`, and treat the backups made under the old key as exposed (they expire within 31 days).
-- R2 tokens: the workflow's token has Object Read & Write on this bucket only. The restore drill uses a separate Object Read only token kept on the owner's machine.
+- The private key is never put in GitHub, Render, B2, a chat or an agent session. **If it is lost, every backup is unreadable.** If it may have leaked, generate a new pair, replace `BACKUP_AGE_RECIPIENT`, and treat the backups made under the old key as exposed (they expire within 31 days).
+- B2 application keys: the workflow's key has Read and Write on this bucket only. The restore drill uses a separate Read Only key, same bucket, kept on the owner's machine. Never use the account's master application key: it reaches every bucket, and B2's S3 API does not accept it anyway.
 
 **Alerting**
 - A failed run emails the owner (GitHub's default notification for failed scheduled workflows; check Settings → Notifications → Actions on the owner's account).
@@ -312,9 +312,9 @@ Neon's free plan keeps about a day of history and nothing outside Neon. Every ni
 A backup that has never been restored is not known to work. Once a month, on the owner's machine (needs Docker, `aws` CLI v2 and `age`: `brew install awscli age`):
 
 ```bash
-export R2_ACCOUNT_ID=<account id> R2_BUCKET=<bucket>
-read -rs R2_ACCESS_KEY_ID && export R2_ACCESS_KEY_ID          # the read-only token
-read -rs R2_SECRET_ACCESS_KEY && export R2_SECRET_ACCESS_KEY
+export BACKUP_S3_ENDPOINT=https://s3.<region>.backblazeb2.com BACKUP_S3_BUCKET=<bucket>
+read -rs BACKUP_S3_ACCESS_KEY_ID && export BACKUP_S3_ACCESS_KEY_ID          # the Read Only key's keyID
+read -rs BACKUP_S3_SECRET_ACCESS_KEY && export BACKUP_S3_SECRET_ACCESS_KEY  # its applicationKey
 .github/scripts/db-restore-drill.sh                            # or pass a key, e.g. prod/2026/12/qm-prod-...-pg17.dump.age
 ```
 
@@ -330,10 +330,12 @@ To restore production for real, follow the same steps by hand, but restore into 
    age-keygen -y ~/.config/qm/backup-age.key > ~/.config/qm/backup-age.pub
    ```
    Store a second, offline copy of `backup-age.key` now.
-2. **R2 bucket** (Cloudflare dashboard → R2): create a bucket, e.g. `qm-db-backups`, location hint Asia-Pacific. In its Settings:
-   - Object lifecycle rules → add: prefix `prod/`, delete objects 31 days after upload.
-   - Bucket lock rules → add: prefix `prod/`, retention 30 days.
-3. **R2 tokens** (R2 → Manage API tokens): one with **Object Read & Write**, applied to this bucket only, for the workflow; one with **Object Read only**, same bucket, for the drill. Note the account ID shown on the R2 overview page.
+2. **B2 bucket**: sign up at backblaze.com for B2 Cloud Storage (the free 10 GB needs no card; the account's region is chosen at sign-up and can't be changed). Buckets → Create a Bucket:
+   - name, e.g. `qm-db-backups` (B2 bucket names are global, so add a suffix if it's taken); Files: **Private**; Object Lock: **Enable**.
+   - Then on the bucket: Object Lock → default retention **Compliance**, **30 days**.
+   - Lifecycle Settings → custom rule: file name prefix `prod/`, hide files **30** days after uploading, delete **1** day after hiding.
+   - Note the bucket's **Endpoint**, e.g. `s3.eu-central-003.backblazeb2.com`.
+3. **B2 application keys** (Application Keys → Add a New Application Key): one with access to this bucket only and **Read and Write**, for the workflow; one with this bucket only and **Read Only**, for the drill. Each shows its `keyID` and `applicationKey` once; copy them then.
 4. **Neon:** in the production project, Connect → turn **Connection pooling off** → copy the connection string. Its host has no `-pooler`, and it must end in `sslmode=require`. A read-only role is enough if you create one; the owner role also works.
 5. **Healthchecks.io (optional, free):** create a check with period 1 day and grace 6 hours, with email alerts, and copy its ping URL.
 6. **GitHub environment** `production-backup`, deployable from `main` only, no reviewers:
@@ -344,18 +346,18 @@ To restore production for real, follow the same steps by hand, but restore into 
    gh api -X POST repos/queue-privated-limited/queue-manager/environments/production-backup/deployment-branch-policies \
      -f name=main -f type=branch
    ```
-7. **Secrets.** `gh secret set` without `--body` asks for the value, so it stays out of shell history. Only the public key and the bucket name are passed on the command line:
+7. **Secrets and variables.** `gh secret set` without `--body` asks for the value, so it stays out of shell history. The endpoint and bucket name are variables (not secret, so the log shows them); only they and the public key are passed on the command line:
    ```bash
    # from a clone of this repository
    gh secret set BACKUP_DATABASE_URL --env production-backup     # the direct Neon string from step 4
-   gh secret set R2_ACCOUNT_ID --env production-backup
-   gh secret set R2_ACCESS_KEY_ID --env production-backup        # the Read & Write token
-   gh secret set R2_SECRET_ACCESS_KEY --env production-backup
-   gh secret set R2_BUCKET --env production-backup --body qm-db-backups
+   gh variable set BACKUP_S3_ENDPOINT --env production-backup --body https://s3.<region>.backblazeb2.com
+   gh variable set BACKUP_S3_BUCKET --env production-backup --body qm-db-backups
+   gh secret set BACKUP_S3_ACCESS_KEY_ID --env production-backup      # the Read and Write key's keyID
+   gh secret set BACKUP_S3_SECRET_ACCESS_KEY --env production-backup  # its applicationKey
    gh secret set BACKUP_AGE_RECIPIENT --env production-backup --body "$(cat ~/.config/qm/backup-age.pub)"
    gh secret set BACKUP_HEARTBEAT_URL --env production-backup    # optional, from step 5
    ```
-8. **First run:** Actions → Database backup → Run workflow (on `main`). It must end with `Uploaded r2://***/prod/...` (GitHub shows the bucket name, a secret, as `***`). Then run the restore drill once, and confirm the heartbeat check turned green.
+8. **First run:** Actions → Database backup → Run workflow (on `main`). It must end with `Uploaded s3://<bucket>/prod/...`. Then run the restore drill once, and confirm the heartbeat check turned green.
 
 ## Password reset email (`QM-56`)
 

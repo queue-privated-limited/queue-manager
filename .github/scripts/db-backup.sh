@@ -1,23 +1,28 @@
 #!/usr/bin/env bash
-# QM-79: dump the production database, encrypt it, and upload it to Cloudflare R2, off Neon.
+# QM-79: dump the production database, encrypt it, and upload it to Backblaze B2, off Neon.
 # Run by .github/workflows/db-backup.yml every night; see docs/03-devops/Production-Deployment.md,
 # section "Database backups".
 #
 #   1. Read the server's major version and install the pg_dump of exactly that major from PGDG.
 #   2. pg_dump -Fc, and check that pg_restore can read the archive's table of contents.
-#   3. Encrypt it with age to a public key. The private key is kept offline: nothing here, in R2
-#      or in GitHub can decrypt a backup.
-#   4. Upload to R2 under prod/YYYY/MM/, with the sha256 in the object's metadata, and read the
+#   3. Encrypt it with age to a public key. The private key is kept offline: nothing here, in the
+#      bucket or in GitHub can decrypt a backup.
+#   4. Upload to the bucket under prod/YYYY/MM/, with the sha256 in the object's metadata, and read the
 #      object back to check its size and checksum.
 #   5. Ping BACKUP_HEARTBEAT_URL, if set, so a run that never happened is noticed too.
 #
-# Environment (all secrets of the `production-backup` environment):
+# Environment (from the `production-backup` environment; the endpoint and bucket are variables,
+# the rest secrets):
 #   BACKUP_DATABASE_URL   Neon direct (not -pooler) connection string with sslmode=require
-#   R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET
+#   BACKUP_S3_ENDPOINT    the bucket's S3 endpoint, e.g. https://s3.eu-central-003.backblazeb2.com
+#   BACKUP_S3_BUCKET      bucket name
+#   BACKUP_S3_ACCESS_KEY_ID, BACKUP_S3_SECRET_ACCESS_KEY  a B2 application key for this bucket only
+#   BACKUP_S3_REGION      optional; read from a B2 endpoint
 #   BACKUP_AGE_RECIPIENT  age public key (age1...)
 #   BACKUP_HEARTBEAT_URL  optional healthchecks.io ping URL
 #
-# Never `set -x` here and never print a variable above except R2_BUCKET: they are credentials.
+# Never `set -x` here and never print a variable above except the endpoint and bucket: the rest are
+# credentials.
 # The functions are kept small so they can be sourced and tried one at a time; nothing runs
 # unless the script is executed.
 set -euo pipefail
@@ -76,9 +81,14 @@ check_age_recipient() {
 
 check_env() {
   local name
-  for name in BACKUP_DATABASE_URL R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET BACKUP_AGE_RECIPIENT; do
-    [ -n "${!name:-}" ] || fail "${name} is not set. It belongs in the 'production-backup' environment's secrets (docs/03-devops/Production-Deployment.md, Database backups)."
+  for name in BACKUP_DATABASE_URL BACKUP_S3_ENDPOINT BACKUP_S3_BUCKET BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY BACKUP_AGE_RECIPIENT; do
+    [ -n "${!name:-}" ] || fail "${name} is not set. It belongs in the 'production-backup' environment (docs/03-devops/Production-Deployment.md, Database backups)."
   done
+  case "${BACKUP_S3_ENDPOINT}" in
+    https://*) ;;
+    *) fail "BACKUP_S3_ENDPOINT must start with https://, e.g. https://s3.eu-central-003.backblazeb2.com." ;;
+  esac
+  s3_region > /dev/null
   check_database_url "${BACKUP_DATABASE_URL}"
   split_password
   check_age_recipient "${BACKUP_AGE_RECIPIENT}"
@@ -140,28 +150,49 @@ encrypt() {
   shred -u "${in}"
 }
 
-r2() {
-  AWS_ACCESS_KEY_ID="${R2_ACCESS_KEY_ID}" AWS_SECRET_ACCESS_KEY="${R2_SECRET_ACCESS_KEY}" \
-    AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required \
+# Backblaze B2's S3 endpoint names its region (https://s3.<region>.backblazeb2.com), and requests
+# must be signed for that region. Another S3-compatible store can set BACKUP_S3_REGION instead.
+s3_region() {
+  if [ -n "${BACKUP_S3_REGION:-}" ]; then
+    printf '%s' "${BACKUP_S3_REGION}"
+    return
+  fi
+  local host="${BACKUP_S3_ENDPOINT#https://}"
+  host="${host%%/*}"
+  case "${host}" in
+    s3.*.backblazeb2.com) host="${host#s3.}"; printf '%s' "${host%.backblazeb2.com}" ;;
+    *) fail "Set BACKUP_S3_REGION: it can't be read from ${BACKUP_S3_ENDPOINT}." ;;
+  esac
+}
+
+# The checksum settings stop CLI 2.23+ sending the new default checksums, which S3-compatible
+# stores such as B2 don't all accept.
+s3() {
+  local region
+  region="$(s3_region)"
+  AWS_ACCESS_KEY_ID="${BACKUP_S3_ACCESS_KEY_ID}" AWS_SECRET_ACCESS_KEY="${BACKUP_S3_SECRET_ACCESS_KEY}" \
+    AWS_DEFAULT_REGION="${region}" AWS_REQUEST_CHECKSUM_CALCULATION=when_required \
     AWS_RESPONSE_CHECKSUM_VALIDATION=when_required \
-    aws s3api "$@" --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+    aws s3api "$@" --endpoint-url "${BACKUP_S3_ENDPOINT}"
 }
 
 upload() {
   local file="$1" key="$2" sha="$3" major="$4"
-  r2 put-object --bucket "${R2_BUCKET}" --key "${key}" --body "${file}" \
+  # Content-MD5 because S3 requires it for uploads to an Object Lock bucket; B2 checks it too.
+  s3 put-object --bucket "${BACKUP_S3_BUCKET}" --key "${key}" --body "${file}" \
+    --content-md5 "$(openssl md5 -binary "${file}" | base64)" \
     --content-type application/octet-stream \
     --metadata "sha256=${sha},pgmajor=${major},commit=${GITHUB_SHA:-unknown}" > /dev/null \
-    || fail "Upload of ${key} to R2 failed."
+    || fail "Upload of ${key} to ${BACKUP_S3_BUCKET} failed."
 }
 
 verify_upload() {
   local key="$1" size="$2" sha="$3" got
-  got="$(r2 head-object --bucket "${R2_BUCKET}" --key "${key}" \
+  got="$(s3 head-object --bucket "${BACKUP_S3_BUCKET}" --key "${key}" \
     --query '[ContentLength, Metadata.sha256]' --output text)" \
-    || fail "Could not read back ${key} from R2."
+    || fail "Could not read back ${key} from ${BACKUP_S3_BUCKET}."
   [ "${got}" = "${size}	${sha}" ] \
-    || fail "R2 holds ${key} as '${got}', expected size ${size} and sha256 ${sha}."
+    || fail "The bucket holds ${key} as '${got}', expected size ${size} and sha256 ${sha}."
 }
 
 heartbeat() {
@@ -194,7 +225,7 @@ main() {
 
   upload "${enc}" "${key}" "${sha}" "${major}"
   verify_upload "${key}" "${size}" "${sha}"
-  echo "Uploaded r2://${R2_BUCKET}/${key} (${size} bytes, sha256 ${sha})."
+  echo "Uploaded s3://${BACKUP_S3_BUCKET}/${key} (${size} bytes, sha256 ${sha})."
   heartbeat
 }
 
