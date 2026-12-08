@@ -178,6 +178,8 @@ export function TextField({
   error,
   containerStyle,
   ref,
+  containerRef,
+  errorKey,
   ...input
 }: TextInputProps & {
   label: string;
@@ -186,10 +188,14 @@ export function TextField({
   containerStyle?: StyleProp<ViewStyle>;
   /** React 19: ref is a plain prop on function components (used to move focus between fields). */
   ref?: Ref<ComponentRef<typeof TextInput>>;
+  /** The whole field (label, input, error), e.g. to scroll it into view after a failed submit (QM-96). */
+  containerRef?: Ref<ComponentRef<typeof View>>;
+  /** Change it (e.g. per failed submit) to announce the same error again (QM-96). */
+  errorKey?: string | number;
 }) {
   const [focused, setFocused] = useState(false);
   return (
-    <View style={[styles.field, containerStyle]}>
+    <View ref={containerRef} style={[styles.field, containerStyle]}>
       <Text style={styles.fieldLabel}>{label}</Text>
       <TextInput
         ref={ref}
@@ -208,7 +214,7 @@ export function TextField({
         style={[styles.input, focused && styles.inputFocused, error ? styles.inputError : null, input.style]}
       />
       {error ? (
-        <Text style={styles.fieldError} accessibilityRole="alert" accessibilityLiveRegion="polite">
+        <Text key={errorKey} style={styles.fieldError} accessibilityRole="alert" accessibilityLiveRegion="polite">
           {error}
         </Text>
       ) : hint ? (
