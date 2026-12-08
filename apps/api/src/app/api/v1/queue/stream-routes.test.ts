@@ -119,7 +119,16 @@ describe("GET /api/v1/queue/stream (SSE)", () => {
     const decoder = new TextDecoder();
 
     const first = await reader.read();
-    expect(decoder.decode(first.value)).toContain("event: connected");
+    // The padding below only works uncompressed.
+    expect(res.headers.get("Cache-Control")).toContain("no-transform");
+    const opening = decoder.decode(first.value);
+    expect(opening).toContain("event: connected");
+    // QM-107: the stream opens with at least 8 KB, as one comment frame ahead of `connected`, so
+    // the proxy in front of the API does not hold back the small frames that follow.
+    const [padding, connected] = opening.split("\n\n");
+    expect(padding).toMatch(/^: +$/);
+    expect(padding!.length).toBeGreaterThanOrEqual(8192);
+    expect(connected).toMatch(/^event: connected\ndata: /);
 
     publishQueueUpdate("loc_1", "call_next");
     const second = await reader.read();
