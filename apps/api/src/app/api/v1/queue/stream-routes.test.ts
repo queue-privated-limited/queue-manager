@@ -119,6 +119,8 @@ describe("GET /api/v1/queue/stream (SSE)", () => {
     const decoder = new TextDecoder();
 
     const first = await reader.read();
+    // The padding below only works uncompressed.
+    expect(res.headers.get("Cache-Control")).toContain("no-transform");
     const opening = decoder.decode(first.value);
     expect(opening).toContain("event: connected");
     // QM-107: the stream opens with at least 8 KB, as one comment frame ahead of `connected`, so

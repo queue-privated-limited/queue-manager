@@ -8,11 +8,13 @@ import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 const HEARTBEAT_INTERVAL_MS = 25_000;
 /**
- * Bytes of padding sent ahead of the first event (QM-107). The API sits behind a proxy that
- * serves browsers over HTTP/3, and on that path the small frames after `connected` were held
- * back for about 15 seconds from the start of the stream, so a visitor's first update arrived
- * late. With the stream opened by 8 KB the next frame arrives at once (measured on dev). It is a
- * server-sent-events comment line, which every client ignores.
+ * Bytes of padding sent ahead of the first event (QM-107). Browsers reach the API over HTTP/3
+ * through a proxy, and on that path the small frames after `connected` were held back until
+ * about 15 seconds into the stream, so the first update arrived late (curl over HTTP/2 was not
+ * affected). With the stream opened by 8 KB the next frame arrived in 0.4 seconds, in one run on
+ * dev with this one size. It is a server-sent-events comment, which the app's parser ignores.
+ * It only helps while the response is sent as is: the `no-transform` header below matters,
+ * because compressed, the padding is a few bytes.
  */
 const STREAM_PADDING_BYTES = 8192;
 const STREAM_PADDING = `: ${" ".repeat(STREAM_PADDING_BYTES)}\n\n`;
