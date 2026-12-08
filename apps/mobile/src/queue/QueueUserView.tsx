@@ -456,7 +456,7 @@ export function QueueUserView() {
           {joinable.length > 0 ? (
             <>
               <View style={styles.switchRow}>
-                <View style={styles.rowText}>
+                <View style={styles.switchText}>
                   <Text style={styles.rowTitle}>Text me when my turn is near</Text>
                   <Text style={styles.rowMuted}>
                     SMS and WhatsApp to the phone number on your profile, for the next queue you join
@@ -584,7 +584,11 @@ const styles = StyleSheet.create({
     paddingVertical: space.m,
     minHeight: 56,
   },
-  rowText: { flex: 1, minWidth: 160, gap: 2 },
+  // flex: 1 starts the text at zero width, so this minimum is what makes the row wrap: on a phone a long
+  // clinic name keeps the full width and the button or pill moves below it, instead of the name breaking mid-word (QM-99).
+  // List rows only: the switch row doesn't wrap, so it uses switchText and no minimum.
+  rowText: { flex: 1, minWidth: 240, gap: 2 },
+  switchText: { flex: 1, gap: 2 },
   rowTitle: { fontFamily: fonts.semibold, fontSize: type.body, color: colors.ink },
   muted: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted, textAlign: "center" },
   rowMuted: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
