@@ -6,8 +6,14 @@ import { INVITE_LINK_HOURS } from "@/lib/email/operatorInvite";
 import * as resendModule from "@/lib/email/resend";
 import * as prismaModule from "@/lib/prisma";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
+import { deleteAccountData } from "@/lib/account/deleteAccount";
+import { inviteAddressHash } from "@/lib/audit/inviteRefusal";
+import { resetInviteSweepForTests } from "@/lib/operators/operators";
+import { runAfterTasks } from "@/test/after-response";
 import { createOperatorsDb } from "@/test/operatorsDb";
 import { POST as invitePost } from "./auth/invite-operator/route";
+import { POST as forgotPost } from "./auth/forgot-password/route";
+import { POST as registerPost } from "./auth/register/route";
 import { POST as resetPasswordPost } from "./auth/reset-password/route";
 import { DELETE as operatorDelete } from "./locations/[id]/operators/[userId]/route";
 import { GET as operatorsGet } from "./locations/[id]/operators/route";
@@ -147,7 +153,8 @@ describe("operator management", () => {
       const token = emailedToken();
 
       vi.setSystemTime(START.getTime() + 72 * HOUR_MS);
-      expect((await operators())[0]!.status).toBe("INVITE_EXPIRED");
+      // QM-104: the invite has lapsed with its link, so the clinic no longer lists it.
+      expect(await operators()).toEqual([]);
       const late = await setPassword(token);
       expect(late.status).toBe(400);
       expect(await errorCode(late)).toBe("INVALID_RESET_TOKEN");
@@ -396,6 +403,7 @@ describe("operator management", () => {
       const res = await invite("desk30@clinic.example", { headers: await from(30) });
       expect(res.status).toBe(429);
       expect(state.users).toHaveLength(30);
+      expect(state.audit.at(-1)).toMatchObject({ actorId: "sp_1", action: "OPERATOR_INVITE_REFUSED", metadata: { reason: "RATE_LIMITED_OWNER" } });
     });
 
     it("stops a fifth-plus invite to one address within the hour", async () => {
@@ -403,6 +411,341 @@ describe("operator management", () => {
       const res = await invite("desk@clinic.example");
       expect(res.status).toBe(429);
       expect(send).toHaveBeenCalledTimes(5);
+    });
+  });
+
+  // QM-104: an invite nobody accepted must not hold an address, and refused invites are audited.
+  describe("unaccepted invites", () => {
+    const email = "desk@clinic.example";
+    const otherOwner = () => bearer("sp_2", "SERVICE_PROVIDER", "org_2");
+    const register = (address: string) =>
+      registerPost(
+        new Request("http://localhost/api/v1/auth/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: "Asha", email: address, password: "MyOwnPassword1", role: "USER", phone: "+919876543210" }),
+        }),
+      );
+    const later = (ms: number) => vi.setSystemTime(new Date(Date.now() + ms));
+    const refusals = () => state.audit.filter((row) => row.action === "OPERATOR_INVITE_REFUSED");
+
+    beforeEach(() => {
+      resetInviteSweepForTests();
+    });
+
+    it("drops an invite not accepted within 72 hours: off the list, deleted by the next sweep, and the address registers", async () => {
+      await invite(email);
+      const invitedId = state.users[0]!.id;
+      await runAfterTasks(); // the sweep the invite started finds nothing to do yet
+      expect(state.users).toHaveLength(1);
+
+      later(72 * HOUR_MS - 1);
+      expect((await operators()).map((o) => o.status)).toEqual(["INVITE_PENDING"]);
+      later(1);
+      expect(await operators()).toEqual([]);
+
+      await runAfterTasks();
+      expect(state.users).toEqual([]);
+      expect(state.links).toEqual([]);
+      expect(state.tokens).toEqual([]);
+      expect(state.audit).toEqual([
+        expect.objectContaining({ action: "OPERATOR_INVITED", metadata: null }),
+        expect.objectContaining({
+          actorId: null,
+          action: "OPERATOR_INVITE_CANCELLED",
+          entityId: invitedId,
+          metadata: { reason: "LAPSED", organizationId: "org_1" },
+        }),
+        expect.objectContaining({ action: "ACCOUNT_DELETED", entityId: invitedId }),
+      ]);
+      expect(JSON.stringify(state.audit)).not.toContain(email);
+
+      expect((await register(email)).status).toBe(201);
+    });
+
+    it("counts the 72 hours from the latest invite", async () => {
+      await invite(email);
+      await runAfterTasks();
+      later(48 * HOUR_MS);
+      await invite(email);
+      // Each sweep is run before the next is scheduled: the stand-in database has no isolation.
+      await runAfterTasks();
+      later(48 * HOUR_MS);
+      expect((await operators()).map((o) => o.status)).toEqual(["INVITE_PENDING"]);
+      await runAfterTasks();
+
+      later(24 * HOUR_MS);
+      expect(await operators()).toEqual([]);
+      await runAfterTasks();
+      expect(state.users).toEqual([]);
+      expect(state.tokens).toEqual([]);
+    });
+
+    it("keeps an invite first sent long ago while its latest link still works (re-sent before renewals existed)", async () => {
+      await invite(email);
+      await runAfterTasks();
+      const user = state.users[0]!;
+      // As production can hold it: pendingInviteAt from the first invite 5 days ago, and a link
+      // issued by a re-invite an hour ago that still works.
+      user.pendingInviteAt = new Date(Date.now() - 5 * 24 * HOUR_MS);
+      state.tokens[0]!.usedAt = new Date();
+      state.tokens.push({ id: "prt_resent", userId: user.id, tokenHash: "resent", expiresAt: new Date(Date.now() + 71 * HOUR_MS), usedAt: null });
+
+      later(11 * 60_000);
+      expect((await operators()).map((o) => o.status)).toEqual(["INVITE_PENDING"]);
+      await runAfterTasks();
+      expect(state.users).toEqual([user]);
+      const res = await register(email);
+      expect(res.status).toBe(409);
+      expect(await errorCode(res)).toBe("EMAIL_EXISTS");
+      expect(state.users).toEqual([user]);
+      expect(state.links).toHaveLength(1);
+    });
+
+    it("keeps the refused-invite trail when an invite is cancelled, and erases old address hashes after 90 days", async () => {
+      const visitor = state.addUser("visitor@example.com", "USER");
+      await invite(visitor.email);
+      // A refusal row for an address that later gets an invite, which then lapses.
+      await invite(email, { locationId: "loc_other" });
+      await invite(email);
+      await runAfterTasks();
+      later(72 * HOUR_MS);
+      await operators();
+      await runAfterTasks();
+      expect(state.users.map((u) => u.email)).toEqual([visitor.email]);
+      expect(refusals().map((r) => r.entityId)).toEqual([inviteAddressHash(visitor.email), inviteAddressHash(email)]);
+
+      refusals()[0]!.createdAt = new Date(Date.now() - 91 * 24 * HOUR_MS);
+      refusals()[1]!.createdAt = new Date(Date.now() - 89 * 24 * HOUR_MS);
+      resetInviteSweepForTests();
+      await operators();
+      await runAfterTasks();
+      expect(refusals().map((r) => r.entityId)).toEqual(["erased", inviteAddressHash(email)]);
+      expect(refusals()[0]!.metadata).toEqual({ reason: "ROLE_CONFLICT", organizationId: "org_1", locationId: "loc_1" });
+    });
+
+    it("answers a refused invite the same when its audit row can't be written", async () => {
+      state.addUser("visitor@example.com", "USER");
+      vi.spyOn(state.db.auditLog, "create").mockRejectedValueOnce(new Error("database unavailable"));
+      const res = await invite("visitor@example.com");
+      expect(res.status).toBe(409);
+      expect(await errorCode(res)).toBe("ROLE_CONFLICT");
+    });
+
+    it("answers sign-up with 409 while the invite is live, and lets the address register once it lapsed, cancelling it", async () => {
+      await invite(email);
+      const token = emailedToken();
+      const invitedId = state.users[0]!.id;
+
+      // Sign-up verifies no email, so it must not cancel a clinic's invite that can still be accepted.
+      const early = await register(email);
+      expect(early.status).toBe(409);
+      expect(await errorCode(early)).toBe("EMAIL_EXISTS");
+      expect(state.users.map((u) => u.id)).toEqual([invitedId]);
+      expect((await operators()).map((o) => o.status)).toEqual(["INVITE_PENDING"]);
+
+      later(72 * HOUR_MS);
+      const res = await register(email);
+      expect(res.status).toBe(201);
+      expect(state.users).toEqual([expect.objectContaining({ email, role: "USER", pendingInviteAt: null })]);
+      expect(state.users[0]!.id).not.toBe(invitedId);
+      expect(state.links).toEqual([]);
+      expect((await setPassword(token)).status).toBe(400);
+      expect(await operators()).toEqual([]);
+      expect(state.audit).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ action: "OPERATOR_INVITE_CANCELLED", entityId: invitedId, metadata: { reason: "ADDRESS_REGISTERED", organizationId: "org_1" } }),
+          expect.objectContaining({ action: "ACCOUNT_DELETED", entityId: invitedId }),
+        ]),
+      );
+      expect(JSON.stringify(state.audit)).not.toContain(email);
+    });
+
+    /** Clinic n (1 is the default owner) inviting or removing at its own location, from its own IP. */
+    const clinic = (n: number) => {
+      if (n > 1 && !state.locations.some((l) => l.id === `loc_c${n}`)) state.addLocation(`loc_c${n}`, `org_c${n}`);
+      const locationId = n === 1 ? "loc_1" : `loc_c${n}`;
+      const headers = async () => ({
+        ...(n === 1 ? await owner() : await bearer(`sp_c${n}`, "SERVICE_PROVIDER", `org_c${n}`)),
+        "CF-Connecting-IP": `203.0.113.${n}`,
+      });
+      return {
+        invite: async (address: string) => invite(address, { locationId, headers: await headers() }),
+        remove: async (userId: string) => remove(userId, locationId, await headers()),
+      };
+    };
+
+    it("refuses the 21st emailed invite to one address in an hour across clinics, each clinic within its own 5", async () => {
+      for (const n of [1, 2, 3, 4]) {
+        for (let i = 0; i < 5; i += 1) {
+          const res = await clinic(n).invite(email);
+          expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("INVITE_SENT");
+        }
+        // Removing the unused invite frees the address for the next clinic.
+        expect((await clinic(n).remove(state.users[0]!.id)).status).toBe(200);
+      }
+      expect(send).toHaveBeenCalledTimes(20);
+
+      const res = await clinic(5).invite(email);
+      expect(res.status).toBe(429);
+      expect(await errorCode(res)).toBe("RATE_LIMITED");
+      expect(send).toHaveBeenCalledTimes(20);
+      expect(refusals().at(-1)).toMatchObject({
+        actorId: "sp_c5",
+        entityId: inviteAddressHash(email),
+        metadata: { reason: "RATE_LIMITED_ADDRESS_ALL_CLINICS", organizationId: "org_c5", locationId: "loc_c5" },
+      });
+    });
+
+    it("doesn't count refused invites against the address limits: 25 refusals don't stop a sixth clinic's real invite", async () => {
+      expect((await clinic(1).invite(email)).status).toBe(201);
+      // Five other clinics try the address clinic 1's invite holds, five times each.
+      for (const n of [2, 3, 4, 5, 6]) {
+        for (let i = 0; i < 5; i += 1) expect(await errorCode(await clinic(n).invite(email))).toBe("OPERATOR_AT_ANOTHER_CLINIC");
+      }
+      expect(refusals()).toHaveLength(25);
+
+      expect((await clinic(1).remove(state.users[0]!.id)).status).toBe(200);
+      const res = await clinic(6).invite(email);
+      expect(res.status).toBe(201);
+      expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("INVITE_SENT");
+    });
+
+    it("doesn't count an invite that sent no email (assigned, or the email failed)", async () => {
+      const ours = state.addUser("older@clinic.example", "OPERATOR", "org_1");
+      state.addLocation("loc_3", "org_1");
+      state.addLocation("loc_4", "org_1");
+      state.addLocation("loc_5", "org_1");
+      state.addLocation("loc_6", "org_1");
+      for (const loc of ["loc_1", "loc_2", "loc_3", "loc_4", "loc_5", "loc_6"]) {
+        const res = await invite(ours.email, { locationId: loc });
+        expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("ASSIGNED");
+      }
+      send.mockResolvedValue({ ok: false, error: "EMAIL_PROVIDER_HTTP_500" });
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      for (let i = 0; i < 6; i += 1) {
+        const res = await invite(email);
+        expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("INVITE_NOT_SENT");
+      }
+    });
+
+    describe("forgot-password for an invite nobody accepted", () => {
+      const forgot = (address: string) =>
+        forgotPost(
+          new Request("http://localhost/api/v1/auth/forgot-password", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: address }),
+          }),
+        );
+
+      it("gives the generic answer and issues no link and no email", async () => {
+        const visitor = state.addUser("visitor@example.com", "USER");
+        await invite(email);
+        send.mockClear();
+
+        const pending = await forgot(email);
+        const real = await forgot(visitor.email);
+        expect(pending.status).toBe(200);
+        expect(await pending.json()).toEqual(await real.json());
+        expect(state.tokens.filter((t) => t.userId === state.users.find((u) => u.email === email)!.id)).toHaveLength(1);
+        expect(state.tokens.filter((t) => t.userId === visitor.id)).toHaveLength(1);
+        await new Promise((r) => setTimeout(r, 0));
+        expect(send.mock.calls.map(([m]) => m.to)).toEqual([visitor.email]);
+      });
+
+      it("can't keep an invite alive: one 4 days old with a forgot-password request today has lapsed", async () => {
+        await invite(email);
+        await runAfterTasks();
+        later(96 * HOUR_MS);
+        expect((await forgot(email)).status).toBe(200);
+        expect(await operators()).toEqual([]);
+        await runAfterTasks();
+        expect(state.users).toEqual([]);
+      });
+    });
+
+    it("never lets sign-up take over an operator who set a password", async () => {
+      await invite(email);
+      expect((await setPassword(emailedToken())).status).toBe(200);
+      const ours = state.addUser("older@clinic.example", "OPERATOR", "org_1");
+
+      for (const address of [email, ours.email]) {
+        const res = await register(address);
+        expect(res.status).toBe(409);
+        expect(await errorCode(res)).toBe("EMAIL_EXISTS");
+      }
+      const operator = state.users.find((u) => u.email === email)!;
+      expect(await verifyPassword("MyOwnPassword1", operator.passwordHash)).toBe(true);
+      expect(operator.role).toBe("OPERATOR");
+      expect(state.links).toHaveLength(1);
+    });
+
+    it("lets another clinic invite the address once the first clinic's invite has lapsed, not before", async () => {
+      await invite(email);
+      const firstId = state.users[0]!.id;
+      const fromOther = async () => invite(email, { locationId: "loc_other", headers: await otherOwner() });
+
+      const early = await fromOther();
+      expect(early.status).toBe(409);
+      expect(await errorCode(early)).toBe("OPERATOR_AT_ANOTHER_CLINIC");
+
+      later(72 * HOUR_MS);
+      const res = await fromOther();
+      expect(res.status).toBe(201);
+      expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("INVITE_SENT");
+      expect(state.users).toEqual([expect.objectContaining({ email, operatorOrganizationId: "org_2" })]);
+      expect(state.users[0]!.id).not.toBe(firstId);
+      expect(state.links).toEqual([expect.objectContaining({ locationId: "loc_other", userId: state.users[0]!.id })]);
+      expect(state.audit).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ action: "OPERATOR_INVITE_CANCELLED", entityId: firstId, metadata: { reason: "LAPSED", organizationId: "org_1" } }),
+        ]),
+      );
+    });
+
+    it("keeps one clinic's invites to an address from using up another clinic's allowance", async () => {
+      for (let i = 0; i < 5; i += 1) expect((await clinic(1).invite(email)).status).toBe(201);
+      expect((await clinic(1).invite(email)).status).toBe(429);
+
+      // Clinic 2's own 5 are untouched: it gets the real answer, not 429.
+      for (let i = 0; i < 6; i += 1) expect(await errorCode(await clinic(2).invite(email))).toBe("OPERATOR_AT_ANOTHER_CLINIC");
+    });
+
+    it("audits every refused invite with who tried, the clinic, the location and why, and never the address", async () => {
+      const visitor = state.addUser("visitor@example.com", "USER");
+      expect((await invite(visitor.email)).status).toBe(409);
+      expect((await invite("x@clinic.example", { locationId: "loc_other" })).status).toBe(403);
+      expect((await invite("y@clinic.example", { locationId: "loc_missing" })).status).toBe(404);
+      for (let i = 0; i < 5; i += 1) expect((await invite(email)).status).toBe(201);
+      expect((await invite(email)).status).toBe(429);
+
+      const refused = (address: string, reason: string, locationId = "loc_1") => ({
+        actorId: "sp_1",
+        action: "OPERATOR_INVITE_REFUSED",
+        entityType: "InviteAddress",
+        entityId: inviteAddressHash(address),
+        metadata: { reason, organizationId: "org_1", locationId },
+      });
+      expect(refusals()).toEqual([
+        refused(visitor.email, "ROLE_CONFLICT"),
+        refused("x@clinic.example", "FORBIDDEN", "loc_other"),
+        refused("y@clinic.example", "LOCATION_NOT_FOUND", "loc_missing"),
+        refused(email, "RATE_LIMITED_ADDRESS"),
+      ]);
+      expect(JSON.stringify(refusals())).not.toContain("@");
+      expect(inviteAddressHash(" Visitor@Example.com")).toBe(inviteAddressHash(visitor.email));
+    });
+
+    it("erases the address's hash from refused invites when its account is deleted", async () => {
+      const visitor = state.addUser("visitor@example.com", "USER");
+      const bystander = state.addUser("other@example.com", "USER");
+      await invite(visitor.email);
+      await invite(bystander.email);
+
+      await state.db.$transaction((tx) => deleteAccountData(tx as never, visitor.id));
+      expect(refusals().map((row) => row.entityId)).toEqual(["erased", inviteAddressHash(bystander.email)]);
+      expect(refusals()[0]!.metadata).toEqual({ reason: "ROLE_CONFLICT", organizationId: "org_1", locationId: "loc_1" });
     });
   });
 

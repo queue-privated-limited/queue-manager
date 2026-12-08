@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/auth/rbac";
 import { apiError } from "@/lib/http";
-import { listLocationOperators } from "@/lib/operators/operators";
+import { listLocationOperators, sweepLapsedInvitesAfterResponse } from "@/lib/operators/operators";
 import { getPrisma } from "@/lib/prisma";
 import { verifyLocationOwner } from "@/lib/queue/access";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
@@ -24,6 +24,7 @@ export async function GET(request: Request, context: RouteContext) {
   const prisma = getPrisma();
   const access = await verifyLocationOwner(prisma, auth.user, id);
   if (!access.ok) return access.response;
+  sweepLapsedInvitesAfterResponse(prisma);
 
   return NextResponse.json({ operators: await listLocationOperators(prisma, access.location) }, { status: 200 });
 }

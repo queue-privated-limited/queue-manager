@@ -1,4 +1,5 @@
 import { Prisma } from "../../../generated/prisma/client";
+import { ERASED_ADDRESS, INVITE_ADDRESS_ENTITY, INVITE_REFUSED_ACTION, inviteAddressHash } from "../audit/inviteRefusal";
 import { ACTIVE_QUEUE_STATUSES } from "../queue/token";
 import { lockUserRow } from "./lockUser";
 
@@ -24,6 +25,7 @@ export async function deleteAccountData(
   tx: Prisma.TransactionClient,
   userId: string,
   now: Date = new Date(),
+  options: { keepRefusedInviteTrail?: boolean } = {},
 ): Promise<DeleteAccountResult> {
   // Lock the user row first. A concurrent queue join's foreign-key check waits on this lock,
   // so it can't slip a new, un-anonymised entry in between the scrub and the delete.
@@ -64,6 +66,17 @@ export async function deleteAccountData(
     where: { action: "OPERATOR_INVITED", entityId: { endsWith: `:${userId}` } },
     data: { metadata: Prisma.DbNull },
   });
+  // QM-104: refused invites to this address are kept under a keyed hash of it; erase that too,
+  // unless the caller is only cancelling an invite nobody accepted (see `cancelInvite`).
+  const account = options.keepRefusedInviteTrail
+    ? null
+    : await tx.user.findUnique({ where: { id: userId }, select: { email: true } });
+  if (account) {
+    await tx.auditLog.updateMany({
+      where: { action: INVITE_REFUSED_ACTION, entityType: INVITE_ADDRESS_ENTITY, entityId: inviteAddressHash(account.email) },
+      data: { entityId: ERASED_ADDRESS },
+    });
+  }
 
   await tx.user.delete({ where: { id: userId } });
 

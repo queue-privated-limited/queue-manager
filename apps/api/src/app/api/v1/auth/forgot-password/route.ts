@@ -32,12 +32,16 @@ export async function POST(request: Request) {
 
   // Under the account's row lock, like every other change to its links (QM-67): an unused invite
   // account can be deleted at any moment, and that must not turn this answer into an error.
+  // QM-104: an invite nobody has accepted yet gets no link here. Anyone can call this endpoint,
+  // and a working link keeps an invite from lapsing, so a link from here would let anyone hold the
+  // address for ever. The invitee asks the clinic to invite them again instead. The answer is the
+  // same generic 200, so nothing about the account shows.
   const rawToken =
     user && !user.deletedAt
       ? await prisma.$transaction(async (tx) => {
           await lockUserRow(tx, user.id);
-          const stillThere = await tx.user.findUnique({ where: { id: user.id }, select: { id: true } });
-          return stillThere ? issuePasswordToken(tx, user.id, RESET_TTL_MS) : null;
+          const current = await tx.user.findUnique({ where: { id: user.id }, select: { id: true, pendingInviteAt: true } });
+          return current && current.pendingInviteAt === null ? issuePasswordToken(tx, user.id, RESET_TTL_MS) : null;
         })
       : null;
 

@@ -1,14 +1,46 @@
+import { after } from "next/server";
+import * as Sentry from "@sentry/nextjs";
 import type { InviteOutcome, OperatorDto, OperatorStatus } from "@qm/shared";
 import type { Prisma, PrismaClient } from "../../../generated/prisma/client";
 import { deleteAccountData } from "../account/deleteAccount";
 import { lockUserRow } from "../account/lockUser";
-import { unknownPassword } from "../auth/accountPassword";
+import { ERASED_ADDRESS, INVITE_ADDRESS_ENTITY, INVITE_REFUSED_ACTION, inviteAddressHash } from "../audit/inviteRefusal";
+import { renewedInvite, unknownPassword } from "../auth/accountPassword";
 import { hashPassword, generateOpaqueToken } from "../auth/password";
 import { issuePasswordToken, retirePasswordToken, retirePasswordTokens } from "../auth/passwordToken";
 import { buildOperatorInviteEmail, INVITE_TTL_MS } from "../email/operatorInvite";
 import { sendEmail } from "../email/resend";
 import { isUniqueConstraintError } from "../prismaErrors";
 import { workingAssignmentWhere, workingOperatorsWhere } from "../queue/access";
+
+/** A set-password link that still works. */
+const usableLinkWhere = (now: Date) => ({ usedAt: null, expiresAt: { gt: now } }) satisfies Prisma.PasswordResetTokenWhereInput;
+
+async function hasUsableLink(db: Pick<Prisma.TransactionClient, "passwordResetToken">, userId: string, now: Date): Promise<boolean> {
+  return (await db.passwordResetToken.count({ where: { userId, ...usableLinkWhere(now) } })) > 0;
+}
+
+/**
+ * QM-104: an invite nobody accepted holds the address for 72 hours and no longer. It has lapsed
+ * once the account is still waiting for its first password, the last invite was sent at least
+ * INVITE_TTL_MS ago (every invite restarts that clock), and no set-password link still works.
+ * The link condition matters for invites re-sent before `renewedInvite` existed: their
+ * pending-invite time is the first invite's, but their latest link may still be live.
+ * A lapsed invite counts as no account: the clinic's list leaves it out, another clinic may
+ * invite the address afresh, sign-up may take it, and `sweepLapsedInvites` deletes it.
+ */
+export function inviteLapsed(invitedAt: Date | null, usableLink: boolean, now: Date): boolean {
+  return invitedAt !== null && !usableLink && now.getTime() - invitedAt.getTime() >= INVITE_TTL_MS;
+}
+
+/** The same test on an account read from the database, its links counted with `db`. */
+export async function isLapsedInvite(
+  db: Pick<Prisma.TransactionClient, "passwordResetToken">,
+  account: AccountState,
+  now: Date,
+): Promise<boolean> {
+  return isUnacceptedInvite(account) && inviteLapsed(account.pendingInviteAt, await hasUsableLink(db, account.id, now), now);
+}
 
 /** The user columns an operator row is built from; the token filter is "a link that still works". */
 function operatorUserSelect(now: Date) {
@@ -17,7 +49,7 @@ function operatorUserSelect(now: Date) {
     name: true,
     email: true,
     pendingInviteAt: true,
-    passwordResetTokens: { where: { usedAt: null, expiresAt: { gt: now } }, select: { id: true }, take: 1 },
+    passwordResetTokens: { where: usableLinkWhere(now), select: { id: true }, take: 1 },
   } satisfies Prisma.UserSelect;
 }
 
@@ -38,7 +70,10 @@ export function toOperatorDto(user: OperatorUserRow): OperatorDto {
   };
 }
 
-/** The operators who can run this location's queue now (removed ones are left out). */
+/**
+ * The operators who can run this location's queue now (removed ones are left out), and the
+ * people invited who may still accept (a lapsed invite is left out, QM-104).
+ */
 export async function listLocationOperators(
   prisma: PrismaClient,
   location: { id: string; organizationId: string },
@@ -49,7 +84,181 @@ export async function listLocationOperators(
     select: { user: { select: operatorUserSelect(now) } },
     orderBy: { user: { name: "asc" } },
   });
-  return rows.map((row) => toOperatorDto(row.user));
+  return rows
+    .filter(({ user }) => !inviteLapsed(user.pendingInviteAt, user.passwordResetTokens.length > 0, now))
+    .map((row) => toOperatorDto(row.user));
+}
+
+type AccountState = { id: string; role: string; deletedAt: Date | null; pendingInviteAt: Date | null };
+
+/** An operator account whose holder has never had a password they know: an invite, nothing more. */
+export function isUnacceptedInvite(account: AccountState): boolean {
+  return account.role === "OPERATOR" && account.deletedAt === null && account.pendingInviteAt !== null;
+}
+
+/**
+ * Deletes an invite nobody accepted (QM-104) the way any account is deleted
+ * (`deleteAccountData`): its links and assignments go with it, the invitee's email leaves the
+ * invite's audit row, and the address is free. An `OPERATOR_INVITE_CANCELLED` row records why,
+ * with the inviting organization and no email. The caller holds the account's row lock.
+ */
+async function cancelInvite(
+  tx: Prisma.TransactionClient,
+  account: { id: string; operatorOrganizationId: string | null },
+  reason: "LAPSED" | "ADDRESS_REGISTERED",
+  now: Date,
+): Promise<void> {
+  await tx.auditLog.create({
+    data: {
+      actorId: null,
+      action: "OPERATOR_INVITE_CANCELLED",
+      entityType: "User",
+      entityId: account.id,
+      metadata: { reason, organizationId: account.operatorOrganizationId },
+    },
+  });
+  // Refused invites to this address stay matchable: the address's owner did not delete anything,
+  // and those rows may be evidence of the abuse this cleanup answers. Retention erases them later.
+  await deleteAccountData(tx, account.id, now, { keepRefusedInviteTrail: true });
+}
+
+/**
+ * Sign-up with an address whose only account is a lapsed invite (QM-104): the invite is
+ * cancelled so the address's owner can register. A live invite is not: sign-up has no email
+ * verification, so letting it cancel one would let anyone disrupt a clinic's onboarding.
+ * Runs inside the sign-up transaction, before the new account is created, and decides under the
+ * account's row lock (the lock reset-password takes before it sets a password). Returns false
+ * when the account is not a lapsed invite there (the invitee set a password, a new invite was
+ * sent, or it was never an invite): it is not touched, and sign-up answers that the email is taken.
+ */
+export async function cancelInviteForRegistration(tx: Prisma.TransactionClient, userId: string, now: Date): Promise<boolean> {
+  await lockUserRow(tx, userId);
+  const account = await tx.user.findUnique({ where: { id: userId } });
+  // Gone already (swept, or another sign-up): the address is free, or the create reports it taken.
+  if (!account) return true;
+  if (!(await isLapsedInvite(tx, account, now))) return false;
+  await cancelInvite(tx, account, "ADDRESS_REGISTERED", now);
+  return true;
+}
+
+/** Deletes the account if it is a lapsed invite, deciding under its row lock; true when it did. */
+async function cancelIfLapsed(tx: Prisma.TransactionClient, userId: string, now: Date): Promise<boolean> {
+  await lockUserRow(tx, userId);
+  const account = await tx.user.findUnique({ where: { id: userId } });
+  if (!account || !(await isLapsedInvite(tx, account, now))) return false;
+  await cancelInvite(tx, account, "LAPSED", now);
+  return true;
+}
+
+/** How many lapsed invites one sweep deletes at most; the next sweep takes the rest. */
+const SWEEP_BATCH = 20;
+
+/**
+ * Deletes lapsed invites (QM-104), oldest first, each in its own transaction; returns how many.
+ * There is no scheduler: `sweepLapsedInvitesAfterResponse` runs this after ordinary requests.
+ */
+export async function sweepLapsedInvites(prisma: PrismaClient, now: Date = new Date()): Promise<number> {
+  const candidates = await prisma.user.findMany({
+    where: {
+      role: "OPERATOR",
+      deletedAt: null,
+      pendingInviteAt: { lte: new Date(now.getTime() - INVITE_TTL_MS) },
+      passwordResetTokens: { none: usableLinkWhere(now) },
+    },
+    select: { id: true },
+    orderBy: { pendingInviteAt: "asc" },
+    take: SWEEP_BATCH,
+  });
+  let cancelled = 0;
+  for (const { id } of candidates) {
+    if (await prisma.$transaction((tx) => cancelIfLapsed(tx, id, now))) cancelled += 1;
+  }
+  return cancelled;
+}
+
+/** How long a refused invite's audit row keeps the address's hash (QM-104). */
+export const REFUSED_ADDRESS_RETENTION_DAYS = 90;
+
+/**
+ * Erases the address hash from refused-invite rows older than the retention period, keeping who
+ * tried, the clinic, the location and the reason. Returns how many rows it changed.
+ */
+export async function eraseOldRefusedAddresses(prisma: Pick<PrismaClient, "auditLog">, now: Date = new Date()): Promise<number> {
+  const { count } = await prisma.auditLog.updateMany({
+    where: {
+      action: INVITE_REFUSED_ACTION,
+      entityType: INVITE_ADDRESS_ENTITY,
+      entityId: { not: ERASED_ADDRESS },
+      createdAt: { lt: new Date(now.getTime() - REFUSED_ADDRESS_RETENTION_DAYS * 24 * 60 * 60 * 1000) },
+    },
+    data: { entityId: ERASED_ADDRESS },
+  });
+  return count;
+}
+
+/** At most one sweep per API process in this long. */
+const SWEEP_INTERVAL_MS = 10 * 60_000;
+let lastSweepAt = 0;
+
+/**
+ * Runs `sweepLapsedInvites` once the response has gone out, at most every 10 minutes per API
+ * process, then `eraseOldRefusedAddresses`. Sign-up, invites and the operator list call it, so
+ * both happen without a cron job, but only while those endpoints get traffic. Until a sweep
+ * reaches one, a lapsed invite already behaves as gone: sign-up and other clinics' invites take
+ * the address, and the list leaves it out.
+ */
+export function sweepLapsedInvitesAfterResponse(prisma: PrismaClient): void {
+  const now = Date.now();
+  if (now - lastSweepAt < SWEEP_INTERVAL_MS) return;
+  after(async () => {
+    // Separately, so a failed sweep doesn't skip the retention erasure.
+    try {
+      const cancelled = await sweepLapsedInvites(prisma);
+      if (cancelled > 0) console.info(`[operators] deleted ${cancelled} lapsed operator invite(s)`);
+    } catch (err) {
+      Sentry.captureException(err);
+    }
+    try {
+      await eraseOldRefusedAddresses(prisma);
+    } catch (err) {
+      Sentry.captureException(err);
+    }
+  });
+  // Only once the sweep is scheduled, so a failure to schedule doesn't skip the next one.
+  lastSweepAt = now;
+}
+
+export function resetInviteSweepForTests(): void {
+  lastSweepAt = 0;
+}
+
+/** Why an invite was refused, as its audit row records it (QM-104). */
+export type InviteRefusalReason =
+  | InviteRefusal["code"]
+  | "FORBIDDEN"
+  | "LOCATION_NOT_FOUND"
+  | "RATE_LIMITED_OWNER"
+  | "RATE_LIMITED_ADDRESS"
+  | "RATE_LIMITED_ADDRESS_ALL_CLINICS";
+
+/**
+ * Records a refused invite (QM-104): who tried, for which organization and location, and why.
+ * The address is kept only as its keyed hash (`inviteAddressHash`), never as text.
+ */
+export async function recordInviteRefusal(
+  prisma: Pick<PrismaClient, "auditLog">,
+  input: { actorId: string; organizationId: string | null; locationId: string; email: string; reason: InviteRefusalReason },
+): Promise<void> {
+  const { actorId, organizationId, locationId, email, reason } = input;
+  await prisma.auditLog.create({
+    data: {
+      actorId,
+      action: INVITE_REFUSED_ACTION,
+      entityType: INVITE_ADDRESS_ENTITY,
+      entityId: inviteAddressHash(email),
+      metadata: { reason, organizationId, locationId },
+    },
+  });
 }
 
 export type InviteRefusal = {
@@ -151,19 +360,30 @@ export async function inviteOperator(
 ): Promise<InviteResult> {
   const { actorId, organizationId, locationId, name, email } = input;
 
-  // Only to decide whether a password hash is needed; hashing is slow by design, so it stays
-  // outside the transaction. Nobody ever learns this password.
-  const seen = await prisma.user.findUnique({ where: { email }, select: { id: true } });
-  const unusablePasswordHash = seen ? null : await hashPassword(generateOpaqueToken(32));
+  // Only to decide whether a password hash may be needed (a new address, or a lapsed invite that
+  // is replaced); hashing is slow by design, so it stays outside the transaction. Nobody ever
+  // learns this password.
+  const seen = await prisma.user.findUnique({ where: { email }, select: { id: true, pendingInviteAt: true } });
+  const unusablePasswordHash = seen && seen.pendingInviteAt === null ? null : await hashPassword(generateOpaqueToken(32));
 
   let committed: { refusal: InviteRefusal } | { operator: OperatorDto; rawToken: string | null };
   try {
     committed = await prisma.$transaction(async (tx) => {
       if (seen) await lockUserRow(tx, seen.id);
-      const existing = await tx.user.findUnique({ where: { email } });
+      let existing = await tx.user.findUnique({ where: { email } });
       // Not the account that was looked at and locked (it appeared, went away or was replaced
       // since): let the owner try again.
       if (existing?.id !== seen?.id) return { refusal: IN_PROGRESS };
+      // QM-104: another clinic's invite that lapsed no longer holds the address. Its own clinic
+      // just invites again below (fresh link, same account).
+      if (
+        existing &&
+        (await isLapsedInvite(tx, existing, now)) &&
+        (await operatorOwner(tx, existing)) !== organizationId
+      ) {
+        await cancelInvite(tx, existing, "LAPSED", now);
+        existing = null;
+      }
       if (existing) {
         const refused = await refusalForExisting(tx, existing, organizationId, locationId);
         if (refused) return { refusal: refused };
@@ -189,6 +409,8 @@ export async function inviteOperator(
 
       let rawToken: string | null = null;
       if (user.pendingInviteAt !== null) {
+        // The invite's 72 hours (QM-104) start again with the new link.
+        if (existing) await tx.user.update({ where: { id: user.id }, data: renewedInvite(now) });
         await retirePasswordTokens(tx, user.id, now);
         rawToken = await issuePasswordToken(tx, user.id, INVITE_TTL_MS, now);
       }

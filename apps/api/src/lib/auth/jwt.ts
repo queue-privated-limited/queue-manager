@@ -10,7 +10,8 @@ export interface AccessTokenPayload {
 
 const ACCESS_TTL_SECONDS = 15 * 60; // 15 minutes
 
-function getJwtAccessSecret(): Uint8Array {
+/** The server secret: signs access tokens, and keys the hash of a refused invite's address (QM-104). */
+export function getJwtAccessSecret(): Uint8Array {
   const secret = process.env.JWT_SECRET;
   if (!secret) {
     if (process.env.NODE_ENV === "production") {

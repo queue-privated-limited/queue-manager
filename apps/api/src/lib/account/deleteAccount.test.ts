@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { Prisma } from "../../../generated/prisma/client";
+import { inviteAddressHash } from "../audit/inviteRefusal";
 import { DELETED_PATIENT_NAME, deleteAccountData } from "./deleteAccount";
 
 const DAY = new Date("2026-12-05T00:00:00.000Z");
@@ -37,7 +38,10 @@ function mockTx({
       updateMany: step("auditLog.scrubInvites", { count: 1 }),
       create: step("auditLog.create", {}),
     },
-    user: { delete: step("user.delete", { id: "u_1" }) },
+    user: {
+      findUnique: step("user.findEmail", { email: "desk@clinic.example" }),
+      delete: step("user.delete", { id: "u_1" }),
+    },
   };
   return { tx, calls };
 }
@@ -56,6 +60,8 @@ describe("deleteAccountData", () => {
       "queueEntry.findHistory",
       "notificationLog.scrub",
       "queueEntry.anonymize",
+      "auditLog.scrubInvites",
+      "user.findEmail",
       "auditLog.scrubInvites",
       "user.delete",
       "auditLog.create",
@@ -89,6 +95,11 @@ describe("deleteAccountData", () => {
     expect(tx.auditLog.updateMany).toHaveBeenCalledWith({
       where: { action: "OPERATOR_INVITED", entityId: { endsWith: ":u_1" } },
       data: { metadata: Prisma.DbNull },
+    });
+    // QM-104: refused invites to the address keep only its keyed hash; that goes too.
+    expect(tx.auditLog.updateMany).toHaveBeenCalledWith({
+      where: { action: "OPERATOR_INVITE_REFUSED", entityType: "InviteAddress", entityId: inviteAddressHash("desk@clinic.example") },
+      data: { entityId: "erased" },
     });
     expect(tx.user.delete).toHaveBeenCalledWith({ where: { id: "u_1" } });
 

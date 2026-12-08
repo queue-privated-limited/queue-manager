@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { knownPassword, setKnownPassword, unknownPassword } from "./accountPassword";
+import { knownPassword, renewedInvite, setKnownPassword, unknownPassword } from "./accountPassword";
 
 const API_ROOT = join(__dirname, "../../..");
 
@@ -25,6 +25,11 @@ describe("account passwords", () => {
     expect(unknownPassword("salt:hash", now)).toEqual({ passwordHash: "salt:hash", pendingInviteAt: now });
   });
 
+  it("a repeated invite keeps the invite pending and restarts its 72 hours (QM-104)", () => {
+    const now = new Date("2026-12-07T06:00:00.000Z");
+    expect(renewedInvite(now)).toEqual({ pendingInviteAt: now });
+  });
+
   it("setting a password on an existing account retires its outstanding links", async () => {
     const now = new Date("2026-12-07T06:00:00.000Z");
     const db = {
@@ -46,6 +51,8 @@ describe("account passwords", () => {
       new RegExp(`\\b${column}: true\\b`, "g"), // a select
       new RegExp(`\\b${column}: (?:string|Date \\| null)`, "g"), // a type
       /\bpendingInviteAt [!=]==/g, // a comparison of a local copy
+      /\bpendingInviteAt: \{ lte: /g, // a filter (QM-104 lapsed invites)
+      /\{ pendingInviteAt: "asc" \}/g, // an order
       /\bconst passwordHash = await hashPassword\(/g,
       /\bhash: passwordHash\b/g, // upsertWithKnownPassword's argument
       /\bknownPassword\(passwordHash\)/g,
