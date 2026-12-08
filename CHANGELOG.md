@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- **Failed leave message could be off screen on phones (`QM-111`)**: when leaving the queue failed, the message appeared at the top of the screen while the visitor was looking at the confirmation further down. It now appears inside the confirmation, which scrolls so the message and both buttons are visible.
 - **Invisible status bar on Android (`QM-93`)**: with the phone in dark mode, the clock, battery and signal icons were white on the app's white header. The app has one light theme, so it now always uses the light appearance with dark status-bar icons.
 - **Leave-queue confirmation opened off screen on phones (`QM-97`)**: tapping Leave queue opened the confirmation below the fold, hiding Stay in the queue. The screen now scrolls just far enough to show the whole confirmation.
 - **Keyboard covered the field being typed in on Android (`QM-92`)**: on sign-in, reset password, profile, delete account and the desk's walk-in form, the keyboard hid the focused field. Every screen now makes room for the keyboard, so the field being typed in stays visible.
