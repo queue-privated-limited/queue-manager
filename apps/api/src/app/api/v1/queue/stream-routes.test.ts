@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QUEUE_STREAM_MAX_LOCATIONS } from "@qm/shared";
 import { signAccessToken } from "@/lib/auth/jwt";
 import * as prismaModule from "@/lib/prisma";
-import { publishQueueUpdate } from "@/lib/queue/events";
+import { publishQueueUpdate, queueUpdateListenerCount } from "@/lib/queue/events";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { GET as streamGet } from "./stream/route";
 
@@ -79,7 +80,7 @@ describe("GET /api/v1/queue/stream (SSE)", () => {
 
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
       serviceLocation: {
-        findFirst: vi.fn().mockResolvedValue(null),
+        findMany: vi.fn().mockResolvedValue([]),
       },
     } as unknown as ReturnType<typeof prismaModule.getPrisma>);
 
@@ -100,7 +101,7 @@ describe("GET /api/v1/queue/stream (SSE)", () => {
 
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
       serviceLocation: {
-        findFirst: vi.fn().mockResolvedValue({ id: "loc_1" }),
+        findMany: vi.fn().mockResolvedValue([{ id: "loc_1" }]),
       },
     } as unknown as ReturnType<typeof prismaModule.getPrisma>);
 
@@ -213,5 +214,141 @@ describe("GET /api/v1/queue/stream (SSE)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // QM-90: a visitor holds tickets at several clinics, and one stream carries all of them.
+  describe("several locations in one visitor stream", () => {
+    const visitor = () => signAccessToken({ sub: "u_1", email: "user@example.com", role: "USER" });
+    /** Only these locations exist. Returns the lookup, which answers in the database's order, not the request's. */
+    const mockLocations = (...existing: string[]) => {
+      const findMany = vi.fn(async ({ where }: { where: { id: { in: string[] }; deletedAt: null } }) =>
+        existing.filter((id) => where.id.in.includes(id)).map((id) => ({ id })),
+      );
+      vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+        serviceLocation: { findMany },
+      } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+      return findMany;
+    };
+    const open = (query: string, token: string, signal?: AbortSignal) =>
+      streamGet(
+        new Request(`http://localhost/api/v1/queue/stream?${query}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal,
+        }),
+      );
+
+    it("delivers updates from every requested location, and from no other", async () => {
+      mockLocations("loc_a", "loc_b", "loc_c");
+      const { token } = await visitor();
+      const controller = new AbortController();
+      const res = await open("locationId=loc_a&locationId=loc_b", token, controller.signal);
+      expect(res.status).toBe(200);
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      const connected = decoder.decode((await reader.read()).value);
+      expect(connected).toContain("event: connected");
+      expect(connected).toContain('"locationIds":["loc_a","loc_b"]');
+
+      publishQueueUpdate("loc_c", "status");
+      publishQueueUpdate("loc_b", "status");
+      const fromB = decoder.decode((await reader.read()).value);
+      expect(fromB).toContain('"locationId":"loc_b"');
+      expect(fromB).not.toContain("loc_c");
+
+      publishQueueUpdate("loc_a", "call_next");
+      const fromA = decoder.decode((await reader.read()).value);
+      expect(fromA).toContain('"locationId":"loc_a"');
+      // Nothing about any patient: only which queue changed, why and when.
+      expect(Object.keys(JSON.parse(fromA.split("data: ")[1]!)).sort()).toEqual(["locationId", "reason", "timestamp", "type"]);
+
+      controller.abort();
+      await reader.cancel();
+    });
+
+    it("checks every location in one query, leaves deleted ones out and keeps the order asked for", async () => {
+      const findMany = mockLocations("loc_a", "loc_b", "loc_c");
+      const { token } = await visitor();
+      const controller = new AbortController();
+      const res = await open("locationId=loc_c&locationId=loc_a", token, controller.signal);
+      const reader = res.body!.getReader();
+      expect(new TextDecoder().decode((await reader.read()).value)).toContain('"locationIds":["loc_c","loc_a"]');
+      expect(findMany).toHaveBeenCalledTimes(1);
+      expect(findMany).toHaveBeenCalledWith({
+        where: { id: { in: ["loc_c", "loc_a"] }, deletedAt: null },
+        select: { id: true },
+      });
+      controller.abort();
+      await reader.cancel();
+    });
+
+    it.each(["the request is aborted", "the reader cancels"] as const)(
+      "stops listening to every location when %s",
+      async (how) => {
+        mockLocations("loc_a", "loc_b");
+        const { token } = await visitor();
+        const controller = new AbortController();
+        const res = await open("locationId=loc_a&locationId=loc_b", token, controller.signal);
+        const reader = res.body!.getReader();
+        await reader.read();
+        expect(queueUpdateListenerCount("loc_a")).toBe(1);
+        expect(queueUpdateListenerCount("loc_b")).toBe(1);
+
+        if (how === "the request is aborted") controller.abort();
+        else await reader.cancel();
+        expect(queueUpdateListenerCount("loc_a")).toBe(0);
+        expect(queueUpdateListenerCount("loc_b")).toBe(0);
+        if (how === "the request is aborted") await reader.cancel();
+      },
+    );
+
+    it("leaves out a location that no longer exists, and is 404 only when none exists", async () => {
+      mockLocations("loc_a");
+      const { token } = await visitor();
+      const controller = new AbortController();
+      const res = await open("locationId=loc_gone&locationId=loc_a", token, controller.signal);
+      expect(res.status).toBe(200);
+      const reader = res.body!.getReader();
+      expect(new TextDecoder().decode((await reader.read()).value)).toContain('"locationIds":["loc_a"]');
+      controller.abort();
+      await reader.cancel();
+
+      const none = await open("locationId=loc_gone&locationId=loc_gone_2", token);
+      expect(none.status).toBe(404);
+    });
+
+    it("counts a repeated location once and refuses more than the limit", async () => {
+      mockLocations("loc_a");
+      const { token } = await visitor();
+      const controller = new AbortController();
+      const repeated = await open("locationId=loc_a&locationId=loc_a", token, controller.signal);
+      const reader = repeated.body!.getReader();
+      expect(new TextDecoder().decode((await reader.read()).value)).toContain('"locationIds":["loc_a"]');
+      controller.abort();
+      await reader.cancel();
+
+      const tooMany = Array.from({ length: QUEUE_STREAM_MAX_LOCATIONS + 1 }, (_, i) => `locationId=loc_${i}`).join("&");
+      expect((await open(tooMany, token)).status).toBe(400);
+    });
+
+    it("keeps a staff stream to one location, checked as before", async () => {
+      const findFirst = vi.fn().mockResolvedValue({ id: "loc_1", organizationId: "org_1", deletedAt: null });
+      vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+        serviceLocation: { findFirst },
+        locationOperator: { findFirst: vi.fn().mockResolvedValue(null) },
+      } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+      const { token: owner } = await signAccessToken({
+        sub: "sp_1",
+        email: "owner@clinic.example",
+        role: "SERVICE_PROVIDER",
+        organizationId: "org_1",
+      });
+      expect((await open("locationId=loc_1&locationId=loc_2", owner)).status).toBe(400);
+      expect(findFirst).not.toHaveBeenCalled();
+
+      // An unassigned operator can't get in by naming a second location either.
+      const { token: operator } = await signAccessToken({ sub: "op_other", email: "op@clinic.example", role: "OPERATOR" });
+      expect((await open("locationId=loc_1&locationId=loc_2", operator)).status).toBe(400);
+      expect((await open("locationId=loc_1", operator)).status).toBe(403);
+    });
   });
 });

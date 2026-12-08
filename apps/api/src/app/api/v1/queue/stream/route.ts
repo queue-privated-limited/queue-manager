@@ -1,3 +1,4 @@
+import { QUEUE_STREAM_MAX_LOCATIONS } from "@qm/shared";
 import { requireRole } from "@/lib/auth/rbac";
 import { apiError } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
@@ -29,8 +30,16 @@ export async function GET(request: Request) {
   }
 
   const url = new URL(request.url);
-  const locationId = url.searchParams.get("locationId")?.trim();
-  if (!locationId) {
+  const requested = [
+    ...new Set(
+      url.searchParams
+        .getAll("locationId")
+        .map((value) => value.trim())
+        .filter(Boolean),
+    ),
+  ];
+  const firstRequested = requested[0];
+  if (firstRequested === undefined) {
     return apiError(
       400,
       "VALIDATION_ERROR",
@@ -38,20 +47,44 @@ export async function GET(request: Request) {
     );
   }
 
-  const prisma = getPrisma();
   const user = auth.user;
   const isStaff = user.role !== "USER";
+  // A visitor may hold tickets at several clinics, so their one stream may name each (QM-90).
+  // The desk runs one location at a time, and the staff checks below are for that one.
+  if (requested.length > (isStaff ? 1 : QUEUE_STREAM_MAX_LOCATIONS)) {
+    return apiError(
+      400,
+      "VALIDATION_ERROR",
+      isStaff
+        ? "A staff stream takes one locationId"
+        : `A stream takes at most ${QUEUE_STREAM_MAX_LOCATIONS} locationId values`,
+    );
+  }
+
+  const prisma = getPrisma();
+  let locationIds: string[];
+  /** The first location: a staff stream's only one. */
+  let locationId: string;
   if (!isStaff) {
-    const location = await prisma.serviceLocation.findFirst({
-      where: { id: locationId, deletedAt: null },
+    // Each location gets the check a single one always got, in one query. One that is gone has
+    // no updates to send, so it is left out instead of costing the visitor the updates of the
+    // others. The order asked for is kept.
+    const found = await prisma.serviceLocation.findMany({
+      where: { id: { in: requested }, deletedAt: null },
       select: { id: true },
     });
-    if (!location) {
+    const existing = new Set(found.map((location) => location.id));
+    locationIds = requested.filter((id) => existing.has(id));
+    const firstFound = locationIds[0];
+    if (firstFound === undefined) {
       return apiError(404, "LOCATION_NOT_FOUND", "Service location not found");
     }
+    locationId = firstFound;
   } else {
-    const access = await verifyLocationStaffAccess(prisma, user, locationId);
+    const access = await verifyLocationStaffAccess(prisma, user, firstRequested);
     if (!access.ok) return access.response;
+    locationIds = [firstRequested];
+    locationId = firstRequested;
   }
 
   const encoder = new TextEncoder();
@@ -62,7 +95,7 @@ export async function GET(request: Request) {
       let closed = false;
       let heartbeat: ReturnType<typeof setInterval> | null = null;
       let accessRecheck: ReturnType<typeof setInterval> | null = null;
-      let unsubscribe: (() => void) | null = null;
+      let unsubscribes: Array<() => void> = [];
       let unsubscribeRevoked: (() => void) | null = null;
 
       const closeAll = () => {
@@ -70,7 +103,8 @@ export async function GET(request: Request) {
         closed = true;
         if (heartbeat) clearInterval(heartbeat);
         if (accessRecheck) clearInterval(accessRecheck);
-        unsubscribe?.();
+        for (const unsubscribe of unsubscribes) unsubscribe();
+        unsubscribes = [];
         unsubscribeRevoked?.();
         request.signal.removeEventListener("abort", closeAll);
       };
@@ -111,11 +145,13 @@ export async function GET(request: Request) {
         return;
       }
 
-      send("connected", { locationId });
+      send("connected", { locationId, locationIds });
 
-      unsubscribe = subscribeQueueUpdates(locationId, (event) => {
-        send("queue.updated", event);
-      });
+      unsubscribes = locationIds.map((id) =>
+        subscribeQueueUpdates(id, (event) => {
+          send("queue.updated", event);
+        }),
+      );
 
       heartbeat = setInterval(() => {
         send("ping", { timestamp: new Date().toISOString() });

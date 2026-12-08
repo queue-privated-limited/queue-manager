@@ -48,6 +48,11 @@ export function subscribeQueueUpdates(
   };
 }
 
+/** How many open streams are listening to this location's queue updates. For tests: nothing else reads it. */
+export function queueUpdateListenerCount(locationId: string): number {
+  return listenersByLocation.get(locationId)?.size ?? 0;
+}
+
 type AccessRevokedListener = (userId: string) => void;
 
 const accessListenersByLocation = new Map<string, Set<AccessRevokedListener>>();

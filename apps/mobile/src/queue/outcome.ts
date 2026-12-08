@@ -8,7 +8,7 @@ type Visit = Pick<QueueEntryDto, "id" | "tokenNumber" | "status" | "queueDate" |
   Partial<Pick<QueueEntryDto, "updatedAt">>;
 
 /** When the visit last changed: for a finished visit, when it ended. Older APIs lack updatedAt. */
-const endedAt = (v: Visit) => v.updatedAt ?? v.createdAt;
+export const endedAt = (v: { createdAt: string; updatedAt?: string }) => v.updatedAt ?? v.createdAt;
 
 export type VisitOutcome = { status: QueueEntryDto["status"]; title: string; body: string; entry: Visit };
 
@@ -42,15 +42,21 @@ function describe(v: Visit): { title: string; body: string } | null {
 }
 
 /**
- * How the visitor's latest visit ended (QM-63), for the card at the top of the Queue tab: the visit
- * that ended most recently, within about the last day (its queue date is today or yesterday by the
- * device's UTC date; close enough for a "recent" card), and only when they aren't in a queue.
+ * A visit counts as recent when its queue date is today or yesterday by the device's UTC date:
+ * close enough for the "how it ended" card, and for still listening to that clinic (QM-91).
+ */
+export function isRecentVisit(visit: Pick<Visit, "queueDate">, now: Date = new Date()): boolean {
+  return visit.queueDate >= new Date(now.getTime() - DAY_MS).toISOString().slice(0, 10);
+}
+
+/**
+ * How the visitor's latest visit ended (QM-63), for the card at the top of the Queue tab: the
+ * recent visit (see isRecentVisit) that ended last, and only when they aren't in a queue.
  */
 export function visitOutcome(entries: ReadonlyArray<Visit>, now: Date = new Date()): VisitOutcome | null {
   if (entries.some((e) => ACTIVE.has(e.status))) return null;
-  const since = new Date(now.getTime() - DAY_MS).toISOString().slice(0, 10);
   const latest = entries
-    .filter((e) => !ACTIVE.has(e.status) && e.queueDate >= since)
+    .filter((e) => !ACTIVE.has(e.status) && isRecentVisit(e, now))
     .sort((a, b) => endedAt(b).localeCompare(endedAt(a)))[0];
   if (!latest) return null;
   const text = describe(latest);

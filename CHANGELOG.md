@@ -30,6 +30,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - "Last 7 days" and "Last 30 days" are whole clinic days (4 am to 4 am, location time) including today, not a rolling window of hours.
   - Every token in the period is counted; busy periods are no longer cut off at 5000.
   - Every figure's label says what it counts, and tokens not served before the day ended and tokens still in the queue are shown, so the figures add up to the tokens issued.
+- **Live updates on the visitor's tickets (`QM-90`, `QM-91`)**:
+  - With tickets at two clinics, every ticket now updates when its desk acts. Before, only the newest ticket did: the other could stay on "Waiting" after being called, or on "It's your turn" after the visit ended.
+  - A visitor who was marked as missed, cancelled or completed sees the ticket return when the desk brings them back. Before, the phone stayed on the notice and joining again was refused.
+  - Tickets are re-read when the app returns to the foreground, and at least once a minute while the app is open, so one missed update can no longer leave a ticket out of date. After a lost connection the app retries every few seconds instead of waiting up to a minute: a browser catches up the moment the network is back, the Android app within about 15 seconds (up to 45 if the connection died without an error).
+  - Listening to more clinics does not re-read the public clinic list more often: only an update at a clinic where the visitor is waiting does.
+  - `GET /api/v1/queue/stream` accepts `locationId` up to 10 times for a visitor, so one connection covers all their clinics. Staff streams still take one.
 
 ## [0.6.0] - 2026-12-07
 

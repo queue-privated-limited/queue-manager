@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
 import { ActivityIndicator, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { LOCATION_SEARCH_MAX_LENGTH, type QueueEntryDto } from "@qm/shared";
 import { apiFetch } from "../api/client";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
 import { Button, Numeral, StatusPill, TextField } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
-import { useQueueLiveSync } from "./useQueueLiveSync";
+import { useQueueLiveSync, type LiveRefresh } from "./useQueueLiveSync";
 import { LiveSyncBanner } from "./LiveSyncBanner";
 import { ringProgress } from "./ringProgress";
 import { TokenRing } from "./TokenRing";
@@ -23,6 +23,8 @@ import {
   readClinicPage,
 } from "./clinicList";
 import { createClinicListStore, type FetchClinicPage } from "./clinicListStore";
+import { createLatestRequestGuard } from "./latestRequest";
+import { eventTouchesClinicList, watchedLocationIds } from "./watchedLocations";
 
 const ACTIVE = ["WAITING", "NOTIFIED", "IN_PROGRESS"];
 
@@ -71,7 +73,9 @@ export function QueueUserView() {
   const signedIn = Boolean(user);
   const [entries, setEntries] = useState<QueueEntryDto[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // `from` says who may clear it: a failed load is cleared by the next load that works, and a
+  // failed join or leave stays until the visitor acts again, whatever re-reads run meanwhile.
+  const [error, setError] = useState<{ from: "load" | "action"; message: string } | null>(null);
   const [joiningId, setJoiningId] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   // QM-64: leaving loses your place, so it asks first.
@@ -86,30 +90,40 @@ export function QueueUserView() {
   const clinics = useSyncExternalStore(clinicStore.subscribe, clinicStore.getState, clinicStore.getState);
   const searchInput = useRef<ComponentRef<typeof TextInput>>(null);
 
-  /** The visitor's own tickets. Also run on every live update. */
+  // A join, a leave and the live sync can each start a load; only the newest one's answer is shown.
+  const [ticketRequests] = useState(createLatestRequestGuard);
+
+  /** The visitor's own tickets. Also run by the live sync. */
   const loadData = useCallback(async () => {
     if (!signedIn) {
       setLoading(false);
       return;
     }
-    setError(null);
+    const request = ticketRequests.start();
     try {
       const myRes = await authFetch(`/queue/my`);
+      if (!ticketRequests.isCurrent(request)) return;
       if (!myRes.ok) {
-        setError("Couldn't load your queue. Try again in a moment.");
+        setError({ from: "load", message: "Couldn't load your queue. Try again in a moment." });
         return;
       }
       const myData = (await myRes.json()) as { entries: QueueEntryDto[] };
+      if (!ticketRequests.isCurrent(request)) return;
       for (const e of myData.entries ?? []) {
         if (!firstSeenAhead.has(e.id)) firstSeenAhead.set(e.id, e.positionAhead);
       }
       setEntries(myData.entries ?? []);
+      // Cleared only here, so a load that keeps failing in the background does not blink the
+      // message away and announce it again on every re-read.
+      setError((shown) => (shown?.from === "load" ? null : shown));
     } catch {
-      setError("No connection. Check your internet and try again.");
+      if (ticketRequests.isCurrent(request)) {
+        setError({ from: "load", message: "No connection. Check your internet and try again." });
+      }
     } finally {
       setLoading(false);
     }
-  }, [signedIn]);
+  }, [signedIn, ticketRequests]);
 
   useEffect(() => {
     void loadData();
@@ -121,12 +135,26 @@ export function QueueUserView() {
   }, [signedIn, search, clinicStore]);
 
   /**
-   * After a live update, a join or a leave: the visitor's tickets, and the clinics on screen
-   * re-read in place, so one that closed drops out without losing the search or the rows loaded.
+   * After a queue update from the server, a join or a leave: the visitor's tickets, and the clinics
+   * on screen re-read in place, so one that closed drops out without losing the search or the rows
+   * loaded.
    */
   const refresh = useCallback(async () => {
     await Promise.all([loadData(), clinicStore.refresh()]);
   }, [loadData, clinicStore]);
+
+  /**
+   * What the live sync re-reads: always the visitor's tickets. The public clinic list is re-read
+   * as well only for a queue update at a clinic where they hold an active ticket, as before
+   * QM-90. Catch-ups, periodic checks and updates from clinics listened to only because a visit
+   * ended there (QM-91) leave the list alone, so they add no requests to it.
+   */
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
+  const syncRefresh = useCallback(
+    (request: LiveRefresh) => (eventTouchesClinicList(request, entriesRef.current) ? refresh() : loadData()),
+    [refresh, loadData],
+  );
 
   // Wait for a pause in typing before searching.
   useEffect(() => {
@@ -152,8 +180,6 @@ export function QueueUserView() {
     if (message) announce(message);
   }, [entries, loading, announce]);
 
-  const activeLocationId = entries.find((e) => ACTIVE.includes(e.status))?.locationId ?? null;
-
   const activeEntries = entries.filter((e) => ACTIVE.includes(e.status));
   // Joining where you already hold a ticket can only fail, so don't offer it.
   const isJoinable = (loc: { id: string }) => !activeEntries.some((e) => e.locationId === loc.id);
@@ -178,11 +204,13 @@ export function QueueUserView() {
     announceClinics(clinicCountMessage({ count: joinable.length, hasMore, search: clinics.search, added: addedShown, hidden }));
   }, [loading, clinics, joinable.length, addedShown, hidden, hasMore, announceClinics]);
 
+  // QM-90, QM-91: every clinic whose desk can change what is shown here, not one active ticket's.
+  const watchedIds = useMemo(() => watchedLocationIds(entries), [entries]);
   const liveStatus = useQueueLiveSync({
-    enabled: Boolean(signedIn && activeLocationId),
+    enabled: signedIn,
     authFetch,
-    locationId: activeLocationId,
-    onRefresh: refresh,
+    locationIds: watchedIds,
+    onRefresh: syncRefresh,
   });
 
   async function handleJoin(locationId: string) {
@@ -198,12 +226,15 @@ export function QueueUserView() {
         body: JSON.stringify(buildJoinRequest(locationId, alertsOn, createIdempotencyKey(locationId))),
       });
       if (!res.ok) {
-        setError(await readApiErrorMessage(res, "Couldn't join the queue. You may already have an active token."));
+        setError({
+          from: "action",
+          message: await readApiErrorMessage(res, "Couldn't join the queue. You may already have an active token."),
+        });
         return;
       }
       await refresh();
     } catch {
-      setError("No connection. Check your internet and try joining again.");
+      setError({ from: "action", message: "No connection. Check your internet and try joining again." });
     } finally {
       setJoiningId(null);
     }
@@ -218,12 +249,12 @@ export function QueueUserView() {
         method: "POST",
       });
       if (!res.ok) {
-        setError(await readApiErrorMessage(res, "Couldn't leave the queue."));
+        setError({ from: "action", message: await readApiErrorMessage(res, "Couldn't leave the queue.") });
         return;
       }
       await refresh();
     } catch {
-      setError("No connection. Check your internet and try again.");
+      setError({ from: "action", message: "No connection. Check your internet and try again." });
     } finally {
       setCancellingId(null);
     }
@@ -249,9 +280,17 @@ export function QueueUserView() {
       {error ? (
         <View style={styles.errorBox}>
           <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
-            {error}
+            {error.message}
           </Text>
-          <Button label="Try again" variant="secondary" onPress={() => void loadData()} />
+          <Button
+            label="Try again"
+            variant="secondary"
+            onPress={() => {
+              // A failed join or leave is not cleared by a load, so the tap clears it.
+              setError(null);
+              void loadData();
+            }}
+          />
         </View>
       ) : null}
 
