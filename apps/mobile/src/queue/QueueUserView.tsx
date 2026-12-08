@@ -80,16 +80,37 @@ export function QueueUserView() {
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   // QM-64: leaving loses your place, so it asks first.
   const [confirmLeaveId, setConfirmLeaveId] = useState<string | null>(null);
+  // QM-111: a failed leave is reported inside the confirmation, where the visitor is looking. The
+  // screen's error box is at the top, which on a phone is scrolled out of view by then.
+  const [leaveError, setLeaveError] = useState<{ entryId: string; message: string } | null>(null);
+  // Read when a leave fails: the visitor may have tapped Stay while it was still running.
+  const confirmLeaveIdRef = useRef(confirmLeaveId);
+  confirmLeaveIdRef.current = confirmLeaveId;
+  /**
+   * A failed leave shows in its confirmation if that is still on screen, otherwise at the top. The
+   * box can be gone with confirmLeaveId still set: a refresh that moved the ticket on (called, say)
+   * no longer renders it, and its ref is then empty.
+   */
+  const reportLeaveFailure = (entryId: string, message: string) => {
+    if (confirmLeaveIdRef.current === entryId && confirmLeaveRef.current) setLeaveError({ entryId, message });
+    else setError({ from: "action", message });
+  };
   const confirmLeaveRef = useRef<ComponentRef<typeof View>>(null);
   const reveal = useRevealInScreen();
-  /** The confirmation already scrolled into view, so a later layout change does not pull the screen back. */
-  const revealedLeaveId = useRef<string | null>(null);
+  /**
+   * What the confirmation last scrolled into view for: the ticket, and the failure shown in it
+   * (QM-111). It scrolls when it opens and again when a failure makes it taller, but a live refresh
+   * that only moves it does not pull the screen back.
+   */
+  const revealedLeave = useRef<string | null>(null);
   useEffect(() => {
-    if (confirmLeaveId === null) revealedLeaveId.current = null;
+    if (confirmLeaveId === null) revealedLeave.current = null;
   }, [confirmLeaveId]);
   const revealLeaveConfirm = () => {
-    if (confirmLeaveId === null || revealedLeaveId.current === confirmLeaveId) return;
-    revealedLeaveId.current = confirmLeaveId;
+    if (confirmLeaveId === null) return;
+    const shown = `${confirmLeaveId}\n${leaveError?.entryId === confirmLeaveId ? leaveError.message : ""}`;
+    if (revealedLeave.current === shown) return;
+    revealedLeave.current = shown;
     reveal(confirmLeaveRef.current);
   };
   const [alertsOn, setAlertsOn] = useState(DEFAULT_ALERTS_ON);
@@ -254,19 +275,19 @@ export function QueueUserView() {
 
   async function handleCancel(entryId: string) {
     if (!signedIn) return;
-    setError(null);
+    setLeaveError(null);
     setCancellingId(entryId);
     try {
       const res = await authFetch(`/queue/${entryId}/cancel`, {
         method: "POST",
       });
       if (!res.ok) {
-        setError({ from: "action", message: await readApiErrorMessage(res, "Couldn't leave the queue.") });
+        reportLeaveFailure(entryId, await readApiErrorMessage(res, "Couldn't leave the queue."));
         return;
       }
       await refresh();
     } catch {
-      setError({ from: "action", message: "No connection. Check your internet and try again." });
+      reportLeaveFailure(entryId, "No connection. Check your internet and try again.");
     } finally {
       setCancellingId(null);
     }
@@ -357,11 +378,16 @@ export function QueueUserView() {
           <Text style={styles.muted}>{alertNote(entry.smsConsent)}</Text>
           {confirmLeaveId === entry.id ? (
             // QM-97: on a phone this opened below the fold, hiding "Stay in the queue". It scrolls into
-            // view once per opening; a live refresh that moves it later does not pull the screen back.
+            // view when it opens and when a failure is added (see revealLeaveConfirm).
             <View style={styles.confirmBox} ref={confirmLeaveRef} onLayout={revealLeaveConfirm}>
               <Text style={styles.confirmText}>
                 Leave the queue? You'll lose token {entry.tokenNumber} and your place in line.
               </Text>
+              {leaveError?.entryId === entry.id ? (
+                <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
+                  {leaveError.message}
+                </Text>
+              ) : null}
               <Button
                 label="Leave queue"
                 loadingLabel="Leaving..."
@@ -370,13 +396,19 @@ export function QueueUserView() {
                 onPress={() => void handleCancel(entry.id)}
                 style={styles.leave}
               />
-              <Button label="Stay in the queue" variant="secondary" onPress={() => setConfirmLeaveId(null)} style={styles.leave} />
+              <Button label="Stay in the queue" variant="secondary" onPress={() => {
+                  setConfirmLeaveId(null);
+                  setLeaveError(null);
+                }} style={styles.leave} />
             </View>
           ) : (
             <Button
               label="Leave queue"
               variant="secondary"
-              onPress={() => setConfirmLeaveId(entry.id)}
+              onPress={() => {
+                setLeaveError(null);
+                setConfirmLeaveId(entry.id);
+              }}
               style={styles.leave}
             />
           )}
