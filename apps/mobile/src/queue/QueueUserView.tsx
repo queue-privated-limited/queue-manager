@@ -86,9 +86,13 @@ export function QueueUserView() {
   // Read when a leave fails: the visitor may have tapped Stay while it was still running.
   const confirmLeaveIdRef = useRef(confirmLeaveId);
   confirmLeaveIdRef.current = confirmLeaveId;
-  /** A failed leave shows in its confirmation if that is still open, otherwise at the top. */
+  /**
+   * A failed leave shows in its confirmation if that is still on screen, otherwise at the top. The
+   * box can be gone with confirmLeaveId still set: a refresh that moved the ticket on (called, say)
+   * no longer renders it, and its ref is then empty.
+   */
   const reportLeaveFailure = (entryId: string, message: string) => {
-    if (confirmLeaveIdRef.current === entryId) setLeaveError({ entryId, message });
+    if (confirmLeaveIdRef.current === entryId && confirmLeaveRef.current) setLeaveError({ entryId, message });
     else setError({ from: "action", message });
   };
   const confirmLeaveRef = useRef<ComponentRef<typeof View>>(null);
