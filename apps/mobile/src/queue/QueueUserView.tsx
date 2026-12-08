@@ -83,6 +83,14 @@ export function QueueUserView() {
   // QM-111: a failed leave is reported inside the confirmation, where the visitor is looking. The
   // screen's error box is at the top, which on a phone is scrolled out of view by then.
   const [leaveError, setLeaveError] = useState<{ entryId: string; message: string } | null>(null);
+  // Read when a leave fails: the visitor may have tapped Stay while it was still running.
+  const confirmLeaveIdRef = useRef(confirmLeaveId);
+  confirmLeaveIdRef.current = confirmLeaveId;
+  /** A failed leave shows in its confirmation if that is still open, otherwise at the top. */
+  const reportLeaveFailure = (entryId: string, message: string) => {
+    if (confirmLeaveIdRef.current === entryId) setLeaveError({ entryId, message });
+    else setError({ from: "action", message });
+  };
   const confirmLeaveRef = useRef<ComponentRef<typeof View>>(null);
   const reveal = useRevealInScreen();
   /**
@@ -270,12 +278,12 @@ export function QueueUserView() {
         method: "POST",
       });
       if (!res.ok) {
-        setLeaveError({ entryId, message: await readApiErrorMessage(res, "Couldn't leave the queue.") });
+        reportLeaveFailure(entryId, await readApiErrorMessage(res, "Couldn't leave the queue."));
         return;
       }
       await refresh();
     } catch {
-      setLeaveError({ entryId, message: "No connection. Check your internet and try again." });
+      reportLeaveFailure(entryId, "No connection. Check your internet and try again.");
     } finally {
       setCancellingId(null);
     }
@@ -393,7 +401,10 @@ export function QueueUserView() {
             <Button
               label="Leave queue"
               variant="secondary"
-              onPress={() => setConfirmLeaveId(entry.id)}
+              onPress={() => {
+                setLeaveError(null);
+                setConfirmLeaveId(entry.id);
+              }}
               style={styles.leave}
             />
           )}
