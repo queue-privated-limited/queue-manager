@@ -3,7 +3,7 @@ import { ActivityIndicator, StyleSheet, Switch, Text, TextInput, View } from "re
 import { LOCATION_SEARCH_MAX_LENGTH, type QueueEntryDto } from "@qm/shared";
 import { apiFetch } from "../api/client";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
-import { Button, Numeral, StatusPill, TextField } from "../ui/components";
+import { Button, Numeral, StatusPill, TextField, useRevealInScreen } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { useQueueLiveSync, type LiveRefresh } from "./useQueueLiveSync";
 import { LiveSyncBanner } from "./LiveSyncBanner";
@@ -80,6 +80,8 @@ export function QueueUserView() {
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   // QM-64: leaving loses your place, so it asks first.
   const [confirmLeaveId, setConfirmLeaveId] = useState<string | null>(null);
+  const confirmLeaveRef = useRef<ComponentRef<typeof View>>(null);
+  const reveal = useRevealInScreen();
   const [alertsOn, setAlertsOn] = useState(DEFAULT_ALERTS_ON);
   // QM-86: what is typed, and the search actually sent once typing pauses.
   const [searchText, setSearchText] = useState("");
@@ -344,7 +346,8 @@ export function QueueUserView() {
           <StatusPill status={entry.status} style={styles.centered} />
           <Text style={styles.muted}>{alertNote(entry.smsConsent)}</Text>
           {confirmLeaveId === entry.id ? (
-            <View style={styles.confirmBox}>
+            // QM-97: on a phone this opened below the fold, hiding "Stay in the queue".
+            <View style={styles.confirmBox} ref={confirmLeaveRef} onLayout={() => reveal(confirmLeaveRef.current)}>
               <Text style={styles.confirmText}>
                 Leave the queue? You'll lose token {entry.tokenNumber} and your place in line.
               </Text>
