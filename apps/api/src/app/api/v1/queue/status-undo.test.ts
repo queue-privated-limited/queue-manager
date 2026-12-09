@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { signAccessToken } from "@/lib/auth/jwt";
 import { getLocationQueueDate } from "@/lib/queue/date";
 import * as prismaModule from "@/lib/prisma";
+import { dispatchCalledNotification } from "@/lib/notifications/dispatcher";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
+import { dropAfterTasks, runAfterTasks } from "@/test/after-response";
 import { PATCH } from "./[id]/status/route";
 
 vi.mock("@/lib/queue/access", () => ({
@@ -11,7 +13,10 @@ vi.mock("@/lib/queue/access", () => ({
     location: { id: "loc_1", name: "Andheri West OPD", timezone: "Asia/Kolkata" },
   })),
 }));
-vi.mock("@/lib/notifications/dispatcher", () => ({ dispatchTurnApproachingNotifications: vi.fn(async () => undefined) }));
+vi.mock("@/lib/notifications/dispatcher", () => ({
+  dispatchTurnApproachingNotifications: vi.fn(async () => undefined),
+  dispatchCalledNotification: vi.fn(async () => ({ channels: [] })),
+}));
 vi.mock("@/lib/queue/events", () => ({ publishQueueUpdate: vi.fn() }));
 
 type Existing = {
@@ -225,5 +230,54 @@ describe("PATCH /queue/:id/status undo and remove", () => {
     const res = await patch({ status: "WAITING", placement: "end" });
     expect(res.status).toBe(409);
     expect((await res.json()).error.code).toBe("INVALID_TRANSITION");
+  });
+});
+
+// QM-68: Start on a waiting ticket is a call, stamped and followed by "it's your turn". Undoing it
+// and starting again is a new call; reopening a visit or undoing a no-show is not.
+describe("PATCH /queue/:id/status and the your-turn signal", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetRateLimiterForTests();
+    dropAfterTasks();
+  });
+
+  it.each(["WAITING", "NOTIFIED"])("stamps a Start from %s as a call and sends the your-turn message for it", async (from) => {
+    const { updateMany } = mockDb({ status: from, queueDate: TODAY(), completedAt: null });
+    const res = await patch({ status: "IN_PROGRESS" });
+    expect(res.status).toBe(200);
+    const data = updateMany.mock.calls[0]![0].data as { status: string; calledAt: Date };
+    expect(data.status).toBe("IN_PROGRESS");
+    expect(data.calledAt).toBeInstanceOf(Date);
+
+    await runAfterTasks();
+    expect(dispatchCalledNotification).toHaveBeenCalledTimes(1);
+    expect(dispatchCalledNotification).toHaveBeenCalledWith(expect.anything(), "qe_1", data.calledAt);
+  });
+
+  it.each([
+    { from: "COMPLETED", completedAt: new Date(Date.now() - 60_000) },
+    { from: "NO_SHOW", completedAt: null },
+  ])("does not signal again when $from goes back to IN_PROGRESS", async ({ from, completedAt }) => {
+    const { updateMany } = mockDb({ status: from, queueDate: TODAY(), completedAt });
+    expect((await patch({ status: "IN_PROGRESS" })).status).toBe(200);
+    expect(updateMany.mock.calls[0]![0].data).not.toHaveProperty("calledAt");
+    await runAfterTasks();
+    expect(dispatchCalledNotification).not.toHaveBeenCalled();
+  });
+
+  it("undoing a call keeps its time and sends nothing", async () => {
+    const { updateMany } = mockDb({ status: "IN_PROGRESS", queueDate: TODAY(), completedAt: null });
+    expect((await patch({ status: "WAITING" })).status).toBe(200);
+    expect(updateMany.mock.calls[0]![0].data).not.toHaveProperty("calledAt");
+    await runAfterTasks();
+    expect(dispatchCalledNotification).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing when another desk changed the ticket first", async () => {
+    mockDb({ status: "WAITING", queueDate: TODAY(), completedAt: null }, { claimed: 0 });
+    expect((await patch({ status: "IN_PROGRESS" })).status).toBe(409);
+    await runAfterTasks();
+    expect(dispatchCalledNotification).not.toHaveBeenCalled();
   });
 });

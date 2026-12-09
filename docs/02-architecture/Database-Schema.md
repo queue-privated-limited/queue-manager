@@ -58,6 +58,11 @@ enum NotificationStatus {
   FAILED
 }
 
+enum NotificationKind { // QM-68
+  APPROACHING
+  CALLED
+}
+
 model Organization {
   id        String   @id @default(cuid())
   name      String
@@ -176,6 +181,7 @@ model QueueEntry {
   status           QueueStatus       @default(WAITING)
   notes            String?           // Non-clinical operational notes only
   notifiedAt       DateTime?
+  calledAt         DateTime?         // QM-68: last call (WAITING/NOTIFIED -> IN_PROGRESS); a new value is a new call
   completedAt      DateTime?
   anonymizedAt     DateTime?
   createdAt        DateTime          @default(now())
@@ -192,6 +198,7 @@ model NotificationLog {
   queueEntryId      String
   queueEntry        QueueEntry          @relation(fields: [queueEntryId], references: [id], onDelete: Cascade)
   channel           NotificationChannel
+  kind              NotificationKind    @default(APPROACHING) // QM-68: APPROACHING ("turn is near") | CALLED ("it's your turn")
   status            NotificationStatus  @default(PENDING)
   providerMessageId String?
   errorMessage      String?

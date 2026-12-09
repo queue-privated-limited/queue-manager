@@ -26,7 +26,7 @@ Core domain events to emit (can be wired to PostHog / GA4 / Amplitude in `QM-16`
 | `location_created` | `SERVICE_PROVIDER` | `location_id`, `category` (`clinic`, `salon`, `hospital`, etc.) |
 | `queue_joined` | `USER` | `location_id`, `entry_type` (`ONLINE`) |
 | `walkin_added` | `OPERATOR` \| `SERVICE_PROVIDER` | `location_id`, `entry_type` (`WALK_IN`), `operator_absent` (`bool`) |
-| `notification_sent` | System | `channel` (`SMS` \| `WHATSAPP`), `queue_position` |
+| `notification_sent` | System | `channel` (`SMS` \| `WHATSAPP`), `queue_position`, `kind` (`approaching` \| `called`): the "your turn is near" alert, or the "it's your turn" message sent when the desk calls the ticket (`QM-68`, one per call). Source: `NotificationLog.kind` (`APPROACHING` \| `CALLED`) |
 | `appointment_completed` | `SERVICE_PROVIDER` | `location_id`, `wait_duration_sec`, `has_notes` (`bool`) |
 | `appointment_cancelled` | `USER` \| `OPERATOR` | `location_id`, `reason` |
 

@@ -26,6 +26,8 @@ import { clinicListRereadRequests, createClinicListRefresher } from "./clinicLis
 import { createClinicListStore, type FetchClinicPage } from "./clinicListStore";
 import { createLatestRequestGuard } from "./latestRequest";
 import { eventTouchesClinicList, watchedLocationIds } from "./watchedLocations";
+import { useCalledSignal } from "./useCalledSignal";
+import { BrowserAlertsControl } from "./BrowserAlertsControl";
 
 const ACTIVE = ["WAITING", "NOTIFIED", "IN_PROGRESS"];
 
@@ -221,6 +223,8 @@ export function QueueUserView() {
     announcedFrom.current = entries;
     if (message) announce(message);
   }, [entries, loading, announce]);
+  // QM-68: vibrate, title the tab and notify once per call.
+  const { alertState, askForAlerts } = useCalledSignal(entries, !loading);
 
   const activeEntries = entries.filter((e) => ACTIVE.includes(e.status));
   // Joining where you already hold a ticket can only fail, so don't offer it.
@@ -385,6 +389,7 @@ export function QueueUserView() {
           </View>
           <StatusPill status={entry.status} style={styles.centered} />
           <Text style={styles.muted}>{alertNote(entry.smsConsent)}</Text>
+          <BrowserAlertsControl state={alertState} onAllow={askForAlerts} />
           {confirmLeaveId === entry.id ? (
             // QM-97: on a phone this opened below the fold, hiding "Stay in the queue". It scrolls into
             // view when it opens and when a failure is added (see revealLeaveConfirm).

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { dispatchTurnApproachingNotifications } from "./dispatcher";
+import { dispatchCalledNotification, dispatchTurnApproachingNotifications } from "./dispatcher";
 import type { NotificationProviders } from "./providers";
 
 describe("dispatchTurnApproachingNotifications", () => {
@@ -82,6 +82,7 @@ describe("dispatchTurnApproachingNotifications", () => {
     expect(logCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
         queueEntryId: "qe_1",
+        kind: "APPROACHING",
         channel: "WHATSAPP",
         status: "FAILED",
         errorMessage: "WA_RATE_LIMIT",
@@ -315,5 +316,122 @@ describe("dispatchTurnApproachingNotifications when a claim fails part-way", () 
     expect(logCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({ queueEntryId: "qe_1", channel: "PUSH", status: "SENT" }),
     });
+  });
+});
+
+// QM-68: a second message, "it's your turn", once per call, only to the ticket holder.
+describe("dispatchCalledNotification", () => {
+  const calledAt = new Date("2026-12-09T10:00:00.000Z");
+  const calledEntry = (overrides: Record<string, unknown> = {}) => ({
+    id: "qe_1",
+    userId: "u_1",
+    patientName: "Rohit",
+    phoneNumber: "+919811111111",
+    smsConsent: true,
+    tokenNumber: 4,
+    status: "IN_PROGRESS",
+    calledAt,
+    locationId: "loc_1",
+    location: { name: "OPD Counter 1" },
+    ...overrides,
+  });
+  const mockPrisma = (entry: unknown) => {
+    const logCreate = vi.fn().mockResolvedValue({ id: "log_1" });
+    const auditCreate = vi.fn().mockResolvedValue({ id: "aud_1" });
+    const findUnique = vi.fn().mockResolvedValue(entry);
+    const prisma = {
+      queueEntry: { findUnique },
+      notificationLog: { create: logCreate },
+      auditLog: { create: auditCreate },
+    } as never;
+    return { prisma, logCreate, auditCreate, findUnique };
+  };
+  const okProviders = (): NotificationProviders => ({
+    sendPush: vi.fn().mockResolvedValue({ ok: true, providerMessageId: "push_1" }),
+    sendSms: vi.fn().mockResolvedValue({ ok: true, providerMessageId: "sms_1" }),
+    sendWhatsApp: vi.fn().mockResolvedValue({ ok: true, providerMessageId: "wa_1" }),
+  });
+
+  it("sends a CALLED message on every channel to the ticket's own consented number and logs its kind", async () => {
+    const { prisma, logCreate, auditCreate, findUnique } = mockPrisma(calledEntry());
+    const providers = okProviders();
+
+    const summary = await dispatchCalledNotification(prisma, "qe_1", calledAt, providers);
+
+    expect(summary.channels).toEqual(["PUSH", "SMS", "WHATSAPP"]);
+    expect(findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "qe_1" } }));
+    const payload = expect.objectContaining({
+      kind: "CALLED",
+      queueEntryId: "qe_1",
+      phoneNumber: "+919811111111",
+      userId: "u_1",
+      positionAhead: 0,
+    });
+    expect(providers.sendSms).toHaveBeenCalledWith(payload);
+    expect(providers.sendWhatsApp).toHaveBeenCalledWith(payload);
+    expect(providers.sendPush).toHaveBeenCalledWith(payload);
+    expect(logCreate).toHaveBeenCalledTimes(3);
+    for (const [arg] of logCreate.mock.calls) {
+      expect(arg.data).toMatchObject({ queueEntryId: "qe_1", kind: "CALLED", status: "SENT" });
+    }
+    expect(auditCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ action: "QUEUE_CALL_NOTIFIED", entityId: "qe_1" }),
+    });
+  });
+
+  it("texts nobody without consent or without a number; push still goes to the holder's account", async () => {
+    for (const entry of [calledEntry({ smsConsent: false }), calledEntry({ phoneNumber: "" })]) {
+      const { prisma } = mockPrisma(entry);
+      const providers = okProviders();
+      expect((await dispatchCalledNotification(prisma, "qe_1", calledAt, providers)).channels).toEqual(["PUSH"]);
+      expect(providers.sendSms).not.toHaveBeenCalled();
+      expect(providers.sendWhatsApp).not.toHaveBeenCalled();
+    }
+
+    // A walk-in without consent: no account, nothing to send, nothing logged.
+    const { prisma, logCreate, auditCreate } = mockPrisma(calledEntry({ userId: null, smsConsent: false }));
+    const providers = okProviders();
+    expect((await dispatchCalledNotification(prisma, "qe_1", calledAt, providers)).channels).toEqual([]);
+    expect(providers.sendPush).not.toHaveBeenCalled();
+    expect(logCreate).not.toHaveBeenCalled();
+    expect(auditCreate).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing for a call that was undone or replaced by a newer call before it ran", async () => {
+    for (const entry of [
+      calledEntry({ status: "NOTIFIED" }),
+      calledEntry({ calledAt: new Date("2026-12-09T10:05:00.000Z") }),
+      null,
+    ]) {
+      const { prisma, logCreate } = mockPrisma(entry);
+      const providers = okProviders();
+      expect((await dispatchCalledNotification(prisma, "qe_1", calledAt, providers)).channels).toEqual([]);
+      expect(providers.sendSms).not.toHaveBeenCalled();
+      expect(providers.sendPush).not.toHaveBeenCalled();
+      expect(logCreate).not.toHaveBeenCalled();
+    }
+  });
+
+  it("with SMS and WhatsApp not configured, sends no message and does not fail", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("TWILIO_ACCOUNT_SID", "");
+    vi.stubEnv("TWILIO_AUTH_TOKEN", "");
+    vi.stubEnv("PUSH_DISPATCH_WEBHOOK_URL", "");
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    try {
+      const { prisma, logCreate } = mockPrisma(calledEntry());
+
+      await expect(dispatchCalledNotification(prisma, "qe_1", calledAt)).resolves.toEqual({
+        channels: ["PUSH", "SMS", "WHATSAPP"],
+      });
+
+      expect(fetchSpy).not.toHaveBeenCalled();
+      const logged = logCreate.mock.calls.map(([arg]) => [arg.data.channel, arg.data.status, arg.data.errorMessage]);
+      expect(logged).toContainEqual(["SMS", "FAILED", "SMS_PROVIDER_NOT_CONFIGURED"]);
+      expect(logged).toContainEqual(["WHATSAPP", "FAILED", "WHATSAPP_PROVIDER_NOT_CONFIGURED"]);
+    } finally {
+      fetchSpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 });

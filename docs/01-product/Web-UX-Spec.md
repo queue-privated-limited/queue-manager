@@ -94,6 +94,28 @@ On the web, the staff desk takes single-key shortcuts. A key does what its butto
 - **Sessions (ADR-003, `QM-60`):** a browser reload keeps the user signed in (refresh token in the tab's `sessionStorage`), while closing the tab ends the session. Sessions refresh automatically before the 15-minute access token runs out. If the session can't be renewed, the welcome screen says "Your session ended. Sign in again to continue."
 - **No push on web:** turn alerts arrive by SMS/WhatsApp, and the queue screen says so.
 
+### Being called (`QM-68`)
+
+When the desk calls the visitor's ticket (call-next, or Start on their row), the open app signals it once, as soon as the live update's re-read shows the ticket `IN_PROGRESS`:
+
+- **Screen:** the ticket turns into "It's your turn", token N, "Go to the counter now." (`QM-63`), and screen readers hear it assertively.
+- **Phone app:** the phone vibrates (buzz, pause, buzz; iOS gives one buzz).
+- **Browser tab:** the title becomes "Your turn: token N · Queue Manager" for as long as the ticket is being called, so a visitor in another tab sees it in the tab strip. It returns to the screen's title when the visit ends, the call is undone or the visitor switches tab in the app. Android Chrome also vibrates if the page has had a tap.
+- **Browser notification:** "It's your turn", "Token N at Clinic. Go to the counter now.", only if the visitor allowed notifications for the site.
+
+**Asking for notification permission (UX decision).** Never on page load. Under a waiting ticket, on a desktop browser that hasn't been asked yet, a line reads "Get a notification from this browser when you're called, even in another tab." with a secondary button **Notify me when I'm called**. Only that tap shows the browser's permission prompt; while it is open the button reads "Waiting for your browser...". After the answer the button is gone and the line says what happens instead:
+
+| Browser state | Line under the waiting ticket |
+| :--- | :--- |
+| Not asked yet | "Get a notification from this browser when you're called, even in another tab." + button |
+| Allowed | "This browser will notify you when you're called." |
+| Blocked | "Notifications are blocked for this site in your browser's settings. Keep this tab open: its title changes when you're called." |
+| Phone browser, or no notification support | "Keep this tab open: its title changes when you're called." |
+
+Phone browsers aren't offered notifications: Android Chrome shows a page's notifications only through a service worker, which the web app doesn't have, and iOS Safari only for a site added to the home screen. There the screen, the title and (Android) vibration carry the signal. The phone app shows no such line; it vibrates.
+
+**Once per call.** Each call has its own time (`calledAt` on `/queue/my`), and the calls already signalled are remembered on the device (`localStorage` in the browser, the keystore in the phone app; the last 50). Refreshing, reconnecting, returning to the tab or reopening the app doesn't signal again, and two tabs show one notification (it is tagged with the call). If the desk undoes the call and calls again, that is a new call and is signalled again, even if the app missed the undo in between. A ticket that was called while the app was closed is signalled when the app next opens, if it is still being called. If the browser blocks storage, a call is signalled once per page view.
+
 ## 6. Clinic Tab and Close Day (`QM-67`)
 
 The provider's **Clinic** tab is where a new owner sets up: one card per location, with an "Accepting patients" switch, Edit, Close day / Reopen, and the location's operators. The same Close day / Reopen control sits at the top of the desk for operators and providers.

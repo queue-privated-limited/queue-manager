@@ -23,6 +23,8 @@ describe("buildJoinRequest", () => {
 describe("alertNote", () => {
   it("says alerts are on only when the entry has consent", () => {
     expect(alertNote(true)).toMatch(/SMS and WhatsApp/);
+    // QM-68: a second message goes out when the desk calls the ticket.
+    expect(alertNote(true)).toMatch(/again when you're called/);
     expect(alertNote(false)).toMatch(/off/);
     expect(alertNote(undefined)).toMatch(/off/);
   });
