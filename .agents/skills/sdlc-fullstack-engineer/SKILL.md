@@ -23,6 +23,7 @@ Wear the **Full-Stack Engineer** hat for a lean OPC: ship clean, well-tested, ve
 
 ## Implementation Workflow
 
+0. If the issue touches sign-in, sessions, invites, roles, rate limits or personal data, make sure `sdlc-security-privacy` has written its threat model in the issue first; its abuse cases become tests.
 1. Confirm the Jira issue is **In Progress** (`twg jira workitem transition --id QM-<id> --transition-id 21`). Never start work on an issue still in To Do.
 2. Read the story's Acceptance Criteria, UX specs (`docs/01-product/`), and relevant `docs/02-architecture/` specs.
 3. Create the branch from `origin/main`.

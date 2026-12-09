@@ -22,10 +22,31 @@ Activate the matching persona skill for the phase of work—never mix responsibi
 | **Product / Scoping** | `sdlc-product-manager` | PRD updates, Jira Stories (DoR), Sprint Goals, KPIs |
 | **UX / Flows** | `sdlc-ux-designer` | Mermaid flows, ASCII wireframes, 4 UI states, a11y specs |
 | **Architecture / Data** | `sdlc-architect` | ADRs (`docs/02-architecture/`), Prisma schema, `/api/v1/*` contracts, RBAC |
+| **Security & Privacy** | `sdlc-security-privacy` | Threat model before implementation (auth, sessions, invites, personal data, rate limits), DPDP privacy, secrets & alert triage |
 | **Implementation** | `sdlc-fullstack-engineer` | Vertical-slice code (`apps/*`, `packages/*`) + story unit/integration tests |
 | **Code & Security Review** | `sdlc-code-reviewer` | Unbiased PR/diff review (`Approve` / `Request Changes`) |
 | **QA & Verification** | `sdlc-qa-engineer` | Integration/E2E suites, seed fixtures, edge-case/RBAC probing, sign-off |
-| **CI / Release** | `sdlc-devops-release` | GitHub Actions, `prisma migrate deploy`, SemVer tags, rollbacks |
+| **CI / Release / Operations** | `sdlc-devops-release` | GitHub Actions, `prisma migrate deploy`, SemVer tags, rollbacks, monitoring, incidents, backups & restore drills |
+
+### Superpowers process skills
+
+Where the `superpowers` plugin is installed (Claude Code, Antigravity), use its process skills inside the persona work. Agents without it follow the same steps by hand.
+
+| ADLC step | Superpowers skill |
+| :--- | :--- |
+| Design & spec | `brainstorming` (new behaviour), `writing-plans` (multi-step work) |
+| Implementation | `using-git-worktrees`, `test-driven-development`, `executing-plans`; `systematic-debugging` for any bug, failing test or red CI |
+| Parallel work (up to 4 issues) | `dispatching-parallel-agents`, `subagent-driven-development` |
+| Before claiming done | `verification-before-completion` (the full gate in §3) |
+| Review | `requesting-code-review` (an independent reviewer), `receiving-code-review` |
+| Finish | `finishing-a-development-branch` |
+
+These repository rules override the skills' defaults:
+- **Specs** go into the existing docs: `docs/01-product/` for UX and flows, an ADR in `docs/02-architecture/` for design decisions, and the Jira issue for threat models and acceptance criteria. Not `docs/superpowers/`.
+- **Plans** go in the PR description or the Jira issue. They aren't committed.
+- **Worktrees** live in `.claude/worktrees/`, which is git-ignored, and are removed once their PR merges.
+- **Finishing a branch** always means push and open a PR. Never merge locally. The PR merges after CI is green and the independent review approves.
+- **Questions** from `brainstorming` go first to the docs and the Jira issue. Ask the owner only for product decisions.
 
 ---
 

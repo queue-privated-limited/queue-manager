@@ -15,14 +15,19 @@ The **Agentic Development Lifecycle (ADLC)** operationalizes our OPC SDLC so a s
    ▼
 [2. Design & Spec Gate]  ──(if UI/UX)──▶ [ sdlc-ux-designer ] (Mermaid + 4 UI states + a11y)
    │                     ──(if API/DB)─▶ [ sdlc-architect ]   (Schema + /api/v1/* + RBAC)
+   │                     ──(if auth/PII)▶ [ sdlc-security-privacy ] (threat model + privacy, in the issue)
+   │                         superpowers: brainstorming, writing-plans
    ▼
 [3. Implementation]      ──▶ [ sdlc-fullstack-engineer ]
    │                         Branch: <type>/QM-<id>-<slug>, own git worktree (max 4 in parallel)
    │                         Bugs: failing test first; vertical slice + story tests
    │                         Full gate (audit, lint, typecheck, test, build, web build)
+   │                         superpowers: using-git-worktrees, test-driven-development,
+   │                         systematic-debugging, verification-before-completion
    ▼
 [4. Independent Review]  ──▶ [ sdlc-code-reviewer ] (fresh-eyes diff + security/RBAC audit)
    │                         Verdict: Approve | Request Changes; CI green; squash-merge
+   │                         superpowers: requesting-/receiving-code-review, finishing-a-development-branch (PR only)
    ▼
 [5. QA on dev]           ──▶ [ sdlc-qa-engineer ]     (merge deploys to dev: web via Playwright,
    │                                                   Android on a real phone via adb; evidence)
@@ -60,7 +65,7 @@ The solo founder acts as **Product Owner & Release Approver** at 3 lightweight g
 
 Before an AI agent starts work on `Queue-Manager`, ensure the local environment has:
 
-1. **Repo SDLC Skills** *(auto-discovered)*: `.agents/skills/sdlc-*` (7 persona skills).
+1. **Repo SDLC Skills** *(auto-discovered)*: `.agents/skills/sdlc-*` (8 persona skills). Process skills from the `superpowers` plugin are mapped to ADLC steps in `AGENTS.md` §2.
 2. **Global Stack Skills**:
    ```bash
    npx -y skills@latest add expo/skills --skill '*' -g -y

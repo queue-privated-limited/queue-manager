@@ -48,3 +48,7 @@ apps/mobile/ios/
 
 # Sentry upload token for a local image build with --secret (QM-105). Never commit it.
 SENTRY_AUTH_TOKEN
+
+# Claude Code: agent worktrees and personal settings (QM-121)
+.claude/worktrees/
+.claude/settings.local.json
