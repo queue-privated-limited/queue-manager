@@ -8,6 +8,8 @@
 # or named settings.local.json, compared case-insensitively (macOS disks ignore case).
 #
 # Read, Grep, Glob (paths are resolved with python3, following symlinks):
+#  - file_path, path, glob and pattern may contain only [A-Za-z0-9._/@+-] (globs also *), so no
+#    ~ or $ expansion, glob lists, braces or negation reach the tool;
 #  - file_path and path must resolve inside the repository root ($CLAUDE_PROJECT_DIR, else
 #    git rev-parse --show-toplevel); the secret check runs on the given and the resolved path;
 #  - Grep and Glob paths may not have hidden parts (such as .claude);
@@ -106,6 +108,11 @@ if [[ $tool == Read || $tool == Grep || $tool == Glob ]]; then
     [[ $field == pattern && $tool != Glob ]] && continue
     printf '%s' "$input" | jq -e --arg f "$field" '.tool_input | has($f)' >/dev/null || continue
     value=$(printf '%s' "$input" | jq -er --arg f "$field" '.tool_input[$f] | strings') || block "$tool $field is not a string"
+    # Plain characters only, checked on the raw JSON value: no ~, $, backticks, spaces, commas,
+    # braces, ! or control characters. Globs may add *; one pattern per call.
+    charset='\A[A-Za-z0-9._/@+-]+\z'; [[ $field == glob || $field == pattern ]] && charset='\A[A-Za-z0-9._/@+*-]+\z'
+    printf '%s' "$input" | jq -e --arg f "$field" --arg re "$charset" '.tool_input[$f] | test($re)' >/dev/null \
+      || block "$tool $field may contain only letters, digits and ._/@+- (and * in globs)"
     case $field in
       file_path) check_path "$value" "$field" ;;
       path)
