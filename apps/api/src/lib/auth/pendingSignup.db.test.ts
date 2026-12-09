@@ -45,8 +45,9 @@ describe.skipIf(!url)("sign-up confirmation against Postgres (QM-112)", () => {
     await db.serviceLocation.create({ data: { id: locationId, organizationId: orgId, name: "Desk" } });
     await db.user.create({ data: { id: `${run}_owner`, name: "Owner", email: address("owner"), passwordHash: "x", role: "SERVICE_PROVIDER" } });
     // QM-125: the database is shared with the other *.db.test.ts files, which run at the same
-    // time. One of their accounts, as operators.db.test.ts holds while it runs (legacy_access@…),
-    // so a test here that reads or writes rows it didn't make fails every time, not now and then.
+    // time. This holds one of their accounts, like the legacy_access@… one operators.db.test.ts
+    // keeps while it runs, so a test here that reads rows it didn't make fails every time, not now
+    // and then.
     await db.user.create({ data: { id: otherSuiteUserId, name: "Legacy", email: `legacy_access@${run}.other.example`, passwordHash: "x", role: "OPERATOR" } });
   });
 
@@ -182,22 +183,25 @@ describe.skipIf(!url)("sign-up confirmation against Postgres (QM-112)", () => {
     // shared table, it locked the other suites' accounts until this transaction ended, and reading
     // back took theirs too. A temporary table of the same shape shadows the shared one for this
     // transaction (Postgres looks in pg_temp first), so the statement and the read reach only the
-    // two rows made here, and the table is dropped when the transaction ends.
-    const rows = await db.$transaction(async (tx) => {
-      await tx.$executeRawUnsafe(`CREATE TEMP TABLE "User" (LIKE public."User" INCLUDING DEFAULTS) ON COMMIT DROP`);
-      await tx.$executeRawUnsafe(`
-        INSERT INTO "User" (id, name, email, "passwordHash", role, "createdAt", "updatedAt", "pendingInviteAt") VALUES
-          ('member', 'Member', 'legacy_member', 'x', 'USER', '2026-01-02 03:04:05', '2026-01-02 03:04:05', NULL),
-          ('invite', 'Invite', 'legacy_invite', 'x', 'OPERATOR', '2026-01-02 03:04:05', '2026-01-02 03:04:05', '2026-01-02 03:04:05')`);
-      await tx.$executeRawUnsafe(backfill);
-      return tx.$queryRawUnsafe<Array<{ email: string; emailVerifiedAt: string | null }>>(
-        `SELECT email, "emailVerifiedAt"::text AS "emailVerifiedAt" FROM "User" ORDER BY email`,
-      );
-    });
+    // two rows made here. The transaction still rolls back, so if the shadowing ever stopped
+    // working the statement would leave the shared accounts as they were.
+    let rows: Array<{ email: string; emailVerifiedAt: string | null }> = [];
+    const rollback = new Error("rollback");
+    await expect(
+      db.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(`CREATE TEMP TABLE "User" (LIKE public."User" INCLUDING DEFAULTS) ON COMMIT DROP`);
+        await tx.$executeRawUnsafe(`
+          INSERT INTO "User" (id, name, email, "passwordHash", role, "createdAt", "updatedAt", "pendingInviteAt") VALUES
+            ('member', 'Member', 'legacy_member', 'x', 'USER', '2026-01-02 03:04:05', '2026-01-02 03:04:05', NULL),
+            ('invite', 'Invite', 'legacy_invite', 'x', 'OPERATOR', '2026-01-02 03:04:05', '2026-01-02 03:04:05', '2026-01-02 03:04:05')`);
+        await tx.$executeRawUnsafe(backfill);
+        rows = await tx.$queryRawUnsafe(`SELECT email, "emailVerifiedAt"::text AS "emailVerifiedAt" FROM "User" ORDER BY email`);
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
     expect(rows.map((r) => [r.email, r.emailVerifiedAt])).toEqual([
       ["legacy_invite", null],
       ["legacy_member", "2026-01-02 03:04:05"],
     ]);
-    expect(await db.user.count({ where: { id: { in: ["member", "invite"] } } })).toBe(0);
   });
 });
