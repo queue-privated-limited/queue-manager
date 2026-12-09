@@ -8,7 +8,7 @@ import { goHomeAfterAuth } from "../src/auth/goHomeAfterAuth";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Button, Screen, TextField } from "../src/ui/components";
 import { fieldErrors } from "../src/ui/fieldErrors";
-import { firstShownError } from "../src/ui/formErrors";
+import { firstShownError, withoutFieldError } from "../src/ui/formErrors";
 import { RevealFirstError } from "../src/ui/RevealFirstError";
 import { layout } from "../src/ui/layout";
 import { colors, fonts, space, type } from "../src/ui/theme";
@@ -102,7 +102,10 @@ export default function LoginScreen() {
           errorKey={failure}
           label="Email"
           value={email}
-          onChangeText={setEmail}
+          onChangeText={(v) => {
+            setEmail(v);
+            setErrors((e) => withoutFieldError(e, "email"));
+          }}
           error={errors.email}
           autoCapitalize="none"
           autoComplete="email"
@@ -117,7 +120,10 @@ export default function LoginScreen() {
           errorKey={failure}
           label="Password"
           value={password}
-          onChangeText={setPassword}
+          onChangeText={(v) => {
+            setPassword(v);
+            setErrors((e) => withoutFieldError(e, "password"));
+          }}
           error={errors.password}
           secureTextEntry
           autoComplete="current-password"

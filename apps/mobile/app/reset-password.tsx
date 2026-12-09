@@ -13,7 +13,7 @@ import {
 } from "../src/auth/resetPassword";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Button, Screen, TextField } from "../src/ui/components";
-import { firstShownError } from "../src/ui/formErrors";
+import { firstShownError, withoutFieldError } from "../src/ui/formErrors";
 import { layout } from "../src/ui/layout";
 import { RevealFirstError } from "../src/ui/RevealFirstError";
 import { colors, fonts, space, type } from "../src/ui/theme";
@@ -124,7 +124,10 @@ export default function ResetPasswordScreen() {
               label={copy.passwordLabel}
               hint="At least 8 characters, and not a common password"
               value={password}
-              onChangeText={setPassword}
+              onChangeText={(v) => {
+                setPassword(v);
+                setErrors((e) => withoutFieldError(e, "password"));
+              }}
               error={errors.password}
               secureTextEntry
               autoComplete="new-password"
@@ -137,7 +140,10 @@ export default function ResetPasswordScreen() {
               errorKey={failure}
               label={copy.confirmLabel}
               value={confirm}
-              onChangeText={setConfirm}
+              onChangeText={(v) => {
+                setConfirm(v);
+                setErrors((e) => withoutFieldError(e, "confirm"));
+              }}
               error={errors.confirm}
               secureTextEntry
               autoComplete="new-password"

@@ -10,7 +10,7 @@ import { newPasswordMessage } from "../src/auth/resetPassword";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Button, Screen, TextField } from "../src/ui/components";
 import { fieldErrors } from "../src/ui/fieldErrors";
-import { firstShownError } from "../src/ui/formErrors";
+import { firstShownError, withoutFieldError } from "../src/ui/formErrors";
 import { RevealFirstError } from "../src/ui/RevealFirstError";
 import { layout } from "../src/ui/layout";
 import { colors, fonts, radius, space, type } from "../src/ui/theme";
@@ -139,12 +139,18 @@ export default function RegisterScreen() {
           })}
         </View>
 
-        <TextField containerRef={refs.name} errorKey={failure} label="Full name" value={name} onChangeText={setName} error={errors.name} autoComplete="name" onSubmitEditing={handleSubmit} />
+        <TextField containerRef={refs.name} errorKey={failure} label="Full name" value={name} onChangeText={(v) => {
+          setName(v);
+          setErrors((e) => withoutFieldError(e, "name"));
+        }} error={errors.name} autoComplete="name" onSubmitEditing={handleSubmit} />
         <TextField
           containerRef={refs.email} errorKey={failure}
           label="Email"
           value={email}
-          onChangeText={setEmail}
+          onChangeText={(v) => {
+            setEmail(v);
+            setErrors((e) => withoutFieldError(e, "email"));
+          }}
           error={errors.email}
           autoCapitalize="none"
           autoComplete="email"
@@ -157,7 +163,10 @@ export default function RegisterScreen() {
             label="Phone number"
             hint="For turn alerts by SMS or WhatsApp. Indian numbers don't need +91."
             value={phone}
-            onChangeText={setPhone}
+            onChangeText={(v) => {
+              setPhone(v);
+              setErrors((e) => withoutFieldError(e, "phone"));
+            }}
             error={errors.phone}
             autoComplete="tel"
             keyboardType="phone-pad"
@@ -169,7 +178,10 @@ export default function RegisterScreen() {
           label="Password"
           hint="At least 8 characters, and not a common password"
           value={password}
-          onChangeText={setPassword}
+          onChangeText={(v) => {
+            setPassword(v);
+            setErrors((e) => withoutFieldError(e, "password"));
+          }}
           error={errors.password}
           secureTextEntry
           autoComplete="new-password"
@@ -180,7 +192,10 @@ export default function RegisterScreen() {
             containerRef={refs.organizationName} errorKey={failure}
             label="Clinic or organization name"
             value={organizationName}
-            onChangeText={setOrganizationName}
+            onChangeText={(v) => {
+              setOrganizationName(v);
+              setErrors((e) => withoutFieldError(e, "organizationName"));
+            }}
             error={errors.organizationName}
             onSubmitEditing={handleSubmit}
           />

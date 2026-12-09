@@ -15,6 +15,7 @@ import {
   withOperator,
   type InviteField,
 } from "./operators";
+import { withoutFieldError } from "../ui/formErrors";
 
 const NO_CONNECTION = "No connection. Check your internet and try again.";
 /** sendInvite's answer to a repeat tap: nothing was sent and nothing should change on screen. */
@@ -260,7 +261,10 @@ export function OperatorsSection({ location }: { location: ServiceLocationDto })
               <TextField
                 label="Operator's name"
                 value={form.name}
-                onChangeText={(name) => setForm((f) => ({ ...f, name }))}
+                onChangeText={(name) => {
+                  setForm((f) => ({ ...f, name }));
+                  setFormErrors((e) => withoutFieldError(e, "name"));
+                }}
                 error={formErrors.name}
                 maxLength={120}
                 autoCapitalize="words"
@@ -269,7 +273,10 @@ export function OperatorsSection({ location }: { location: ServiceLocationDto })
                 label="Operator's email"
                 hint="We email them a link to set their own password. It works once and expires in 72 hours; an invite not used by then is cancelled."
                 value={form.email}
-                onChangeText={(email) => setForm((f) => ({ ...f, email }))}
+                onChangeText={(email) => {
+                  setForm((f) => ({ ...f, email }));
+                  setFormErrors((e) => withoutFieldError(e, "email"));
+                }}
                 error={formErrors.email}
                 keyboardType="email-address"
                 inputMode="email"

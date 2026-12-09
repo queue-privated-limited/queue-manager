@@ -6,6 +6,7 @@ import { readApiErrorMessage } from "../ui/apiError";
 import { Button, TextField } from "../ui/components";
 import { colors, fonts, space, type } from "../ui/theme";
 import { buildLocationRequest, emptyLocationForm, locationFormFrom, type LocationField } from "./clinicForms";
+import { withoutFieldError } from "../ui/formErrors";
 
 /** The device's IANA time zone; when it can't be read the API's default applies. */
 function deviceTimeZone(): string | undefined {
@@ -70,7 +71,10 @@ export function LocationForm({
         label="Location name"
         hint="What visitors see, such as the clinic or counter name."
         value={form.name}
-        onChangeText={(name) => setForm((f) => ({ ...f, name }))}
+        onChangeText={(name) => {
+          setForm((f) => ({ ...f, name }));
+          setErrors((e) => withoutFieldError(e, "name"));
+        }}
         error={errors.name}
         maxLength={120}
         autoCapitalize="words"
@@ -78,7 +82,10 @@ export function LocationForm({
       <TextField
         label="Address (optional)"
         value={form.address}
-        onChangeText={(address) => setForm((f) => ({ ...f, address }))}
+        onChangeText={(address) => {
+          setForm((f) => ({ ...f, address }));
+          setErrors((e) => withoutFieldError(e, "address"));
+        }}
         error={errors.address}
         maxLength={255}
       />
@@ -86,7 +93,10 @@ export function LocationForm({
         label="Send the turn alert when this many are ahead"
         hint="From 1 to 20. Visitors who asked for alerts get one when they are this close."
         value={form.notifyThresholdText}
-        onChangeText={(notifyThresholdText) => setForm((f) => ({ ...f, notifyThresholdText }))}
+        onChangeText={(notifyThresholdText) => {
+          setForm((f) => ({ ...f, notifyThresholdText }));
+          setErrors((e) => withoutFieldError(e, "notifyThreshold"));
+        }}
         error={errors.notifyThreshold}
         keyboardType="number-pad"
         inputMode="numeric"
