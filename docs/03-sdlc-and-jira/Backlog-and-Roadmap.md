@@ -16,9 +16,9 @@
 
 ---
 
-## 4-Sprint Roadmap
+## Sprint Roadmap
 
-### Sprint 1 — Foundation & Auth/DB Core *(Active)*
+### Sprint 1 — Foundation & Auth/DB Core *(Done)*
 - **`QM-6`** (`QM-1`): Initialize OPC SDLC, ADLC layer, Docs-as-Code, and CI templates *(Done)*
 - **`QM-7`** (`QM-1`): Scaffold Expo + Next.js API TypeScript monorepo and CI pipeline *(Sub-tasks: `QM-18`, `QM-19`, `QM-20`)*
 - **`QM-8`** (`QM-1`): Set up PostgreSQL and Prisma schema with initial migrations
@@ -50,10 +50,34 @@
 
 Refs: [ADR-002](../02-architecture/ADR-002-Web-Client-Expo-Web.md), [Web UX Spec](../01-product/Web-UX-Spec.md)
 
-### Sprint 6 — Post-Launch Polish *(Active)*
+### Sprint 6 — Post-Launch Polish *(Done)*
 - **`QM-31`**: Profile tab: account details and self-service phone update *(Done)*
 - **`QM-32`** *(bug)*: Operator queue shows the empty state while loading or after a failed refresh
 - **`QM-33`**: Validate phone numbers as E.164 across registration, profile, walk-in and queue join
+
+### Sprints 7–11 *(Done)*
+
+Jira holds each sprint's full ticket list; the [CHANGELOG](../../CHANGELOG.md) describes every change.
+
+- **Sprint 7 (`v0.4.0`)**: release v0.4.0, prepare the Google Play listing (everything not needing the Play account), clear the last expo-doctor warning.
+- **Sprint 8 (`v0.5.0`)**: unblock the Play launch: account deletion (`QM-50`), real alert consent (`QM-57`), working password-reset email (`QM-56`).
+- **Sprint 9 (`v0.6.0`)**: make a real clinic day work: lasting sessions (`QM-60`), safe deploys (`QM-61`), day close (`QM-62`), clear outcomes and undo (`QM-63`, `QM-64`), reliable walk-ins (`QM-65`), health monitoring (`QM-66`).
+- **Sprint 10 (`v0.7.0`)**: a clinic owner manages their own clinic in the app, and the app stays fast and safe under real use.
+- **Sprint 11 (`v0.8.0`)**: the Android app works properly on a real phone (`QM-92`–`QM-99`, `QM-111`), stronger passwords (`QM-100`), operator invites that lapse (`QM-104`); after the release, field errors that clear on edit (`QM-114`, ships in `v0.9.0`).
+
+### Sprint 12 — Reliable in the waiting room, updatable installs *(Active, 2026-12-09 to 2026-12-23, target `v0.9.0`)*
+
+**Goal**: visitors in a busy waiting room can rely on the app, installed apps can be kept up to date, and a new account must prove it owns its email.
+
+- **`QM-102`** (P1, S): stop every waiting phone re-reading the clinic list on each queue update
+- **`QM-71`** (P1, M): over-the-air updates for installed Android apps
+- **`QM-116`** (P1, M): tell too-old installed apps to update instead of failing *(depends on `QM-71`)*
+- **`QM-68`** (P2, M): signal "you're being called" in the app, and send a second "your turn" message
+- **`QM-112`** (P2, M): confirm email ownership at sign-up
+- **`QM-108`** *(bug, P3, S)*: false desk chime after a reconnect that races a desk action
+- **`QM-115`** *(bug, P3, S)*: a phone number edited while saving is overwritten
+
+**Not this sprint**: `QM-36` (Play listing; waits on the founder's Play Console account), `QM-72` (SMS/WhatsApp safeguards; needed only before Twilio goes live), and the other `QM-59` polish items.
 
 ---
 
