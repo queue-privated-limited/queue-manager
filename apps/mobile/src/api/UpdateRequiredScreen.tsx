@@ -5,12 +5,14 @@ import { Button } from "../ui/components";
 import { colors, fonts, space, type } from "../ui/theme";
 import { tryAgain, type UpdateRequired } from "./appVersion";
 import { updateRequired } from "./client";
+import { UPDATE_REQUIRED_TITLE, updateRequiredDialogProps } from "./updateRequiredModal";
 
-export const UPDATE_REQUIRED_TITLE = "Update required";
+export { UPDATE_REQUIRED_TITLE };
 
 /**
- * Covers every screen when the API says this phone app is too old (QM-116). The screens underneath
- * are hidden from screen readers, and reload after "Try again" (see the root layout).
+ * Covers every screen when the API says this phone app is too old (QM-116). It is modal (QM-119):
+ * the root layout hides the screens underneath from view, touch and screen readers, and they reload
+ * after "Try again".
  * The sign-in and the ticket are kept: nothing here signs out or leaves a queue.
  */
 export function UpdateRequiredScreen({ info }: { info: UpdateRequired }) {
@@ -40,7 +42,7 @@ export function UpdateRequiredScreen({ info }: { info: UpdateRequired }) {
   }
 
   return (
-    <View style={styles.cover} accessibilityViewIsModal>
+    <View style={styles.cover} {...updateRequiredDialogProps}>
       <View style={styles.card}>
         <Text style={styles.title} accessibilityRole="header">
           {UPDATE_REQUIRED_TITLE}
