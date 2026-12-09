@@ -72,6 +72,17 @@ describe.skipIf(!url)("sign-up confirmation against Postgres (QM-112)", () => {
     expect(await findOwnPendingSignup(db, email, PASSWORD)).not.toBeNull();
   });
 
+  it("stores at most 3 waiting sign-ups for one address even when 6 arrive at once", async () => {
+    const email = address("burst");
+    const results = await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        storePendingSignup(db, { name: "Asha", email, chosenPasswordHash, role: "USER" }, `203.0.113.${100 + i}`),
+      ),
+    );
+    expect(results.filter((token) => token !== null)).toHaveLength(3);
+    expect(await db.pendingSignup.count({ where: { email } })).toBe(3);
+  });
+
   it("creates one account when the same link is followed twice at once", async () => {
     const email = address("same_link");
     const token = await pending(email);

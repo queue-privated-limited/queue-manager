@@ -21,7 +21,7 @@ export function checkEmailCopy(email: string, fromSignIn: boolean): { title: str
     body: fromSignIn
       ? `Confirm your email address before you sign in. We sent a link to ${email} when you signed up.`
       : `We've sent a link to ${email}. Open it and enter the password you just chose to create your account, then sign in.`,
-    hint: "The link works once and expires in 24 hours. If it hasn't arrived after a few minutes, check your spam folder or send a new one.",
+    hint: "The link works once, within 24 hours of signing up. If it hasn't arrived after a few minutes, check your spam folder or send a new one.",
   };
 }
 

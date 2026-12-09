@@ -7,7 +7,7 @@ describe("sign-up confirmation copy (QM-112)", () => {
     expect(fresh.title).toBe("Check your email");
     expect(fresh.body).toContain("asha@example.com");
     expect(fresh.body).toMatch(/create your account/);
-    expect(fresh.hint).toMatch(/24 hours/);
+    expect(fresh.hint).toMatch(/within 24 hours of signing up/);
     expect(checkEmailCopy("asha@example.com", true).body).toMatch(/before you sign in/);
   });
 
