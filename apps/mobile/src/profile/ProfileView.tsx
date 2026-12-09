@@ -7,6 +7,7 @@ import { Button, TextField } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { PRIVACY_CONTACT_EMAIL } from "../legal/privacyPolicy";
 import { canSelfDelete, deleteAccountError } from "./deleteAccount";
+import { phoneSaveResult } from "./phoneSave";
 
 const ROLE_LABELS: Record<ProfileDto["role"], string> = {
   USER: "Visitor",
@@ -22,7 +23,13 @@ export function ProfileView() {
   const [profile, setProfile] = useState<ProfileDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [phone, setPhone] = useState("");
+  const [phone, setPhoneState] = useState("");
+  // The field's latest text, read when a save finishes to keep an edit made meanwhile (QM-115).
+  const phoneRef = useRef("");
+  const setPhone = useCallback((value: string) => {
+    phoneRef.current = value;
+    setPhoneState(value);
+  }, []);
   const [saveMessage, setSaveMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   // Enter (onSubmitEditing) bypasses the disabled button, so guard against double saves.
@@ -58,7 +65,7 @@ export function ProfileView() {
     } finally {
       setLoading(false);
     }
-  }, [signedIn]);
+  }, [signedIn, setPhone]);
 
   useEffect(() => {
     void load();
@@ -72,6 +79,7 @@ export function ProfileView() {
       setSaveMessage({ ok: false, text: parsed.error.issues[0]?.message ?? "Enter a valid phone number." });
       return;
     }
+    const sent = phone;
     inFlight.current = true;
     setSaving(true);
     try {
@@ -88,8 +96,9 @@ export function ProfileView() {
       }
       const user = ProfileDtoSchema.parse(((await res.json()) as { user: unknown }).user);
       setProfile(user);
-      setPhone(user.phone ?? "");
-      setSaveMessage({ ok: true, text: "Phone number saved." });
+      const result = phoneSaveResult({ sent, current: phoneRef.current, saved: user.phone });
+      setPhone(result.phone);
+      setSaveMessage({ ok: true, text: result.message });
     } catch {
       setSaveMessage({ ok: false, text: "Network error while saving." });
     } finally {
