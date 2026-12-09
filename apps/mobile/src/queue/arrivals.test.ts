@@ -173,6 +173,36 @@ describe("createArrivalWatch", () => {
     expect(failedThenCatchUp.readLanded("loc_a", [joined("a"), joined("b")], [], t0)).toEqual([]);
   });
 
+  // QM-108: the stream reconnects, so a catch-up starts; a desk action's reload replaces it, and
+  // live sync's queued event re-read replaces that. No catch-up landed, so the visitors who joined
+  // during the disconnect are not news.
+  it("finds none when a desk reload and an event re-read replace a catch-up that never landed", () => {
+    const watch = watching();
+    watch.readStarted("catchUp"); // replaced: never lands
+    watch.readStarted("desk"); // replaced: never lands
+    watch.readStarted("event");
+    expect(watch.readLanded("loc_a", [joined("a"), joined("b"), joined("c")], [], t0)).toEqual([]);
+  });
+
+  it("finds none when an event re-read replaces a catch-up that never landed", () => {
+    const watch = watching();
+    watch.readStarted("catchUp"); // replaced: never lands
+    watch.readStarted("event");
+    expect(watch.readLanded("loc_a", [joined("a"), joined("b")], [], t0)).toEqual([]);
+  });
+
+  it("chimes once for a visitor who joins after the first read since a reconnect lands", () => {
+    const watch = watching();
+    watch.readStarted("catchUp");
+    watch.readStarted("desk");
+    watch.readStarted("event");
+    watch.readLanded("loc_a", [joined("a"), joined("b")], [], t0);
+    watch.readStarted("event");
+    expect(watch.readLanded("loc_a", [joined("a"), joined("b"), joined("c")], [], t0)).toEqual([joined("c")]);
+    watch.readStarted("event");
+    expect(watch.readLanded("loc_a", [joined("a"), joined("b"), joined("c")], [], t0)).toEqual([]);
+  });
+
   it("starts afresh at another location, and after a reset", () => {
     const watch = watching("loc_a");
     watch.readStarted("event");
