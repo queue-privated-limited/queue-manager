@@ -10,6 +10,7 @@ import { InstrumentSans_600SemiBold } from "@expo-google-fonts/instrument-sans/6
 import { updateRequired, wakeServer } from "../src/api/client";
 import { ServerWakeBanner } from "../src/api/ServerWakeBanner";
 import { UpdateRequiredScreen } from "../src/api/UpdateRequiredScreen";
+import { screensBehindProps, showsServerWakeBanner } from "../src/api/updateRequiredModal";
 import { AuthProvider } from "../src/auth/AuthContext";
 import { colors, fonts } from "../src/ui/theme";
 import { StatusBar } from "expo-status-bar";
@@ -45,15 +46,10 @@ export default function RootLayout() {
     <AuthProvider>
       {/* Column width is set per page by Screen (720px, or 1120px for staff desks). */}
       <View style={{ flex: 1, backgroundColor: colors.paper }}>
-        {/* Hidden from screen readers under "Update required". Try again remounts it (the key),
-            so the screens load afresh; the sign-in lives in AuthProvider and is kept. */}
-        <View
-          key={updateChecks}
-          style={{ flex: 1 }}
-          aria-hidden={outdated !== null}
-          importantForAccessibility={outdated ? "no-hide-descendants" : "auto"}
-          accessibilityElementsHidden={outdated !== null}
-        >
+        {/* Under "Update required" the screens are hidden from view, touch and screen readers, so
+            the screen is modal (QM-119). Try again remounts them (the key), so they load afresh;
+            the sign-in lives in AuthProvider and is kept. */}
+        <View key={updateChecks} {...screensBehindProps(outdated !== null)}>
           <Stack
             screenOptions={{
               headerStyle: { backgroundColor: colors.surface },
@@ -74,7 +70,7 @@ export default function RootLayout() {
           </Stack>
         </View>
         {outdated ? <UpdateRequiredScreen info={outdated} /> : null}
-        <ServerWakeBanner />
+        {showsServerWakeBanner(outdated !== null) ? <ServerWakeBanner /> : null}
         {/* QM-93: the app has one light theme, so the status bar always needs dark icons. Without
             this, a phone in dark mode drew white clock and battery icons on the white header. */}
         <StatusBar style="dark" />

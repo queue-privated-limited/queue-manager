@@ -234,7 +234,7 @@ Shown only in the **phone app**, when the API answers any call with `426 APP_UPD
 
 | State | Behaviour |
 | :--- | :--- |
-| Default | Covers every screen, header included, centred in a 420px column. The screens underneath are hidden from screen readers. |
+| Default | Covers every screen, header included, centred in a 420px column. The screens underneath are hidden: nothing behind it can be seen, touched or reached by a screen reader (`QM-119`). The slow-server banner isn't shown over it. |
 | Get the latest version | Opens the link the API gives (`APP_UPDATE_URL`, else the web app). If the phone can't open it, a line says "Couldn't open the link. Open <link> in your browser." (selectable). With no link at all, the button is replaced by "Ask the clinic where to get the latest version of the app." |
 | Try again (loading) | Reads "Checking..." while the app asks its update channel for an over-the-air update. If one downloads, the app restarts on it. |
 | Try again (no update) | The screen closes and the app's screens load afresh from the home screen, still signed in (the ticket shows again); if the API still says the app is too old, the screen comes back on its next call. |
@@ -242,7 +242,7 @@ Shown only in the **phone app**, when the API answers any call with `426 APP_UPD
 
 - The visitor's ticket and sign-in are untouched: nothing here signs out or leaves a queue, and a session refresh answered `426` keeps the session.
 - Shown once however many calls are refused; it never flickers or loops. Android's back button does nothing while it shows.
-- **Accessibility:** "Update required" is a heading and the first thing read; both buttons are at least 44px high with visible names; the screen is modal for VoiceOver.
+- **Accessibility:** "Update required" is a heading and the first thing read; both buttons are at least 44px high with visible names; the screen is a modal dialog for TalkBack, VoiceOver and browsers: only its heading, text and buttons can be reached.
 - **Older apps** (before QM-116) can't show this screen. If the owner turns on `BLOCK_UNVERSIONED_APPS`, they show their usual error or the API's message "This version of Queue Manager is no longer supported. Update the app to carry on."
 
 ## 9. Confirming the Email at Sign-up (`QM-112`)
