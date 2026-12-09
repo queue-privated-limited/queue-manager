@@ -59,6 +59,14 @@ services:
       # Organization, project and host are defaults in apps/api/Dockerfile.
       - key: WEB_APP_URL # where the reset link points (the web app's /reset-password screen)
         value: https://queue-manager-web-q4co.onrender.com
+      # "Update required" (QM-116, ADR-005), set in the dashboard: Production-Deployment.md section 3c.
+      # All optional; unset MIN_APP_VERSION means no app is ever told to update.
+      - key: MIN_APP_VERSION
+        sync: false
+      - key: BLOCK_UNVERSIONED_APPS
+        sync: false
+      - key: APP_UPDATE_URL # defaults to WEB_APP_URL
+        sync: false
 
   # Web app (QM-29, ADR-002): Expo for Web static export on Render's free CDN.
   - type: web

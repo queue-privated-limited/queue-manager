@@ -1,11 +1,21 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { appUpdateRequired, appVersionSettingsFromEnv } from "./lib/appVersion";
 import { corsHeadersFor, parseAllowedOrigins } from "./lib/cors";
 
 /**
- * Next.js 16 proxy (formerly middleware): applies the CORS allowlist to /api/v1/*.
- * Requests without an Origin header (native apps, curl, health checks) pass through untouched.
+ * Next.js 16 proxy (formerly middleware) for /api/v1/*:
+ * - refuses phone apps below MIN_APP_VERSION with `426 APP_UPDATE_REQUIRED` (QM-116). Requests
+ *   with an Origin header (browsers) are never refused;
+ * - applies the CORS allowlist. Requests without an Origin header (native apps, curl, health
+ *   checks) get no CORS headers.
  */
 export function proxy(request: NextRequest): NextResponse {
+  const outdated = appUpdateRequired(
+    { method: request.method, pathname: request.nextUrl.pathname, headers: request.headers },
+    appVersionSettingsFromEnv(),
+  );
+  if (outdated) return outdated;
+
   const origin = request.headers.get("origin");
   if (!origin) return NextResponse.next();
 

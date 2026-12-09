@@ -221,6 +221,23 @@ describe("session", () => {
     }
   });
 
+  // QM-116: an app too old for the API must keep its sign-in through the update.
+  it("keeps the session, in memory and stored, when refresh answers 426 update required", async () => {
+    const api = fakeApi({ refreshStatus: 426 });
+    const storage = memoryStorage();
+    const s = createSession({ baseUrl: BASE, storage, fetchImpl: api.fetchImpl });
+    await s.signIn(authResponse(1));
+    api.expireAccessToken();
+    await s.authFetch("/queue/my");
+    expect(s.current()?.user.id).toBe("u_1");
+    expect(storage.data["qm.refreshToken"]).toBe("refresh-1-xxxxxxxxxxxx");
+
+    const launch = memoryStorage({ "qm.refreshToken": "refresh-1-xxxxxxxxxxxx", "qm.user": JSON.stringify(authResponse(1).user) });
+    const restored = createSession({ baseUrl: BASE, storage: launch, fetchImpl: fakeApi({ refreshStatus: 426 }).fetchImpl });
+    expect(await restored.restore()).toBe(true);
+    expect(launch.data["qm.refreshToken"]).toBe("refresh-1-xxxxxxxxxxxx");
+  });
+
   it("does not refresh again or loop when the retried request is still 401", async () => {
     const api = fakeApi();
     const s = createSession({ baseUrl: BASE, storage: memoryStorage(), fetchImpl: api.fetchImpl });

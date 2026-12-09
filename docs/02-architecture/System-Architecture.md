@@ -12,6 +12,7 @@
    │  HTTPS + Bearer JWT (/api/v1/*)
    ▼
 [ Next.js / Node API Server (apps/api) ]
+   ├── Proxy (src/proxy.ts): CORS allowlist; phone apps below MIN_APP_VERSION → 426 APP_UPDATE_REQUIRED (QM-116, ADR-005)
    ├── Auth, Rate-Limit & RBAC Middleware (JWT verify + Role & Tenant guard)
    └── /api/v1/* Route Handlers
          ├── GET /api/v1/health (liveness: Render health check, deploy check; no DB)
@@ -30,6 +31,7 @@
 
 ## 2. Security, RBAC & Onboarding Guardrails
 
+- **App version (QM-116, [ADR-005](ADR-005-Minimum-App-Version.md))**: the phone app sends `X-App-Version` and `X-App-Platform` on every call; the web app sends neither. With `MIN_APP_VERSION` set, a phone app below it gets `426 APP_UPDATE_REQUIRED` (`details: { minVersion, updateUrl? }`) from the proxy before any route runs, except on `/health*`, `/auth/refresh`, `/auth/logout`, `OPTIONS`, and any request with an `Origin` header (browsers). The version is a client claim: it is used for this notice only, never for authentication, RBAC or rate limits, and is not stored.
 - **Public Self-Registration**: Only `USER` and `SERVICE_PROVIDER` (creates an `Organization`, subject to verification) can self-register. **`OPERATOR` accounts are invite-only**—created/invited by an `Organization` `SERVICE_PROVIDER` and bound via `LocationOperator` (preventing unauthorized walk-in/queue access).
 - **Operator management (QM-67)**: only the `SERVICE_PROVIDER` whose organization owns the location may invite, list or remove its operators (`401`; `403 FORBIDDEN` for operators, visitors and other providers; `404 LOCATION_NOT_FOUND`). There is no shared temporary password.
   - **Invite**: `POST /auth/invite-operator`, body `{ locationId, name, email }`, returns `201 { operator: { id, name, email, status }, locationId, outcome }`. The response never contains the set-password link or its token.

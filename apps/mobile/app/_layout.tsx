@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { View } from "react-native";
@@ -7,8 +7,9 @@ import { useFonts } from "expo-font";
 import { InstrumentSans_400Regular } from "@expo-google-fonts/instrument-sans/400Regular";
 import { InstrumentSans_500Medium } from "@expo-google-fonts/instrument-sans/500Medium";
 import { InstrumentSans_600SemiBold } from "@expo-google-fonts/instrument-sans/600SemiBold";
-import { wakeServer } from "../src/api/client";
+import { updateRequired, wakeServer } from "../src/api/client";
 import { ServerWakeBanner } from "../src/api/ServerWakeBanner";
+import { UpdateRequiredScreen } from "../src/api/UpdateRequiredScreen";
 import { AuthProvider } from "../src/auth/AuthContext";
 import { colors, fonts } from "../src/ui/theme";
 import { StatusBar } from "expo-status-bar";
@@ -27,6 +28,9 @@ export default function RootLayout() {
   });
   // If fonts fail to load, carry on with system fonts rather than blocking the app.
   const ready = fontsLoaded || Boolean(fontError);
+  // QM-116: the API said this phone app is too old. Never set on web, which sends no version.
+  const outdated = useSyncExternalStore(updateRequired.subscribe, updateRequired.get, updateRequired.get);
+  const updateChecks = useSyncExternalStore(updateRequired.subscribe, updateRequired.clearedCount, updateRequired.clearedCount);
 
   useEffect(() => {
     if (ready) void SplashScreen.hideAsync().catch(() => undefined);
@@ -41,23 +45,34 @@ export default function RootLayout() {
     <AuthProvider>
       {/* Column width is set per page by Screen (720px, or 1120px for staff desks). */}
       <View style={{ flex: 1, backgroundColor: colors.paper }}>
-        <Stack
-          screenOptions={{
-            headerStyle: { backgroundColor: colors.surface },
-            headerTintColor: colors.ink,
-            headerTitleStyle: { fontFamily: fonts.semibold, color: colors.ink },
-            headerShadowVisible: false,
-            contentStyle: { backgroundColor: colors.paper },
-          }}
+        {/* Hidden from screen readers under "Update required". Try again remounts it (the key),
+            so the screens load afresh; the sign-in lives in AuthProvider and is kept. */}
+        <View
+          key={updateChecks}
+          style={{ flex: 1 }}
+          aria-hidden={outdated !== null}
+          importantForAccessibility={outdated ? "no-hide-descendants" : "auto"}
+          accessibilityElementsHidden={outdated !== null}
         >
-          <Stack.Screen name="index" options={{ title: "Queue Manager" }} />
-          <Stack.Screen name="login" options={{ title: "Sign in" }} />
-          <Stack.Screen name="register" options={{ title: "Create account" }} />
-          <Stack.Screen name="forgot-password" options={{ title: "Reset password" }} />
-          <Stack.Screen name="reset-password" options={{ title: "New password" }} />
-          <Stack.Screen name="privacy" options={{ title: "Privacy policy" }} />
-          <Stack.Screen name="delete-account" options={{ title: "Delete account" }} />
-        </Stack>
+          <Stack
+            screenOptions={{
+              headerStyle: { backgroundColor: colors.surface },
+              headerTintColor: colors.ink,
+              headerTitleStyle: { fontFamily: fonts.semibold, color: colors.ink },
+              headerShadowVisible: false,
+              contentStyle: { backgroundColor: colors.paper },
+            }}
+          >
+            <Stack.Screen name="index" options={{ title: "Queue Manager" }} />
+            <Stack.Screen name="login" options={{ title: "Sign in" }} />
+            <Stack.Screen name="register" options={{ title: "Create account" }} />
+            <Stack.Screen name="forgot-password" options={{ title: "Reset password" }} />
+            <Stack.Screen name="reset-password" options={{ title: "New password" }} />
+            <Stack.Screen name="privacy" options={{ title: "Privacy policy" }} />
+            <Stack.Screen name="delete-account" options={{ title: "Delete account" }} />
+          </Stack>
+        </View>
+        {outdated ? <UpdateRequiredScreen info={outdated} /> : null}
         <ServerWakeBanner />
         {/* QM-93: the app has one light theme, so the status bar always needs dark icons. Without
             this, a phone in dark mode drew white clock and battery icons on the white header. */}
