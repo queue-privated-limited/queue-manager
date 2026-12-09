@@ -10,12 +10,20 @@ import {
 } from "./appVersion";
 import { createApiFetch } from "./apiFetch";
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
 
 const updateRequiredBody = (details: unknown = { minVersion: "0.9.0", updateUrl: "https://example.com/app" }) => ({
   error: { code: "APP_UPDATE_REQUIRED", message: "This version of Queue Manager is no longer supported.", details },
 });
+
+/** The API's 426, with the link in its header as the API sends it (QM-118). */
+const updateRequired426 = (updateUrl: string | null = "https://example.com/app") =>
+  json(
+    426,
+    updateRequiredBody(updateUrl ? { minVersion: "0.9.0", updateUrl } : { minVersion: "0.9.0" }),
+    updateUrl ? { "X-App-Update-Url": updateUrl } : {},
+  );
 
 // QM-116
 describe("appVersionHeaders", () => {
@@ -32,24 +40,22 @@ describe("appVersionHeaders", () => {
 });
 
 describe("readUpdateRequired", () => {
-  it("reads the API's 426 APP_UPDATE_REQUIRED answer and its link, leaving the body unread", async () => {
-    const res = json(426, updateRequiredBody());
-    expect(await readUpdateRequired(res)).toEqual({ updateUrl: "https://example.com/app" });
+  it("reads the API's 426 and the link from its header, leaving the body unread", () => {
+    const res = updateRequired426();
+    expect(readUpdateRequired(res)).toEqual({ updateUrl: "https://example.com/app" });
     expect(res.bodyUsed).toBe(false);
   });
 
-  it("works without a link, and drops a link that isn't http(s)", async () => {
-    expect(await readUpdateRequired(json(426, updateRequiredBody({ minVersion: "0.9.0" })))).toEqual({ updateUrl: null });
-    expect(
-      await readUpdateRequired(json(426, updateRequiredBody({ minVersion: "0.9.0", updateUrl: "javascript:alert(1)" }))),
-    ).toEqual({ updateUrl: null });
+  it("works without a link, and drops a link that isn't http(s)", () => {
+    expect(readUpdateRequired(updateRequired426(null))).toEqual({ updateUrl: null });
+    expect(readUpdateRequired(json(426, {}, { "X-App-Update-Url": "javascript:alert(1)" }))).toEqual({ updateUrl: null });
   });
 
-  it("ignores every other answer", async () => {
-    expect(await readUpdateRequired(json(200, { ok: true }))).toBeNull();
-    expect(await readUpdateRequired(json(401, { error: { code: "UNAUTHORIZED", message: "x" } }))).toBeNull();
-    expect(await readUpdateRequired(json(426, { error: { code: "SOMETHING_ELSE", message: "x" } }))).toBeNull();
-    expect(await readUpdateRequired(new Response("not json", { status: 426 }))).toBeNull();
+  it("decides from the status alone: any 426, whatever its body; nothing else", () => {
+    // Only the API's minimum-version check answers 426 (ADR-005), and the body may be unreadable.
+    expect(readUpdateRequired(new Response("not json", { status: 426 }))).toEqual({ updateUrl: null });
+    expect(readUpdateRequired(json(200, { ok: true }))).toBeNull();
+    expect(readUpdateRequired(json(401, { error: { code: "UNAUTHORIZED", message: "x" } }))).toBeNull();
   });
 });
 
@@ -110,7 +116,7 @@ describe("withAppVersion", () => {
 
   it("reports a 426 from any call and still hands the response to the caller", async () => {
     const onUpdateRequired = vi.fn();
-    const wrapped = withAppVersion(async () => json(426, updateRequiredBody()), { headers: null, onUpdateRequired });
+    const wrapped = withAppVersion(async () => updateRequired426(), { headers: null, onUpdateRequired });
     const res = await wrapped("https://api.example/queue/join", { method: "POST" });
     expect(res.status).toBe(426);
     expect((await res.json()).error.code).toBe("APP_UPDATE_REQUIRED");
@@ -118,7 +124,7 @@ describe("withAppVersion", () => {
   });
 
   it("is not retried by apiFetch: a read answered 426 is sent once", async () => {
-    const fetchImpl = vi.fn(async () => json(426, updateRequiredBody()));
+    const fetchImpl = vi.fn(async () => updateRequired426());
     const store = createUpdateRequiredStore();
     const apiFetch = createApiFetch({
       fetchImpl: withAppVersion(fetchImpl, { headers: null, onUpdateRequired: store.set }),
@@ -128,6 +134,50 @@ describe("withAppVersion", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(store.get()).toEqual({ updateUrl: "https://example.com/app" });
   });
+});
+
+// QM-118: at startup on the phone, the first 426s showed the screens' own errors instead of
+// "Update required". Every one of them reached the store only through a read of a copy of the body
+// (Response.clone()), which on the phone's fetch can fail or never finish; the failure was
+// swallowed, so the store stayed empty until some later 426 happened to read fine.
+describe("a 426 at startup, before anything subscribes (QM-118)", () => {
+  /** A 426 as the phone's fetch can hand it over: status and headers, but a body that can't be read. */
+  const unreadable426 = (body: "rejects" | "never") => {
+    const read = () => (body === "rejects" ? Promise.reject(new TypeError("body stream errored")) : new Promise<never>(() => undefined));
+    const res = {
+      status: 426,
+      ok: false,
+      headers: new Headers({ "Content-Type": "application/json", "X-App-Update-Url": "https://example.com/app" }),
+      json: read,
+      text: read,
+      clone: () => res,
+    };
+    return res as unknown as Response;
+  };
+
+  for (const body of ["rejects", "never"] as const) {
+    it(`shows Update required to a screen that subscribes afterwards, when the body read ${body === "rejects" ? "fails" : "never finishes"}`, async () => {
+      const store = createUpdateRequiredStore();
+      const apiFetch = createApiFetch({
+        fetchImpl: withAppVersion(async () => unreadable426(body), { headers: null, onUpdateRequired: store.set }),
+        retryDelayMs: 0,
+        readTimeoutMs: 1_000,
+      });
+
+      // The queue screen's first load, before the root layout has subscribed.
+      const res = await Promise.race([
+        apiFetch("https://api.example/queue/my"),
+        new Promise<"stuck">((resolve) => setTimeout(() => resolve("stuck"), 200)),
+      ]);
+      expect(res).not.toBe("stuck");
+      expect((res as Response).status).toBe(426);
+
+      // The root layout subscribes now and reads the store's current value on mount.
+      const listener = vi.fn();
+      store.subscribe(listener);
+      expect(store.get()).toEqual({ updateUrl: "https://example.com/app" });
+    });
+  }
 });
 
 describe("tryAgain", () => {
