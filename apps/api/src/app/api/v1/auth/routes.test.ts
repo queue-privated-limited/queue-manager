@@ -13,6 +13,31 @@ import { POST as inviteOperatorPost } from "./invite-operator/route";
 import { GET as meGet } from "./me/route";
 import { PASSWORD_BREACHED_MESSAGE, isBreachedPassword } from "@/lib/auth/breachedPassword";
 
+// QM-124: these tests are about the rate limits, not about scrypt (auth.test.ts covers that).
+// Real scrypt takes ~50 ms a check and every login does 3 (QM-112), so under CPU load a
+// 12-login test passed its 5 s timeout. Vitest doesn't stop a timed-out test, so its remaining
+// logins ran on into the next test and reserved or refunded slots in its freshly reset limiter.
+// A salted SHA-256 keeps the hash format and the constant-time compare, without the cost.
+vi.mock("@/lib/auth/password", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/auth/password")>();
+  const { createHash, randomBytes, timingSafeEqual } = await import("node:crypto");
+  const digest = (salt: string, password: string) => createHash("sha256").update(`${salt}:${password}`).digest();
+  return {
+    ...actual,
+    hashPassword: async (password: string) => {
+      const salt = randomBytes(16).toString("hex");
+      return `${salt}:${digest(salt, password).toString("hex")}`;
+    },
+    verifyPassword: async (password: string, storedHash: string) => {
+      const [salt, hexKey] = storedHash.split(":");
+      if (!salt || !hexKey) return false;
+      const expected = Buffer.from(hexKey, "hex");
+      const actual = digest(salt, password);
+      return expected.length === actual.length && timingSafeEqual(expected, actual);
+    },
+  };
+});
+
 describe("Auth & RBAC API routes", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -119,7 +144,7 @@ describe("Auth & RBAC API routes", () => {
       expect(statuses.slice(0, 100).every((s) => s === 401)).toBe(true);
       expect(statuses[100]).toBe(429);
     }
-  }, 60_000); // ~400 real scrypt checks: an unknown email always checks 3 sign-ups' worth (QM-112)
+  });
 
   it("silently stops sending resets past the per-account cap (same generic 200, no lockout signal)", async () => {
     const create = vi.fn().mockResolvedValue({});
