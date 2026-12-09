@@ -33,6 +33,7 @@ describe.skipIf(!url)("sign-up confirmation against Postgres (QM-112)", () => {
   let chosenPasswordHash: string;
   const orgId = `${run}_org`;
   const locationId = `${run}_loc`;
+  const otherSuiteUserId = `${run}_other_suite`;
 
   const pending = (email: string) =>
     createPendingSignup(db, { name: "Asha", email, chosenPasswordHash, phone: "+919876543210", role: "USER" });
@@ -43,6 +44,10 @@ describe.skipIf(!url)("sign-up confirmation against Postgres (QM-112)", () => {
     await db.organization.create({ data: { id: orgId, name: "QM-112 Clinic", slug: orgId } });
     await db.serviceLocation.create({ data: { id: locationId, organizationId: orgId, name: "Desk" } });
     await db.user.create({ data: { id: `${run}_owner`, name: "Owner", email: address("owner"), passwordHash: "x", role: "SERVICE_PROVIDER" } });
+    // QM-125: the database is shared with the other *.db.test.ts files, which run at the same
+    // time. One of their accounts, as operators.db.test.ts holds while it runs (legacy_access@…),
+    // so a test here that reads or writes rows it didn't make fails every time, not now and then.
+    await db.user.create({ data: { id: otherSuiteUserId, name: "Legacy", email: `legacy_access@${run}.other.example`, passwordHash: "x", role: "OPERATOR" } });
   });
 
   afterAll(async () => {
@@ -50,7 +55,7 @@ describe.skipIf(!url)("sign-up confirmation against Postgres (QM-112)", () => {
     await db.auditLog.deleteMany({
       where: { OR: [{ entityId: { in: users.map((u) => u.id) } }, { entityId: { startsWith: locationId } }, { actorId: `${run}_owner` }] },
     });
-    await db.user.deleteMany({ where: { email: { endsWith: `@${run}.example` } } });
+    await db.user.deleteMany({ where: { OR: [{ email: { endsWith: `@${run}.example` } }, { id: otherSuiteUserId }] } });
     await db.pendingSignup.deleteMany({ where: { email: { endsWith: `@${run}.example` } } });
     await db.organization.deleteMany({ where: { id: orgId } });
     await db.$disconnect();
