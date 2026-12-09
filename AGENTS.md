@@ -31,7 +31,7 @@ Activate the matching persona skill for the phase of work—never mix responsibi
 
 ## 3. ADLC Execution Rules (Non-Negotiable)
 
-1. **Ticket-Driven Branches**: Work on one Jira issue at a time using `<type>/QM-<id>-<short-slug>` (e.g., `chore/QM-7-monorepo-ci`). Never commit feature work directly to `main`.
+1. **Ticket-Driven Branches**: Work on one Jira issue at a time using `<type>/QM-<id>-<short-slug>` (e.g., `chore/QM-7-monorepo-ci`). Never commit feature work directly to `main`. Move the Jira issue to **In Progress** before creating its branch or starting any work on it (including bugs filed mid-sprint and work handed to an agent), and to **Done** only after the change is merged and verified, with an evidence comment.
 2. **Conventional Commits**: `<type>(QM-<id>): <imperative summary>` (links commits/PRs to Jira).
 3. **Verification Gate**: Before claiming any task is done, run `lint`, `typecheck`, `test`, and `build` after the final edit and observe all checks passing.
 4. **Independent Review Gate**: Non-trivial code changes must be reviewed by `sdlc-code-reviewer` (or an independent review subagent) before merge.
