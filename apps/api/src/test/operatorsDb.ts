@@ -285,10 +285,13 @@ export function createOperatorsDb() {
         pendingSignups.push(row);
         return { ...row };
       },
-      findUnique: async ({ where }: { where: { tokenHash: string } }) => {
-        const row = pendingSignups.find((p) => p.tokenHash === where.tokenHash);
+      findUnique: async ({ where }: { where: { tokenHash?: string; id?: string } }) => {
+        const row = pendingSignups.find((p) => p.tokenHash === where.tokenHash || p.id === where.id);
         return row ? { ...row } : null;
       },
+      update: async ({ where, data }: { where: { id: string }; data: Partial<PendingSignupRow> }) => ({
+        ...Object.assign(pendingSignups.find((p) => p.id === where.id)!, data),
+      }),
       /** Only "this address's unconfirmed sign-ups whose link still works, newest first". */
       findMany: async ({ where, take }: { where: { email: string; usedAt: null; expiresAt: { gt: Date } }; take: number }) =>
         pendingSignups

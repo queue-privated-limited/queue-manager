@@ -37,7 +37,7 @@ const signUp = (email = EMAIL, password = PASSWORD, ip?: string) =>
   registerPost(post("register", { name: "Asha", email, password, role: "USER", phone: "+919876543210" }, ip));
 const signIn = (email = EMAIL, password = PASSWORD) => loginPost(post("login", { email, password }));
 const resend = (email = EMAIL, password = PASSWORD) => resendPost(post("resend-verification", { email, password }));
-const confirm = (token: string) => verifyEmailPost(post("verify-email", { token }));
+const confirm = (token: string, password = PASSWORD, ip?: string) => verifyEmailPost(post("verify-email", { token, password }, ip));
 const later = (ms: number) => vi.setSystemTime(new Date(Date.now() + ms));
 const errorCode = async (res: Response) => ((await res.json()) as { error: { code: string } }).error.code;
 
@@ -135,7 +135,7 @@ describe("email confirmation at sign-up (QM-112)", () => {
       const own = latestToken();
 
       expect((await confirm(own)).status).toBe(200);
-      const late = await confirm(stranger);
+      const late = await confirm(stranger, "SomeoneElse123");
       expect(late.status).toBe(409);
       expect(await errorCode(late)).toBe("EMAIL_EXISTS");
       expect(state.users).toHaveLength(1);
@@ -182,6 +182,51 @@ describe("email confirmation at sign-up (QM-112)", () => {
       later(2);
       expect(await deleteLapsedPendingSignups(state.db as never)).toBe(1);
       expect(state.pendingSignups).toEqual([]);
+    });
+  });
+
+  // Security review: the link proves the address, the password proves who signed up. A stranger
+  // who signs up with the owner's address can't get an account from the owner's click.
+  describe("confirmation needs the password chosen at sign-up", () => {
+    it("creates nothing for the link with another password, and the link still works with the right one", async () => {
+      await signUp(EMAIL, "AttackerPass99");
+      const token = latestToken();
+
+      const owner = await confirm(token, PASSWORD);
+      expect(owner.status).toBe(400);
+      expect(await errorCode(owner)).toBe("VERIFICATION_PASSWORD_MISMATCH");
+      expect(state.users).toEqual([]);
+      expect(state.pendingSignups[0]!.usedAt).toBeNull();
+
+      expect((await confirm(token, "AttackerPass99")).status).toBe(200);
+    });
+
+    it("refuses a link without a password at the boundary", async () => {
+      await signUp();
+      expect((await verifyEmailPost(post("verify-email", { token: latestToken() }))).status).toBe(400);
+      expect(state.users).toEqual([]);
+    });
+
+    it("stops guessing after 5 wrong passwords for one sign-up in 15 minutes, from any network", async () => {
+      await signUp();
+      const token = latestToken();
+      for (let i = 0; i < 5; i += 1) {
+        expect(await errorCode(await confirm(token, `Guess-${i}-pass`, `203.0.113.${i}`))).toBe("VERIFICATION_PASSWORD_MISMATCH");
+      }
+      const blocked = await confirm(token, PASSWORD, "198.51.100.9");
+      expect(blocked.status).toBe(429);
+      expect(state.users).toEqual([]);
+
+      later(15 * 60_000);
+      expect((await confirm(token)).status).toBe(200);
+    });
+
+    it("doesn't count the right password against the guess limit", async () => {
+      await signUp(EMAIL, PASSWORD);
+      const first = latestToken();
+      await signUp(EMAIL, "SomeoneElse123");
+      for (let i = 0; i < 4; i += 1) await confirm(first, `Guess-${i}-pass`);
+      expect((await confirm(first)).status).toBe(200);
     });
   });
 
@@ -249,15 +294,42 @@ describe("email confirmation at sign-up (QM-112)", () => {
       expect(emailedTokens()).toHaveLength(2); // the sign-up's, and the one resend with its password
     });
 
-    it("emails one address at most 5 confirmation links an hour, from sign-ups and resends together, with the same answers", async () => {
-      for (let i = 0; i < 3; i += 1) expect((await signUp(EMAIL, PASSWORD, `203.0.113.${i}`)).status).toBe(202);
-      for (let i = 0; i < 3; i += 1) expect((await resend()).status).toBe(200);
-      expect((await signUp(EMAIL, PASSWORD, "203.0.113.9")).status).toBe(202);
+    it("emails one address at most 5 links an hour per network and 20 in all, with the same answers", async () => {
+      for (let i = 0; i < 3; i += 1) expect((await signUp(EMAIL, PASSWORD, "203.0.113.1")).status).toBe(202);
+      for (let i = 0; i < 3; i += 1) expect((await resendPost(post("resend-verification", { email: EMAIL, password: PASSWORD }, "203.0.113.1"))).status).toBe(200);
+      expect(emailedTokens()).toHaveLength(5); // the sixth from that network is not sent
+      // Other networks have their own 5, up to 20 for the address.
+      for (let n = 2; n <= 5; n += 1) {
+        for (let i = 0; i < 5; i += 1) expect((await signUp(EMAIL, PASSWORD, `203.0.113.${n}`)).status).toBe(202);
+      }
+      expect(emailedTokens()).toHaveLength(20);
+      expect((await signUp(EMAIL, PASSWORD, "203.0.113.99")).status).toBe(202);
+      expect(emailedTokens()).toHaveLength(20);
+    });
+
+    it("doesn't let a stranger's sign-ups use up the owner's emails, and keeps a capped sign-up for a later resend", async () => {
+      for (let i = 0; i < 5; i += 1) await signUp(EMAIL, "SomeoneElse123", "203.0.113.66");
+      const capped = await signUp(EMAIL, PASSWORD, "203.0.113.66");
+      expect(capped.status).toBe(202); // same answer, though nothing was sent
       expect(emailedTokens()).toHaveLength(5);
 
-      later(HOUR_MS);
-      await resend();
+      // The owner's own network still gets a link.
+      expect((await signUp(EMAIL, PASSWORD, "198.51.100.7")).status).toBe(202);
       expect(emailedTokens()).toHaveLength(6);
+      expect((await confirm(latestToken())).status).toBe(200);
+    });
+
+    it("stores a sign-up past the cap, so its maker can get a link with resend once the hour is over", async () => {
+      for (let i = 0; i < 5; i += 1) await signUp(EMAIL, "SomeoneElse123", "203.0.113.66");
+      await signUp(EMAIL, PASSWORD, "203.0.113.66");
+      expect(emailedTokens()).toHaveLength(5);
+      expect(await errorCode(await signIn())).toBe("EMAIL_NOT_VERIFIED"); // stored, though not emailed
+
+      later(HOUR_MS);
+      await resendPost(post("resend-verification", { email: EMAIL, password: PASSWORD }, "203.0.113.66"));
+      expect(emailedTokens()).toHaveLength(6);
+      expect((await confirm(latestToken())).status).toBe(200);
+      expect((await signIn()).status).toBe(200);
     });
 
     it("tells the person a sign-up waits only when they give its password, and lets failed guesses count", async () => {

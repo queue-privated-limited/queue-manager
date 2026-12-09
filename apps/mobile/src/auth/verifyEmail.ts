@@ -20,7 +20,7 @@ export function checkEmailCopy(email: string, fromSignIn: boolean): { title: str
     title: "Check your email",
     body: fromSignIn
       ? `Confirm your email address before you sign in. We sent a link to ${email} when you signed up.`
-      : `We've sent a link to ${email}. Open it to confirm your address and create your account, then sign in.`,
+      : `We've sent a link to ${email}. Open it and enter the password you just chose to create your account, then sign in.`,
     hint: "The link works once and expires in 24 hours. If it hasn't arrived after a few minutes, check your spam folder or send a new one.",
   };
 }
@@ -60,6 +60,13 @@ export function verifyEmailOutcome(status: number, code: string | undefined): Ve
         action: signUp,
         retry: false,
       };
+    case "VERIFICATION_PASSWORD_MISMATCH":
+      return {
+        ok: false,
+        text: "That isn't the password you chose when you signed up. Check it and try again.",
+        action: null,
+        retry: true,
+      };
     case "VERIFICATION_LINK_INVALID":
       return {
         ok: false,
@@ -75,11 +82,16 @@ export function verifyEmailOutcome(status: number, code: string | undefined): Ve
         retry: false,
       };
   }
-  if (status === 429) return { ok: false, text: "Too many attempts. Wait a minute, then try again.", action: null, retry: true };
+  if (status === 429) return { ok: false, text: "Too many attempts. Wait 15 minutes, then try again.", action: null, retry: true };
   return { ok: false, text: "Couldn't confirm your email because of a problem on our side. Try again in a moment.", action: null, retry: true };
 }
 
 /** True when the link's token can't be one the API issued (missing or cut short in the email client). */
+/** Client check before POST /auth/verify-email; null when the password can be sent. */
+export function confirmPasswordError(password: string): string | null {
+  return password.length === 0 ? "Enter the password you chose when you signed up." : null;
+}
+
 export function isIncompleteToken(token: string | undefined): boolean {
   return !token || token.length < 16;
 }
