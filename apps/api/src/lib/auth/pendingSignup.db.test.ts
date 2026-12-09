@@ -9,7 +9,8 @@ import { inviteOperator } from "@/lib/operators/operators";
 import * as prismaModule from "@/lib/prisma";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { testDatabaseUrl } from "@/test/testDatabase";
-import { hashPassword } from "./password";
+import { deleteAccountData } from "@/lib/account/deleteAccount";
+import { hashPassword, hashToken } from "./password";
 import { confirmPendingSignup, createPendingSignup, findOwnPendingSignup, storePendingSignup } from "./pendingSignup";
 
 /**
@@ -83,6 +84,35 @@ describe.skipIf(!url)("sign-up confirmation against Postgres (QM-112)", () => {
     expect(await db.pendingSignup.count({ where: { email } })).toBe(3);
   });
 
+  // Security review (QM-50 erasure): a sign-up must not outlive the account its address got.
+  it("keeps nothing of an address's sign-ups once one is confirmed, so a deleted account can't come back", async () => {
+    const email = address("erased");
+    const [a, b] = [await pending(email), await pending(email)];
+    const confirmed = await confirmPendingSignup(db, a, PASSWORD);
+    expect(confirmed.ok).toBe(true);
+    // No row keeps the address, the name, the phone or the password hash.
+    expect(await db.pendingSignup.count({ where: { email } })).toBe(0);
+    const used = await db.pendingSignup.findUniqueOrThrow({ where: { tokenHash: hashToken(a) } });
+    expect(used).toMatchObject({ email: "", name: "", phone: null, dob: null, chosenPasswordHash: "" });
+
+    await db.$transaction((tx) => deleteAccountData(tx, confirmed.ok ? confirmed.userId : ""));
+    const again = await confirmPendingSignup(db, b, PASSWORD);
+    expect(again).toEqual({ ok: false, code: "VERIFICATION_LINK_INVALID" });
+    expect(await db.user.findUnique({ where: { email } })).toBeNull();
+    // The used link still says so after the account is gone.
+    expect(await confirmPendingSignup(db, a, PASSWORD)).toEqual({ ok: false, code: "VERIFICATION_LINK_USED" });
+  });
+
+  it("deletes the address's waiting sign-ups with the account", async () => {
+    const email = address("deleted_with_account");
+    const token = await pending(email);
+    const confirmed = await confirmPendingSignup(db, token, PASSWORD);
+    // A row left over some other way (none should be) still goes with the account.
+    await pending(email);
+    await db.$transaction((tx) => deleteAccountData(tx, confirmed.ok ? confirmed.userId : ""));
+    expect(await db.pendingSignup.count({ where: { email } })).toBe(0);
+  });
+
   it("creates one account when the same link is followed twice at once", async () => {
     const email = address("same_link");
     const token = await pending(email);
@@ -91,11 +121,11 @@ describe.skipIf(!url)("sign-up confirmation against Postgres (QM-112)", () => {
     expect(await db.user.count({ where: { email } })).toBe(1);
   });
 
-  it("gives the address to one of two sign-ups confirmed at once; the other is told it is taken", async () => {
+  it("gives the address to one of two sign-ups confirmed at once; the other's link no longer works", async () => {
     const email = address("two_signups");
     const [first, second] = [await pending(email), await pending(email)];
     const results = await Promise.all([confirmPendingSignup(db, first, PASSWORD), confirmPendingSignup(db, second, PASSWORD)]);
-    expect(results.map((r) => (r.ok ? "ok" : r.code)).sort()).toEqual(["EMAIL_EXISTS", "ok"]);
+    expect(results.map((r) => (r.ok ? "ok" : r.code)).sort()).toEqual(["VERIFICATION_LINK_INVALID", "ok"]);
     const account = await db.user.findUniqueOrThrow({ where: { email } });
     expect(account.emailVerifiedAt).toBeInstanceOf(Date);
   });

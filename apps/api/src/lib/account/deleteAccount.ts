@@ -66,12 +66,17 @@ export async function deleteAccountData(
     where: { action: "OPERATOR_INVITED", entityId: { endsWith: `:${userId}` } },
     data: { metadata: Prisma.DbNull },
   });
+  const account = await tx.user.findUnique({ where: { id: userId }, select: { email: true, pendingInviteAt: true } });
+  // QM-112: sign-ups waiting for this address hold its holder's name, phone and date of birth.
+  // Confirming a sign-up already removes the others, so this catches any left over. An invite
+  // nobody accepted (its pending-invite time set) has no holder: waiting sign-ups for that address are
+  // other people's, and they stay.
+  if (account && account.pendingInviteAt === null) {
+    await tx.pendingSignup.deleteMany({ where: { email: account.email } });
+  }
   // QM-104: refused invites to this address are kept under a keyed hash of it; erase that too,
   // unless the caller is only cancelling an invite nobody accepted (see `cancelInvite`).
-  const account = options.keepRefusedInviteTrail
-    ? null
-    : await tx.user.findUnique({ where: { id: userId }, select: { email: true } });
-  if (account) {
+  if (account && !options.keepRefusedInviteTrail) {
     await tx.auditLog.updateMany({
       where: { action: INVITE_REFUSED_ACTION, entityType: INVITE_ADDRESS_ENTITY, entityId: inviteAddressHash(account.email) },
       data: { entityId: ERASED_ADDRESS },

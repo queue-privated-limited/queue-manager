@@ -1,10 +1,20 @@
 import { NextResponse } from "next/server";
 import { ResendVerificationRequestSchema } from "@qm/shared";
-import { findOwnPendingSignup, renewPendingSignupLink, reserveResend, sendSignupConfirmation } from "@/lib/auth/pendingSignup";
+import {
+  findOwnPendingSignup,
+  MAX_LIVE_SIGNUPS_PER_ADDRESS,
+  padPasswordChecks,
+  renewPendingSignupLink,
+  reserveResend,
+  sendSignupConfirmation,
+} from "@/lib/auth/pendingSignup";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { isUnacceptedInvite } from "@/lib/operators/operators";
 import { getPrisma } from "@/lib/prisma";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { checkRateLimit, getClientIp, refundRateLimit } from "@/lib/rate-limit";
+
+/** Wrong passwords one address's resends take in 15 minutes, from any network, before they stop checking. */
+export const RESEND_FAILURES_PER_ADDRESS = 10;
 
 /**
  * QM-112: a new confirmation link for a sign-up still waiting for one (the "check your email"
@@ -25,8 +35,16 @@ export async function POST(request: Request) {
 
   const prisma = getPrisma();
   const now = new Date();
-  const signup = await findOwnPendingSignup(prisma, email, password, now);
+  // Only failures count: a slot is reserved before the check (so a burst can't all slip under it)
+  // and given back on a match. Past the cap no sign-up is checked, but the same work is done and
+  // the answer is the same, so neither the cap nor the guess shows.
+  const failKey = `auth:resend-verification:fail:${email}`;
+  const checking = checkRateLimit(failKey, RESEND_FAILURES_PER_ADDRESS, 15 * 60_000).allowed;
+  const signup = checking
+    ? await findOwnPendingSignup(prisma, email, password, now)
+    : await padPasswordChecks(password, MAX_LIVE_SIGNUPS_PER_ADDRESS).then(() => null);
   if (signup) {
+    refundRateLimit(failKey);
     // Once the address has a real account, its waiting sign-ups can only answer EMAIL_EXISTS.
     const account = await prisma.user.findUnique({
       where: { email },

@@ -6,7 +6,7 @@ import { cancelInviteForConfirmedSignup } from "../operators/operators";
 import { isUniqueConstraintError } from "../prismaErrors";
 import { checkRateLimit, refundRateLimit } from "../rate-limit";
 import { knownPassword } from "./accountPassword";
-import { generateOpaqueToken, hashToken, verifyPassword } from "./password";
+import { generateOpaqueToken, hashPassword, hashToken, verifyPassword } from "./password";
 
 /**
  * QM-112: sign-up confirms the address before an account exists. A sign-up is kept as a
@@ -65,7 +65,8 @@ export async function storePendingSignup(
   let ipSlotTaken = false;
   try {
     return await prisma.$transaction(async (tx) => {
-      // `data.email` is already trimmed and lower-cased by `RegisterRequestSchema`.
+      // `data.email` is already trimmed and lower-cased by `RegisterRequestSchema`; confirmation
+      // takes the same lock.
       await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${`pending-signup:${data.email}`}))`;
       const waiting = await tx.pendingSignup.count({ where: liveSignups(data.email, now) });
       if (waiting >= MAX_LIVE_SIGNUPS_PER_ADDRESS) return null;
@@ -111,11 +112,24 @@ export async function createPendingSignup(
   return rawToken;
 }
 
+/** A hash nobody's password matches, so `findOwnPendingSignup` can do the same work every time. */
+let paddingHash: Promise<string> | null = null;
+const getPaddingHash = () => (paddingHash ??= hashPassword(generateOpaqueToken(16)));
+
+/** Runs `count` password checks that can't match: the cost of checking a sign-up, without one. */
+export async function padPasswordChecks(password: string, count: number): Promise<void> {
+  const hash = await getPaddingHash();
+  for (let i = 0; i < count; i += 1) await verifyPassword(password, hash);
+}
+
 /**
  * The waiting sign-up for `email` made with this password, or null. The password is what tells a
  * person's own sign-up from one someone else made with their address. At most
  * `MAX_LIVE_SIGNUPS_PER_ADDRESS` are checked, oldest first, so the work is bounded and a sign-up
  * stored later can't push an earlier one out of reach.
+ *
+ * Always does exactly `MAX_LIVE_SIGNUPS_PER_ADDRESS` password checks (every sign-up, then padding),
+ * so how long it takes doesn't show how many sign-ups wait for the address, or which matched.
  */
 export async function findOwnPendingSignup(
   prisma: Pick<PrismaClient, "pendingSignup">,
@@ -129,10 +143,12 @@ export async function findOwnPendingSignup(
     orderBy: { createdAt: "asc" },
     take: MAX_LIVE_SIGNUPS_PER_ADDRESS,
   });
+  let match: { id: string } | null = null;
   for (const signup of waiting) {
-    if (await verifyPassword(password, signup.chosenPasswordHash)) return { id: signup.id };
+    if ((await verifyPassword(password, signup.chosenPasswordHash)) && !match) match = { id: signup.id };
   }
-  return null;
+  await padPasswordChecks(password, MAX_LIVE_SIGNUPS_PER_ADDRESS - waiting.length);
+  return match;
 }
 
 /**
@@ -220,8 +236,11 @@ export async function confirmPendingSignup(
 
   const attempt = () =>
     prisma.$transaction(async (tx): Promise<ConfirmSignupResult> => {
-      // The sign-up's row lock first, then the account's (`lockUserRow` in the cancel), the same
-      // order every time; the second of two confirmations of one link waits here and sees it used.
+      // The address's lock first (the one sign-up takes to count), then the sign-up's row, then
+      // the account's (`lockUserRow` in the cancel), the same order every time. Confirmations for
+      // one address take turns: the second of two for one link sees it used, and one for another
+      // sign-up to the address finds it removed (see below).
+      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${`pending-signup:${pending.email}`}))`;
       await tx.$queryRaw`SELECT id FROM "PendingSignup" WHERE id = ${pending.id} FOR UPDATE`;
       const current = await tx.pendingSignup.findUnique({ where: { id: pending.id }, select: { usedAt: true } });
       if (!current) return failed("VERIFICATION_LINK_INVALID");
@@ -230,8 +249,25 @@ export async function confirmPendingSignup(
       const existing = await tx.user.findUnique({ where: { email: pending.email }, select: { id: true } });
       if (existing && !(await cancelInviteForConfirmedSignup(tx, existing.id, now))) return failed("EMAIL_EXISTS");
 
-      // The hash moves to the account; the sign-up row keeps no copy while it waits to be swept.
-      await tx.pendingSignup.update({ where: { id: pending.id }, data: { usedAt: now, chosenPasswordHash: "" } });
+      // The sign-up's data moves to the account. Its row stays only so a second click can say
+      // "already used" until the sweep, keeping nothing about the person: not the password hash,
+      // not even the address. The address's other waiting sign-ups go: once the account exists
+      // they could never be confirmed, and they must not outlive it (deleting the account and
+      // then confirming one of them would bring it back).
+      await tx.pendingSignup.update({
+        where: { id: pending.id },
+        data: {
+          usedAt: now,
+          chosenPasswordHash: "",
+          email: "",
+          name: "",
+          dob: null,
+          phone: null,
+          organizationName: null,
+          category: null,
+        },
+      });
+      await tx.pendingSignup.deleteMany({ where: { email: pending.email } });
 
       const user = await tx.user.create({
         data: {

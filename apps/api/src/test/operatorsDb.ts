@@ -310,10 +310,12 @@ export function createOperatorsDb() {
         hit.forEach((p) => Object.assign(p, data));
         return { count: hit.length };
       },
-      deleteMany: async ({ where }: { where: { expiresAt: { lt: Date } } }) => {
+      /** By address, or "link expired before". */
+      deleteMany: async ({ where }: { where: { email: string } | { expiresAt: { lt: Date } } }) => {
         const before = pendingSignups.length;
+        const hit = (p: PendingSignupRow) => ("email" in where ? p.email === where.email : p.expiresAt < where.expiresAt.lt);
         for (let i = pendingSignups.length - 1; i >= 0; i -= 1) {
-          if (pendingSignups[i]!.expiresAt < where.expiresAt.lt) pendingSignups.splice(i, 1);
+          if (hit(pendingSignups[i]!)) pendingSignups.splice(i, 1);
         }
         return { count: before - pendingSignups.length };
       },

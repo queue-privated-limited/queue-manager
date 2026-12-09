@@ -77,6 +77,9 @@ model User {
   // QM-112: when the holder proved they own the address (a sign-up confirmation link, or a
   // set-password link from an invite or forgot-password). Accounts from before QM-112 were
   // backfilled with their createdAt. Null on an invite nobody has accepted yet.
+  // Written, not yet read: nothing gates on it (accounts are only created by confirmation). Don't
+  // gate on it without first backfilling accounts created between `migrate deploy` and the QM-112
+  // API going live, which old code made with it null.
   emailVerifiedAt DateTime?
   // QM-67: set while an invited operator has not chosen a password yet; cleared when they do.
   pendingInviteAt DateTime?

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { RegisterResponseSchema } from "@qm/shared";
+import * as passwordModule from "@/lib/auth/password";
 import { hashToken } from "@/lib/auth/password";
 import { deleteLapsedPendingSignups } from "@/lib/auth/pendingSignupSweep";
 import * as resendModule from "@/lib/email/resend";
@@ -135,9 +136,11 @@ describe("email confirmation at sign-up (QM-112)", () => {
       const own = latestToken();
 
       expect((await confirm(own)).status).toBe(200);
+      // The address's other sign-ups were removed with the confirmation (security review).
       const late = await confirm(stranger, "SomeoneElse123");
-      expect(late.status).toBe(409);
-      expect(await errorCode(late)).toBe("EMAIL_EXISTS");
+      expect(late.status).toBe(400);
+      expect(await errorCode(late)).toBe("VERIFICATION_LINK_INVALID");
+      expect(state.pendingSignups.filter((p) => p.email === EMAIL)).toEqual([]);
       expect(state.users).toHaveLength(1);
       expect((await signIn()).status).toBe(200);
       expect((await signIn(EMAIL, "SomeoneElse123")).status).toBe(401);
@@ -334,7 +337,7 @@ describe("email confirmation at sign-up (QM-112)", () => {
       expect((await signUp(EMAIL, PASSWORD, "198.51.100.7")).status).toBe(202);
       expect((await confirm(latestToken())).status).toBe(200);
       expect((await signIn()).status).toBe(200);
-    });
+    }, 30_000); // ~80 real scrypt checks: every resend does 3
 
     it("stores at most 20 sign-ups an hour from one network, whatever the address", async () => {
       for (let i = 0; i < 25; i += 1) {
@@ -383,6 +386,41 @@ describe("email confirmation at sign-up (QM-112)", () => {
       await resend();
       expect(emailedTokens()).toHaveLength(9);
       expect((await confirm(latestToken())).status).toBe(200);
+    });
+
+    // Security review: the work a password check does mustn't show how many sign-ups wait.
+    it("checks a password 3 times at sign-in and resend, however many sign-ups wait and whether one matches", async () => {
+      const checks = vi.spyOn(passwordModule, "verifyPassword");
+      const count = async (request: () => Promise<Response>) => {
+        checks.mockClear();
+        await request();
+        return checks.mock.calls.length;
+      };
+      expect(await count(() => signIn("nobody@example.com", "NotMyPassword1"))).toBe(3);
+      expect(await count(() => resend("nobody@example.com", "NotMyPassword1"))).toBe(3);
+      await signUp();
+      expect(await count(() => signIn(EMAIL, "NotMyPassword1"))).toBe(3);
+      expect(await count(() => signIn())).toBe(3);
+      await signUp(EMAIL, "SomeoneElse123", "203.0.113.5");
+      await signUp(EMAIL, "SomeoneElse456", "203.0.113.6");
+      expect(await count(() => resend(EMAIL, "NotMyPassword1"))).toBe(3);
+      expect(await count(() => resend())).toBe(3);
+    });
+
+    it("stops checking resend passwords for an address after 10 wrong ones in 15 minutes, from any network, with the same answer", async () => {
+      await signUp();
+      const wrong = [];
+      for (let i = 0; i < 10; i += 1) {
+        const res = await resendPost(post("resend-verification", { email: EMAIL, password: `Guess-${i}-pass` }, `203.0.113.${i + 1}`));
+        wrong.push({ status: res.status, body: await res.json() });
+      }
+      const capped = await resend();
+      expect({ status: capped.status, body: await capped.json() }).toEqual(wrong[0]);
+      expect(emailedTokens()).toHaveLength(1); // the sign-up's own; the capped resend sent nothing
+
+      later(15 * 60_000);
+      await resend();
+      expect(emailedTokens()).toHaveLength(2);
     });
 
     it("tells the person a sign-up waits only when they give its password, and lets failed guesses count", async () => {

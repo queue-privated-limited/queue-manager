@@ -119,7 +119,7 @@ describe("Auth & RBAC API routes", () => {
       expect(statuses.slice(0, 100).every((s) => s === 401)).toBe(true);
       expect(statuses[100]).toBe(429);
     }
-  }, 30_000); // ~200 real scrypt password checks
+  }, 60_000); // ~400 real scrypt checks: an unknown email always checks 3 sign-ups' worth (QM-112)
 
   it("silently stops sending resets past the per-account cap (same generic 200, no lockout signal)", async () => {
     const create = vi.fn().mockResolvedValue({});
