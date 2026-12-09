@@ -581,6 +581,11 @@ export type ApiError = z.infer<typeof ApiErrorSchema>;
 export const APP_VERSION_HEADER = "X-App-Version";
 export const APP_PLATFORM_HEADER = "X-App-Platform";
 export const APP_UPDATE_REQUIRED_CODE = "APP_UPDATE_REQUIRED";
+/**
+ * On the `426`: where "Get the latest version" leads (http(s); absent when none is configured).
+ * The app decides from the status and this header alone, without reading the body (QM-118).
+ */
+export const APP_UPDATE_URL_HEADER = "X-App-Update-Url";
 export const AppUpdateRequiredDetailsSchema = z.object({
   minVersion: z.string(),
   /** Where "Get the latest version" leads. Absent when the API has none configured. */
