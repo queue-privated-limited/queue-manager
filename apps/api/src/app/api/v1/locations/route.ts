@@ -10,7 +10,8 @@ import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 /**
  * The list is public, so it is limited per IP address (QM-86). One visitor's debounced search box
  * can send about 170 requests a minute at the very most, and a waiting room shares one address,
- * with every phone re-reading its rows on each live update, so the limit sits well above both.
+ * with every phone re-reading its rows on live updates at most one request every 15 s (QM-102:
+ * 4 a minute, so 100 phones send 400), so the limit sits above both.
  */
 const LIST_LIMIT_PER_MINUTE = 600;
 

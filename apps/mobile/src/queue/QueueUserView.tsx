@@ -22,6 +22,7 @@ import {
   onlyOwnClinicsMessage,
   readClinicPage,
 } from "./clinicList";
+import { clinicListRereadRequests, createClinicListRefresher } from "./clinicListRefresh";
 import { createClinicListStore, type FetchClinicPage } from "./clinicListStore";
 import { createLatestRequestGuard } from "./latestRequest";
 import { eventTouchesClinicList, watchedLocationIds } from "./watchedLocations";
@@ -121,6 +122,11 @@ export function QueueUserView() {
   // refresh can never overtake one another between renders (see clinicListStore).
   const [clinicStore] = useState(() => createClinicListStore(fetchClinicPage));
   const clinics = useSyncExternalStore(clinicStore.subscribe, clinicStore.getState, clinicStore.getState);
+  // QM-102: a busy queue re-reads the list at most once every 15 s per page, not on every update.
+  const [clinicRefresher] = useState(() =>
+    createClinicListRefresher(clinicStore.refresh, () => clinicListRereadRequests(clinicStore.getState())),
+  );
+  useEffect(() => () => clinicRefresher.stop(), [clinicRefresher]);
   const searchInput = useRef<ComponentRef<typeof TextInput>>(null);
 
   // A join, a leave and the live sync can each start a load; only the newest one's answer is shown.
@@ -168,25 +174,28 @@ export function QueueUserView() {
   }, [signedIn, search, clinicStore]);
 
   /**
-   * After a queue update from the server, a join or a leave: the visitor's tickets, and the clinics
-   * on screen re-read in place, so one that closed drops out without losing the search or the rows
-   * loaded.
+   * After a join or a leave: the visitor's tickets, and the clinics on screen re-read in place, so
+   * one that closed drops out without losing the search or the rows loaded.
    */
   const refresh = useCallback(async () => {
-    await Promise.all([loadData(), clinicStore.refresh()]);
-  }, [loadData, clinicStore]);
+    await Promise.all([loadData(), clinicRefresher.now()]);
+  }, [loadData, clinicRefresher]);
 
   /**
    * What the live sync re-reads: always the visitor's tickets. The public clinic list is re-read
    * as well only for a queue update at a clinic where they hold an active ticket, as before
    * QM-90. Catch-ups, periodic checks and updates from clinics listened to only because a visit
-   * ended there (QM-91) leave the list alone, so they add no requests to it.
+   * ended there (QM-91) leave the list alone, so they add no requests to it. A burst of updates
+   * re-reads it at most once every 15 s per page shown (QM-102).
    */
   const entriesRef = useRef(entries);
   entriesRef.current = entries;
   const syncRefresh = useCallback(
-    (request: LiveRefresh) => (eventTouchesClinicList(request, entriesRef.current) ? refresh() : loadData()),
-    [refresh, loadData],
+    async (request: LiveRefresh) => {
+      if (!eventTouchesClinicList(request, entriesRef.current)) return loadData();
+      await Promise.all([loadData(), clinicRefresher.afterQueueUpdate()]);
+    },
+    [loadData, clinicRefresher],
   );
 
   // Wait for a pause in typing before searching.
