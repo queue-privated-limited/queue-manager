@@ -1,7 +1,14 @@
 import { NextResponse } from "next/server";
 import { LoginRequestSchema } from "@qm/shared";
 import { verifyPassword } from "@/lib/auth/password";
-import { findOwnPendingSignup } from "@/lib/auth/pendingSignup";
+import { findOwnPendingSignup, MAX_LIVE_SIGNUPS_PER_ADDRESS, padPasswordChecks } from "@/lib/auth/pendingSignup";
+
+/**
+ * Password checks every login does once past the rate limits, whatever the address (QM-112): an
+ * address with no account checks its waiting sign-ups (always this many, padded), so one with an
+ * account pads its own check to the same number, and timing doesn't show whether it exists.
+ */
+export const LOGIN_PASSWORD_CHECKS = MAX_LIVE_SIGNUPS_PER_ADDRESS;
 import { issueAuthSession } from "@/lib/auth/session";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { isUnacceptedInvite } from "@/lib/operators/operators";
@@ -57,6 +64,7 @@ export async function POST(request: Request) {
   }
 
   const valid = await verifyPassword(password, user.passwordHash);
+  await padPasswordChecks(password, LOGIN_PASSWORD_CHECKS - 1);
   if (!valid) {
     return apiError(401, "INVALID_CREDENTIALS", "Invalid email or password");
   }

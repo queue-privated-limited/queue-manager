@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { RegisterResponseSchema } from "@qm/shared";
+import { knownPassword } from "@/lib/auth/accountPassword";
 import * as passwordModule from "@/lib/auth/password";
 import { hashToken } from "@/lib/auth/password";
 import { deleteLapsedPendingSignups } from "@/lib/auth/pendingSignupSweep";
@@ -388,39 +389,61 @@ describe("email confirmation at sign-up (QM-112)", () => {
       expect((await confirm(latestToken())).status).toBe(200);
     });
 
-    // Security review: the work a password check does mustn't show how many sign-ups wait.
-    it("checks a password 3 times at sign-in and resend, however many sign-ups wait and whether one matches", async () => {
+    // Security review: the work a password check does mustn't show whether an account exists, or
+    // how many sign-ups wait.
+    it("checks a password the same number of times on every sign-in path, and 3 times on every resend", async () => {
       const checks = vi.spyOn(passwordModule, "verifyPassword");
       const count = async (request: () => Promise<Response>) => {
         checks.mockClear();
         await request();
         return checks.mock.calls.length;
       };
-      expect(await count(() => signIn("nobody@example.com", "NotMyPassword1"))).toBe(3);
-      expect(await count(() => resend("nobody@example.com", "NotMyPassword1"))).toBe(3);
+      const member = state.addUser("member@example.com", "USER");
+      Object.assign(member, knownPassword(await passwordModule.hashPassword("MemberPassword1")));
       await signUp();
-      expect(await count(() => signIn(EMAIL, "NotMyPassword1"))).toBe(3);
-      expect(await count(() => signIn())).toBe(3);
+      const signIns = {
+        noAccount: await count(() => signIn("nobody@example.com", "NotMyPassword1")),
+        accountWrongPassword: await count(() => signIn("member@example.com", "NotMyPassword1")),
+        accountRightPassword: await count(() => signIn("member@example.com", "MemberPassword1")),
+        waitingWrongPassword: await count(() => signIn(EMAIL, "NotMyPassword1")),
+        waitingRightPassword: await count(() => signIn()),
+      };
+      expect(signIns).toEqual({
+        noAccount: 3,
+        accountWrongPassword: 3,
+        accountRightPassword: 3,
+        waitingWrongPassword: 3,
+        waitingRightPassword: 3,
+      });
+
       await signUp(EMAIL, "SomeoneElse123", "203.0.113.5");
-      await signUp(EMAIL, "SomeoneElse456", "203.0.113.6");
+      expect(await count(() => resend("nobody@example.com", "NotMyPassword1"))).toBe(3);
       expect(await count(() => resend(EMAIL, "NotMyPassword1"))).toBe(3);
       expect(await count(() => resend())).toBe(3);
     });
 
-    it("stops checking resend passwords for an address after 10 wrong ones in 15 minutes, from any network, with the same answer", async () => {
+    it("stops checking one network's resend passwords for an address after 10 wrong ones, with the same answer and work", async () => {
       await signUp();
+      const fromA = (password: string) => resendPost(post("resend-verification", { email: EMAIL, password }, "203.0.113.70"));
       const wrong = [];
       for (let i = 0; i < 10; i += 1) {
-        const res = await resendPost(post("resend-verification", { email: EMAIL, password: `Guess-${i}-pass` }, `203.0.113.${i + 1}`));
+        const res = await fromA(`Guess-${i}-pass`);
         wrong.push({ status: res.status, body: await res.json() });
       }
-      const capped = await resend();
+      later(61_000); // past resend's per-minute limit for one network
+      const checks = vi.spyOn(passwordModule, "verifyPassword");
+      const capped = await fromA(PASSWORD);
+      expect(checks).toHaveBeenCalledTimes(3); // padded, though no sign-up is checked
       expect({ status: capped.status, body: await capped.json() }).toEqual(wrong[0]);
       expect(emailedTokens()).toHaveLength(1); // the sign-up's own; the capped resend sent nothing
 
-      later(15 * 60_000);
-      await resend();
+      // Another network isn't stopped by the guesses from the first.
+      await resendPost(post("resend-verification", { email: EMAIL, password: PASSWORD }, "198.51.100.80"));
       expect(emailedTokens()).toHaveLength(2);
+
+      later(15 * 60_000);
+      await fromA(PASSWORD);
+      expect(emailedTokens()).toHaveLength(3);
     });
 
     it("tells the person a sign-up waits only when they give its password, and lets failed guesses count", async () => {

@@ -113,6 +113,17 @@ describe.skipIf(!url)("sign-up confirmation against Postgres (QM-112)", () => {
     expect(await db.pendingSignup.count({ where: { email } })).toBe(0);
   });
 
+  it("leaves other people's sign-ups when an invite nobody accepted is deleted", async () => {
+    const email = address("invite_deleted");
+    vi.spyOn(resendModule, "sendEmail").mockResolvedValue({ ok: true, id: "email_1" });
+    await pending(email);
+    const invited = await inviteOperator(db, { actorId: `${run}_owner`, organizationId: orgId, locationId, name: "Desk", email });
+    expect(invited.ok).toBe(true);
+    const invitee = await db.user.findUniqueOrThrow({ where: { email } });
+    await db.$transaction((tx) => deleteAccountData(tx, invitee.id));
+    expect(await db.pendingSignup.count({ where: { email } })).toBe(1);
+  });
+
   it("creates one account when the same link is followed twice at once", async () => {
     const email = address("same_link");
     const token = await pending(email);

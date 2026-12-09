@@ -13,8 +13,12 @@ import { isUnacceptedInvite } from "@/lib/operators/operators";
 import { getPrisma } from "@/lib/prisma";
 import { checkRateLimit, getClientIp, refundRateLimit } from "@/lib/rate-limit";
 
-/** Wrong passwords one address's resends take in 15 minutes, from any network, before they stop checking. */
-export const RESEND_FAILURES_PER_ADDRESS = 10;
+/**
+ * Wrong passwords one network's resends for one address take in 15 minutes before they stop
+ * checking. Per (address, IP), so a stranger's guesses from their network can't silence the owner's
+ * resend from theirs; the answer and the work are the same either way, so it isn't a password oracle.
+ */
+export const RESEND_FAILURES_PER_ADDRESS_IP = 10;
 
 /**
  * QM-112: a new confirmation link for a sign-up still waiting for one (the "check your email"
@@ -38,8 +42,8 @@ export async function POST(request: Request) {
   // Only failures count: a slot is reserved before the check (so a burst can't all slip under it)
   // and given back on a match. Past the cap no sign-up is checked, but the same work is done and
   // the answer is the same, so neither the cap nor the guess shows.
-  const failKey = `auth:resend-verification:fail:${email}`;
-  const checking = checkRateLimit(failKey, RESEND_FAILURES_PER_ADDRESS, 15 * 60_000).allowed;
+  const failKey = `auth:resend-verification:fail:${email}:${ip}`;
+  const checking = checkRateLimit(failKey, RESEND_FAILURES_PER_ADDRESS_IP, 15 * 60_000).allowed;
   const signup = checking
     ? await findOwnPendingSignup(prisma, email, password, now)
     : await padPasswordChecks(password, MAX_LIVE_SIGNUPS_PER_ADDRESS).then(() => null);

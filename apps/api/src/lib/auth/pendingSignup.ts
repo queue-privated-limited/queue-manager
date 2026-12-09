@@ -2,7 +2,7 @@ import type { RegisterRequest, VerifyEmailErrorCode } from "@qm/shared";
 import type { Prisma, PrismaClient } from "../../../generated/prisma/client";
 import { buildSignupConfirmationEmail, SIGNUP_LINK_TTL_MS } from "../email/signupConfirmation";
 import { sendEmail } from "../email/resend";
-import { cancelInviteForConfirmedSignup } from "../operators/operators";
+import { cancelInviteForConfirmedSignup, isUnacceptedInvite } from "../operators/operators";
 import { isUniqueConstraintError } from "../prismaErrors";
 import { checkRateLimit, refundRateLimit } from "../rate-limit";
 import { knownPassword } from "./accountPassword";
@@ -246,7 +246,15 @@ export async function confirmPendingSignup(
       if (!current) return failed("VERIFICATION_LINK_INVALID");
       if (current.usedAt) return failed("VERIFICATION_LINK_USED");
 
-      const existing = await tx.user.findUnique({ where: { email: pending.email }, select: { id: true } });
+      // An account whose holder knows its password refuses without its row lock: deleting such an
+      // account locks its row and then this address's sign-ups, the other order, so waiting for
+      // it here could deadlock. Only an unaccepted invite is locked (in the cancel), and deleting
+      // one never touches sign-ups. If it was accepted meanwhile, the cancel sees that and refuses.
+      const existing = await tx.user.findUnique({
+        where: { email: pending.email },
+        select: { id: true, role: true, deletedAt: true, pendingInviteAt: true },
+      });
+      if (existing && !isUnacceptedInvite(existing)) return failed("EMAIL_EXISTS");
       if (existing && !(await cancelInviteForConfirmedSignup(tx, existing.id, now))) return failed("EMAIL_EXISTS");
 
       // The sign-up's data moves to the account. Its row stays only so a second click can say
