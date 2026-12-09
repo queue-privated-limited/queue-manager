@@ -8,7 +8,9 @@ import {
   callsToSignal,
   createCalledSignaller,
   MAX_REMEMBERED_CALLS,
+  MAX_STORED_BYTES,
   parseSignalled,
+  storedSize,
   rememberCalls,
   requestBrowserAlerts,
   showBrowserAlert,
@@ -72,6 +74,26 @@ describe("parseSignalled and rememberCalls", () => {
     expect(next).toHaveLength(MAX_REMEMBERED_CALLS);
     expect(next[0]).toBe("k1");
     expect(next.at(-1)).toBe("new");
+  });
+
+  // The phone stores the list in expo-secure-store, which iOS limits to 2048 bytes a value.
+  it("keeps the stored value well under the keystore's 2048-byte limit after many calls", () => {
+    // A real key: a cuid and an ISO time, about 50 characters.
+    const realKey = (i: number) => callKey(ticket({ id: `cmxftwd900007cuxgy7z5f${String(i).padStart(4, "0")}`, calledAt: new Date(Date.UTC(2026, 11, 9, 10, 0, i)).toISOString() }));
+    let list: string[] = [];
+    for (let i = 0; i < 500; i++) {
+      list = rememberCalls(list, [realKey(i)]);
+      expect(storedSize(list)).toBeLessThanOrEqual(MAX_STORED_BYTES);
+    }
+    expect(MAX_STORED_BYTES).toBeLessThanOrEqual(1024);
+    expect(list.at(-1)).toBe(realKey(499));
+    expect(list).toHaveLength(MAX_REMEMBERED_CALLS);
+
+    // Oversized keys (a server that changed its ids) are trimmed by size, newest kept.
+    const huge = Array.from({ length: 5 }, (_, i) => `${"x".repeat(400)}${i}`);
+    const trimmed = rememberCalls(huge.slice(0, 4), [huge[4]!]);
+    expect(storedSize(trimmed)).toBeLessThanOrEqual(MAX_STORED_BYTES);
+    expect(trimmed.at(-1)).toBe(huge[4]);
   });
 });
 
@@ -138,10 +160,35 @@ describe("createCalledSignaller: one signal per call", () => {
         throw new Error("blocked");
       },
     };
-    const signaller = createCalledSignaller(blocked, fx);
+    const onStoreError = vi.fn();
+    const signaller = createCalledSignaller(blocked, fx, onStoreError);
     await signaller.check([ticket()]);
     await signaller.check([ticket()]);
     expect(fx.vibrate).toHaveBeenCalledTimes(1);
+    // The failure is reported, not silently dropped.
+    expect(onStoreError).toHaveBeenCalledWith(new Error("blocked"));
+  });
+
+  it("keeps stopping repeats in this session when only the write fails (a value the keystore refuses)", async () => {
+    const fx = effects();
+    const onStoreError = vi.fn();
+    const store: SignalStore = {
+      get: async () => null,
+      set: async () => {
+        throw new Error("value too large");
+      },
+    };
+    const signaller = createCalledSignaller(store, fx, onStoreError);
+    await signaller.check([ticket()]);
+    await signaller.check([ticket()]);
+    expect(fx.vibrate).toHaveBeenCalledTimes(1);
+    // Reported once: the second check had nothing new to save.
+    expect(onStoreError).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts stored bytes as UTF-8", () => {
+    expect(storedSize(["a"])).toBe(5); // ["a"]
+    expect(storedSize(["é"])).toBe(6);
   });
 
   it("remembers the call before it signals, and keeps going if the notification is refused", async () => {

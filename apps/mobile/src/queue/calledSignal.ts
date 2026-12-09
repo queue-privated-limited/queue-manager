@@ -29,8 +29,13 @@ export interface SignalEffects {
 }
 
 export const CALLED_SIGNALS_KEY = "qm.calledSignals";
-/** Calls remembered; old ones drop off. A visitor holds at most a few tickets a day. */
-export const MAX_REMEMBERED_CALLS = 50;
+/**
+ * Calls remembered; old ones drop off. A visitor holds at most a few tickets a day, and only a
+ * ticket still being called needs its key. The list is one stored value, and the phone keeps it in
+ * expo-secure-store, which iOS limits to 2048 bytes a value, so it is also capped well under that.
+ */
+export const MAX_REMEMBERED_CALLS = 15;
+export const MAX_STORED_BYTES = 1024;
 /** Short, long enough to feel in a pocket: buzz, pause, buzz (Android; iOS gives one buzz). */
 export const VIBRATION_PATTERN = [0, 500, 250, 500];
 
@@ -55,10 +60,25 @@ export function parseSignalled(raw: string | null): string[] {
   }
 }
 
-/** Adds keys to the list, newest last, keeping the most recent `max`. */
+/** Bytes of the stored value (UTF-8). */
+export function storedSize(keys: readonly string[]): number {
+  let bytes = 0;
+  for (const ch of JSON.stringify(keys)) {
+    const code = ch.codePointAt(0)!;
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+
+/**
+ * Adds keys to the list, newest last, keeping the most recent ones: at most `max`, and few enough
+ * that the stored value stays within MAX_STORED_BYTES.
+ */
 export function rememberCalls(previous: readonly string[], keys: readonly string[], max = MAX_REMEMBERED_CALLS): string[] {
   const next = previous.filter((k) => !keys.includes(k)).concat(keys);
-  return next.slice(Math.max(0, next.length - max));
+  let kept = next.slice(Math.max(0, next.length - max));
+  while (kept.length > 1 && storedSize(kept) > MAX_STORED_BYTES) kept = kept.slice(1);
+  return kept;
 }
 
 /** The browser tab's title while a ticket is being called; null when none is. */
@@ -86,8 +106,16 @@ export interface CalledSignaller {
  * refreshes can't both signal it. The store is read on every check: another tab may have
  * signalled the call already.
  */
-export function createCalledSignaller(store: SignalStore, effects: SignalEffects): CalledSignaller {
-  /** Calls signalled in this session, in case the store can't be written. */
+export function createCalledSignaller(
+  store: SignalStore,
+  effects: SignalEffects,
+  /** Told when the store can't be read or written; repeats are then stopped for this session only. */
+  onStoreError: (error: unknown) => void = () => undefined,
+): CalledSignaller {
+  /**
+   * Calls signalled in this session. Updated before the store is written and never cleared, so a
+   * call is signalled once while the app is open even if the store fails.
+   */
   const local = new Set<string>();
   let queue: Promise<unknown> = Promise.resolve();
 
@@ -96,8 +124,9 @@ export function createCalledSignaller(store: SignalStore, effects: SignalEffects
     let stored: string[] = [];
     try {
       stored = parseSignalled(await store.get());
-    } catch {
+    } catch (error) {
       // unreadable store: this session's memory still stops repeats while the app is open
+      onStoreError(error);
     }
     const due = callsToSignal(tickets, new Set([...stored, ...local]));
     if (due.length === 0) return [];
@@ -105,8 +134,9 @@ export function createCalledSignaller(store: SignalStore, effects: SignalEffects
     keys.forEach((k) => local.add(k));
     try {
       await store.set(JSON.stringify(rememberCalls(stored, keys)));
-    } catch {
+    } catch (error) {
       // storage blocked: repeats are stopped for this session only
+      onStoreError(error);
     }
     effects.vibrate();
     for (const ticket of due) {

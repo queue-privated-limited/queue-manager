@@ -51,6 +51,8 @@ function getSignaller(): CalledSignaller {
     notify(ticket) {
       if (isWeb) showBrowserAlert(browser().Notification, ticket);
     },
+  }, (error) => {
+    console.warn("[called-signal] couldn't save signalled calls; a reopened app may signal again", error);
   });
   return signaller;
 }
