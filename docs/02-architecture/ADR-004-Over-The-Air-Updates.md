@@ -28,7 +28,7 @@ Constraints:
    - Returning to the app from the background does not check; only a cold start does.
 5. **Updates are published only by the Mobile EAS Update workflow** (`.github/workflows/mobile-eas-update.yml`), never from a laptop. It:
    - publishes `preview` and `production` only from a release tag `vX.Y.Z`, so phones on the production API only get released code; `dev` publishes from any ref (normally `main`);
-   - runs production publishes in the `production` GitHub environment: the same required reviewer as a production release, and the environment only admits `v*` tags;
+   - runs `preview` and `production` publishes (both reach phones on the production API) in the `production` GitHub environment: the same required reviewer as a production release, and the environment only admits `v*` tags;
    - typechecks and tests the app, then bundles Android with `EXPO_PUBLIC_API_URL` taken from the build profile that owns the channel (`eas update` does not read eas.json build-profile `env`, so a bundle built without it would call `localhost`), and refuses to publish if the bundle doesn't contain it;
    - uses a pinned `eas-cli` version and adds the ref and short sha to the update message, so every update on a channel can be traced to its code.
 6. **Rollback** republishes the last good update group to the channel (`eas update:republish --group <id>`), or rolls back to the code inside the build (`eas update:roll-back-to-embedded`). These run from the owner's machine: they re-send code that was already published or built, nothing new. Phones pick a rollback up on their next launch, like any update. Independently, `expo-updates` falls back on the device to the previous update if a new one crashes right after launch.

@@ -36,6 +36,7 @@
     "react-native-web": "^0.21.4"
   },
   "devDependencies": {
+    "@expo/fingerprint": "^0.22.0",
     "@types/react": "~19.3.0",
     "typescript": "~6.0.3",
     "vitest": "^5.1.2"

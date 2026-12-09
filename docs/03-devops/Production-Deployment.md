@@ -217,9 +217,9 @@ Builds of `0.8.0` and older have no `expo-updates`: they need one reinstall of a
 | --- | --- |
 | Changes to `apps/mobile/app`, `apps/mobile/src` and the `packages/shared` code they use | Adding, removing or upgrading a package with native code (`npx expo install` of a module with an `android/` folder), an Expo SDK or React Native upgrade |
 | Text, styles, layouts, images and fonts loaded from JavaScript | `app.json` changes to native settings: plugins, permissions, icon, splash, package id, scheme, `updates`, `runtimeVersion` |
-| Fixes that work with the API already released to the channel's API | `eas.json` build settings (build type, distribution, signing) |
+| Fixes that work with the API already released to the channel's API | `eas.json` build profile changes: build type, distribution, signing, a profile's `channel` or `env` |
 
-The runtime version is a fingerprint of the native code (ADR-004; `package.json` scripts and the app `version` are left out, see `apps/mobile/fingerprint.config.js`), so you don't decide this by hand: a change in the right-hand column changes the fingerprint, and an update built from it only reaches builds made from the same native code. Phones on older builds keep what they have until they install a new build. The app `version` doesn't take part, so a JavaScript-only release (`v0.8.1`) reaches phones still on the `v0.8.0` build.
+The runtime version is a fingerprint of the native code (ADR-004; `package.json` scripts and the app `version` are left out, see `apps/mobile/fingerprint.config.js`). For the first two rows of the right-hand column (native packages, SDK upgrades, native `app.json` settings) the fingerprint enforces the rule: the change gives a new runtime, an update built from it only reaches builds made from the same native code, and phones on older builds keep what they have until they install a new build. **`eas.json` is not part of the fingerprint**, so its changes need a new build by rule only: a changed profile `channel` or build setting only applies to builds made after it, and phones already installed keep their old channel and settings. A changed profile `env.EXPO_PUBLIC_API_URL` is the exception to watch: the update workflow reads it at publish time, so the next update would point existing builds at the new URL. Change it only together with new builds for that profile. The app `version` doesn't take part, so a JavaScript-only release (`v0.8.1`) reaches phones still on the `v0.8.0` build.
 
 **Publishing an update.** Only through **Actions → Mobile EAS Update**, never `eas update` from a laptop:
 
@@ -227,7 +227,7 @@ The runtime version is a fingerprint of the native code (ADR-004; `package.json`
    - **dev:** `main`. Dev APKs are built from `main`.
    - **preview / production:** a release tag `vX.Y.Z`; the workflow refuses anything else. An urgent fix is released the usual way first (merge to `main`, confirm on dev, push a patch tag, section 3), which also releases the API it talks to. Then run the workflow from that tag.
 2. Choose the channel and write a message naming the ticket (`QM-123: …`). The workflow adds the ref and short sha.
-3. **production** waits for approval in the `production` environment, like a release.
+3. **preview** and **production** wait for approval in the `production` environment, like a release (preview APKs use the production API). **dev** runs without approval.
 4. The workflow typechecks and tests the app, bundles Android with the channel's API URL from `eas.json`, refuses to publish if the bundle doesn't contain it, then publishes. The run summary shows the runtime version and the update group id. Keep the group id for a rollback.
 5. Check it on a phone on that channel: close the app fully, open it, and the fix should be there (on a slow connection, close and open once more). If nothing arrives, compare the summary's runtime version with the build's on expo.dev: a different one means the phone's build has other native code and needs a new build.
 

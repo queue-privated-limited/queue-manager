@@ -3,8 +3,8 @@ name: Mobile EAS Update
 # Publishes an over-the-air (JavaScript-only) update for installed Android builds (QM-71, ADR-004).
 # Run it from the ref whose code should ship ("Use workflow from"). The update reaches only builds
 # on the chosen channel whose native code (runtime fingerprint) matches that ref's.
-# preview and production only from a release tag; production also waits for the `production`
-# environment's approval. When to use it, and how to roll back: docs/03-devops/Production-Deployment.md.
+# preview and production only from a release tag, and both wait for the `production`
+# environment's approval (preview APKs talk to the production API). When to use it, and how to roll back: docs/03-devops/Production-Deployment.md.
 
 on:
   workflow_dispatch:
@@ -36,9 +36,9 @@ env:
 jobs:
   eas-update:
     runs-on: ubuntu-latest
-    # Production updates need the same approval as a production release; the environment only
-    # admits v* tags. Other channels run without an environment.
-    environment: ${{ inputs.channel == 'production' && 'production' || '' }}
+    # preview and production updates reach phones on the production API, so they need the same
+    # approval as a production release; the environment only admits v* tags. dev runs without one.
+    environment: ${{ (inputs.channel == 'production' || inputs.channel == 'preview') && 'production' || '' }}
     steps:
       - name: Check the ref
         env:
