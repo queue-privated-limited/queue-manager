@@ -4,6 +4,15 @@
     "slug": "queue-manager",
     "owner": "q-private-limited",
     "version": "0.8.0",
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/e9591573-84ba-4fab-845d-e0986e38605e",
+      "enabled": true,
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 3000
+    },
     "scheme": "queue-manager",
     "orientation": "portrait",
     "userInterfaceStyle": "light",

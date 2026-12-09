@@ -19,9 +19,13 @@ From CLI:
 cd apps/mobile
 npx --yes eas-cli@latest build --platform android --profile preview
 ```
-Or from GitHub Actions: add `EXPO_TOKEN` to repository secrets and trigger **Actions → Mobile EAS Build**. The workflow queues the build with `--no-wait` and finishes in about a minute. The Expo build link is printed in the job log and the run summary. Free-tier builds can wait in Expo's queue for a long time, so follow progress on expo.dev.
+Or from GitHub Actions: add `EXPO_TOKEN` to repository secrets and trigger **Actions → Mobile EAS Build** (profiles `dev`, `preview`, `production`). The workflow queues the build with `--no-wait` and finishes in about a minute. The Expo build link is printed in the job log and the run summary. Free-tier builds can wait in Expo's queue for a long time, so follow progress on expo.dev.
 
 
 ## Google Play Submission (`QM-46`)
 
 The `production` profile builds an `.aab`. With the **submit** input of **Actions → Mobile EAS Build** set to `true`, the workflow passes `--auto-submit`. EAS then uploads the `.aab` to the Play **internal** track as a **draft**, using `eas.json` → `submit.production` and the Google service-account key stored in EAS credentials. Setup steps, the manual first upload and the closed-test rule are in [Play-Store-Listing.md](Play-Store-Listing.md).
+
+## Over-the-Air Updates (`QM-71`)
+
+Every build is tied to the EAS channel named after its profile and takes JavaScript-only updates built for the same native code on launch. Publish them with **Actions → Mobile EAS Update**. When a change ships over the air and when it needs a new build, and how to roll back: [Production-Deployment.md, section 3b](Production-Deployment.md#3b-over-the-air-updates-for-android-qm-71). Policy: [ADR-004](../02-architecture/ADR-004-Over-The-Air-Updates.md).
