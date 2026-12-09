@@ -11,4 +11,4 @@
 
 2. **Git `docs/` + Confluence `QM` Space — System of Record for Knowledge**
    - All PRDs, Personas, ADRs, DB Schemas, and Playbooks live in `docs/` in Markdown (version-controlled with code).
-   - Sync milestone/architecture updates to Confluence `QM` space via **Atlassian Remote MCP** or `twg`.
+   - Sync milestone/architecture updates to Confluence `QM` space via the `twg` CLI (`twg confluence`).
