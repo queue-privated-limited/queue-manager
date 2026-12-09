@@ -105,7 +105,7 @@ describe("sign-up confirmation email", () => {
     expect(email.text).toContain("https://app.example.com/verify-email?token=abc123token");
     expect(email.html).toContain('href="https://app.example.com/verify-email?token=abc123token"');
     for (const body of [email.text, email.html]) {
-      expect(body).toMatch(/24 hours/);
+      expect(body).toMatch(/works once, within 24 hours of signing up/);
       expect(body).toMatch(/If you didn(&#39;|')t try to sign up, ignore this email; no account is created\./);
       // The link alone creates nothing: the email asks for the password chosen at sign-up.
       expect(body).toMatch(/enter the password you chose when signing up/);

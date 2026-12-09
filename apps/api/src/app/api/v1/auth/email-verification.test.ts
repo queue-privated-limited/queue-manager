@@ -345,6 +345,29 @@ describe("email confirmation at sign-up (QM-112)", () => {
       expect(emailedTokens()).toHaveLength(20);
     });
 
+    it("spends a network's budget only on sign-ups it stores, and answers the same past either cap", async () => {
+      const ip = "203.0.113.60";
+      const stored = await signUp("first@example.com", PASSWORD, ip);
+      for (let i = 0; i < 2; i += 1) await signUp("first@example.com", PASSWORD, ip);
+      // The address is full: these are refused before the network's budget is touched.
+      later(61_000);
+      const addressFull = await signUp("first@example.com", PASSWORD, ip);
+      for (let i = 0; i < 9; i += 1) await signUp("first@example.com", PASSWORD, ip);
+      for (let i = 0; i < 17; i += 1) {
+        if (i % 10 === 0) later(61_000);
+        await signUp(`other-${i}@example.com`, PASSWORD, ip);
+      }
+      expect(state.pendingSignups).toHaveLength(20); // 3 + 17: the refusals cost nothing
+      later(61_000);
+      const networkSpent = await signUp("last@example.com", PASSWORD, ip);
+      expect(state.pendingSignups).toHaveLength(20);
+
+      const shape = async (r: Response) => ({ status: r.status, body: await r.json() });
+      const [a, b, c] = await Promise.all([shape(stored), shape(addressFull), shape(networkSpent)]);
+      expect(b).toEqual({ ...a, body: { ...a.body, email: "first@example.com" } });
+      expect(c).toEqual({ ...a, body: { ...a.body, email: "last@example.com" } });
+    });
+
     it("gives each sign-up its own 3 resends an hour, which only its password can spend", async () => {
       await signUp();
       await signUp(EMAIL, "SomeoneElse123", "203.0.113.66");

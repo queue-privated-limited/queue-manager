@@ -411,6 +411,10 @@ describe("Auth & RBAC API routes", () => {
         ),
       },
       pendingSignup: { create: vi.fn().mockResolvedValue({}), count: vi.fn().mockResolvedValue(0) },
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      $transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) => {
+        return work(prismaModule.getPrisma());
+      }),
     } as never);
     vi.spyOn(resendModule, "sendEmail").mockResolvedValue({ ok: true, id: "email_1" });
     vi.spyOn(console, "warn").mockImplementation(() => {});

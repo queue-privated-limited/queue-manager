@@ -1,5 +1,5 @@
 import type { RegisterRequest, VerifyEmailErrorCode } from "@qm/shared";
-import type { PrismaClient } from "../../../generated/prisma/client";
+import type { Prisma, PrismaClient } from "../../../generated/prisma/client";
 import { buildSignupConfirmationEmail, SIGNUP_LINK_TTL_MS } from "../email/signupConfirmation";
 import { sendEmail } from "../email/resend";
 import { cancelInviteForConfirmedSignup } from "../operators/operators";
@@ -28,7 +28,14 @@ import { generateOpaqueToken, hashToken, verifyPassword } from "./password";
  * The rate limits are in memory per API instance, like the rest of the API's (QM-72 moves them).
  */
 
-/** Waiting (unconfirmed, unexpired) sign-ups one address may have. */
+/**
+ * Waiting (unconfirmed, unexpired) sign-ups one address may have.
+ *
+ * Accepted risk (recorded decision, QM-112): when strangers fill an address's slots, its owner
+ * can't store a sign-up until those lapse, at most 24 hours later (a resend doesn't extend them).
+ * A distributed attacker who refills the slots as they lapse can keep doing so, a day at a time.
+ * The owner's own sign-up, once stored, can't be displaced.
+ */
 export const MAX_LIVE_SIGNUPS_PER_ADDRESS = 3;
 /** Sign-ups one client IP may store an hour, whatever the address. */
 export const SIGNUPS_STORED_PER_IP_PER_HOUR = 20;
@@ -43,17 +50,33 @@ const liveSignups = (email: string, now: Date) => ({ email, usedAt: null, expire
  * Stores a sign-up waiting for confirmation and returns the raw token for its link (nothing else
  * holds it), or null when it isn't stored: the client IP's hourly budget is spent, or the address
  * already has `MAX_LIVE_SIGNUPS_PER_ADDRESS` waiting. The caller answers the same either way.
+ *
+ * Count and insert run under a transaction-scoped advisory lock on the address, so concurrent
+ * sign-ups for one address can't exceed the cap. The IP's slot is taken only once the address has
+ * room, and given back if the insert fails.
  */
 export async function storePendingSignup(
-  prisma: Pick<PrismaClient, "pendingSignup">,
+  prisma: PrismaClient,
   data: SignupData,
   ip: string,
   now: Date = new Date(),
 ): Promise<string | null> {
-  const waiting = await prisma.pendingSignup.count({ where: liveSignups(data.email, now) });
-  if (waiting >= MAX_LIVE_SIGNUPS_PER_ADDRESS) return null;
-  if (!checkRateLimit(`auth:signup-store:${ip}`, SIGNUPS_STORED_PER_IP_PER_HOUR, 60 * 60_000).allowed) return null;
-  return createPendingSignup(prisma, data, now);
+  const ipKey = `auth:signup-store:${ip}`;
+  let ipSlotTaken = false;
+  try {
+    return await prisma.$transaction(async (tx) => {
+      // `data.email` is already trimmed and lower-cased by `RegisterRequestSchema`.
+      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${`pending-signup:${data.email}`}))`;
+      const waiting = await tx.pendingSignup.count({ where: liveSignups(data.email, now) });
+      if (waiting >= MAX_LIVE_SIGNUPS_PER_ADDRESS) return null;
+      if (!checkRateLimit(ipKey, SIGNUPS_STORED_PER_IP_PER_HOUR, 60 * 60_000).allowed) return null;
+      ipSlotTaken = true;
+      return createPendingSignup(tx, data, now);
+    });
+  } catch (err) {
+    if (ipSlotTaken) refundRateLimit(ipKey);
+    throw err;
+  }
 }
 
 /** Takes one of a waiting sign-up's hourly resends; false when they're used up. */
@@ -65,7 +88,7 @@ type SignupData = Omit<RegisterRequest, "password"> & { chosenPasswordHash: stri
 
 /** Stores a sign-up with no checks (`storePendingSignup` checks); returns the raw token for its link. */
 export async function createPendingSignup(
-  prisma: Pick<PrismaClient, "pendingSignup">,
+  prisma: Pick<Prisma.TransactionClient, "pendingSignup">,
   data: SignupData,
   now: Date = new Date(),
 ): Promise<string> {
