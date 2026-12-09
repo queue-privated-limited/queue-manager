@@ -50,7 +50,8 @@ export type ArrivalReadCause = "event" | "catchUp" | "desk";
  * replaces the event's re-read, or follows one that failed, still finds the visitor new. A
  * catch-up re-read forgets it, since what it finds may have happened while nothing was listening.
  *
- * A catch-up is owed until a re-read lands (QM-108). A desk reload or an event re-read that starts
+ * A catch-up (on a reconnect, or live sync's periodic check) is owed until a re-read lands, even
+ * one that failed (QM-108). A desk reload or an event re-read that starts
  * after it replaces it, so the one that lands is read as the catch-up: no chime, it only sets what
  * the desk has seen. Otherwise visitors who joined while the stream was down would chime when an
  * event re-read replaced the catch-up.
