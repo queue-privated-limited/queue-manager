@@ -36,6 +36,7 @@ Group by severity with exact `file:line` references:
 
 ## Guardrails
 
-- Review the actual diff and files—never assume behavior without reading the code.
+- Review the actual diff and files—never assume behavior without reading the code. The reviewer must not be the context that wrote the change.
+- Defects found that the PR won't fix become their own Jira Bugs under `QM-59` (`sdlc-product-manager`).
 - Stay focused on the PR's scope; flag out-of-scope refactors as follow-up issues (`sdlc-product-manager`) rather than blocking the merge.
 - Hand off architectural/schema redesigns to `sdlc-architect` and missing E2E/regression scenarios to `sdlc-qa-engineer`.

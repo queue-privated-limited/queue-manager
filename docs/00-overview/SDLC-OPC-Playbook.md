@@ -21,14 +21,15 @@ Use **Trunk-Based Development (TBD)** with short-lived feature branches:
 
 ---
 
-## 2. Sprint Cadence (1-Week Sprints)
+## 2. Sprint Cadence (1–2 Week Sprints)
 
-- **Sprint Length**: 1 week.
-- **WIP Limit**: Max **2 stories in progress** at any time (e.g., 1 feature + 1 infra/doc).
+- **Sprint Length**: 1–2 weeks, around a single Sprint Goal.
+- **WIP Limit**: Max **4 issues in progress** at any time, each on its own branch and git worktree.
+- **Jira Lifecycle**: `To Do` → **`In Progress` before any branch, code or agent work starts** → `Done` only after merge and verification (see DoD). Defects found during the sprint become their own Bugs under `QM-59` in the active sprint, before their fix starts.
 - **Weekly Ritual (30 mins)**:
   1. Review `QM` Sprint Board (`To Do` → `In Progress` → `Done`).
   2. Update `docs/` and Confluence if architecture or scope changed.
-  3. Tag a release if Sprint Goal is met.
+  3. Propose a release when the Sprint Goal is met; the owner says "tag" to cut it.
 
 ---
 
@@ -49,7 +50,8 @@ Before moving a Jira Story to **Done**:
 - [ ] Unit/integration tests added and passing; CI `verify` job green (`lint`, `typecheck`, `test`, `build`).
 - [ ] Independent code review completed (`sdlc-code-reviewer`).
 - [ ] Relevant `docs/` updated (API/Schema/PRD) if behavior changed.
-- [ ] Verified in staging/preview environment and Jira ticket transitioned to `Done`.
+- [ ] Verified on dev after the merge (web via Playwright, Android on a real phone where the change touches the app), with an evidence comment and screenshots attached to the Jira issue; then the issue transitioned to `Done`.
+- [ ] CHANGELOG `[Unreleased]` entry added, and the issue's fix version set to the upcoming release.
 
 ---
 
@@ -58,7 +60,8 @@ Before moving a Jira Story to **Done**:
 1. **Versioning**: Semantic Versioning (`vMAJOR.MINOR.PATCH`), starting at `v0.1.0` for MVP.
 2. **Release Checklist**:
    - All Sprint `Done` criteria met and `sdlc-qa-engineer` sign-off complete.
-   - Database migrations verified against staging (`prisma migrate deploy`).
+   - Database migrations already applied on dev by `Migrate & Deploy`, and dev healthy on the release commit.
    - Smoke test of core flows (`register-flow`, `login-flow`, `user`, `operator`, `service-provider`).
-   - Git tag created: `git tag -a v0.1.0 -m "Release v0.1.0: MVP Core"`.
-3. **Changelog**: Auto-generated from Conventional Commits (`feat:`, `fix:`).
+   - Git tag created on the owner's "tag": `git tag -a vX.Y.Z -m "Release vX.Y.Z: <summary>"`. The tag run migrates and deploys production after the owner approves the `production` environment (`docs/03-devops/Production-Deployment.md` §3).
+   - Jira version `vX.Y.Z` marked released.
+3. **Changelog**: `CHANGELOG.md` (Keep a Changelog), written by hand in each PR under `[Unreleased]` and moved under the version at release.

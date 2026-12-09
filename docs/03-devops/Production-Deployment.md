@@ -100,7 +100,7 @@ Nothing auto-deploys to production (`autoDeployTrigger: "off"` for both the API 
 
 If a build, health check or readiness check fails, that step turns the run red within 30 minutes (20 for the web app) instead of passing silently. Each environment deploys one run at a time, and none is cancelled mid-migration.
 
-**Releasing.** Test the sprint's work on dev (web at `app.dev.shubham-yadav.in`, phone with the EAS `dev` APK). Merge the release-prep PR (version bump and changelog), then push the tag: `git tag vX.Y.Z <commit on main> && git push origin vX.Y.Z`. The tag also starts the Release workflow, which publishes the Docker image and the GitHub release.
+**Releasing.** Test the sprint's work on dev (web at `app.dev.shubham-yadav.in`, phone with the EAS `dev` APK). Merge the release-prep PR (version bump and changelog), then push the tag: `git tag -a vX.Y.Z -m "Release vX.Y.Z: <summary>" <commit on main> && git push origin vX.Y.Z`. The tag also starts the Release workflow, which publishes the Docker image and the GitHub release.
 
 **Urgent fixes.** Merge the fix to `main`, confirm it on dev, and push a patch tag (`vX.Y.(Z+1)`). That releases everything on `main` up to the tag, so keep `main` releasable; if it isn't, revert the unfinished work first.
 
@@ -159,7 +159,7 @@ Naming the commit means the result does not depend on where a branch points. The
 3. Create the `production` environment, then the key that only it can read:
    - Settings → Environments → New environment, named `production`. Create it by hand before the first release: a workflow run that names a missing environment creates it with no rules.
    - Under **Deployment branches and tags** choose **Selected branches and tags** and add one rule of type **Tag**: `v*`. A run from `main` or from a pull request can then not read the environment's secrets.
-   - Recommended: add yourself as a **required reviewer** (leave "Prevent self-review" off). Each release then waits for your approval twice, for the check and for the move, and a tag alone is not enough to use the key.
+   - Add yourself as a **required reviewer** (leave "Prevent self-review" off; this repository has it set up, and agents rely on it as the production approval gate). Each release then waits for your approval twice, for the check and for the move, and a tag alone is not enough to use the key.
    - Create a key pair: `ssh-keygen -t ed25519 -N "" -C qm-production-branch -f qm-production-branch`.
    - Add `qm-production-branch.pub` under Settings → Deploy keys with **Allow write access**.
    - Add the contents of `qm-production-branch` as the **environment** secret `PRODUCTION_BRANCH_DEPLOY_KEY` (Settings → Environments → `production` → Add environment secret). Never add it as a repository secret: every workflow could read that. If it was ever added as one, delete that secret and make a new key.
