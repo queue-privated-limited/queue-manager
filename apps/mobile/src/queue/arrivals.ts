@@ -50,6 +50,11 @@ export type ArrivalReadCause = "event" | "catchUp" | "desk";
  * replaces the event's re-read, or follows one that failed, still finds the visitor new. A
  * catch-up re-read forgets it, since what it finds may have happened while nothing was listening.
  *
+ * A catch-up is owed until a re-read lands (QM-108). A desk reload or an event re-read that starts
+ * after it replaces it, so the one that lands is read as the catch-up: no chime, it only sets what
+ * the desk has seen. Otherwise visitors who joined while the stream was down would chime when an
+ * event re-read replaced the catch-up.
+ *
  * The first re-read at a location sets the start of watching: its `serverTime`, the server's time
  * of that read (`GET /queue/live`, QM-73). `createdAt` is on the same clock, so the device clock
  * plays no part. A response without it (an API from before QM-73) leaves the check out.
@@ -57,13 +62,17 @@ export type ArrivalReadCause = "event" | "catchUp" | "desk";
 export function createArrivalWatch() {
   let seen: { locationId: string; ids: Set<string>; since: number | undefined } | null = null;
   let pendingEvent = false;
+  let catchUpOwed = false;
   const ownIds = new Set<string>();
 
   return {
     /** Call when a re-read starts. */
     readStarted(cause: ArrivalReadCause) {
       if (cause === "event") pendingEvent = true;
-      else if (cause === "catchUp") pendingEvent = false;
+      else if (cause === "catchUp") {
+        pendingEvent = false;
+        catchUpOwed = true;
+      }
     },
     /** An entry the desk added itself (a walk-in): never a new arrival. */
     addOwn(id: string) {
@@ -73,6 +82,7 @@ export function createArrivalWatch() {
     reset() {
       seen = null;
       pendingEvent = false;
+      catchUpOwed = false;
     },
     /** Call with the re-read that landed; returns the visitors who just joined. */
     readLanded<T extends { id: string; status: QueueStatus; createdAt?: string }>(
@@ -83,12 +93,13 @@ export function createArrivalWatch() {
     ): T[] {
       const sameLocation = seen?.locationId === locationId;
       const arrivals = newArrivals(sameLocation ? seen!.ids : null, entries, {
-        cause: pendingEvent ? "event" : "resync",
+        cause: pendingEvent && !catchUpOwed ? "event" : "resync",
         sameLocation,
         ownIds,
         notBefore: sameLocation ? seen!.since : undefined,
       });
       pendingEvent = false;
+      catchUpOwed = false;
       if (!sameLocation) {
         const since = serverTime ? Date.parse(serverTime) : NaN;
         seen = { locationId, ids: new Set(), since: Number.isFinite(since) ? since : undefined };
