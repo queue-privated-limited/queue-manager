@@ -178,24 +178,26 @@ describe.skipIf(!url)("sign-up confirmation against Postgres (QM-112)", () => {
       "utf8",
     );
     const backfill = /UPDATE "User"[^;]+;/.exec(sql)![0];
-    const createdAt = new Date("2026-01-02T03:04:05.000Z");
-    const rollback = new Error("rollback");
-    await expect(
-      db.$transaction(async (tx) => {
-        await tx.user.createMany({
-          data: [
-            { email: address("legacy_member"), name: "Member", passwordHash: "x", role: "USER", createdAt },
-            { email: address("legacy_invite"), name: "Invite", passwordHash: "x", role: "OPERATOR", createdAt, pendingInviteAt: createdAt },
-          ],
-        });
-        await tx.$executeRawUnsafe(backfill);
-        const rows = await tx.user.findMany({ where: { email: { startsWith: "legacy_" } }, orderBy: { email: "asc" } });
-        expect(rows.map((r) => [r.email.split("@")[0], r.emailVerifiedAt])).toEqual([
-          ["legacy_invite", null],
-          ["legacy_member", createdAt],
-        ]);
-        throw rollback; // leave the shared test database as it was
-      }),
-    ).rejects.toBe(rollback);
+    // QM-125: the statement names "User" unqualified and updates every row it matches. Run on the
+    // shared table, it locked the other suites' accounts until this transaction ended, and reading
+    // back took theirs too. A temporary table of the same shape shadows the shared one for this
+    // transaction (Postgres looks in pg_temp first), so the statement and the read reach only the
+    // two rows made here, and the table is dropped when the transaction ends.
+    const rows = await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`CREATE TEMP TABLE "User" (LIKE public."User" INCLUDING DEFAULTS) ON COMMIT DROP`);
+      await tx.$executeRawUnsafe(`
+        INSERT INTO "User" (id, name, email, "passwordHash", role, "createdAt", "updatedAt", "pendingInviteAt") VALUES
+          ('member', 'Member', 'legacy_member', 'x', 'USER', '2026-01-02 03:04:05', '2026-01-02 03:04:05', NULL),
+          ('invite', 'Invite', 'legacy_invite', 'x', 'OPERATOR', '2026-01-02 03:04:05', '2026-01-02 03:04:05', '2026-01-02 03:04:05')`);
+      await tx.$executeRawUnsafe(backfill);
+      return tx.$queryRawUnsafe<Array<{ email: string; emailVerifiedAt: string | null }>>(
+        `SELECT email, "emailVerifiedAt"::text AS "emailVerifiedAt" FROM "User" ORDER BY email`,
+      );
+    });
+    expect(rows.map((r) => [r.email, r.emailVerifiedAt])).toEqual([
+      ["legacy_invite", null],
+      ["legacy_member", "2026-01-02 03:04:05"],
+    ]);
+    expect(await db.user.count({ where: { id: { in: ["member", "invite"] } } })).toBe(0);
   });
 });
