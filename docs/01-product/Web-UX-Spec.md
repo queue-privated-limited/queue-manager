@@ -209,3 +209,38 @@ Showing the first 20 clinics matching "aarey". More are available.
 - A clinic where the visitor already holds a ticket is left out of the rows, and out of the counts shown and announced. If every row loaded so far is such a clinic and more exist, a line says so above **Show more clinics**. If a search finds only such clinics, the screen says that instead of "No clinics match".
 - A search, Show more and the silent refresh never overtake one another: a refresh does not start while either of the others is out, and its answer is dropped if either has started since. A refresh held back or dropped this way is not lost: one refresh runs as soon as the search or Show more has finished, whether it worked or not.
 - Too many requests from one address in a minute (600) shows the error state with **Try again**. Joining or leaving a queue, and every live update at a clinic where the visitor holds a ticket, re-reads the rows on screen in place: the search and the number of rows loaded are kept, a clinic that has closed drops out and one that has opened appears. This refresh is silent. Live updates re-read the list at most once every 15 seconds per phone, and 15 seconds per page when Show more has grown it past 100 rows (`QM-102`): the first update after a quiet spell re-reads at once, and the updates of a burst share one re-read when the 15 seconds have passed, so 100 phones on one address in a moving queue send at most 400 requests a minute. A join or leave re-reads at once.
+
+## 8. Update Required (`QM-116`)
+
+Shown only in the **phone app**, when the API answers any call with `426 APP_UPDATE_REQUIRED` because the app is older than the service's minimum version ([ADR-005](../02-architecture/ADR-005-Minimum-App-Version.md)). **The web app never shows it**: it is always current and sends no version.
+
+```text
++--------------------------------------+
+|                                      |
+|  Update required                     |
+|                                      |
+|  This version of Queue Manager is    |
+|  no longer supported. Get the latest |
+|  version to carry on.                |
+|                                      |
+|  Your place in the queue and your    |
+|  sign-in are kept.                   |
+|                                      |
+|  [ Get the latest version ]          |
+|  [ Try again ]                       |
+|                                      |
++--------------------------------------+
+```
+
+| State | Behaviour |
+| :--- | :--- |
+| Default | Covers every screen, header included, centred in a 420px column. The screens underneath are hidden from screen readers. |
+| Get the latest version | Opens the link the API gives (`APP_UPDATE_URL`, else the web app). If the phone can't open it, a line says "Couldn't open the link. Open <link> in your browser." (selectable). With no link at all, the button is replaced by "Ask the clinic where to get the latest version of the app." |
+| Try again (loading) | Reads "Checking..." while the app asks its update channel for an over-the-air update. If one downloads, the app restarts on it. |
+| Try again (no update) | The screen closes and the app's screens load afresh from the home screen, still signed in (the ticket shows again); if the API still says the app is too old, the screen comes back on its next call. |
+| Error | Errors behind the screen (the refused call) are not shown separately; the screen is the error state. |
+
+- The visitor's ticket and sign-in are untouched: nothing here signs out or leaves a queue, and a session refresh answered `426` keeps the session.
+- Shown once however many calls are refused; it never flickers or loops. Android's back button does nothing while it shows.
+- **Accessibility:** "Update required" is a heading and the first thing read; both buttons are at least 44px high with visible names; the screen is modal for VoiceOver.
+- **Older apps** (before QM-116) can't show this screen. If the owner turns on `BLOCK_UNVERSIONED_APPS`, they show their usual error or the API's message "This version of Queue Manager is no longer supported. Update the app to carry on."

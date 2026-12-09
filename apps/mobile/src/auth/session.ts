@@ -112,7 +112,8 @@ export function createSession({
     } catch {
       return "network";
     }
-    if (res.status === 429 || res.status >= 500) return "network"; // transient: keep the session
+    // Transient: keep the session. 426 is "update the app" (QM-116); the sign-in must survive it.
+    if (res.status === 426 || res.status === 429 || res.status >= 500) return "network";
     // From here the server has decided. If a sign-in or sign-out happened meanwhile, ignore it.
     if (!res.ok) {
       if (gen === generation) await clear("expired");

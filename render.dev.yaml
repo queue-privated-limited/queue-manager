@@ -31,6 +31,13 @@ services:
         value: https://app.dev.shubham-yadav.in
       - key: WEB_APP_URL
         value: https://app.dev.shubham-yadav.in
+      # "Update required" (QM-116): optional, set in the dashboard (Production-Deployment.md section 3c).
+      - key: MIN_APP_VERSION
+        sync: false
+      - key: BLOCK_UNVERSIONED_APPS
+        sync: false
+      - key: APP_UPDATE_URL
+        sync: false
       # Email only (password resets, operator invites), through a send-only Resend key kept
       # separate from production's. Dev still never sends SMS, WhatsApp or push.
       - key: RESEND_API_KEY

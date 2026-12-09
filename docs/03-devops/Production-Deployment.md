@@ -244,6 +244,42 @@ Phones move to the rollback on their next launch, like any update. Then fix forw
 
 **Who can publish.** Without update code signing (a paid EAS plan feature, see ADR-004), anyone with an Expo token for this project can publish. That is the `EXPO_TOKEN` secret and the owner's Expo account (2FA on): treat both like the production deploy secrets. `EXPO_TOKEN` is a repository secret today; the production gate is the `production` environment's approval, not the token.
 
+## 3c. Minimum app version: "Update required" (`QM-116`)
+
+The phone app sends its version (`X-App-Version`, the `app.json` version of the code it is running, over-the-air update included) and platform (`X-App-Platform`) on every API call. When the API's `MIN_APP_VERSION` is set, an older phone app gets `426 APP_UPDATE_REQUIRED` and covers every screen with **Update required**, with **Get the latest version** and **Try again**. The visitor's ticket and sign-in are kept. The web app never sends a version and is never refused. Design and reasons: [ADR-004](../02-architecture/ADR-004-Over-The-Air-Updates.md), [ADR-005](../02-architecture/ADR-005-Minimum-App-Version.md).
+
+**Settings** (API service, Environment; all optional, read on every request):
+
+| Variable | Value | Effect |
+| --- | --- | --- |
+| `MIN_APP_VERSION` | `X.Y.Z`, e.g. `0.9.0` | Phone apps reporting an older version are told to update. Unset or blank: nobody is. A value that isn't `X.Y.Z` is ignored and logged (`[app-version] MIN_APP_VERSION ... is not X.Y.Z`). |
+| `BLOCK_UNVERSIONED_APPS` | `true` | Also tells apps that report no version to update: builds from before QM-116, and any script or `curl` without an `Origin` header. Unset (default): they keep working. Needs `MIN_APP_VERSION`. |
+| `APP_UPDATE_URL` | an `https://` link | Where **Get the latest version** leads. Unset: `WEB_APP_URL`, the web app, where the visitor can carry on signed in. There is no Play listing yet; set this to it once there is one, or to wherever the current APK is offered. |
+
+Always reachable, whatever the settings: `/api/v1/health*` (wake-up ping, Render's health check, monitoring), `POST /auth/refresh` and `/auth/logout` (so updating never costs the sign-in), and anything from a browser.
+
+**Raising the minimum** (production; the same on dev with the dev API's URL and service):
+
+1. Make sure the release you are about to require has reached phones: it is published over the air to `preview` and `production` (section 3b), and if it has a native change, a new build is available at `APP_UPDATE_URL`. A phone below the minimum that can't get that release is stuck on the "Update required" screen.
+2. Set the variable as in "Changing a production environment variable" (section 3): note the running commit from `/api/v1/health`, edit `MIN_APP_VERSION` (and `APP_UPDATE_URL` if needed) in the dashboard with **Save only**, then `render deploys create <service id> --commit <that commit> --wait`. No code deploy and no app release.
+3. Check it, with the API URL of the environment:
+
+   ```bash
+   API=https://queue-manager-api-q4co.onrender.com/api/v1
+   # Below the minimum: 426 and APP_UPDATE_REQUIRED
+   curl -s -w '\n%{http_code}\n' -H 'X-App-Version: 0.0.1' -H 'X-App-Platform: android' "$API/locations"
+   # At the minimum (put its value): not 426
+   curl -s -o /dev/null -w '%{http_code}\n' -H 'X-App-Version: <MIN_APP_VERSION>' -H 'X-App-Platform: android' "$API/locations"
+   # The web app: never 426
+   curl -s -o /dev/null -w '%{http_code}\n' -H 'Origin: https://queue-manager-web-q4co.onrender.com' "$API/locations"
+   ```
+
+**Apps too old to report a version** (builds from before QM-116, including every `0.8.0` build, which also has no over-the-air updates). They keep working by default. To stop them, set `BLOCK_UNVERSIONED_APPS=true` the same way (step 2). Do it only when the change you are making breaks them anyway: they can't show the "Update required" screen, so they get `426` on every call except health, refresh and logout, and show either the API's message ("This version of Queue Manager is no longer supported. Update the app to carry on.") or their usual error. Their stored sign-in keeps working after the visitor installs the new build over the old one; uninstalling first means signing in again. Tickets live on the server and are never lost. Remove the variable to let them back in.
+
+**Turning it off:** delete `MIN_APP_VERSION` (step 2). Phones showing the screen recover on **Try again** or their next launch.
+
+**Device check** after setting a minimum above a test phone's version: open the app and sign in (or open it signed in with a ticket). Every screen is replaced by "Update required"; **Get the latest version** opens `APP_UPDATE_URL`; **Try again** brings the screen back while the minimum still applies. Lower the minimum (or install the new build over the old one): **Try again** or a relaunch returns to the same account with the same ticket.
+
 ## 4. Verify Live Deployment
 ```bash
 curl -sf https://queue-manager-api-q4co.onrender.com/api/v1/health  # live service (Blueprint adds a random suffix)
