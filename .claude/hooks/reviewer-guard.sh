@@ -7,9 +7,14 @@
 # Secret files, for every tool: any path part starting with .env (except exactly .env.example)
 # or named settings.local.json, compared case-insensitively (macOS disks ignore case).
 #
-# Read, Grep, Glob: refused if file_path, path, pattern (Glob) or glob (Grep) names a secret
-# file, if a Glob pattern or Grep glob uses [, ? or { or names hidden files, or if the call
-# carries a field this script doesn't know. Other searches rely on Grep skipping git-ignored files.
+# Read, Grep, Glob (paths are resolved with python3, following symlinks):
+#  - file_path and path must resolve inside the repository root ($CLAUDE_PROJECT_DIR, else
+#    git rev-parse --show-toplevel); the secret check runs on the given and the resolved path;
+#  - Grep and Glob paths may not have hidden parts (such as .claude);
+#  - a Grep glob or Glob pattern must be *.EXT, **/*.EXT or DIR/**/*.EXT with an EXT from
+#    GLOB_EXTENSIONS, or an exact repository path without wildcards (checked like a path);
+#  - a field this script doesn't know is refused.
+# For anything broader, reviewers use git grep, which searches tracked files only.
 #
 # Bash: shell syntax is ruled out rather than parsed.
 #  1. Only [A-Za-z0-9._/:=@,+%-] and single spaces, so bash splits the command into exactly
@@ -49,6 +54,7 @@ PREFIXES=(
   "wc|-l -w -c"
   "grep|-n -i -l -c -E -F -w -h"
 )
+GLOB_EXTENSIONS='ts|tsx|js|jsx|mjs|cjs|json|md|mdx|yml|yaml|toml|prisma|sql|sh|css|html|txt'
 FILE_TOOL_FIELDS=' file_path offset limit pages pattern path glob output_mode type multiline head_limit -i -n -A -B -C context '
 
 set -f  # no glob expansion of values inside this script
@@ -70,20 +76,49 @@ command -v jq >/dev/null 2>&1 || block "jq is not installed, so the call can't b
 input=$(cat) || block "can't read the hook input"
 tool=$(printf '%s' "$input" | jq -er '.tool_name' 2>/dev/null) || block "can't parse the hook input"
 
+resolve() { # $1 = path, relative to $cwd; prints the real path, following symlinks
+  python3 -I -c 'import os, sys; print(os.path.realpath(os.path.join(sys.argv[2], sys.argv[1])))' "$1" "$cwd"
+}
+
+check_path() { # $1 = given path, $2 = label; refuses secrets and anything outside the repository
+  real=""  # left set for the caller
+  [[ -n $1 ]] || block "$tool $2 is empty"
+  is_secret "$1" && block "$tool on a secret file ($2)"
+  real=$(resolve "$1") && [[ -n $real ]] || block "can't resolve the $tool $2"
+  [[ $real == "$root" || $real == "$root"/* ]] || block "$tool $2 is outside the repository"
+  is_secret "${real#"$root"}" && block "$tool $2 resolves to a secret file"
+  return 0
+}
+
 if [[ $tool == Read || $tool == Grep || $tool == Glob ]]; then
-  keys=$(printf '%s' "$input" | jq -er '.tool_input | keys[]' 2>/dev/null) || block "can't parse the $tool input"
+  command -v python3 >/dev/null 2>&1 || block "python3 is not installed, so the path can't be resolved"
+  printf '%s' "$input" | jq -e '.tool_input | type == "object"' >/dev/null 2>&1 || block "can't parse the $tool input"
+  keys=$(printf '%s' "$input" | jq -r '.tool_input | keys[]')
   for key in $keys; do
     [[ $FILE_TOOL_FIELDS == *" $key "* ]] || block "$tool field $key is not one this guard knows"
   done
-  fields='file_path path glob'
-  [[ $tool == Glob ]] && fields="$fields pattern"
-  for field in $fields; do
-    value=$(printf '%s' "$input" | jq -er --arg f "$field" '.tool_input[$f] // "" | strings' 2>/dev/null) || block "$tool $field is not a string"
-    is_secret "$value" && block "$tool on a secret file ($field)"
-    if [[ $field == pattern || $field == glob ]]; then
-      [[ $value == *[\[\?\{]* ]] && block "$tool $field may not use [, ? or {"
-      [[ $value == .* || $value == */.* ]] && block "$tool $field may not name hidden files"
-    fi
+  cwd=$(printf '%s' "$input" | jq -r '.cwd // empty'); [[ -n $cwd ]] || cwd=$PWD
+  root=${CLAUDE_PROJECT_DIR:-$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)}
+  [[ -n $root ]] || block "can't find the repository root"
+  root=$(cwd=/ resolve "$root") || block "can't resolve the repository root"
+
+  for field in file_path path glob pattern; do
+    [[ $field == pattern && $tool != Glob ]] && continue
+    printf '%s' "$input" | jq -e --arg f "$field" '.tool_input | has($f)' >/dev/null || continue
+    value=$(printf '%s' "$input" | jq -er --arg f "$field" '.tool_input[$f] | strings') || block "$tool $field is not a string"
+    case $field in
+      file_path) check_path "$value" "$field" ;;
+      path)
+        check_path "$value" "$field"
+        [[ ${real#"$root"}/ == */.*/* ]] && block "$tool path may not have hidden parts"
+        ;;
+      glob|pattern)
+        if [[ $value =~ ^(([A-Za-z0-9_-][A-Za-z0-9_.-]*/)*\*\*/)?\*\.($GLOB_EXTENSIONS)$ ]]; then :
+        elif [[ $value != *[\*\?\[\{]* ]]; then check_path "$value" "$field"
+        else block "$tool $field must be *.EXT, **/*.EXT or DIR/**/*.EXT with a listed extension, or a plain path"
+        fi
+        ;;
+    esac
   done
   exit 0
 fi
