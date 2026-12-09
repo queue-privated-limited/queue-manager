@@ -8,14 +8,18 @@ A multi-role digital queue and appointment platform designed for clinics, hospit
 Queue-Manager/
 ├── AGENTS.md                          # ADLC root entry point & agent routing rules
 ├── GEMINI.md                          # Pointer to AGENTS.md for Gemini/Antigravity agents
-├── .agents/skills/                    # 7 independently reviewed SDLC persona skills
+├── .agents/skills/                    # 8 SDLC persona skills (the single source)
 │   ├── sdlc-product-manager/
 │   ├── sdlc-ux-designer/
 │   ├── sdlc-architect/
+│   ├── sdlc-security-privacy/
 │   ├── sdlc-fullstack-engineer/
 │   ├── sdlc-code-reviewer/
 │   ├── sdlc-qa-engineer/
 │   └── sdlc-devops-release/
+├── .claude/skills/                    # Symlinks to .agents/skills/ for Claude Code
+├── .claude/agents/, .codex/agents/,   # Thin per-tool agent definitions (builder, reviewers,
+│   .gemini/agents/, .github/agents/   #   verifier); see AGENTS.md §4–§5
 ├── docs/                              # Confluence-style documentation space (Docs-as-Code)
 │   ├── 00-overview/
 │   │   ├── ADLC-Workflow.md           # End-to-end agent pipeline & HITL gates

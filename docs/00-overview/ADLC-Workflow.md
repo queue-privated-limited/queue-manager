@@ -57,7 +57,8 @@ The solo founder acts as **Product Owner & Release Approver** at 3 lightweight g
 | **Jira Issues, Sprints, Boards** | `twg jira` / Atlassian Remote MCP | Keep titles clean (no `[S1.x]` prefixes); use native Epics & Sprints; comments use explicit `<a href>` links |
 | **Confluence Docs** | `twg confluence` / Atlassian Remote MCP (`live_doc`) | `docs/` in Git is source of truth; sync milestones to `QM` space |
 | **Git & PRs** | `git` + `gh` CLI | PR template enforces DoD & `QM-XX` traceability |
-| **Skill Discovery** | `.agents/skills/sdlc-*/SKILL.md` | Routed via `AGENTS.md` / `GEMINI.md` |
+| **Skill Discovery** | `.agents/skills/sdlc-*/SKILL.md` | Routed via `AGENTS.md` / `GEMINI.md`; Claude Code via the `.claude/skills/` symlinks (`AGENTS.md` §5) |
+| **Separate-context agents** | `qm-builder`, `qm-code-reviewer`, `qm-security-reviewer`, `qm-verifier` | Defined per tool (`.claude/agents/`, `.codex/agents/`, `.gemini/agents/`, `.github/agents/`); roles and rules in `AGENTS.md` §4 |
 
 ---
 
@@ -66,6 +67,9 @@ The solo founder acts as **Product Owner & Release Approver** at 3 lightweight g
 Before an AI agent starts work on `Queue-Manager`, ensure the local environment has:
 
 1. **Repo SDLC Skills** *(auto-discovered)*: `.agents/skills/sdlc-*` (8 persona skills). Process skills from the `superpowers` plugin are mapped to ADLC steps in `AGENTS.md` §2.
+   - Check that your tool sees the persona skills and the four agents (`AGENTS.md` §4–§5). Claude Code: `/agents` lists `qm-builder`, `qm-code-reviewer`, `qm-security-reviewer` and `qm-verifier`, and `/sdlc-code-reviewer` resolves.
+   - Windows: `.claude/skills/` holds symlinks. Enable Developer Mode and `git config core.symlinks true` before checking out, or follow the fallback in `AGENTS.md` §5.
+   - Use `qm-builder` for implementation, `qm-code-reviewer` (and `qm-security-reviewer` for auth or personal data) for the independent review, and `qm-verifier` for QA on dev.
 2. **Global Stack Skills**:
    ```bash
    npx -y skills@latest add expo/skills --skill '*' -g -y
