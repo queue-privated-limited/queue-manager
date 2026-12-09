@@ -79,7 +79,7 @@ HSTS has no `preload`: that is a long-lived commitment for a whole registered do
 **Before changing the policy, or adding anything the browser loads from a new origin** (an error tracker, analytics, a font or image CDN, a second API host), check it against the real build, because Render applies Blueprint header changes on merge to `main`:
 
 1. Build the web app: `EXPO_PUBLIC_API_URL=<api>/api/v1 npm run build:web --workspace=@qm/mobile`.
-2. Serve `apps/mobile/dist` locally with the exact header values (any static server with an `index.html` fallback) and open `/`, `/login`, `/register`, `/forgot-password`, `/reset-password`, `/privacy`, `/delete-account`, then sign in as a visitor, an operator and a provider.
+2. Serve `apps/mobile/dist` locally with the exact header values (any static server with an `index.html` fallback) and open `/`, `/login`, `/register`, `/forgot-password`, `/reset-password`, `/verify-email`, `/privacy`, `/delete-account`, then sign in as a visitor, an operator and a provider.
 3. The browser console must show no `Content Security Policy` errors, the brand fonts must load, and API calls must succeed.
 
 After a deploy, confirm with `curl -sI https://queue-manager-web-q4co.onrender.com/ | grep -i -E "content-security|strict-transport"`.
@@ -425,4 +425,5 @@ Forgot-password emails a one-time link (valid 15 minutes) to the web app's `/res
 Notes:
 - Set both variables **before** a release that people rely on. The forgot-password screen always says "If an account exists… we've sent a reset link", because saying otherwise would reveal which emails have accounts, so the UI can't signal that email is unconfigured.
 - Operator invites (`QM-67`) use the same three settings. Without them the operator is still added, the Clinic tab says the email could not be sent, and **Send new link** retries once email is configured.
+- **Sign-up depends on it (`QM-112`)**: sign-up emails a confirmation link to the web app's `/verify-email` screen, valid 24 hours, and the account exists only once it is used. Without these settings nobody can finish signing up (the API logs `[register] confirmation email not sent: …`), so check them before releasing QM-112. Check it: sign up on the web app with an address you can read, open the link, choose **Confirm my email**, then sign in.
 - The link opens the web app (also from a phone), and the reset happens there. The native app has no app links configured. After a successful reset, every other outstanding reset link for the account stops working, and other devices are signed out within 15 minutes (access tokens expire; refresh tokens are revoked at once).

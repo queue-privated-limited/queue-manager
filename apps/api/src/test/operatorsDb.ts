@@ -12,6 +12,8 @@ type UserRow = {
   passwordHash: string;
   role: "USER" | "OPERATOR" | "SERVICE_PROVIDER";
   pendingInviteAt: Date | null;
+  /** When the holder confirmed the address (QM-112). */
+  emailVerifiedAt: Date | null;
   /** The organization that owns an operator account (QM-67); null for other roles and old rows. */
   operatorOrganizationId: string | null;
   deletedAt: Date | null;
@@ -30,6 +32,22 @@ type LocationRow = {
 };
 type LinkRow = { id: string; locationId: string; userId: string; isActive: boolean };
 type TokenRow = { id: string; userId: string; tokenHash: string; expiresAt: Date; usedAt: Date | null };
+/** A sign-up waiting for its confirmation link (QM-112). */
+type PendingSignupRow = {
+  id: string;
+  email: string;
+  name: string;
+  chosenPasswordHash: string;
+  dob: Date | null;
+  phone: string | null;
+  role: UserRow["role"];
+  organizationName: string | null;
+  category: string | null;
+  tokenHash: string;
+  expiresAt: Date;
+  usedAt: Date | null;
+  createdAt: Date;
+};
 type SessionRow = { id: string; userId: string; revokedAt: Date | null };
 type AuditRow = { actorId: string | null; action: string; entityType: string; entityId: string; metadata?: unknown; createdAt?: Date };
 
@@ -58,6 +76,7 @@ export function createOperatorsDb() {
   const links: LinkRow[] = [];
   const tokens: TokenRow[] = [];
   const sessions: SessionRow[] = [];
+  const pendingSignups: PendingSignupRow[] = [];
   const audit: AuditRow[] = [];
 
   const userOf = (id: string) => users.find((u) => u.id === id)!;
@@ -102,15 +121,32 @@ export function createOperatorsDb() {
         const found = users.find((u) => u.email === where.email || u.id === where.id);
         return found ? { ...found } : null;
       },
-      create: async ({ data }: { data: Omit<UserRow, "id" | "deletedAt" | "pendingInviteAt" | "operatorOrganizationId"> & Partial<UserRow> }) => {
+      create: async ({
+        data,
+      }: {
+        data: Omit<UserRow, "id" | "deletedAt" | "pendingInviteAt" | "emailVerifiedAt" | "operatorOrganizationId"> & Partial<UserRow>;
+      }) => {
         if (users.some((u) => u.email === data.email)) throw Object.assign(new Error("unique"), { code: "P2002" });
-        const user: UserRow = { id: nextId("usr"), pendingInviteAt: null, operatorOrganizationId: null, deletedAt: null, ...data };
+        const user: UserRow = {
+          id: nextId("usr"),
+          pendingInviteAt: null,
+          emailVerifiedAt: null,
+          operatorOrganizationId: null,
+          deletedAt: null,
+          ...data,
+        };
         users.push(user);
         return { ...user };
       },
       update: async ({ where, data }: { where: { id: string }; data: Partial<UserRow> }) => ({
         ...Object.assign(userOf(where.id), data),
       }),
+      /** Only "confirm this account's address unless it already is" (QM-112). */
+      updateMany: async ({ where, data }: { where: { id: string; emailVerifiedAt: null }; data: Partial<UserRow> }) => {
+        const hit = users.filter((u) => u.id === where.id && u.emailVerifiedAt === null);
+        hit.forEach((u) => Object.assign(u, data));
+        return { count: hit.length };
+      },
       /** Only the shape the lapsed-invite sweep uses (QM-104). */
       findMany: async ({
         where,
@@ -243,6 +279,36 @@ export function createOperatorsDb() {
         return { count: hit.length };
       },
     },
+    pendingSignup: {
+      create: async ({ data }: { data: Omit<PendingSignupRow, "id" | "usedAt" | "createdAt"> }) => {
+        const row: PendingSignupRow = { id: nextId("ps"), usedAt: null, createdAt: new Date(), ...data };
+        pendingSignups.push(row);
+        return { ...row };
+      },
+      findUnique: async ({ where }: { where: { tokenHash: string } }) => {
+        const row = pendingSignups.find((p) => p.tokenHash === where.tokenHash);
+        return row ? { ...row } : null;
+      },
+      /** Only "this address's unconfirmed sign-ups whose link still works, newest first". */
+      findMany: async ({ where, take }: { where: { email: string; usedAt: null; expiresAt: { gt: Date } }; take: number }) =>
+        pendingSignups
+          .filter((p) => p.email === where.email && p.usedAt === null && p.expiresAt > where.expiresAt.gt)
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+          .slice(0, take)
+          .map((p) => ({ ...p })),
+      updateMany: async ({ where, data }: { where: { id: string; usedAt: null }; data: Partial<PendingSignupRow> }) => {
+        const hit = pendingSignups.filter((p) => p.id === where.id && p.usedAt === null);
+        hit.forEach((p) => Object.assign(p, data));
+        return { count: hit.length };
+      },
+      deleteMany: async ({ where }: { where: { expiresAt: { lt: Date } } }) => {
+        const before = pendingSignups.length;
+        for (let i = pendingSignups.length - 1; i >= 0; i -= 1) {
+          if (pendingSignups[i]!.expiresAt < where.expiresAt.lt) pendingSignups.splice(i, 1);
+        }
+        return { count: before - pendingSignups.length };
+      },
+    },
     auditLog: {
       create: async ({ data }: { data: AuditRow }) => {
         audit.push(data);
@@ -285,7 +351,7 @@ export function createOperatorsDb() {
      * real database, not here.
      */
     $transaction: async <T>(work: (tx: unknown) => Promise<T>): Promise<T> => {
-      const tables = [users, locations, links, tokens, sessions, audit] as unknown[][];
+      const tables = [users, locations, links, tokens, sessions, pendingSignups, audit] as unknown[][];
       const before = tables.map((rows) => rows.map((row) => ({ ...(row as object) })));
       try {
         return await work(db);
@@ -303,6 +369,7 @@ export function createOperatorsDb() {
     links,
     tokens,
     sessions,
+    pendingSignups,
     audit,
     addLocation(id: string, organizationId: string): LocationRow {
       const location: LocationRow = {
@@ -328,6 +395,7 @@ export function createOperatorsDb() {
         passwordHash: "x:y",
         role,
         pendingInviteAt: null,
+        emailVerifiedAt: new Date("2026-12-01T00:00:00.000Z"),
         operatorOrganizationId,
         deletedAt: null,
       };

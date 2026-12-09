@@ -14,6 +14,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Refreshing, reconnecting or reopening the app doesn't signal the same call again; if the desk undoes the call and calls again, the visitor is signalled again. Reopening a completed visit or undoing a no-show doesn't signal.
   - Database: `QueueEntry.calledAt` and `NotificationLog.kind` (`APPROACHING` | `CALLED`), added by an additive migration. `GET /queue/my` returns `calledAt`; `GET /queue/:id/notifications` returns `kind`.
 
+### Security
+- **Sign-up didn't check that the person owns the email address (`QM-112`)**: anyone could register someone else's address, which then stayed taken, and an operator invite to an address could only give way to a sign-up once it had lapsed. Now:
+  - Sign-up emails a link that confirms the address, valid 24 hours and usable once, and the account is created only when it is used. Until then the app shows "Check your email" with **Send a new link**, and signing in says to confirm the email first.
+  - A sign-up waiting for its link doesn't hold the address. Someone else may sign up with it, a clinic may invite it, and whichever is confirmed first gets it. It lapses with its link.
+  - A confirmed sign-up cancels an operator invite to the same address that nobody has accepted, even one that hasn't lapsed, and the cancellation is in the audit log. An operator who set a password is never touched.
+  - A used, expired or replaced link says what to do next. Answers reveal no more than before about which addresses have accounts: sign-up still says when an address has an account (capped per network, `QM-76`), and a new link is requested with the email and password, with the same answer whatever happened.
+  - Existing accounts, and accounts whose holder accepts an operator invite or uses a reset link, count as confirmed.
+
+### Changed
+- **API (`QM-112`)**: `POST /auth/register` answers `202 { status: "VERIFICATION_SENT", email, message }` and no longer signs in. New `POST /auth/verify-email` and `POST /auth/resend-verification`. `POST /auth/login` answers `403 EMAIL_NOT_VERIFIED` for a sign-up waiting for its link. Migration `20261209131311_add_email_verification` (expand-only) adds `User.emailVerifiedAt`, backfilled for existing accounts, and the `PendingSignup` table. App builds from before this release can't finish a sign-up in the app: the account is still created from the emailed link, and they can then sign in.
+
 ### Fixed
 - **A corrected field kept its error (`QM-114`)**: after a failed save or submit, a field's error stayed under it even once the value was fixed, until the next try, so a valid entry looked wrong. Typing in a field now clears that field's error at once, on sign-in, sign-up, forgot and set-new password, Profile (phone and delete account), and the clinic and operator forms. Other fields' errors, and a message about the whole form, stay until the next submit, which checks everything again. On Profile, editing the phone also clears "Phone number saved."
 - **A phone edit made while saving was lost (`QM-115`)**: on Profile, changing the phone number while Save phone said "Saving…" was undone when the save finished: the field went back to the number being saved and "Phone number saved." read as if the new number was saved. The edit is now kept, and the message names the number that was saved and asks to press Save phone again for the new one. "Phone number saved." shows only when the field holds the saved number.

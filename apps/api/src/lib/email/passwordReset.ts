@@ -7,11 +7,16 @@ export const escapeHtml = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
 /**
- * The web app's reset screen, which reads the one-time token from the link (QM-56).
- * Null when WEB_APP_URL isn't set: no fallback, so a link never points at the wrong app.
+ * The web app's address for emailed links, or null when WEB_APP_URL isn't set: no fallback, so a
+ * link never points at the wrong app.
  */
+export function webAppBase(): string | null {
+  return process.env.WEB_APP_URL?.trim().replace(/\/+$/, "") || null;
+}
+
+/** The web app's reset screen, which reads the one-time token from the link (QM-56). */
 export function passwordResetLink(token: string, { invite = false }: { invite?: boolean } = {}): string | null {
-  const base = process.env.WEB_APP_URL?.trim().replace(/\/+$/, "");
+  const base = webAppBase();
   if (!base) return null;
   // `invite=1` only changes the screen's wording (QM-67): the token works the same way.
   return `${base}/reset-password?token=${encodeURIComponent(token)}${invite ? "&invite=1" : ""}`;

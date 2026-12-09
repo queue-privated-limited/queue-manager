@@ -4,7 +4,10 @@ import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import { AuthResponseSchema, LoginRequestSchema } from "@qm/shared";
 import { apiFetch } from "../src/api/client";
 import { API_BASE_URL, useAuth } from "../src/auth/AuthContext";
+import { CheckEmail } from "../src/auth/CheckEmail";
 import { goHomeAfterAuth } from "../src/auth/goHomeAfterAuth";
+import { readApiErrorCode } from "../src/auth/registerError";
+import { EMAIL_NOT_VERIFIED, loginErrorMessage } from "../src/auth/verifyEmail";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Button, Screen, TextField } from "../src/ui/components";
 import { fieldErrors } from "../src/ui/fieldErrors";
@@ -26,7 +29,9 @@ export default function LoginScreen() {
   const [submitting, setSubmitting] = useState(false);
   // Counts failed submits: each one scrolls its first error into view and announces it (QM-96).
   const [failure, setFailure] = useState(0);
-  useDocumentTitle("Sign in");
+  // QM-112: the sign-up behind this email and password is waiting for its confirmation link.
+  const [unconfirmed, setUnconfirmed] = useState<{ email: string; password: string } | null>(null);
+  useDocumentTitle(unconfirmed ? "Check your email" : "Sign in");
 
   // Enter (onSubmitEditing) bypasses the disabled button, so guard against double submits.
   const inFlight = useRef(false);
@@ -64,17 +69,17 @@ export default function LoginScreen() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(parsed.data),
       });
-      const data: unknown = await res.json();
       if (!res.ok) {
-        fail({
-          _form:
-            res.status === 429
-              ? "Too many attempts. Wait a few minutes, then try again."
-              : "That email and password don't match. Check them and try again.",
-        });
+        // Read before any JSON parse of a success body: a proxy's error page isn't JSON.
+        const code = await readApiErrorCode(res);
+        if (res.status === 403 && code === EMAIL_NOT_VERIFIED) {
+          setUnconfirmed({ email: parsed.data.email, password: parsed.data.password });
+          return;
+        }
+        fail({ _form: loginErrorMessage(res.status) });
         return;
       }
-      await signIn(AuthResponseSchema.parse(data));
+      await signIn(AuthResponseSchema.parse(await res.json()));
       goHomeAfterAuth(router);
     } catch {
       fail({ _form: "No connection. Check your internet and try again." });
@@ -82,6 +87,16 @@ export default function LoginScreen() {
       inFlight.current = false;
       setSubmitting(false);
     }
+  }
+
+  if (unconfirmed) {
+    return (
+      <Screen style={styles.screen}>
+        <View style={layout.formColumn}>
+          <CheckEmail email={unconfirmed.email} password={unconfirmed.password} fromSignIn onBack={() => setUnconfirmed(null)} />
+        </View>
+      </Screen>
+    );
   }
 
   return (

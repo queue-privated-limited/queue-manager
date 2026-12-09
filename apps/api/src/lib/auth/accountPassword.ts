@@ -55,8 +55,8 @@ export async function upsertWithKnownPassword(
     email: string;
     /** Named `hash`, not after the column, so callers stay clear of the one-writer test. */
     hash: string;
-    update: Omit<Prisma.UserUncheckedUpdateInput, "passwordHash" | "pendingInviteAt">;
-    create: Omit<Prisma.UserUncheckedCreateInput, "email" | "passwordHash" | "pendingInviteAt">;
+    update: Omit<Prisma.UserUncheckedUpdateInput, "passwordHash" | "pendingInviteAt" | "emailVerifiedAt">;
+    create: Omit<Prisma.UserUncheckedCreateInput, "email" | "passwordHash" | "pendingInviteAt" | "emailVerifiedAt">;
   },
   now: Date = new Date(),
 ) {
@@ -66,8 +66,9 @@ export async function upsertWithKnownPassword(
   return prisma.$transaction(async (tx) => {
     const user = await tx.user.upsert({
       where: { email },
-      update: { ...update, ...knownPassword(hash) },
-      create: { ...create, email, ...knownPassword(hash) },
+      // Seed accounts count as having confirmed their address (QM-112).
+      update: { ...update, ...knownPassword(hash), emailVerifiedAt: now },
+      create: { ...create, email, ...knownPassword(hash), emailVerifiedAt: now },
     });
     await retirePasswordTokens(tx, user.id, now);
     return user;

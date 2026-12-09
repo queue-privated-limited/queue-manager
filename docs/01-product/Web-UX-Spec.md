@@ -209,3 +209,52 @@ Showing the first 20 clinics matching "aarey". More are available.
 - A clinic where the visitor already holds a ticket is left out of the rows, and out of the counts shown and announced. If every row loaded so far is such a clinic and more exist, a line says so above **Show more clinics**. If a search finds only such clinics, the screen says that instead of "No clinics match".
 - A search, Show more and the silent refresh never overtake one another: a refresh does not start while either of the others is out, and its answer is dropped if either has started since. A refresh held back or dropped this way is not lost: one refresh runs as soon as the search or Show more has finished, whether it worked or not.
 - Too many requests from one address in a minute (600) shows the error state with **Try again**. Joining or leaving a queue, and every live update at a clinic where the visitor holds a ticket, re-reads the rows on screen in place: the search and the number of rows loaded are kept, a clinic that has closed drops out and one that has opened appears. This refresh is silent. Live updates re-read the list at most once every 15 seconds per phone, and 15 seconds per page when Show more has grown it past 100 rows (`QM-102`): the first update after a quiet spell re-reads at once, and the updates of a burst share one re-read when the 15 seconds have passed, so 100 phones on one address in a moving queue send at most 400 requests a minute. A join or leave re-reads at once.
+
+## 8. Confirming the Email at Sign-up (`QM-112`)
+
+Sign-up creates no account until the person opens the link emailed to the address. The same screens run in the native app; the link always opens the web app.
+
+```mermaid
+flowchart TD
+  R[Create account form] -->|202| C[Check your email]
+  R -->|409 EMAIL_EXISTS| RE[Form error: sign in or reset]
+  C -->|Send a new link| C
+  C -->|Use a different email| R
+  M[Email link /verify-email?token=...] --> V[Confirm your email]
+  V -->|Confirm my email, 200| D[Email confirmed: Sign in]
+  V -->|USED| VU[Already confirmed: Sign in]
+  V -->|EXPIRED| VE[Expired: Create your account again]
+  V -->|INVALID| VI[Doesn't work: use the latest email, or sign in]
+  V -->|EMAIL_EXISTS| VX[Address has an account: Reset your password]
+  L[Sign in] -->|403 EMAIL_NOT_VERIFIED| C2[Check your email, from sign-in]
+  C2 -->|Back to sign in| L
+```
+
+```text
+Check your email                           Confirm your email
+──────────────────────────────────         ──────────────────────────────────
+We've sent a link to asha@example.com.     Confirm this email address to
+Open it to confirm your address and        finish creating your Queue Manager
+create your account, then sign in.         account.
+
+The link works once and expires in         [ Confirm my email ]
+24 hours. If it hasn't arrived after a
+few minutes, check your spam folder or     ── after the tap ──
+send a new one.                            Email confirmed
+                                           Your email is confirmed and your
+[ Send a new link ]                        account is ready. Sign in to
+[ Use a different email ]                  continue.
+      Already confirmed? Sign in           Sign in
+```
+
+| State | Check your email | Confirm your email |
+| :--- | :--- | :--- |
+| Default | The address, the 24-hour hint, **Send a new link**, and a way back to the form | A sentence and **Confirm my email**. Nothing happens until the tap, so a mail scanner opening the link doesn't use it up |
+| Loading | "Sending..." on the button; a second tap is ignored | "Confirming..." on the button; a second tap is ignored |
+| Success | "We've sent a new link if your sign-up is still waiting. Earlier links no longer work." The same text whatever the API found, so it reveals nothing | "Email confirmed" and **Sign in** |
+| Error | 429: "Too many requests. Wait a minute…"; no connection: its message. The button stays | Each unusable link says what to do next (table above) with one link to that step. A server or network problem keeps **Confirm my email** for a retry |
+
+- **Sign in before confirming**: the right password for a waiting sign-up shows the "Check your email" state ("Confirm your email address before you sign in…") with **Send a new link** and **Back to sign in**. A wrong password gets the usual "don't match" message, so nothing is revealed to someone without the password.
+- **New link**: sent for the sign-up made with the email and password just entered; the app keeps them in memory only while this state is on screen. The API sends at most 5 confirmation emails an hour to one address.
+- **Accessibility**: each state has a heading; the result line is a polite live region and is announced again after each tap; errors use the alert role. The used, expired or unusable token is removed from the address bar and history.
+- **Copy rules**: no message says whether an address has an account, except the sign-up form's `409` (capped per network, `QM-76`) and the confirmation link itself, which only the address's owner has.
