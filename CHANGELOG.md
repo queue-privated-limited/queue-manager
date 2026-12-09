@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- **A corrected field kept its error (`QM-114`)**: after a failed save or submit, a field's error stayed under it even once the value was fixed, until the next try, so a valid entry looked wrong. Typing in a field now clears that field's error at once, on sign-in, sign-up, forgot and set-new password, Profile (phone and delete account), and the clinic and operator forms. Other fields' errors, and a message about the whole form, stay until the next submit, which checks everything again. On Profile, editing the phone also clears "Phone number saved."
+
 ## [0.8.0] - 2026-12-09
 
 ### Fixed

@@ -65,7 +65,10 @@ export default function ForgotPasswordScreen() {
         <TextField
           label="Email"
           value={email}
-          onChangeText={setEmail}
+          onChangeText={(v) => {
+            setEmail(v);
+            setEmailError(null);
+          }}
           error={emailError}
           autoCapitalize="none"
           autoComplete="email"

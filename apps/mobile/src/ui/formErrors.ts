@@ -12,3 +12,18 @@ export function firstShownError<K extends string>(
 ): K | null {
   return order.find((key) => Boolean(errors[key])) ?? null;
 }
+
+/**
+ * A field's error once the person edits that field (QM-114): it goes, so a corrected value isn't
+ * left under a message that no longer applies. The next submit checks it again. Other fields'
+ * errors and the form error stay until then. Returns `errors` itself when the field had no error,
+ * so a form that calls this on every keystroke doesn't re-render for nothing.
+ */
+export function withoutFieldError<E extends Readonly<Partial<Record<string, string | null | undefined>>>>(
+  errors: E,
+  key: string,
+): E {
+  if (!errors[key]) return errors;
+  const { [key]: _dropped, ...rest } = errors;
+  return rest as E;
+}

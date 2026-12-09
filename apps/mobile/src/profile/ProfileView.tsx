@@ -186,7 +186,11 @@ export function ProfileView() {
         returnKeyType="done"
         onSubmitEditing={() => void handleSave()}
         value={phone}
-        onChangeText={setPhone}
+        onChangeText={(v) => {
+          setPhone(v);
+          // QM-114: an edit makes the last result (error or "saved") stale; the next save says again.
+          setSaveMessage(null);
+        }}
       />
       {saveMessage?.ok ? (
         <Text style={styles.success} accessibilityLiveRegion="polite">
@@ -216,7 +220,10 @@ export function ProfileView() {
             label="Password"
             hint="Enter your password to confirm"
             value={deletePassword}
-            onChangeText={setDeletePassword}
+            onChangeText={(v) => {
+              setDeletePassword(v);
+              setDeleteError(null);
+            }}
             error={deleteError}
             secureTextEntry
             autoComplete="current-password"
