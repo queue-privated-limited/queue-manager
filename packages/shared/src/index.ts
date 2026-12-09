@@ -158,6 +158,42 @@ export const ResetPasswordRequestSchema = z.object({
 export type ResetPasswordRequest = z.infer<typeof ResetPasswordRequestSchema>;
 
 /**
+ * QM-112: sign-up does not sign in. It answers 202 with this once a confirmation link is on its
+ * way to the address; the account exists only after the link is used.
+ */
+export const RegisterResponseSchema = z.object({
+  status: z.literal("VERIFICATION_SENT"),
+  email: z.string().email(),
+  message: z.string(),
+});
+export type RegisterResponse = z.infer<typeof RegisterResponseSchema>;
+
+/** QM-112: the one-time token from a sign-up confirmation link. */
+export const VerifyEmailRequestSchema = z.object({
+  token: z.string().min(16).max(256),
+});
+export type VerifyEmailRequest = z.infer<typeof VerifyEmailRequestSchema>;
+
+/**
+ * QM-112: ask for a new confirmation link. The password picks out the person's own sign-up, so
+ * nobody else can send links for it.
+ */
+export const ResendVerificationRequestSchema = z.object({
+  email: z.string().trim().email().toLowerCase(),
+  password: z.string().min(1).max(128),
+});
+export type ResendVerificationRequest = z.infer<typeof ResendVerificationRequestSchema>;
+
+/** QM-112: the error codes a sign-up confirmation link can answer with, besides 429. */
+export const VerifyEmailErrorCodeSchema = z.enum([
+  "VERIFICATION_LINK_INVALID",
+  "VERIFICATION_LINK_EXPIRED",
+  "VERIFICATION_LINK_USED",
+  "EMAIL_EXISTS",
+]);
+export type VerifyEmailErrorCode = z.infer<typeof VerifyEmailErrorCodeSchema>;
+
+/**
  * Invite a front-desk operator to one location (QM-67). There is no temporary password: a new
  * operator gets an emailed link to set their own.
  */

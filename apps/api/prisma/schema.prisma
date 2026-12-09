@@ -74,6 +74,10 @@ model User {
   phone        String?
   role         Role      @default(USER)
   isVerified   Boolean   @default(false)
+  // QM-112: when the holder proved they own the address (a sign-up confirmation link, or a
+  // set-password link from an invite or forgot-password). Accounts from before QM-112 were
+  // backfilled with their createdAt. Null on an invite nobody has accepted yet.
+  emailVerifiedAt DateTime?
   // QM-67: set while an invited operator has not chosen a password yet; cleared when they do.
   pendingInviteAt DateTime?
   // QM-67: the organization an OPERATOR account belongs to (the one that invited it). Only that
@@ -102,6 +106,29 @@ model RefreshToken {
   createdAt DateTime  @default(now())
 
   @@index([userId])
+}
+
+// QM-112: a sign-up waiting for its email to be confirmed. It is not an account and holds no
+// address: several may exist for one email, an invite or another confirmed sign-up may take the
+// address meanwhile, and it lapses when its link expires. Confirming the link creates the User.
+model PendingSignup {
+  id                 String    @id @default(cuid())
+  email              String
+  name               String
+  // scrypt hash of the password chosen at sign-up; becomes User.passwordHash on confirmation.
+  chosenPasswordHash String
+  dob                DateTime?
+  phone              String?
+  role               Role
+  organizationName   String?
+  category           String?
+  // SHA-256 of the link's one-time token; only the emailed link carries the raw value.
+  tokenHash          String    @unique
+  expiresAt          DateTime
+  usedAt             DateTime?
+  createdAt          DateTime  @default(now())
+
+  @@index([email])
 }
 
 model PasswordResetToken {

@@ -4,6 +4,7 @@ import { PrismaClient } from "../../../generated/prisma/client";
 import { POST as forgotPasswordPost } from "@/app/api/v1/auth/forgot-password/route";
 import { POST as registerPost } from "@/app/api/v1/auth/register/route";
 import { POST as resetPasswordPost } from "@/app/api/v1/auth/reset-password/route";
+import { POST as verifyEmailPost } from "@/app/api/v1/auth/verify-email/route";
 import { deleteAccountData } from "@/lib/account/deleteAccount";
 import { inviteAddressHash } from "@/lib/audit/inviteRefusal";
 import { upsertWithKnownPassword } from "@/lib/auth/accountPassword";
@@ -15,7 +16,7 @@ import { testDatabaseUrl } from "@/test/testDatabase";
 import {
   inviteOperator,
   listLocationOperators,
-  cancelInviteForRegistration,
+  cancelInviteForConfirmedSignup,
   eraseOldRefusedAddresses,
   recordInviteRefusal,
   removeOperator,
@@ -102,6 +103,7 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
       where: { OR: [{ entityId: { startsWith: run } }, { entityId: { in: [...invitedIds] } }, { actorId: { startsWith: run } }] },
     });
     await db.user.deleteMany({ where: { email: { endsWith: `@${run}.example` } } });
+    await db.pendingSignup.deleteMany({ where: { email: { endsWith: `@${run}.example` } } });
     await db.organization.deleteMany({ where: { id: { startsWith: run } } });
     await db.$disconnect();
   });
@@ -417,24 +419,41 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
           }),
         )
       ).status;
+    /** QM-112: follows the confirmation link in the latest sign-up email. */
+    const confirmSignup = async () => {
+      const message = [...send.mock.calls].reverse().find(([m]) => m.text.includes("/verify-email?token="))![0];
+      const token = /verify-email\?token=([a-f0-9]+)/.exec(message.text)![1];
+      return (
+        await verifyEmailPost(
+          new Request("http://localhost/api/v1/auth/verify-email", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token }),
+          }),
+        )
+      ).status;
+    };
     /** Makes the invite as old as `ms` and its links run out, as 72 hours of waiting would. */
     const age = async (userId: string, ms: number) => {
       await db.user.update({ where: { id: userId }, data: { pendingInviteAt: new Date(Date.now() - ms) } });
       await db.passwordResetToken.updateMany({ where: { userId }, data: { expiresAt: new Date(Date.now() - 1000) } });
     };
 
-    it("answers sign-up with 409 while the invite is live, and once it lapsed deletes the invite, its link and its assignment", async () => {
+    // QM-112: a sign-up is confirmed only by the address's owner, so a confirmed one may cancel an
+    // invite that could still be accepted. An unconfirmed one changes nothing.
+    it("lets a confirmed sign-up cancel a live invite, its link and its assignment, audited", async () => {
       const email = address("registers");
       const { operator } = await invited("a", "a1", email);
       const token = lastToken();
 
-      expect(await register(email)).toBe(409);
+      expect(await register(email)).toBe(202);
       expect(await listedAs("a1", email)).toBe("INVITE_PENDING");
+      expect(await db.user.count({ where: { email } })).toBe(1);
 
-      await age(operator.id, HOURS_72);
-      expect(await register(email)).toBe(201);
+      expect(await confirmSignup()).toBe(200);
       const account = await db.user.findUniqueOrThrow({ where: { email } });
       expect(account).toMatchObject({ role: "USER", pendingInviteAt: null, operatorOrganizationId: null });
+      expect(account.emailVerifiedAt).toBeInstanceOf(Date);
       expect(account.id).not.toBe(operator.id);
       expect(await db.user.findUnique({ where: { id: operator.id } })).toBeNull();
       expect(await db.locationOperator.count({ where: { userId: operator.id } })).toBe(0);
@@ -446,13 +465,12 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
       expect(invitedRow.metadata).toBeNull();
     });
 
-    describe("sign-up's recheck under the lock", () => {
-      const recheck = (userId: string) => db.$transaction((tx) => cancelInviteForRegistration(tx, userId, new Date()));
+    describe("a confirmed sign-up's recheck under the lock", () => {
+      const recheck = (userId: string) => db.$transaction((tx) => cancelInviteForConfirmedSignup(tx, userId, new Date()));
 
       it("refuses an account whose invitee set a password after sign-up first looked, and leaves it as it was", async () => {
         const email = address("recheck_password");
         const { operator } = await invited("a", "a1", email);
-        await age(operator.id, HOURS_72);
         // Sign-up saw a lapsed invite; the invitee then set a password (pendingInviteAt cleared).
         await upsertWithKnownPassword(db, { email, hash: "salt:hash", update: {}, create: { name: "Desk", role: "OPERATOR" } });
         const before = await db.user.findUniqueOrThrow({ where: { id: operator.id } });
@@ -462,14 +480,13 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
         expect(await db.locationOperator.count({ where: { userId: operator.id, isActive: true } })).toBe(1);
       });
 
-      it("refuses an invite that is not lapsed (re-sent since sign-up looked), and leaves it as it was", async () => {
+      it("cancels an invite that is still live (QM-112): its link stops working", async () => {
         const email = address("recheck_live");
         const { operator } = await invited("a", "a1", email);
-        const before = await db.user.findUniqueOrThrow({ where: { id: operator.id } });
 
-        expect(await recheck(operator.id)).toBe(false);
-        expect(await db.user.findUniqueOrThrow({ where: { id: operator.id } })).toEqual(before);
-        expect(await liveLinks(operator.id)).toBe(1);
+        expect(await recheck(operator.id)).toBe(true);
+        expect(await db.user.findUnique({ where: { id: operator.id } })).toBeNull();
+        expect(await liveLinks(operator.id)).toBe(0);
       });
     });
 
@@ -483,7 +500,6 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
       while ((await sweepLapsedInvites(db)) > 0);
       expect(await db.user.findUnique({ where: { id: operator.id } })).not.toBeNull();
       expect(await listedAs("a1", email)).toBe("INVITE_PENDING");
-      expect(await register(email)).toBe(409);
       expect(outcome(await invite("b", "b1", email))).toBe("OPERATOR_AT_ANOTHER_CLINIC");
     });
 
@@ -518,7 +534,8 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
       while ((await sweepLapsedInvites(db)) > 0);
       const left = await db.user.findMany({ where: { id: { in: [lapsed.id, recent.id, ownLink.id, active.id] } }, select: { id: true } });
       expect(left.map((u) => u.id).sort()).toEqual([recent.id, ownLink.id, active.id].sort());
-      expect(await register(address("sweep_lapsed"))).toBe(201);
+      expect(await register(address("sweep_lapsed"))).toBe(202);
+      expect(await confirmSignup()).toBe(200);
     });
 
     it("gives an unaccepted invite no forgot-password link, so a request can't keep it from lapsing", async () => {

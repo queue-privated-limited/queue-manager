@@ -1,10 +1,10 @@
 import { useRef, useState, type ComponentRef } from "react";
-import { Link, useRouter } from "expo-router";
+import { Link } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { AuthResponseSchema, RegisterRequestSchema, type SelfRegisterRole } from "@qm/shared";
+import { RegisterRequestSchema, type SelfRegisterRole } from "@qm/shared";
 import { apiFetch } from "../src/api/client";
-import { API_BASE_URL, useAuth } from "../src/auth/AuthContext";
-import { goHomeAfterAuth } from "../src/auth/goHomeAfterAuth";
+import { API_BASE_URL } from "../src/auth/AuthContext";
+import { CheckEmail } from "../src/auth/CheckEmail";
 import { readApiErrorCode, registerErrorMessage } from "../src/auth/registerError";
 import { newPasswordMessage } from "../src/auth/resetPassword";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
@@ -25,8 +25,6 @@ const ERROR_ORDER = ["name", "email", "phone", "password", "organizationName", "
 type ErrorKey = (typeof ERROR_ORDER)[number];
 
 export default function RegisterScreen() {
-  const router = useRouter();
-  const { signIn } = useAuth();
   const [role, setRole] = useState<SelfRegisterRole>("USER");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -37,7 +35,9 @@ export default function RegisterScreen() {
   const [submitting, setSubmitting] = useState(false);
   // Counts failed submits: each one scrolls its first error into view and announces it (QM-96).
   const [failure, setFailure] = useState(0);
-  useDocumentTitle("Create account");
+  // QM-112: sign-up creates no account until the emailed link is used; show "check your email".
+  const [sent, setSent] = useState<{ email: string; password: string } | null>(null);
+  useDocumentTitle(sent ? "Check your email" : "Create account");
 
   // Each error's block: the whole field (label, input and error), or the form error above the button.
   const refs = {
@@ -95,14 +95,23 @@ export default function RegisterScreen() {
         fail({ _form: registerErrorMessage(res.status, await readApiErrorCode(res)) });
         return;
       }
-      await signIn(AuthResponseSchema.parse(await res.json()));
-      goHomeAfterAuth(router);
+      setSent({ email: parsed.data.email, password: parsed.data.password });
     } catch {
       fail({ _form: "No connection. Check your internet and try again." });
     } finally {
       inFlight.current = false;
       setSubmitting(false);
     }
+  }
+
+  if (sent) {
+    return (
+      <Screen style={styles.screen}>
+        <View style={layout.formColumn}>
+          <CheckEmail email={sent.email} password={sent.password} fromSignIn={false} onBack={() => setSent(null)} />
+        </View>
+      </Screen>
+    );
   }
 
   return (
@@ -224,6 +233,7 @@ export default function RegisterScreen() {
 }
 
 const styles = StyleSheet.create({
+  screen: { justifyContent: "center" },
   form: { gap: space.l },
   title: { fontFamily: fonts.semibold, fontSize: type.heading, color: colors.ink },
   formError: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose },
