@@ -294,42 +294,72 @@ describe("email confirmation at sign-up (QM-112)", () => {
       expect(emailedTokens()).toHaveLength(2); // the sign-up's, and the one resend with its password
     });
 
-    it("emails one address at most 5 links an hour per network and 20 in all, with the same answers", async () => {
-      for (let i = 0; i < 3; i += 1) expect((await signUp(EMAIL, PASSWORD, "203.0.113.1")).status).toBe(202);
-      for (let i = 0; i < 3; i += 1) expect((await resendPost(post("resend-verification", { email: EMAIL, password: PASSWORD }, "203.0.113.1"))).status).toBe(200);
-      expect(emailedTokens()).toHaveLength(5); // the sixth from that network is not sent
-      // Other networks have their own 5, up to 20 for the address.
-      for (let n = 2; n <= 5; n += 1) {
-        for (let i = 0; i < 5; i += 1) expect((await signUp(EMAIL, PASSWORD, `203.0.113.${n}`)).status).toBe(202);
+    // Security review: a flood for one address must stay bounded in rows, emails and password
+    // checks, and must not put the owner's sign-up out of reach.
+    it("keeps at most 3 waiting sign-ups per address; past that nothing is stored or sent, with the same answer", async () => {
+      const answers: unknown[] = [];
+      for (let i = 0; i < 6; i += 1) {
+        const res = await signUp(EMAIL, `Someone-${i}-pass`, `203.0.113.${i + 1}`);
+        answers.push({ status: res.status, body: await res.json() });
       }
-      expect(emailedTokens()).toHaveLength(20);
-      expect((await signUp(EMAIL, PASSWORD, "203.0.113.99")).status).toBe(202);
-      expect(emailedTokens()).toHaveLength(20);
+      expect(answers).toEqual(Array(6).fill(answers[0]));
+      expect(answers[0]).toMatchObject({ status: 202 });
+      expect(state.pendingSignups).toHaveLength(3);
+      expect(emailedTokens()).toHaveLength(3);
     });
 
-    it("doesn't let a stranger's sign-ups use up the owner's emails, and keeps a capped sign-up for a later resend", async () => {
-      for (let i = 0; i < 5; i += 1) await signUp(EMAIL, "SomeoneElse123", "203.0.113.66");
-      const capped = await signUp(EMAIL, PASSWORD, "203.0.113.66");
-      expect(capped.status).toBe(202); // same answer, though nothing was sent
-      expect(emailedTokens()).toHaveLength(5);
+    it("never puts a stored sign-up out of reach: later sign-ups can't push it out of what login and resend check", async () => {
+      await signUp(EMAIL, PASSWORD, "198.51.100.7");
+      for (let i = 0; i < 30; i += 1) await signUp(EMAIL, `Stranger-${i}-pass`, `203.0.113.${i + 1}`);
+      expect(state.pendingSignups).toHaveLength(3);
 
-      // The owner's own network still gets a link.
-      expect((await signUp(EMAIL, PASSWORD, "198.51.100.7")).status).toBe(202);
-      expect(emailedTokens()).toHaveLength(6);
-      expect((await confirm(latestToken())).status).toBe(200);
-    });
-
-    it("stores a sign-up past the cap, so its maker can get a link with resend once the hour is over", async () => {
-      for (let i = 0; i < 5; i += 1) await signUp(EMAIL, "SomeoneElse123", "203.0.113.66");
-      await signUp(EMAIL, PASSWORD, "203.0.113.66");
-      expect(emailedTokens()).toHaveLength(5);
-      expect(await errorCode(await signIn())).toBe("EMAIL_NOT_VERIFIED"); // stored, though not emailed
-
-      later(HOUR_MS);
-      await resendPost(post("resend-verification", { email: EMAIL, password: PASSWORD }, "203.0.113.66"));
-      expect(emailedTokens()).toHaveLength(6);
+      expect(await errorCode(await signIn())).toBe("EMAIL_NOT_VERIFIED");
+      await resend();
       expect((await confirm(latestToken())).status).toBe(200);
       expect((await signIn()).status).toBe(200);
+    });
+
+    it("holds the address against the owner at most until strangers' sign-ups lapse, 24 hours; resending doesn't extend them", async () => {
+      for (let i = 0; i < 3; i += 1) await signUp(EMAIL, `Stranger-${i}-pass`, `203.0.113.${i + 1}`);
+      await signUp(EMAIL, PASSWORD, "198.51.100.7");
+      expect(emailedTokens()).toHaveLength(3); // the owner's wasn't stored
+      // A stranger keeps resending (they know their password); that doesn't keep theirs alive.
+      for (let h = 0; h < 23; h += 1) {
+        later(HOUR_MS);
+        await resend(EMAIL, "Stranger-0-pass");
+      }
+      expect(await errorCode(await signIn())).toBe("INVALID_CREDENTIALS");
+
+      later(HOUR_MS);
+      expect((await signUp(EMAIL, PASSWORD, "198.51.100.7")).status).toBe(202);
+      expect((await confirm(latestToken())).status).toBe(200);
+      expect((await signIn()).status).toBe(200);
+    });
+
+    it("stores at most 20 sign-ups an hour from one network, whatever the address", async () => {
+      for (let i = 0; i < 25; i += 1) {
+        if (i > 0 && i % 10 === 0) later(61_000); // past sign-up's per-minute limit
+        expect((await signUp(`person-${i}@example.com`, PASSWORD, "203.0.113.50")).status).toBe(202);
+      }
+      expect(state.pendingSignups).toHaveLength(20);
+      expect(emailedTokens()).toHaveLength(20);
+    });
+
+    it("gives each sign-up its own 3 resends an hour, which only its password can spend", async () => {
+      await signUp();
+      await signUp(EMAIL, "SomeoneElse123", "203.0.113.66");
+      // A stranger's resends spend only their own sign-up's budget; wrong passwords spend nothing.
+      for (let i = 0; i < 5; i += 1) await resend(EMAIL, "SomeoneElse123");
+      for (let i = 0; i < 5; i += 1) await resend(EMAIL, "NotMyPassword1");
+      expect(emailedTokens()).toHaveLength(2 + 3);
+
+      later(61_000); // past resend's per-minute limit for one network
+      for (let i = 0; i < 5; i += 1) expect((await resend()).status).toBe(200);
+      expect(emailedTokens()).toHaveLength(5 + 3);
+      later(HOUR_MS);
+      await resend();
+      expect(emailedTokens()).toHaveLength(9);
+      expect((await confirm(latestToken())).status).toBe(200);
     });
 
     it("tells the person a sign-up waits only when they give its password, and lets failed guesses count", async () => {

@@ -77,6 +77,9 @@ export function createOperatorsDb() {
   const tokens: TokenRow[] = [];
   const sessions: SessionRow[] = [];
   const pendingSignups: PendingSignupRow[] = [];
+  type LiveWhere = { email: string; usedAt: null; expiresAt: { gt: Date } };
+  const isLive = (p: PendingSignupRow, where: LiveWhere) =>
+    p.email === where.email && p.usedAt === null && p.expiresAt > where.expiresAt.gt;
   const audit: AuditRow[] = [];
 
   const userOf = (id: string) => users.find((u) => u.id === id)!;
@@ -292,15 +295,18 @@ export function createOperatorsDb() {
       update: async ({ where, data }: { where: { id: string }; data: Partial<PendingSignupRow> }) => ({
         ...Object.assign(pendingSignups.find((p) => p.id === where.id)!, data),
       }),
-      /** Only "this address's unconfirmed sign-ups whose link still works, newest first". */
-      findMany: async ({ where, take }: { where: { email: string; usedAt: null; expiresAt: { gt: Date } }; take: number }) =>
+      /** Only "this address's unconfirmed sign-ups whose link still works, oldest first". */
+      findMany: async ({ where, take }: { where: LiveWhere; take: number }) =>
         pendingSignups
-          .filter((p) => p.email === where.email && p.usedAt === null && p.expiresAt > where.expiresAt.gt)
-          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+          .filter((p) => isLive(p, where))
+          .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
           .slice(0, take)
           .map((p) => ({ ...p })),
-      updateMany: async ({ where, data }: { where: { id: string; usedAt: null }; data: Partial<PendingSignupRow> }) => {
-        const hit = pendingSignups.filter((p) => p.id === where.id && p.usedAt === null);
+      count: async ({ where }: { where: LiveWhere }) => pendingSignups.filter((p) => isLive(p, where)).length,
+      updateMany: async ({ where, data }: { where: { id: string; usedAt: null; expiresAt?: { gt: Date } }; data: Partial<PendingSignupRow> }) => {
+        const hit = pendingSignups.filter(
+          (p) => p.id === where.id && p.usedAt === null && (!where.expiresAt || p.expiresAt > where.expiresAt.gt),
+        );
         hit.forEach((p) => Object.assign(p, data));
         return { count: hit.length };
       },

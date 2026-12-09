@@ -410,7 +410,7 @@ describe("Auth & RBAC API routes", () => {
           registered(where.email) ? { id: "u_x", role: "USER", deletedAt: null, pendingInviteAt: null } : null,
         ),
       },
-      pendingSignup: { create: vi.fn().mockResolvedValue({}) },
+      pendingSignup: { create: vi.fn().mockResolvedValue({}), count: vi.fn().mockResolvedValue(0) },
     } as never);
     vi.spyOn(resendModule, "sendEmail").mockResolvedValue({ ok: true, id: "email_1" });
     vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -453,8 +453,8 @@ describe("Auth & RBAC API routes", () => {
 
   it("gives the slot back when sign-up fails with a server error", async () => {
     mockRegisterDb((email) => email.startsWith("taken"));
-    const prisma = prismaModule.getPrisma() as unknown as { pendingSignup: { create: ReturnType<typeof vi.fn> } };
-    prisma.pendingSignup.create.mockRejectedValue(new Error("database unavailable"));
+    const prisma = prismaModule.getPrisma() as unknown as { pendingSignup: { count: ReturnType<typeof vi.fn> } };
+    prisma.pendingSignup.count.mockRejectedValue(new Error("database unavailable"));
     for (let i = 0; i < 25; i++) {
       if (i > 0 && i % 10 === 0) vi.setSystemTime(Date.now() + 61_000);
       await expect(registerAs(`new-${i}@example.com`, "203.0.113.14")).rejects.toThrow("database unavailable");

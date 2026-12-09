@@ -10,40 +10,60 @@ import { generateOpaqueToken, hashToken, verifyPassword } from "./password";
 
 /**
  * QM-112: sign-up confirms the address before an account exists. A sign-up is kept as a
- * `PendingSignup`, not a `User`, so it holds no address: several may wait for one email, an
- * invite or another confirmed sign-up may take the address meanwhile, and it lapses when its
- * 24-hour link expires. The account is created only by someone who has the link (owns the
- * address) and knows the password chosen at sign-up (made it): `confirmPendingSignup`. A stranger
- * who signs up with someone else's address therefore can't get an account out of the owner's
- * click, and the owner's own sign-up has its own row and link, which the stranger's can't block.
+ * `PendingSignup`, not a `User`, so it holds no address: a few may wait for one email, an invite
+ * or another confirmed sign-up may take the address meanwhile, and it lapses when its 24-hour link
+ * expires. The account is created only by someone who has the link (owns the address) and knows
+ * the password chosen at sign-up (made it): `confirmPendingSignup`. A stranger who signs up with
+ * someone else's address therefore can't get an account out of the owner's click.
+ *
+ * Bounds, so a flood for one address can't grow storage, emails or password checks:
+ * - an address has at most `MAX_LIVE_SIGNUPS_PER_ADDRESS` waiting sign-ups; past that a new one
+ *   isn't stored (or emailed) and the answer is the same. Each stored sign-up is emailed once;
+ * - one client IP stores at most `SIGNUPS_STORED_PER_IP_PER_HOUR`, across all addresses;
+ * - login and resend check a password against those few sign-ups only, so none is out of reach;
+ * - a resend needs the sign-up's password and has its own budget per sign-up, which strangers
+ *   can't spend; it doesn't extend the sign-up's life, so every waiting sign-up lapses within 24
+ *   hours of being made. That is the longest one round of strangers' sign-ups can keep the owner
+ *   from storing their own.
+ * The rate limits are in memory per API instance, like the rest of the API's (QM-72 moves them).
  */
 
-/** Confirmation emails one address gets an hour from one client IP, from sign-ups and resends. */
-export const SIGNUP_EMAILS_PER_ADDRESS_IP_PER_HOUR = 5;
-/** And from all IPs together: well above the per-IP cap, so one stranger can't use up the owner's. */
-export const SIGNUP_EMAILS_PER_ADDRESS_PER_HOUR = 20;
+/** Waiting (unconfirmed, unexpired) sign-ups one address may have. */
+export const MAX_LIVE_SIGNUPS_PER_ADDRESS = 3;
+/** Sign-ups one client IP may store an hour, whatever the address. */
+export const SIGNUPS_STORED_PER_IP_PER_HOUR = 20;
+/** New links one waiting sign-up may be sent an hour (resend, which needs its password). */
+export const RESENDS_PER_SIGNUP_PER_HOUR = 3;
 /** Wrong passwords one sign-up's link accepts in 15 minutes before it answers 429. */
 export const CONFIRM_FAILURES_PER_SIGNUP = 5;
 
+const liveSignups = (email: string, now: Date) => ({ email, usedAt: null, expiresAt: { gt: now } });
+
 /**
- * Takes a slot to email `email` a confirmation link for a request from `ip`; false when either
- * cap is used up. The per-IP slot is given back when the overall cap refuses, so a refused request
- * doesn't count twice.
+ * Stores a sign-up waiting for confirmation and returns the raw token for its link (nothing else
+ * holds it), or null when it isn't stored: the client IP's hourly budget is spent, or the address
+ * already has `MAX_LIVE_SIGNUPS_PER_ADDRESS` waiting. The caller answers the same either way.
  */
-export function reserveSignupEmail(email: string, ip: string): boolean {
-  const ipKey = `auth:signup-email:${email}:${ip}`;
-  if (!checkRateLimit(ipKey, SIGNUP_EMAILS_PER_ADDRESS_IP_PER_HOUR, 60 * 60_000).allowed) return false;
-  if (checkRateLimit(`auth:signup-email:${email}`, SIGNUP_EMAILS_PER_ADDRESS_PER_HOUR, 60 * 60_000).allowed) return true;
-  refundRateLimit(ipKey);
-  return false;
+export async function storePendingSignup(
+  prisma: Pick<PrismaClient, "pendingSignup">,
+  data: SignupData,
+  ip: string,
+  now: Date = new Date(),
+): Promise<string | null> {
+  const waiting = await prisma.pendingSignup.count({ where: liveSignups(data.email, now) });
+  if (waiting >= MAX_LIVE_SIGNUPS_PER_ADDRESS) return null;
+  if (!checkRateLimit(`auth:signup-store:${ip}`, SIGNUPS_STORED_PER_IP_PER_HOUR, 60 * 60_000).allowed) return null;
+  return createPendingSignup(prisma, data, now);
 }
 
-/** At most this many of an address's waiting sign-ups (newest first) are checked against a password. */
-const MAX_PASSWORD_CHECKS = 10;
+/** Takes one of a waiting sign-up's hourly resends; false when they're used up. */
+export function reserveResend(signupId: string): boolean {
+  return checkRateLimit(`auth:signup-resend:${signupId}`, RESENDS_PER_SIGNUP_PER_HOUR, 60 * 60_000).allowed;
+}
 
 type SignupData = Omit<RegisterRequest, "password"> & { chosenPasswordHash: string };
 
-/** Stores a sign-up waiting for confirmation; returns the raw token for its link, and nothing else holds it. */
+/** Stores a sign-up with no checks (`storePendingSignup` checks); returns the raw token for its link. */
 export async function createPendingSignup(
   prisma: Pick<PrismaClient, "pendingSignup">,
   data: SignupData,
@@ -69,8 +89,10 @@ export async function createPendingSignup(
 }
 
 /**
- * The newest unexpired, unconfirmed sign-up for `email` made with this password, or null. The
- * password is what tells a person's own sign-up from one someone else made with their address.
+ * The waiting sign-up for `email` made with this password, or null. The password is what tells a
+ * person's own sign-up from one someone else made with their address. At most
+ * `MAX_LIVE_SIGNUPS_PER_ADDRESS` are checked, oldest first, so the work is bounded and a sign-up
+ * stored later can't push an earlier one out of reach.
  */
 export async function findOwnPendingSignup(
   prisma: Pick<PrismaClient, "pendingSignup">,
@@ -79,10 +101,10 @@ export async function findOwnPendingSignup(
   now: Date = new Date(),
 ): Promise<{ id: string } | null> {
   const waiting = await prisma.pendingSignup.findMany({
-    where: { email, usedAt: null, expiresAt: { gt: now } },
+    where: liveSignups(email, now),
     select: { id: true, chosenPasswordHash: true },
-    orderBy: { createdAt: "desc" },
-    take: MAX_PASSWORD_CHECKS,
+    orderBy: { createdAt: "asc" },
+    take: MAX_LIVE_SIGNUPS_PER_ADDRESS,
   });
   for (const signup of waiting) {
     if (await verifyPassword(password, signup.chosenPasswordHash)) return { id: signup.id };
@@ -91,8 +113,9 @@ export async function findOwnPendingSignup(
 }
 
 /**
- * Gives a waiting sign-up a new link: the previous one stops working, and the sign-up lives
- * another 24 hours from now. Returns the raw token, or null when it was confirmed meanwhile.
+ * Gives a waiting sign-up a new link: the previous one stops working. The sign-up still lapses when
+ * it would have (24 hours after it was made), so resending can't keep one alive to hold the
+ * address. Returns the raw token, or null when it was confirmed or lapsed meanwhile.
  */
 export async function renewPendingSignupLink(
   prisma: Pick<PrismaClient, "pendingSignup">,
@@ -101,8 +124,8 @@ export async function renewPendingSignupLink(
 ): Promise<string | null> {
   const rawToken = generateOpaqueToken(32);
   const { count } = await prisma.pendingSignup.updateMany({
-    where: { id, usedAt: null },
-    data: { tokenHash: hashToken(rawToken), expiresAt: new Date(now.getTime() + SIGNUP_LINK_TTL_MS) },
+    where: { id, usedAt: null, expiresAt: { gt: now } },
+    data: { tokenHash: hashToken(rawToken) },
   });
   return count === 1 ? rawToken : null;
 }

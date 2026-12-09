@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { RegisterRequestSchema, type RegisterRequest, type RegisterResponse } from "@qm/shared";
-import { createPendingSignup, reserveSignupEmail, sendSignupConfirmation } from "@/lib/auth/pendingSignup";
+import { sendSignupConfirmation, storePendingSignup } from "@/lib/auth/pendingSignup";
 import { hashPassword } from "@/lib/auth/password";
 import { PASSWORD_BREACHED_MESSAGE, isBreachedPassword } from "@/lib/auth/breachedPassword";
 import { apiError, parseJsonBody } from "@/lib/http";
@@ -74,13 +74,12 @@ async function register(data: RegisterRequest, ip: string): Promise<Response> {
     return apiError(409, "EMAIL_EXISTS", "An account with this email already exists");
   }
 
-  // Always stored, so its maker can ask for a link later (resend) even when no email goes out now.
+  // Hashed either way, so the answer takes about as long whether or not anything is stored.
   const chosenPasswordHash = await hashPassword(password);
-  const rawToken = await createPendingSignup(prisma, { ...data, chosenPasswordHash });
-  // Emailed within the per-(address, IP) and per-address caps; past them the answer is the same,
-  // so a stranger can't flood an inbox, can't use up the owner's emails from their own network,
-  // and can't learn that a cap was reached.
-  if (reserveSignupEmail(email, ip)) sendSignupConfirmation(email, rawToken, "[register]");
+  // Not stored (or emailed) when the address already has its few waiting sign-ups or this network
+  // has stored its hourly share; the answer is the same, so it shows neither.
+  const rawToken = await storePendingSignup(prisma, { ...data, chosenPasswordHash }, ip);
+  if (rawToken) sendSignupConfirmation(email, rawToken, "[register]");
 
   const response: RegisterResponse = {
     status: "VERIFICATION_SENT",
