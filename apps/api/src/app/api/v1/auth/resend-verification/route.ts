@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { ResendVerificationRequestSchema } from "@qm/shared";
-import { findOwnPendingSignup, renewPendingSignupLink, reserveSignupEmail, sendSignupConfirmation } from "@/lib/auth/pendingSignup";
+import { findOwnPendingSignup, renewPendingSignupLink, reserveResend, sendSignupConfirmation } from "@/lib/auth/pendingSignup";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { isUnacceptedInvite } from "@/lib/operators/operators";
 import { getPrisma } from "@/lib/prisma";
@@ -10,7 +10,8 @@ import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
  * QM-112: a new confirmation link for a sign-up still waiting for one (the "check your email"
  * screen's resend). Email and password pick out the caller's own sign-up, so nobody can send links
  * for someone else's. The answer is the same whatever happened: whether a sign-up matched, an
- * account exists, or a cap on confirmation emails (shared with sign-up) was reached.
+ * account exists, or the sign-up's own resend budget (3 an hour) is spent. Only someone with the
+ * sign-up's password can spend that budget, so strangers can't use it up.
  */
 export async function POST(request: Request) {
   const ip = getClientIp(request);
@@ -32,7 +33,7 @@ export async function POST(request: Request) {
       select: { id: true, role: true, deletedAt: true, pendingInviteAt: true },
     });
     const free = !account || isUnacceptedInvite(account);
-    if (free && reserveSignupEmail(email, ip)) {
+    if (free && reserveResend(signup.id)) {
       const rawToken = await renewPendingSignupLink(prisma, signup.id, now);
       if (rawToken) sendSignupConfirmation(email, rawToken, "[resend-verification]");
     }

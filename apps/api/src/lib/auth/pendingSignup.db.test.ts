@@ -10,7 +10,7 @@ import * as prismaModule from "@/lib/prisma";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { testDatabaseUrl } from "@/test/testDatabase";
 import { hashPassword } from "./password";
-import { confirmPendingSignup, createPendingSignup } from "./pendingSignup";
+import { confirmPendingSignup, createPendingSignup, findOwnPendingSignup, storePendingSignup } from "./pendingSignup";
 
 /**
  * QM-112: sign-up confirmation against a real Postgres: what two requests at the same moment do,
@@ -60,6 +60,16 @@ describe.skipIf(!url)("sign-up confirmation against Postgres (QM-112)", () => {
     resetRateLimiterForTests();
     process.env.WEB_APP_URL = "https://app.example.com";
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue(db);
+  });
+
+  it("stores at most 3 waiting sign-ups per address and finds the first-stored one among them", async () => {
+    const email = address("flooded");
+    const data = (hash: string) => ({ name: "Asha", email, chosenPasswordHash: hash, role: "USER" as const });
+    expect(await storePendingSignup(db, data(chosenPasswordHash), "198.51.100.7")).not.toBeNull();
+    const strangerHash = await hashPassword("Stranger-pass-1");
+    for (let i = 0; i < 4; i += 1) await storePendingSignup(db, data(strangerHash), `203.0.113.${i + 1}`);
+    expect(await db.pendingSignup.count({ where: { email } })).toBe(3);
+    expect(await findOwnPendingSignup(db, email, PASSWORD)).not.toBeNull();
   });
 
   it("creates one account when the same link is followed twice at once", async () => {

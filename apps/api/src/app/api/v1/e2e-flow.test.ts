@@ -320,6 +320,10 @@ function createInMemoryPrisma() {
         return row ? { ...row } : null;
       }),
       update: vi.fn(async ({ where, data }) => Object.assign(pendingSignups.find((p) => p.id === where.id)!, data)),
+      count: vi.fn(
+        async ({ where }) =>
+          pendingSignups.filter((p) => p.email === where.email && p.usedAt === null && p.expiresAt > where.expiresAt.gt).length,
+      ),
       updateMany: vi.fn(async ({ where, data }) => {
         const hit = pendingSignups.filter((p) => p.id === where.id && p.usedAt === null);
         hit.forEach((p) => Object.assign(p, data));
