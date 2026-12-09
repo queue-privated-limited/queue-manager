@@ -27,7 +27,8 @@ Full detail: `docs/03-devops/Production-Deployment.md` ("Monitoring and error tr
 
 1. **Watch.**
    - UptimeRobot checks the production API `/api/v1/health` every 5 min and `/api/v1/health/ready` every 15 min, emailing the owner.
-   - Sentry collects API and app errors, with readable stack traces through uploaded source maps.
+   - Sentry collects API errors (route handlers), with readable stack traces through uploaded source maps. The mobile and web app don't report to Sentry yet.
+   - The nightly backup pings its healthchecks.io check, if configured; a missed ping emails the owner.
    - After every release and every alert, check `/health` (commit), `/health/ready` and Sentry for new issues.
 2. **Respond to an incident.**
    - Confirm it from the outside (curl the health endpoints, Render events and logs, Sentry) before changing anything.
@@ -39,7 +40,7 @@ Full detail: `docs/03-devops/Production-Deployment.md` ("Monitoring and error tr
 4. **Monthly restore drill.**
    - Once a month, restore the latest backup into a throwaway local database, following the runbook. A backup that has never been restored isn't known to work.
    - Record the date, the backup used, the restore time and the result on a Jira issue.
-   - The next drill is due around 2027-01-09.
+   - The next drill is due a month after the last one: find the last drill's Jira issue (`twg` search for "restore drill") to get the date.
 5. **Secrets.** Rotate any secret that may have been exposed, then redeploy the running commit. Agents never read or print secret values, so the owner runs the rotation steps.
 
 ## Release Checklist

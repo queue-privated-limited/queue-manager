@@ -35,18 +35,19 @@ Where the `superpowers` plugin is installed (Claude Code, Antigravity), use its 
 | ADLC step | Superpowers skill |
 | :--- | :--- |
 | Design & spec | `brainstorming` (new behaviour), `writing-plans` (multi-step work) |
-| Implementation | `using-git-worktrees`, `test-driven-development`, `executing-plans`; `systematic-debugging` for any bug, failing test or red CI |
-| Parallel work (up to 4 issues) | `dispatching-parallel-agents`, `subagent-driven-development` |
+| Implementation | `using-git-worktrees`, `test-driven-development`, `executing-plans` or `subagent-driven-development` (tasks of one plan, one after another); `systematic-debugging` for any bug, failing test or red CI |
+| Parallel work (up to 4 independent issues) | `dispatching-parallel-agents`, one worktree and branch per issue |
 | Before claiming done | `verification-before-completion` (the full gate in §3) |
 | Review | `requesting-code-review` (an independent reviewer), `receiving-code-review` |
 | Finish | `finishing-a-development-branch` |
 
 These repository rules override the skills' defaults:
 - **Specs** go into the existing docs: `docs/01-product/` for UX and flows, an ADR in `docs/02-architecture/` for design decisions, and the Jira issue for threat models and acceptance criteria. Not `docs/superpowers/`.
-- **Plans** go in the PR description or the Jira issue. They aren't committed.
-- **Worktrees** live in `.claude/worktrees/`, which is git-ignored, and are removed once their PR merges.
+- **Plans** go in the PR description or the Jira issue. They aren't committed, so `writing-plans`' committed plan path doesn't apply. Its "commit often" advice is fine; the PR is squash-merged. Working files that `subagent-driven-development` and `executing-plans` write under `.superpowers/` stay uncommitted.
+- **Worktrees** live in `.claude/worktrees/`, which is git-ignored, and are removed once their PR merges. This is the declared preference, so `using-git-worktrees` needn't ask.
 - **Finishing a branch** always means push and open a PR. Never merge locally. The PR merges after CI is green and the independent review approves.
-- **Questions** from `brainstorming` go first to the docs and the Jira issue. Ask the owner only for product decisions.
+- **Design approval:** `brainstorming` waits for a human to approve the design. Here the design is approved by being written into the docs, ADR or Jira issue and passing the independent review. The owner decides only product questions and the gates in `docs/00-overview/ADLC-Workflow.md` §2. Questions go first to the docs and the Jira issue.
+- **Reviews inside a plan:** the per-task reviews of `subagent-driven-development` don't replace the independent PR review in §3.
 
 ---
 
