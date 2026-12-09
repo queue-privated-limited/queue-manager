@@ -146,7 +146,8 @@ describe("proxy: minimum app version (QM-116)", () => {
   });
 
   it("passes a current phone app, an unversioned app and the web app through", () => {
-    for (const headers of [phone("0.9.0"), {}, { Origin: WEB }]) {
+    const cases: Record<string, string>[] = [phone("0.9.0"), {}, { Origin: WEB }];
+    for (const headers of cases) {
       const res = proxy(request("/queue/my", headers));
       expect(res.status).toBe(200);
       expect(res.headers.get("x-middleware-next")).toBe("1");

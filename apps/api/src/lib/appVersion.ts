@@ -40,10 +40,11 @@ export function parseVersion(raw: string | null | undefined): Version | null {
 }
 
 export function isOlder(version: Version, than: Version): boolean {
-  for (let i = 0; i < 3; i++) {
-    if (version[i] !== than[i]) return version[i] < than[i];
-  }
-  return false;
+  const [major, minor, patch] = version;
+  const [minMajor, minMinor, minPatch] = than;
+  if (major !== minMajor) return major < minMajor;
+  if (minor !== minMinor) return minor < minMinor;
+  return patch < minPatch;
 }
 
 export interface AppVersionSettings {

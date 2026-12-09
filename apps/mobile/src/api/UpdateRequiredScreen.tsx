@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Linking, StyleSheet, Text, View } from "react-native";
+import { useEffect, useState } from "react";
+import { BackHandler, Linking, StyleSheet, Text, View } from "react-native";
 import * as Updates from "expo-updates";
 import { Button } from "../ui/components";
 import { colors, fonts, space, type } from "../ui/theme";
@@ -16,6 +16,12 @@ export const UPDATE_REQUIRED_TITLE = "Update required";
 export function UpdateRequiredScreen({ info }: { info: UpdateRequired }) {
   const [busy, setBusy] = useState(false);
   const [openFailed, setOpenFailed] = useState(false);
+
+  // Android's back button would otherwise pop the hidden screens underneath.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => true);
+    return () => sub.remove();
+  }, []);
 
   async function getLatest() {
     if (!info.updateUrl) return;
