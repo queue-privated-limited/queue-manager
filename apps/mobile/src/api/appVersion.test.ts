@@ -130,6 +130,50 @@ describe("withAppVersion", () => {
   });
 });
 
+// QM-118: at startup on the phone, the first 426s showed the screens' own errors instead of
+// "Update required". Every one of them reached the store only through a read of a copy of the body
+// (Response.clone()), which on the phone's fetch can fail or never finish; the failure was
+// swallowed, so the store stayed empty until some later 426 happened to read fine.
+describe("a 426 at startup, before anything subscribes (QM-118)", () => {
+  /** A 426 as the phone's fetch can hand it over: status and headers, but a body that can't be read. */
+  const unreadable426 = (body: "rejects" | "never") => {
+    const read = () => (body === "rejects" ? Promise.reject(new TypeError("body stream errored")) : new Promise<never>(() => undefined));
+    const res = {
+      status: 426,
+      ok: false,
+      headers: new Headers({ "Content-Type": "application/json", "X-App-Update-Url": "https://example.com/app" }),
+      json: read,
+      text: read,
+      clone: () => res,
+    };
+    return res as unknown as Response;
+  };
+
+  for (const body of ["rejects", "never"] as const) {
+    it(`shows Update required to a screen that subscribes afterwards, when the body read ${body === "rejects" ? "fails" : "never finishes"}`, async () => {
+      const store = createUpdateRequiredStore();
+      const apiFetch = createApiFetch({
+        fetchImpl: withAppVersion(async () => unreadable426(body), { headers: null, onUpdateRequired: store.set }),
+        retryDelayMs: 0,
+        readTimeoutMs: 1_000,
+      });
+
+      // The queue screen's first load, before the root layout has subscribed.
+      const res = await Promise.race([
+        apiFetch("https://api.example/queue/my"),
+        new Promise<"stuck">((resolve) => setTimeout(() => resolve("stuck"), 200)),
+      ]);
+      expect(res).not.toBe("stuck");
+      expect((res as Response).status).toBe(426);
+
+      // The root layout subscribes now and reads the store's current value on mount.
+      const listener = vi.fn();
+      store.subscribe(listener);
+      expect(store.get()).toEqual({ updateUrl: "https://example.com/app" });
+    });
+  }
+});
+
 describe("tryAgain", () => {
   const updates = (over: Partial<OverTheAirUpdates> = {}): OverTheAirUpdates => ({
     isEnabled: true,
