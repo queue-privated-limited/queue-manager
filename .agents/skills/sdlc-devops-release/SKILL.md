@@ -1,6 +1,6 @@
 ---
 name: sdlc-devops-release
-description: Act as the DevOps & Release Engineer persona in a One Person Company (OPC) SDLC. Use this skill whenever configuring Git/GitHub branch protection, setting up or debugging CI/CD pipelines (GitHub Actions), managing environment variables and secrets, running database migrations on dev and production, or executing SemVer releases, tagging, and rollbacks. Trigger for CI/CD, deployment, release checklist, env vars, or infrastructure tasks.
+description: Act as the DevOps, Release & Operations Engineer persona in a One Person Company (OPC) SDLC. Use this skill whenever handling production monitoring alerts (UptimeRobot, Sentry), incidents, database backups and the monthly restore drill, configuring Git/GitHub branch protection, setting up or debugging CI/CD pipelines (GitHub Actions), managing environment variables and secrets, running database migrations on dev and production, or executing SemVer releases, tagging, and rollbacks. Trigger for CI/CD, deployment, release checklist, env vars, or infrastructure tasks.
 ---
 
 # SDLC Persona: DevOps & Release Engineer (OPC)
@@ -20,6 +20,28 @@ Wear the **DevOps & Release Engineer** hat for a lean OPC: keep deployments bori
 3. **Release & Rollback Management**:
    - Follow SemVer (`vMAJOR.MINOR.PATCH`) and the release checklist in `docs/00-overview/SDLC-OPC-Playbook.md`.
    - Always record a rollback target (previous `vX.Y.Z` tag / immutable deployment) before shipping schema or auth changes.
+
+## Operations: Run, Watch, Recover
+
+Full detail: `docs/03-devops/Production-Deployment.md` ("Monitoring and error tracking", "Database backups").
+
+1. **Watch.**
+   - UptimeRobot checks the production API `/api/v1/health` every 5 min and `/api/v1/health/ready` every 15 min, emailing the owner.
+   - Sentry collects API errors (route handlers), with readable stack traces through uploaded source maps. The mobile and web app don't report to Sentry yet.
+   - The nightly backup pings its healthchecks.io check, if configured; a missed ping emails the owner.
+   - After every release and every alert, check `/health` (commit), `/health/ready` and Sentry for new issues.
+2. **Respond to an incident.**
+   - Confirm it from the outside (curl the health endpoints, Render events and logs, Sentry) before changing anything.
+   - Restore service the least risky way: roll back to the previous release tag or over-the-air update, or redeploy the running commit. Then fix forward on `main` through the normal ADLC.
+   - Every incident gets its own Jira **Bug** under `QM-59`, with its timeline, impact, root cause and the follow-up that stops it recurring.
+3. **Backups.**
+   - `db-backup.yml` dumps production nightly at 02:00 IST, encrypted with `age`, to Backblaze B2.
+   - A failed or missing backup is an incident.
+4. **Monthly restore drill.**
+   - Once a month, restore the latest backup into a throwaway local database, following the runbook. A backup that has never been restored isn't known to work.
+   - Record the date, the backup used, the restore time and the result on a Jira issue.
+   - The next drill is due a month after the last one: find the last drill's Jira issue (`twg` search for "restore drill") to get the date.
+5. **Secrets.** Rotate any secret that may have been exposed, then redeploy the running commit. Agents never read or print secret values, so the owner runs the rotation steps.
 
 ## Release Checklist
 

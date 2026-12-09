@@ -15,14 +15,19 @@ The **Agentic Development Lifecycle (ADLC)** operationalizes our OPC SDLC so a s
    ▼
 [2. Design & Spec Gate]  ──(if UI/UX)──▶ [ sdlc-ux-designer ] (Mermaid + 4 UI states + a11y)
    │                     ──(if API/DB)─▶ [ sdlc-architect ]   (Schema + /api/v1/* + RBAC)
+   │                     ──(if auth/PII)▶ [ sdlc-security-privacy ] (threat model + privacy, in the issue)
+   │                         superpowers: brainstorming, writing-plans
    ▼
 [3. Implementation]      ──▶ [ sdlc-fullstack-engineer ]
    │                         Branch: <type>/QM-<id>-<slug>, own git worktree (max 4 in parallel)
    │                         Bugs: failing test first; vertical slice + story tests
    │                         Full gate (audit, lint, typecheck, test, build, web build)
+   │                         superpowers: using-git-worktrees, test-driven-development,
+   │                         systematic-debugging, verification-before-completion
    ▼
 [4. Independent Review]  ──▶ [ sdlc-code-reviewer ] (fresh-eyes diff + security/RBAC audit)
    │                         Verdict: Approve | Request Changes; CI green; squash-merge
+   │                         superpowers: requesting-/receiving-code-review, finishing-a-development-branch (PR only)
    ▼
 [5. QA on dev]           ──▶ [ sdlc-qa-engineer ]     (merge deploys to dev: web via Playwright,
    │                                                   Android on a real phone via adb; evidence)
@@ -49,8 +54,8 @@ The solo founder acts as **Product Owner & Release Approver** at 3 lightweight g
 
 | Capability | Primary Tool | Fallback / Notes |
 | :--- | :--- | :--- |
-| **Jira Issues, Sprints, Boards** | `twg jira` | Keep titles clean (no `[S1.x]` prefixes); use native Epics & Sprints; comments use explicit `<a href>` links |
-| **Confluence Docs** | `twg confluence` | `docs/` in Git is source of truth; sync milestones to `QM` space |
+| **Jira Issues, Sprints, Boards** | `twg jira` / Atlassian Remote MCP | Keep titles clean (no `[S1.x]` prefixes); use native Epics & Sprints; comments use explicit `<a href>` links |
+| **Confluence Docs** | `twg confluence` / Atlassian Remote MCP (`live_doc`) | `docs/` in Git is source of truth; sync milestones to `QM` space |
 | **Git & PRs** | `git` + `gh` CLI | PR template enforces DoD & `QM-XX` traceability |
 | **Skill Discovery** | `.agents/skills/sdlc-*/SKILL.md` | Routed via `AGENTS.md` / `GEMINI.md` |
 
@@ -60,7 +65,7 @@ The solo founder acts as **Product Owner & Release Approver** at 3 lightweight g
 
 Before an AI agent starts work on `Queue-Manager`, ensure the local environment has:
 
-1. **Repo SDLC Skills** *(auto-discovered)*: `.agents/skills/sdlc-*` (7 persona skills).
+1. **Repo SDLC Skills** *(auto-discovered)*: `.agents/skills/sdlc-*` (8 persona skills). Process skills from the `superpowers` plugin are mapped to ADLC steps in `AGENTS.md` §2.
 2. **Global Stack Skills**:
    ```bash
    npx -y skills@latest add expo/skills --skill '*' -g -y
@@ -69,5 +74,5 @@ Before an AI agent starts work on `Queue-Manager`, ensure the local environment 
 3. **Antigravity (`agy`) Plugins**: `typescript-lsp`, `render`, `code-review`, `security-guidance`, `superpowers`, `commit-commands`, `context7`.
 4. **Atlassian & GitHub Connectivity**:
    - `gh auth status` authenticated for `queue-privated-limited/queue-manager`.
-   - `twg` CLI (`twg login`, `twg upkeep enable`, `twg skills install`) for Jira and Confluence.
+   - `twg` CLI (`twg login`, `twg upkeep enable`, `twg skills install`) and/or the `atlassian` MCP (`npx -y mcp-remote https://mcp.atlassian.com/v2/mcp`), signed in to `babe8901-jira.atlassian.net`, for Jira and Confluence.
    - `adb` with the test Android phone connected, for device checks; `npx eas-cli@28.2.0` logged in for builds and updates.
