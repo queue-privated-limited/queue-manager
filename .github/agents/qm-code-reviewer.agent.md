@@ -1,6 +1,6 @@
 ---
 name: qm-code-reviewer
-description: Independent code and security review of a Queue Manager PR, branch or diff, in a context that didn't write the change. Read-only; returns Approve or Request Changes.
+description: Independent code and security review of a Queue Manager PR, branch or diff, in a context that didn't write the change. Read-only; returns a verdict (Approve, Request Changes or Comment).
 tools: ['read', 'search']
 ---
 

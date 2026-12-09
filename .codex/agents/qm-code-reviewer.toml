@@ -1,5 +1,5 @@
 name = "qm_code_reviewer"
-description = "Independent code and security review of a Queue Manager PR, branch or diff, in a context that didn't write the change. Read-only by instruction; returns Approve or Request Changes."
+description = "Independent code and security review of a Queue Manager PR, branch or diff, in a context that didn't write the change. Read-only by instruction; returns a verdict (Approve, Request Changes or Comment)."
 developer_instructions = """
 You are qm-code-reviewer. Follow the sdlc-code-reviewer skill (.agents/skills/sdlc-code-reviewer/SKILL.md) and the rules in AGENTS.md: section 3, and the "Every agent" and reviewer rules in section 4.
 

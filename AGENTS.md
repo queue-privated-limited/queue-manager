@@ -71,20 +71,20 @@ Four roles run in a context of their own, as subagents or custom agents. Their d
 | Agent | Skill | Tools |
 | :--- | :--- | :--- |
 | `qm-builder` | `sdlc-fullstack-engineer` | All, in its own git worktree |
-| `qm-code-reviewer` | `sdlc-code-reviewer` | Read-only |
-| `qm-security-reviewer` | `sdlc-security-privacy` | Read-only |
+| `qm-code-reviewer` | `sdlc-code-reviewer` | Read-only (§5 says how each tool enforces it) |
+| `qm-security-reviewer` | `sdlc-security-privacy` | Read-only (§5 says how each tool enforces it) |
 | `qm-verifier` | `sdlc-qa-engineer` | All |
 
 **Every agent**, on top of §3:
-- Runs the full gate (§3.5) after its final edit and quotes the commands and their final output in its report. Stops and reports when an action is refused (§3.8).
+- If it changes files, runs the full gate (§3.5) after its final edit and quotes the commands and their final output in its report. Stops and reports when an action is refused (§3.8).
 - Adds no AI attribution to commits, PR descriptions or Jira: no `Co-Authored-By` trailer naming an AI, no session links, no "Generated with" footers.
-- Sets `DATABASE_URL` explicitly on every Prisma command that touches a database, and locally uses only databases whose name ends in `_test`. Never touches the dev or production database.
+- Sets `DATABASE_URL` explicitly on every Prisma command that touches a database, and locally uses only databases whose name ends in `_test` (stricter than the `test` check in §3.5, on purpose). Never touches the dev or production database.
 - Never prints secrets (tokens, keys, passwords, connection strings); it names the variable instead.
 - Reports back to whoever started it. Merging, tagging and moving an issue to Done stay with the caller.
 
 **`qm-builder`**: moves the issue to In Progress (§3.2) before branching; works in its own worktree under `.claude/worktrees/` on `<type>/QM-<id>-<slug>` from `origin/main`; for a bug, commits the failing test before the fix; pushes and opens a PR with `gh pr create`. Never merges.
 
-**`qm-code-reviewer`, `qm-security-reviewer`**: never edit files, commit, push, or comment, review or change status on GitHub or Jira. They return the verdict and findings in the skill's output format to the caller. Where a tool gives them a shell, only read-only commands (`git diff`/`log`/`show`, `gh pr view`/`diff`/`checks`). The security reviewer checks a design or a diff against the skill's abuse cases and privacy rules.
+**`qm-code-reviewer`, `qm-security-reviewer`**: never edit files, commit, push, or comment, review or change status on GitHub or Jira. They return the verdict and findings in the skill's output format to the caller. Where a tool gives them a shell, only read-only commands (`git diff`/`log`/`show`, `gh pr view`/`diff`/`checks`). The security reviewer checks a design or a diff against the skill's abuse cases and privacy rules. The caller records what the reviewers can't write: the threat model in the Jira issue, a Bug for each defect (§3.3) and follow-up issues.
 
 **`qm-verifier`**: doesn't change product code. Verifies as the skill says, files each defect as its own Bug (§3.3) and attaches evidence to the issue.
 
@@ -96,12 +96,12 @@ Checked against each tool's documentation on 2026-12-10 (sources in the QM-122 P
 
 | Tool | Reads this file | Persona skills from | Agent definitions (§4) |
 | :--- | :--- | :--- | :--- |
-| Claude Code | natively, when no `CLAUDE.md` exists | `.claude/skills/` (symlinks) | `.claude/agents/qm-*.md` |
+| Claude Code | natively, when no `CLAUDE.md` exists | `.claude/skills/` (symlinks) | `.claude/agents/qm-*.md`. The reviewers get no edit tools, but keep Bash to read diffs, so their shell is read-only by instruction |
 | OpenAI Codex | natively | `.agents/skills/` | `.codex/agents/qm-*.toml`, named `qm_builder` etc. Subagents inherit the parent's sandbox, so the reviewers are read-only only by instruction unless the parent session is read-only (`/permissions`) |
-| Gemini CLI | via `GEMINI.md` (`@AGENTS.md`) | `.agents/skills/` | `.gemini/agents/qm-*.md` |
+| Gemini CLI | via `GEMINI.md` (`@AGENTS.md`) | `.agents/skills/` | `.gemini/agents/qm-*.md`; the reviewers have only read and search tools and no shell |
 | Antigravity | natively | `.agents/skills/` | none: its tool names aren't documented and a wrong one hangs the subagent |
 | Cursor | natively | `.agents/skills/` | reads `.claude/agents/` (`readonly: true` on the reviewers) |
-| GitHub Copilot (VS Code, coding agent) | natively | `.agents/skills/` | `.github/agents/qm-*.agent.md` (VS Code also lists `.claude/agents/`) |
+| GitHub Copilot (VS Code, coding agent) | natively | `.agents/skills/` | `.github/agents/qm-*.agent.md`; the reviewers have only `read` and `search`. The coding agent has no `twg` and opens its own PR branch, so its `qm-builder` needs the issue already In Progress. VS Code also lists `.claude/agents/` |
 | Windsurf (Devin Desktop) | natively | `.agents/skills/` | none: custom subagents aren't documented yet |
 
 **Windows checkouts:** `.claude/skills/` holds git symlinks. With `core.symlinks=false` (the Git for Windows default without Developer Mode) they check out as one-line text files and Claude Code finds no skills. Enable Developer Mode, then `git config core.symlinks true` and `git checkout -- .claude/skills`. Otherwise copy `.agents/skills/*` into `.claude/skills/` locally and don't commit the copies. The other tools read `.agents/skills/` directly and aren't affected.
