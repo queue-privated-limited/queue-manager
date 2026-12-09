@@ -57,3 +57,27 @@ Queue-Manager/
 - **Auth & RBAC**: JWT Bearer auth supporting `SERVICE_PROVIDER`, `OPERATOR`, `USER` roles
 - **Real-Time & Notifications**: SSE / Smart Polling + Expo Push / SMS / WhatsApp (`NotificationProvider`)
 - **Hosting & CI**: GitHub Actions + Vercel/Railway + Expo EAS Build
+
+## Local Development
+
+```bash
+npm install
+npm run build --workspace=@qm/shared
+npm run db:generate --workspace=@qm/api   # needs no database and no DATABASE_URL
+```
+
+**Set `DATABASE_URL` before any Prisma command that touches a database** (`db:migrate`, `db:deploy`, `db:seed`, `prisma migrate reset`, `prisma db push`, `prisma studio`). Put it in `apps/api/.env` (copy the line from `.env.example`) or set it in the shell for that one command. There is no default database: without it these commands stop with `DATABASE_URL is not set` and touch nothing (`QM-117`). Check which database it names before running `migrate reset`, which wipes it.
+
+```bash
+cp .env.example apps/api/.env             # then edit DATABASE_URL to the database you mean
+npm run db:deploy --workspace=@qm/api     # apply the migrations in this checkout
+# or, for one command only:
+DATABASE_URL="postgresql://postgres:postgres@localhost:5432/queue_manager?schema=public" npm run db:deploy --workspace=@qm/api
+```
+
+### A local database that has a migration from an unmerged branch
+
+Prisma 7 doesn't flag it: `prisma migrate status` and `migrate deploy` say the database is up to date even though it has a migration this checkout doesn't, and the database keeps that branch's tables and columns. To see it, compare `SELECT migration_name FROM "_prisma_migrations" ORDER BY migration_name;` with the folders in `apps/api/prisma/migrations`. Two ways back to the migrations on `main`:
+
+- **Start over (loses the local data):** from `apps/api`, with `DATABASE_URL` naming that local database, run `npx prisma migrate reset`. It drops the database, applies the migrations in this checkout and runs the seed (set `SEED_DEMO_PASSWORD`).
+- **Keep the data:** undo what that migration did by hand (its `migration.sql` on the other branch says what it created or changed), then remove its row so Prisma forgets it: from `apps/api`, `echo "DELETE FROM \"_prisma_migrations\" WHERE migration_name = '<folder name of the migration>';" | npx prisma db execute --stdin` (it uses the same `DATABASE_URL`). Then run `npm run db:deploy --workspace=@qm/api`. If that branch merges later, its migration applies again normally.
