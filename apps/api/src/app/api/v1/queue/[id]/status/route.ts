@@ -5,10 +5,10 @@ import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { getLocationQueueDate } from "@/lib/queue/date";
-import { checkDeskTransition, isDeskReversal } from "@/lib/queue/transitions";
+import { checkDeskTransition, isDeskCall, isDeskReversal } from "@/lib/queue/transitions";
 import { ACTIVE_QUEUE_STATUSES } from "@/lib/queue/token";
 import { publishQueueUpdate } from "@/lib/queue/events";
-import { notifyTurnApproachingAfterResponse } from "@/lib/notifications/after-response";
+import { notifyCalledAfterResponse, notifyTurnApproachingAfterResponse } from "@/lib/notifications/after-response";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 interface RouteContext {
@@ -99,6 +99,9 @@ export async function PATCH(request: Request, context: RouteContext) {
   const nextCompletedAt =
     nextStatus === "COMPLETED" ? new Date() : existing.status === "COMPLETED" ? null : existing.completedAt;
   const reversal = isDeskReversal(existing.status, body.data.status);
+  // QM-68: Start on a waiting ticket is a call; it gets its own time, so the visitor is signalled
+  // once per call. The atomic claim below decides which request made it.
+  const calledAt = isDeskCall(existing.status, nextStatus) ? new Date() : null;
   // Reactivating a finished entry could give a visitor two live tickets (they may have rejoined).
   const reactivating =
     !ACTIVE_QUEUE_STATUSES.includes(existing.status) && ACTIVE_QUEUE_STATUSES.includes(nextStatus);
@@ -164,6 +167,7 @@ export async function PATCH(request: Request, context: RouteContext) {
         status: nextStatus,
         notes: nextNotes,
         completedAt: nextCompletedAt,
+        ...(calledAt ? { calledAt } : {}),
         ...(tokenNumber !== undefined ? { tokenNumber, notifiedAt: null } : {}),
       },
     });
@@ -211,6 +215,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     updated.locationId,
     updated.queueDate,
   );
+  if (calledAt) notifyCalledAfterResponse(prisma, updated.id, calledAt);
 
   return NextResponse.json(
     {

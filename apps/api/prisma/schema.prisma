@@ -46,6 +46,12 @@ enum NotificationStatus {
   FAILED
 }
 
+/// What a notification is about (QM-68): the turn is near, or the desk is calling the ticket now.
+enum NotificationKind {
+  APPROACHING
+  CALLED
+}
+
 model Organization {
   id        String    @id @default(cuid())
   name      String
@@ -171,6 +177,9 @@ model QueueEntry {
   status         QueueStatus     @default(WAITING)
   notes          String?
   notifiedAt     DateTime?
+  /// When the desk last called this ticket (WAITING/NOTIFIED -> IN_PROGRESS), QM-68. Each call sets
+  /// a new time, so the app signals once per call; undoing a call leaves it until the next call.
+  calledAt       DateTime?
   completedAt    DateTime?
   anonymizedAt   DateTime?
   createdAt      DateTime        @default(now())
@@ -187,7 +196,8 @@ model NotificationLog {
   queueEntryId      String
   queueEntry        QueueEntry          @relation(fields: [queueEntryId], references: [id], onDelete: Cascade)
   channel           NotificationChannel
-  status            NotificationStatus  @default(PENDING)
+  kind              NotificationKind    @default(APPROACHING)
+  status           NotificationStatus  @default(PENDING)
   providerMessageId String?
   errorMessage      String?
   createdAt         DateTime            @default(now())

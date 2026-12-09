@@ -7,7 +7,7 @@ import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { getLocationQueueDate } from "@/lib/queue/date";
 import { expireStaleEntries } from "@/lib/queue/expire";
 import { publishQueueUpdate } from "@/lib/queue/events";
-import { notifyTurnApproachingAfterResponse } from "@/lib/notifications/after-response";
+import { notifyCalledAfterResponse, notifyTurnApproachingAfterResponse } from "@/lib/notifications/after-response";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export async function POST(request: Request) {
@@ -33,6 +33,7 @@ export async function POST(request: Request) {
 
   await expireStaleEntries(prisma, access.location); // QM-62
   const queueDate = getLocationQueueDate(access.location.timezone);
+  const calledAt = new Date();
 
   const called = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`
@@ -63,7 +64,8 @@ export async function POST(request: Request) {
         id: nextEntry.id,
         status: { in: ["WAITING", "NOTIFIED"] },
       },
-      data: { status: "IN_PROGRESS" },
+      // QM-68: each call gets its own time, so the visitor is signalled once per call.
+      data: { status: "IN_PROGRESS", calledAt },
     });
 
     if (claimed.count === 0) {
@@ -121,6 +123,8 @@ export async function POST(request: Request) {
     entry.locationId,
     entry.queueDate,
   );
+  // Only this request's claim made the call, so "it's your turn" goes out once for it (QM-68).
+  notifyCalledAfterResponse(prisma, entry.id, calledAt);
 
   return NextResponse.json(
     {

@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  buildTurnMessage,
   defaultNotificationProviders,
   type NotificationPayload,
 } from "./providers";
 
 const samplePayload: NotificationPayload = {
+  kind: "APPROACHING",
   queueEntryId: "qe_1",
   locationName: "OPD Counter 1",
   patientName: "Rohit",
@@ -30,6 +32,13 @@ describe("defaultNotificationProviders", () => {
 
   afterEach(() => {
     process.env = origEnv;
+  });
+
+  it("words the called message as your turn now, and the approaching one by places ahead (QM-68)", () => {
+    expect(buildTurnMessage(samplePayload)).toContain("is approaching (1 ahead)");
+    expect(buildTurnMessage({ ...samplePayload, kind: "CALLED", positionAhead: 0 })).toBe(
+      "Hi Rohit, it's your turn: token #4 at OPD Counter 1 is being called. Please go to the counter now.",
+    );
   });
 
   it("returns dev-* message IDs in non-production when credentials are absent", async () => {

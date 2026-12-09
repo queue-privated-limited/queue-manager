@@ -1,4 +1,8 @@
+/** The turn is near ("2 ahead"), or the desk is calling the ticket now (QM-68). */
+export type NotificationKind = "APPROACHING" | "CALLED";
+
 export interface NotificationPayload {
+  kind: NotificationKind;
   queueEntryId: string;
   locationName: string;
   patientName: string;
@@ -20,7 +24,10 @@ export interface NotificationProviders {
   sendWhatsApp: (payload: NotificationPayload) => Promise<ProviderDeliveryResult>;
 }
 
-function buildTurnMessage(payload: NotificationPayload): string {
+export function buildTurnMessage(payload: NotificationPayload): string {
+  if (payload.kind === "CALLED") {
+    return `Hi ${payload.patientName}, it's your turn: token #${payload.tokenNumber} at ${payload.locationName} is being called. Please go to the counter now.`;
+  }
   if (payload.positionAhead === 0) {
     return `Hi ${payload.patientName}, your token #${payload.tokenNumber} at ${payload.locationName} is next! Please proceed to the counter.`;
   }
@@ -104,7 +111,10 @@ export const defaultNotificationProviders: NotificationProviders = {
       },
       body: JSON.stringify({
         userId: payload.userId,
-        title: `Token #${payload.tokenNumber} approaching`,
+        title:
+          payload.kind === "CALLED"
+            ? `Token #${payload.tokenNumber}: it's your turn`
+            : `Token #${payload.tokenNumber} approaching`,
         body: buildTurnMessage(payload),
       }),
       signal: AbortSignal.timeout(5000),

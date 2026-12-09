@@ -62,6 +62,7 @@ export async function GET(request: Request) {
         positionAhead,
         smsConsent: entry.smsConsent,
         notifiedAt: entry.notifiedAt?.toISOString() ?? null,
+        calledAt: entry.calledAt?.toISOString() ?? null,
         createdAt: entry.createdAt.toISOString(),
         updatedAt: entry.updatedAt.toISOString(),
       };

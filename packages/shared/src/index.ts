@@ -380,6 +380,8 @@ export const QueueEntryDtoSchema = z.object({
   smsConsent: z.boolean().optional(),
   notes: z.string().nullable().optional(),
   notifiedAt: z.string().datetime().nullable().optional(),
+  /** When the desk last called this ticket; a new value is a new call (QM-68). Only on /queue/my. */
+  calledAt: z.string().datetime().nullable().optional(),
   completedAt: z.string().datetime().nullable().optional(),
   createdAt: z.string().datetime(),
   /** Last status change; orders visits by when they ended (QM-63). Only on /queue/my. */
@@ -437,10 +439,15 @@ export type NotificationChannelDto = z.infer<typeof NotificationChannelSchema>;
 export const NotificationStatusSchema = z.enum(["PENDING", "SENT", "FAILED"]);
 export type NotificationStatusDto = z.infer<typeof NotificationStatusSchema>;
 
+/** The turn is near ("2 ahead"), or the desk is calling the ticket now (QM-68). */
+export const NotificationKindSchema = z.enum(["APPROACHING", "CALLED"]);
+export type NotificationKindDto = z.infer<typeof NotificationKindSchema>;
+
 export const NotificationLogDtoSchema = z.object({
   id: z.string(),
   queueEntryId: z.string(),
   channel: NotificationChannelSchema,
+  kind: NotificationKindSchema,
   status: NotificationStatusSchema,
   providerMessageId: z.string().nullable(),
   errorMessage: z.string().nullable(),

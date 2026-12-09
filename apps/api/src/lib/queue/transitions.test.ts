@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { BRING_BACK_WINDOW_MS, checkDeskTransition, isDeskReversal, UNDO_COMPLETE_WINDOW_MS } from "./transitions";
+import { BRING_BACK_WINDOW_MS, checkDeskTransition, isDeskCall, isDeskReversal, UNDO_COMPLETE_WINDOW_MS } from "./transitions";
+
+// QM-68: only a Start on a waiting ticket calls the visitor and signals them.
+describe("isDeskCall", () => {
+  it("is a call from WAITING or NOTIFIED to IN_PROGRESS", () => {
+    expect(isDeskCall("WAITING", "IN_PROGRESS")).toBe(true);
+    expect(isDeskCall("NOTIFIED", "IN_PROGRESS")).toBe(true);
+  });
+
+  it("is not a call when reopening a visit or undoing a no-show, or for any other move", () => {
+    expect(isDeskCall("COMPLETED", "IN_PROGRESS")).toBe(false);
+    expect(isDeskCall("NO_SHOW", "IN_PROGRESS")).toBe(false);
+    expect(isDeskCall("IN_PROGRESS", "WAITING")).toBe(false);
+    expect(isDeskCall("WAITING", "NO_SHOW")).toBe(false);
+  });
+});
 
 const today = new Date("2026-12-07T00:00:00.000Z");
 const yesterday = new Date("2026-12-06T00:00:00.000Z");

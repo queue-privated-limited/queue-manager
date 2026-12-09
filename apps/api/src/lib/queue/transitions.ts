@@ -36,6 +36,14 @@ export function isDeskReversal(from: QueueStatus, to: DeskTargetStatus): boolean
   return REVERSALS.has(`${from}>${to}`);
 }
 
+/**
+ * A move that calls the visitor (QM-68): Start on a waiting ticket. Reopening a completed visit or
+ * undoing a no-show also lands on IN_PROGRESS, but the visitor is already at the counter then.
+ */
+export function isDeskCall(from: QueueStatus, to: QueueStatus): boolean {
+  return to === "IN_PROGRESS" && (from === "WAITING" || from === "NOTIFIED");
+}
+
 export type DeskTransitionCheck =
   | { ok: true }
   | { ok: false; code: "INVALID_TRANSITION" | "NOT_TODAY" | "UNDO_WINDOW_PASSED" | "BRING_BACK_WINDOW_PASSED" };

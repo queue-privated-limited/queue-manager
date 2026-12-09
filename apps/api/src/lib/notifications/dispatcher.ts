@@ -3,6 +3,7 @@ import { publishQueueUpdate } from "@/lib/queue/events";
 import { ACTIVE_QUEUE_STATUSES } from "@/lib/queue/token";
 import {
   defaultNotificationProviders,
+  type NotificationKind,
   type NotificationPayload,
   type NotificationProviders,
   type ProviderDeliveryResult,
@@ -89,6 +90,7 @@ export async function dispatchTurnApproachingNotifications(
       notifiedIds.push(entry.id);
 
       const payload: NotificationPayload = {
+        kind: "APPROACHING",
         queueEntryId: entry.id,
         locationName: location.name,
         patientName: entry.patientName,
@@ -98,25 +100,10 @@ export async function dispatchTurnApproachingNotifications(
         userId: entry.userId,
       };
 
-      const channels: Channel[] = [];
-
-      if (entry.userId) {
-        channels.push({
-          channel: "PUSH",
-          send: () => providers.sendPush(payload),
-        });
-      }
-
-      // A walk-in without a phone is stored with "" (QM-65): never text an empty number.
-      if (entry.smsConsent && entry.phoneNumber) {
-        channels.push(
-          { channel: "SMS", send: () => providers.sendSms(payload) },
-          { channel: "WHATSAPP", send: () => providers.sendWhatsApp(payload) },
-        );
-      }
+      const channels = alertChannels(entry, payload, providers);
 
       deliveries.push(async () => {
-        await settleAll(channels.map((item) => sendAndLog(prisma, entry.id, item)));
+        await settleAll(channels.map((item) => sendAndLog(prisma, entry.id, "APPROACHING", item)));
         await prisma.auditLog.create({
           data: {
             actorId: null,
@@ -150,13 +137,112 @@ export async function dispatchTurnApproachingNotifications(
   };
 }
 
+export interface CalledDispatchSummary {
+  /** The channels tried; empty when the call was undone first or the ticket has none. */
+  channels: NotificationChannel[];
+}
+
+/**
+ * The second message, "it's your turn" (QM-68), for the call made at `calledAt`. Run once per
+ * call: only the request whose atomic claim moved the ticket to IN_PROGRESS (call-next, or Start
+ * at the desk) schedules it, the same claim that keeps two desks from calling one ticket. A call
+ * undone or superseded before this runs no longer matches `calledAt`, so nothing goes out for it.
+ *
+ * Push goes to the ticket's own account; SMS and WhatsApp only to the number stored on the ticket,
+ * and only if its holder agreed to alerts when joining. Nobody else's number is ever looked up.
+ */
+export async function dispatchCalledNotification(
+  prisma: PrismaClient,
+  queueEntryId: string,
+  calledAt: Date,
+  providers: NotificationProviders = defaultNotificationProviders,
+): Promise<CalledDispatchSummary> {
+  const entry = await prisma.queueEntry.findUnique({
+    where: { id: queueEntryId },
+    select: {
+      id: true,
+      userId: true,
+      patientName: true,
+      phoneNumber: true,
+      smsConsent: true,
+      tokenNumber: true,
+      status: true,
+      calledAt: true,
+      locationId: true,
+      location: { select: { name: true } },
+    },
+  });
+  if (!entry || entry.status !== "IN_PROGRESS" || entry.calledAt?.getTime() !== calledAt.getTime()) {
+    return { channels: [] };
+  }
+
+  const payload: NotificationPayload = {
+    kind: "CALLED",
+    queueEntryId: entry.id,
+    locationName: entry.location.name,
+    patientName: entry.patientName,
+    tokenNumber: entry.tokenNumber,
+    positionAhead: 0,
+    phoneNumber: entry.phoneNumber,
+    userId: entry.userId,
+  };
+  const channels = alertChannels(entry, payload, providers);
+  if (channels.length === 0) return { channels: [] };
+
+  await settleAll(channels.map((item) => sendAndLog(prisma, entry.id, "CALLED", item)));
+  await prisma.auditLog.create({
+    data: {
+      actorId: null,
+      action: "QUEUE_CALL_NOTIFIED",
+      entityType: "QueueEntry",
+      entityId: entry.id,
+      metadata: {
+        locationId: entry.locationId,
+        calledAt: calledAt.toISOString(),
+        channels: channels.map((c) => c.channel),
+      },
+    },
+  });
+  return { channels: channels.map((c) => c.channel) };
+}
+
 interface Channel {
   channel: NotificationChannel;
   send: () => Promise<ProviderDeliveryResult>;
 }
 
+/** Push to the ticket's own account; SMS and WhatsApp to its own number, only with consent. */
+function alertChannels(
+  entry: { userId: string | null; smsConsent: boolean; phoneNumber: string },
+  payload: NotificationPayload,
+  providers: NotificationProviders,
+): Channel[] {
+  const channels: Channel[] = [];
+
+  if (entry.userId) {
+    channels.push({
+      channel: "PUSH",
+      send: () => providers.sendPush(payload),
+    });
+  }
+
+  // A walk-in without a phone is stored with "" (QM-65): never text an empty number.
+  if (entry.smsConsent && entry.phoneNumber) {
+    channels.push(
+      { channel: "SMS", send: () => providers.sendSms(payload) },
+      { channel: "WHATSAPP", send: () => providers.sendWhatsApp(payload) },
+    );
+  }
+  return channels;
+}
+
 /** Sends one channel and records the outcome. A provider that throws is logged as FAILED. */
-async function sendAndLog(prisma: PrismaClient, queueEntryId: string, item: Channel): Promise<void> {
+async function sendAndLog(
+  prisma: PrismaClient,
+  queueEntryId: string,
+  kind: NotificationKind,
+  item: Channel,
+): Promise<void> {
   let result: ProviderDeliveryResult;
   try {
     result = await item.send();
@@ -170,6 +256,7 @@ async function sendAndLog(prisma: PrismaClient, queueEntryId: string, item: Chan
   await prisma.notificationLog.create({
     data: {
       queueEntryId,
+      kind,
       channel: item.channel,
       status: result.ok ? "SENT" : "FAILED",
       providerMessageId: result.providerMessageId ?? null,
