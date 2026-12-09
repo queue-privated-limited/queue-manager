@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - **A corrected field kept its error (`QM-114`)**: after a failed save or submit, a field's error stayed under it even once the value was fixed, until the next try, so a valid entry looked wrong. Typing in a field now clears that field's error at once, on sign-in, sign-up, forgot and set-new password, Profile (phone and delete account), and the clinic and operator forms. Other fields' errors, and a message about the whole form, stay until the next submit, which checks everything again. On Profile, editing the phone also clears "Phone number saved."
+- **A busy waiting room could lock everyone out of the clinic list (`QM-102`)**: every phone holding a ticket re-read the clinic list on every queue update at its clinic, and the list allows 600 requests a minute from one network address. About 60 phones on one waiting-room Wi-Fi in a fast-moving queue could use that up, and then opening or searching the list showed "Too many requests" for everyone there. A burst of queue updates now re-reads the list once at once and then at most once every 15 seconds per phone (longer for a list grown past 100 rows with Show more, 15 seconds per page), so the last update is still shown within 15 seconds and 100 phones on one address send at most 400 a minute. Joining or leaving a queue still re-reads the list straight away. The limit itself is unchanged.
 
 ## [0.8.0] - 2026-12-09
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CLINIC_LIST_REFRESH_GAP_MS, createClinicListRefresher } from "./clinicListRefresh";
+import { CLINIC_LIST_REFRESH_GAP_MS, clinicListRereadRequests, createClinicListRefresher } from "./clinicListRefresh";
 
 const LIST_LIMIT_PER_MINUTE = 600; // apps/api/src/app/api/v1/locations/route.ts (QM-86)
 
@@ -66,6 +66,27 @@ describe("createClinicListRefresher (QM-102)", () => {
     // Leaves room for first loads and searches from the same address.
     expect(worst * 100).toBeLessThan(LIST_LIMIT_PER_MINUTE);
     refresher.stop();
+  });
+
+  it("waits a gap per request when the list on screen takes several pages to re-read", async () => {
+    const reread = vi.fn(async () => {});
+    const shown = { rows: new Array(250).fill({}) };
+    const refresher = createClinicListRefresher(reread, () => clinicListRereadRequests(shown));
+    for (let second = 0; second < 60; second += 1) {
+      void refresher.afterQueueUpdate();
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    // 3 requests per re-read, one re-read per 45 s: at most 6 requests a minute, 4 on average.
+    expect(reread).toHaveBeenCalledTimes(2);
+    refresher.stop();
+  });
+
+  it("counts the requests a re-read sends", () => {
+    expect(clinicListRereadRequests({ rows: [] })).toBe(1);
+    expect(clinicListRereadRequests({ rows: new Array(20).fill({}) })).toBe(1);
+    expect(clinicListRereadRequests({ rows: new Array(100).fill({}) })).toBe(1);
+    expect(clinicListRereadRequests({ rows: new Array(250).fill({}) })).toBe(3);
+    expect(clinicListRereadRequests({ rows: new Array(250).fill({}), unpaged: true })).toBe(1);
   });
 
   it("re-reads at once for the visitor's own join or leave, and counts it toward the gap", async () => {
