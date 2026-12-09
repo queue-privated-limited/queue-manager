@@ -54,8 +54,8 @@ The solo founder acts as **Product Owner & Release Approver** at 3 lightweight g
 
 | Capability | Primary Tool | Fallback / Notes |
 | :--- | :--- | :--- |
-| **Jira Issues, Sprints, Boards** | `twg jira` | Keep titles clean (no `[S1.x]` prefixes); use native Epics & Sprints; comments use explicit `<a href>` links |
-| **Confluence Docs** | `twg confluence` | `docs/` in Git is source of truth; sync milestones to `QM` space |
+| **Jira Issues, Sprints, Boards** | `twg jira` / Atlassian Remote MCP | Keep titles clean (no `[S1.x]` prefixes); use native Epics & Sprints; comments use explicit `<a href>` links |
+| **Confluence Docs** | `twg confluence` / Atlassian Remote MCP (`live_doc`) | `docs/` in Git is source of truth; sync milestones to `QM` space |
 | **Git & PRs** | `git` + `gh` CLI | PR template enforces DoD & `QM-XX` traceability |
 | **Skill Discovery** | `.agents/skills/sdlc-*/SKILL.md` | Routed via `AGENTS.md` / `GEMINI.md` |
 
@@ -74,5 +74,5 @@ Before an AI agent starts work on `Queue-Manager`, ensure the local environment 
 3. **Antigravity (`agy`) Plugins**: `typescript-lsp`, `render`, `code-review`, `security-guidance`, `superpowers`, `commit-commands`, `context7`.
 4. **Atlassian & GitHub Connectivity**:
    - `gh auth status` authenticated for `queue-privated-limited/queue-manager`.
-   - `twg` CLI (`twg login`, `twg upkeep enable`, `twg skills install`) for Jira and Confluence.
+   - `twg` CLI (`twg login`, `twg upkeep enable`, `twg skills install`) and/or the `atlassian` MCP (`npx -y mcp-remote https://mcp.atlassian.com/v2/mcp`), signed in to `babe8901-jira.atlassian.net`, for Jira and Confluence.
    - `adb` with the test Android phone connected, for device checks; `npx eas-cli@28.2.0` logged in for builds and updates.
