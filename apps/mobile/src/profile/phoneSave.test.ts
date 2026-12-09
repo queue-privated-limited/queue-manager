@@ -29,4 +29,11 @@ describe("phoneSaveResult (QM-115)", () => {
       message: "Phone number saved.",
     });
   });
+
+  it("says saved when the edit is the saved number written another way", () => {
+    expect(phoneSaveResult({ sent: "9876500001", current: "98765 00001", saved: "+919876500001" })).toEqual({
+      phone: "+919876500001",
+      message: "Phone number saved.",
+    });
+  });
 });

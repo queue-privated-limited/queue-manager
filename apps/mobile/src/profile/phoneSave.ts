@@ -1,3 +1,5 @@
+import { normalizePhone } from "@qm/shared";
+
 /**
  * What the Profile phone field and its message show once a save finishes (QM-115).
  *
@@ -12,7 +14,8 @@ export function phoneSaveResult(input: { sent: string; current: string; saved: s
 } {
   const { sent, current } = input;
   const saved = input.saved ?? "";
-  if (current === sent || current.trim() === saved) {
+  // The API stores E.164, so "98765 00001" is the saved +919876500001, not an unsaved edit.
+  if (current === sent || current.trim() === saved || (saved !== "" && normalizePhone(current) === saved)) {
     return { phone: saved, message: "Phone number saved." };
   }
   const savedLabel = saved || "your number";
