@@ -11,7 +11,6 @@ import { POST as refreshPost } from "./refresh/route";
 import { POST as resetPost } from "./reset-password/route";
 import { POST as inviteOperatorPost } from "./invite-operator/route";
 import { GET as meGet } from "./me/route";
-import * as sessionModule from "@/lib/auth/session";
 import { PASSWORD_BREACHED_MESSAGE, isBreachedPassword } from "@/lib/auth/breachedPassword";
 
 describe("Auth & RBAC API routes", () => {
@@ -79,6 +78,8 @@ describe("Auth & RBAC API routes", () => {
         ),
       },
       refreshToken: { create: vi.fn().mockResolvedValue({ id: "rt_1" }) },
+      // QM-112: no sign-up is waiting for confirmation under any email here.
+      pendingSignup: { findMany: vi.fn().mockResolvedValue([]) },
     } as never);
   }
 
@@ -118,7 +119,7 @@ describe("Auth & RBAC API routes", () => {
       expect(statuses.slice(0, 100).every((s) => s === 401)).toBe(true);
       expect(statuses[100]).toBe(429);
     }
-  }, 30_000); // ~200 real scrypt password checks
+  }, 60_000); // ~400 real scrypt checks: an unknown email always checks 3 sign-ups' worth (QM-112)
 
   it("silently stops sending resets past the per-account cap (same generic 200, no lockout signal)", async () => {
     const create = vi.fn().mockResolvedValue({});
@@ -342,7 +343,7 @@ describe("Auth & RBAC API routes", () => {
     const tx = {
       $queryRaw: vi.fn().mockResolvedValue([]),
       passwordResetToken: { updateMany: tokenUpdateMany },
-      user: { update: vi.fn().mockResolvedValue({}) },
+      user: { update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
       refreshToken: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
     };
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
@@ -374,6 +375,11 @@ describe("Auth & RBAC API routes", () => {
       where: { userId: "u_1", revokedAt: null },
       data: { revokedAt: expect.any(Date) },
     });
+    // QM-112: using a link sent to the address confirms it, if it wasn't already.
+    expect(tx.user.updateMany).toHaveBeenCalledWith({
+      where: { id: "u_1", emailVerifiedAt: null },
+      data: { emailVerifiedAt: expect.any(Date) },
+    });
   });
   // QM-76: sign-up answers 409 for a registered email, so it could be used to test which emails
   // have accounts. One IP gets at most 20 of those answers an hour; new emails don't count. The
@@ -401,12 +407,16 @@ describe("Auth & RBAC API routes", () => {
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
       user: {
         findUnique: vi.fn(async ({ where }: { where: { email: string } }) =>
-          registered(where.email) ? { id: "u_x", email: where.email } : null,
+          registered(where.email) ? { id: "u_x", role: "USER", deletedAt: null, pendingInviteAt: null } : null,
         ),
       },
-      $transaction: vi.fn(async () => ({ user: { id: "u_new", name: "Probe", email: "new@example.com", role: "USER" }, organizationId: null })),
+      pendingSignup: { create: vi.fn().mockResolvedValue({}), count: vi.fn().mockResolvedValue(0) },
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      $transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) => {
+        return work(prismaModule.getPrisma());
+      }),
     } as never);
-    vi.spyOn(sessionModule, "issueAuthSession").mockResolvedValue({ accessToken: "a", refreshToken: "r" } as never);
+    vi.spyOn(resendModule, "sendEmail").mockResolvedValue({ ok: true, id: "email_1" });
     vi.spyOn(console, "warn").mockImplementation(() => {});
   }
 
@@ -440,15 +450,15 @@ describe("Auth & RBAC API routes", () => {
 
   it("does not count new-account sign-ups toward the 'email exists' cap", async () => {
     mockRegisterDb((email) => email.startsWith("taken"));
-    expect((await registerMany(10, "203.0.113.12", (i) => `new-${i}@example.com`)).every((s) => s === 201)).toBe(true);
+    expect((await registerMany(10, "203.0.113.12", (i) => `new-${i}@example.com`)).every((s) => s === 202)).toBe(true);
     vi.setSystemTime(Date.now() + 61_000);
     expect((await registerMany(20, "203.0.113.12", (i) => `taken-${i}@example.com`)).every((s) => s === 409)).toBe(true);
   });
 
   it("gives the slot back when sign-up fails with a server error", async () => {
     mockRegisterDb((email) => email.startsWith("taken"));
-    const prisma = prismaModule.getPrisma() as unknown as { $transaction: ReturnType<typeof vi.fn> };
-    prisma.$transaction.mockRejectedValue(new Error("database unavailable"));
+    const prisma = prismaModule.getPrisma() as unknown as { pendingSignup: { count: ReturnType<typeof vi.fn> } };
+    prisma.pendingSignup.count.mockRejectedValue(new Error("database unavailable"));
     for (let i = 0; i < 25; i++) {
       if (i > 0 && i % 10 === 0) vi.setSystemTime(Date.now() + 61_000);
       await expect(registerAs(`new-${i}@example.com`, "203.0.113.14")).rejects.toThrow("database unavailable");
@@ -457,14 +467,6 @@ describe("Auth & RBAC API routes", () => {
     expect((await registerAs("taken-0@example.com", "203.0.113.14")).status).toBe(409);
   });
 
-  it("counts a duplicate caught by the unique constraint as an 'email exists' answer", async () => {
-    mockRegisterDb(() => false);
-    const prisma = prismaModule.getPrisma() as unknown as { $transaction: ReturnType<typeof vi.fn> };
-    prisma.$transaction.mockRejectedValue(Object.assign(new Error("Unique constraint failed"), { code: "P2002" }));
-    const statuses = await registerMany(21, "203.0.113.13", (i) => `race-${i}@example.com`);
-    expect(statuses.slice(0, 20).every((s) => s === 409)).toBe(true);
-    expect(statuses[20]).toBe(429);
-  });
 });
 
 describe("Passwords that are too common or breached (QM-100)", () => {

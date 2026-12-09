@@ -15,6 +15,7 @@ import { POST as invitePost } from "./auth/invite-operator/route";
 import { POST as forgotPost } from "./auth/forgot-password/route";
 import { POST as registerPost } from "./auth/register/route";
 import { POST as resetPasswordPost } from "./auth/reset-password/route";
+import { POST as verifyEmailPost } from "./auth/verify-email/route";
 import { DELETE as operatorDelete } from "./locations/[id]/operators/[userId]/route";
 import { GET as operatorsGet } from "./locations/[id]/operators/route";
 import { GET as staffLocationsGet } from "./queue/locations/route";
@@ -426,6 +427,21 @@ describe("operator management", () => {
           body: JSON.stringify({ name: "Asha", email: address, password: "MyOwnPassword1", role: "USER", phone: "+919876543210" }),
         }),
       );
+    /** QM-112: the token in the latest sign-up confirmation email (the only place it exists). */
+    const signupToken = () => {
+      const message = [...send.mock.calls].reverse().find(([m]) => m.text.includes("/verify-email?token="))?.[0];
+      const token = message && /verify-email\?token=([a-f0-9]+)/.exec(message.text)?.[1];
+      expect(token).toBeDefined();
+      return token!;
+    };
+    const confirmSignup = (token = signupToken()) =>
+      verifyEmailPost(
+        new Request("http://localhost/api/v1/auth/verify-email", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token, password: "MyOwnPassword1" }),
+        }),
+      );
     const later = (ms: number) => vi.setSystemTime(new Date(Date.now() + ms));
     const refusals = () => state.audit.filter((row) => row.action === "OPERATOR_INVITE_REFUSED");
 
@@ -460,7 +476,9 @@ describe("operator management", () => {
       ]);
       expect(JSON.stringify(state.audit)).not.toContain(email);
 
-      expect((await register(email)).status).toBe(201);
+      expect((await register(email)).status).toBe(202);
+      expect((await confirmSignup()).status).toBe(200);
+      expect(state.users).toEqual([expect.objectContaining({ email, role: "USER" })]);
     });
 
     it("counts the 72 hours from the latest invite", async () => {
@@ -495,9 +513,8 @@ describe("operator management", () => {
       expect((await operators()).map((o) => o.status)).toEqual(["INVITE_PENDING"]);
       await runAfterTasks();
       expect(state.users).toEqual([user]);
-      const res = await register(email);
-      expect(res.status).toBe(409);
-      expect(await errorCode(res)).toBe("EMAIL_EXISTS");
+      // QM-112: an unconfirmed sign-up changes nothing; the invite stays until a sign-up is confirmed.
+      expect((await register(email)).status).toBe(202);
       expect(state.users).toEqual([user]);
       expect(state.links).toHaveLength(1);
     });
@@ -532,33 +549,62 @@ describe("operator management", () => {
       expect(await errorCode(res)).toBe("ROLE_CONFLICT");
     });
 
-    it("answers sign-up with 409 while the invite is live, and lets the address register once it lapsed, cancelling it", async () => {
+    // QM-112: only the address's owner can confirm a sign-up, so a confirmed one may take the
+    // address from an invite that could still be accepted (QM-104 had to wait for it to lapse).
+    it("lets a confirmed sign-up cancel a live invite to its address, audited; an unconfirmed one changes nothing", async () => {
       await invite(email);
       const token = emailedToken();
       const invitedId = state.users[0]!.id;
 
-      // Sign-up verifies no email, so it must not cancel a clinic's invite that can still be accepted.
-      const early = await register(email);
-      expect(early.status).toBe(409);
-      expect(await errorCode(early)).toBe("EMAIL_EXISTS");
+      expect((await register(email)).status).toBe(202);
       expect(state.users.map((u) => u.id)).toEqual([invitedId]);
       expect((await operators()).map((o) => o.status)).toEqual(["INVITE_PENDING"]);
 
-      later(72 * HOUR_MS);
-      const res = await register(email);
-      expect(res.status).toBe(201);
-      expect(state.users).toEqual([expect.objectContaining({ email, role: "USER", pendingInviteAt: null })]);
+      later(HOUR_MS); // well within the invite's 72 hours
+      expect((await confirmSignup()).status).toBe(200);
+      expect(state.users).toEqual([
+        expect.objectContaining({ email, role: "USER", pendingInviteAt: null, emailVerifiedAt: new Date(Date.now()) }),
+      ]);
       expect(state.users[0]!.id).not.toBe(invitedId);
       expect(state.links).toEqual([]);
       expect((await setPassword(token)).status).toBe(400);
       expect(await operators()).toEqual([]);
       expect(state.audit).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ action: "OPERATOR_INVITE_CANCELLED", entityId: invitedId, metadata: { reason: "ADDRESS_REGISTERED", organizationId: "org_1" } }),
+          expect.objectContaining({
+            action: "OPERATOR_INVITE_CANCELLED",
+            entityId: invitedId,
+            metadata: { reason: "ADDRESS_REGISTERED", organizationId: "org_1" },
+          }),
           expect.objectContaining({ action: "ACCOUNT_DELETED", entityId: invitedId }),
         ]),
       );
       expect(JSON.stringify(state.audit)).not.toContain(email);
+    });
+
+    it("lets an invite take an address whose sign-up is unconfirmed, and the sign-up's confirmation then cancel the invite", async () => {
+      expect((await register(email)).status).toBe(202);
+      const token = signupToken();
+      expect((await invite(email)).status).toBe(201);
+      expect((await operators()).map((o) => o.status)).toEqual(["INVITE_PENDING"]);
+
+      expect((await confirmSignup(token)).status).toBe(200);
+      expect(state.users).toEqual([expect.objectContaining({ email, role: "USER" })]);
+      expect(await operators()).toEqual([]);
+    });
+
+    it("never lets a confirmed sign-up take an address whose invitee set a password first", async () => {
+      expect((await register(email)).status).toBe(202);
+      const token = signupToken();
+      await invite(email);
+      expect((await setPassword(emailedToken(1))).status).toBe(200);
+      const operator = { ...state.users[0]! };
+
+      const res = await confirmSignup(token);
+      expect(res.status).toBe(409);
+      expect(await errorCode(res)).toBe("EMAIL_EXISTS");
+      expect(state.users).toEqual([operator]);
+      expect(operator.emailVerifiedAt).toEqual(new Date(Date.now())); // accepting the invite confirmed it
     });
 
     /** Clinic n (1 is the default owner) inviting or removing at its own location, from its own IP. */

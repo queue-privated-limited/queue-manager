@@ -59,6 +59,9 @@ export async function POST(request: Request) {
     // can't be used. QM-67: an invited operator has now chosen a password, so the invite is no
     // longer pending.
     await setKnownPassword(tx, resetRecord.userId, newHash, now);
+    // QM-112: the link was emailed to the address, so using it proves the holder owns it. This is
+    // how an invited operator's address is confirmed when they accept the invite.
+    await tx.user.updateMany({ where: { id: resetRecord.userId, emailVerifiedAt: null }, data: { emailVerifiedAt: now } });
     await tx.refreshToken.updateMany({
       where: { userId: resetRecord.userId, revokedAt: null },
       data: { revokedAt: now },

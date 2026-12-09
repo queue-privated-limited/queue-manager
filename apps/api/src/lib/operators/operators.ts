@@ -6,6 +6,7 @@ import { deleteAccountData } from "../account/deleteAccount";
 import { lockUserRow } from "../account/lockUser";
 import { ERASED_ADDRESS, INVITE_ADDRESS_ENTITY, INVITE_REFUSED_ACTION, inviteAddressHash } from "../audit/inviteRefusal";
 import { renewedInvite, unknownPassword } from "../auth/accountPassword";
+import { deleteLapsedPendingSignups } from "../auth/pendingSignupSweep";
 import { hashPassword, generateOpaqueToken } from "../auth/password";
 import { issuePasswordToken, retirePasswordToken, retirePasswordTokens } from "../auth/passwordToken";
 import { buildOperatorInviteEmail, INVITE_TTL_MS } from "../email/operatorInvite";
@@ -27,7 +28,8 @@ async function hasUsableLink(db: Pick<Prisma.TransactionClient, "passwordResetTo
  * The link condition matters for invites re-sent before `renewedInvite` existed: their
  * pending-invite time is the first invite's, but their latest link may still be live.
  * A lapsed invite counts as no account: the clinic's list leaves it out, another clinic may
- * invite the address afresh, sign-up may take it, and `sweepLapsedInvites` deletes it.
+ * invite the address afresh, and `sweepLapsedInvites` deletes it. (A confirmed sign-up takes the
+ * address from any unaccepted invite, lapsed or not: `cancelInviteForConfirmedSignup`, QM-112.)
  */
 export function inviteLapsed(invitedAt: Date | null, usableLink: boolean, now: Date): boolean {
   return invitedAt !== null && !usableLink && now.getTime() - invitedAt.getTime() >= INVITE_TTL_MS;
@@ -123,20 +125,20 @@ async function cancelInvite(
 }
 
 /**
- * Sign-up with an address whose only account is a lapsed invite (QM-104): the invite is
- * cancelled so the address's owner can register. A live invite is not: sign-up has no email
- * verification, so letting it cancel one would let anyone disrupt a clinic's onboarding.
- * Runs inside the sign-up transaction, before the new account is created, and decides under the
- * account's row lock (the lock reset-password takes before it sets a password). Returns false
- * when the account is not a lapsed invite there (the invitee set a password, a new invite was
- * sent, or it was never an invite): it is not touched, and sign-up answers that the email is taken.
+ * A sign-up whose holder has just confirmed the address (QM-112) takes it from an invite nobody
+ * accepted, live or lapsed: only the address's owner can confirm, so this can't be used to
+ * disrupt a clinic's onboarding. The invite is cancelled and audited (`OPERATOR_INVITE_CANCELLED`,
+ * reason `ADDRESS_REGISTERED`). Runs inside the confirmation's transaction, before the new account
+ * is created, and decides under the account's row lock (the lock reset-password takes before it
+ * sets a password). Returns false when the account is not an unaccepted invite there (the invitee
+ * set a password, or it was never an invite): it is not touched, and the address stays taken.
  */
-export async function cancelInviteForRegistration(tx: Prisma.TransactionClient, userId: string, now: Date): Promise<boolean> {
+export async function cancelInviteForConfirmedSignup(tx: Prisma.TransactionClient, userId: string, now: Date): Promise<boolean> {
   await lockUserRow(tx, userId);
   const account = await tx.user.findUnique({ where: { id: userId } });
-  // Gone already (swept, or another sign-up): the address is free, or the create reports it taken.
+  // Gone already (swept, or removed by its clinic): the address is free, or the create reports it taken.
   if (!account) return true;
-  if (!(await isLapsedInvite(tx, account, now))) return false;
+  if (!isUnacceptedInvite(account)) return false;
   await cancelInvite(tx, account, "ADDRESS_REGISTERED", now);
   return true;
 }
@@ -202,10 +204,11 @@ let lastSweepAt = 0;
 
 /**
  * Runs `sweepLapsedInvites` once the response has gone out, at most every 10 minutes per API
- * process, then `eraseOldRefusedAddresses`. Sign-up, invites and the operator list call it, so
- * both happen without a cron job, but only while those endpoints get traffic. Until a sweep
- * reaches one, a lapsed invite already behaves as gone: sign-up and other clinics' invites take
- * the address, and the list leaves it out.
+ * process, then `eraseOldRefusedAddresses` and `deleteLapsedPendingSignups` (QM-112). Sign-up,
+ * sign-up confirmation, invites and the operator list call it, so all three happen without a cron
+ * job, but only while those endpoints get traffic. Until a sweep reaches one, a lapsed invite
+ * already behaves as gone: other clinics' invites take the address, and the list leaves it out;
+ * a lapsed sign-up's link already answers that it expired.
  */
 export function sweepLapsedInvitesAfterResponse(prisma: PrismaClient): void {
   const now = Date.now();
@@ -220,6 +223,11 @@ export function sweepLapsedInvitesAfterResponse(prisma: PrismaClient): void {
     }
     try {
       await eraseOldRefusedAddresses(prisma);
+    } catch (err) {
+      Sentry.captureException(err);
+    }
+    try {
+      await deleteLapsedPendingSignups(prisma);
     } catch (err) {
       Sentry.captureException(err);
     }

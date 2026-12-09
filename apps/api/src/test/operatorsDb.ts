@@ -12,6 +12,8 @@ type UserRow = {
   passwordHash: string;
   role: "USER" | "OPERATOR" | "SERVICE_PROVIDER";
   pendingInviteAt: Date | null;
+  /** When the holder confirmed the address (QM-112). */
+  emailVerifiedAt: Date | null;
   /** The organization that owns an operator account (QM-67); null for other roles and old rows. */
   operatorOrganizationId: string | null;
   deletedAt: Date | null;
@@ -30,6 +32,22 @@ type LocationRow = {
 };
 type LinkRow = { id: string; locationId: string; userId: string; isActive: boolean };
 type TokenRow = { id: string; userId: string; tokenHash: string; expiresAt: Date; usedAt: Date | null };
+/** A sign-up waiting for its confirmation link (QM-112). */
+type PendingSignupRow = {
+  id: string;
+  email: string;
+  name: string;
+  chosenPasswordHash: string;
+  dob: Date | null;
+  phone: string | null;
+  role: UserRow["role"];
+  organizationName: string | null;
+  category: string | null;
+  tokenHash: string;
+  expiresAt: Date;
+  usedAt: Date | null;
+  createdAt: Date;
+};
 type SessionRow = { id: string; userId: string; revokedAt: Date | null };
 type AuditRow = { actorId: string | null; action: string; entityType: string; entityId: string; metadata?: unknown; createdAt?: Date };
 
@@ -58,6 +76,10 @@ export function createOperatorsDb() {
   const links: LinkRow[] = [];
   const tokens: TokenRow[] = [];
   const sessions: SessionRow[] = [];
+  const pendingSignups: PendingSignupRow[] = [];
+  type LiveWhere = { email: string; usedAt: null; expiresAt: { gt: Date } };
+  const isLive = (p: PendingSignupRow, where: LiveWhere) =>
+    p.email === where.email && p.usedAt === null && p.expiresAt > where.expiresAt.gt;
   const audit: AuditRow[] = [];
 
   const userOf = (id: string) => users.find((u) => u.id === id)!;
@@ -102,15 +124,32 @@ export function createOperatorsDb() {
         const found = users.find((u) => u.email === where.email || u.id === where.id);
         return found ? { ...found } : null;
       },
-      create: async ({ data }: { data: Omit<UserRow, "id" | "deletedAt" | "pendingInviteAt" | "operatorOrganizationId"> & Partial<UserRow> }) => {
+      create: async ({
+        data,
+      }: {
+        data: Omit<UserRow, "id" | "deletedAt" | "pendingInviteAt" | "emailVerifiedAt" | "operatorOrganizationId"> & Partial<UserRow>;
+      }) => {
         if (users.some((u) => u.email === data.email)) throw Object.assign(new Error("unique"), { code: "P2002" });
-        const user: UserRow = { id: nextId("usr"), pendingInviteAt: null, operatorOrganizationId: null, deletedAt: null, ...data };
+        const user: UserRow = {
+          id: nextId("usr"),
+          pendingInviteAt: null,
+          emailVerifiedAt: null,
+          operatorOrganizationId: null,
+          deletedAt: null,
+          ...data,
+        };
         users.push(user);
         return { ...user };
       },
       update: async ({ where, data }: { where: { id: string }; data: Partial<UserRow> }) => ({
         ...Object.assign(userOf(where.id), data),
       }),
+      /** Only "confirm this account's address unless it already is" (QM-112). */
+      updateMany: async ({ where, data }: { where: { id: string; emailVerifiedAt: null }; data: Partial<UserRow> }) => {
+        const hit = users.filter((u) => u.id === where.id && u.emailVerifiedAt === null);
+        hit.forEach((u) => Object.assign(u, data));
+        return { count: hit.length };
+      },
       /** Only the shape the lapsed-invite sweep uses (QM-104). */
       findMany: async ({
         where,
@@ -243,6 +282,44 @@ export function createOperatorsDb() {
         return { count: hit.length };
       },
     },
+    pendingSignup: {
+      create: async ({ data }: { data: Omit<PendingSignupRow, "id" | "usedAt" | "createdAt"> }) => {
+        const row: PendingSignupRow = { id: nextId("ps"), usedAt: null, createdAt: new Date(), ...data };
+        pendingSignups.push(row);
+        return { ...row };
+      },
+      findUnique: async ({ where }: { where: { tokenHash?: string; id?: string } }) => {
+        const row = pendingSignups.find((p) => p.tokenHash === where.tokenHash || p.id === where.id);
+        return row ? { ...row } : null;
+      },
+      update: async ({ where, data }: { where: { id: string }; data: Partial<PendingSignupRow> }) => ({
+        ...Object.assign(pendingSignups.find((p) => p.id === where.id)!, data),
+      }),
+      /** Only "this address's unconfirmed sign-ups whose link still works, oldest first". */
+      findMany: async ({ where, take }: { where: LiveWhere; take: number }) =>
+        pendingSignups
+          .filter((p) => isLive(p, where))
+          .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+          .slice(0, take)
+          .map((p) => ({ ...p })),
+      count: async ({ where }: { where: LiveWhere }) => pendingSignups.filter((p) => isLive(p, where)).length,
+      updateMany: async ({ where, data }: { where: { id: string; usedAt: null; expiresAt?: { gt: Date } }; data: Partial<PendingSignupRow> }) => {
+        const hit = pendingSignups.filter(
+          (p) => p.id === where.id && p.usedAt === null && (!where.expiresAt || p.expiresAt > where.expiresAt.gt),
+        );
+        hit.forEach((p) => Object.assign(p, data));
+        return { count: hit.length };
+      },
+      /** By address, or "link expired before". */
+      deleteMany: async ({ where }: { where: { email: string } | { expiresAt: { lt: Date } } }) => {
+        const before = pendingSignups.length;
+        const hit = (p: PendingSignupRow) => ("email" in where ? p.email === where.email : p.expiresAt < where.expiresAt.lt);
+        for (let i = pendingSignups.length - 1; i >= 0; i -= 1) {
+          if (hit(pendingSignups[i]!)) pendingSignups.splice(i, 1);
+        }
+        return { count: before - pendingSignups.length };
+      },
+    },
     auditLog: {
       create: async ({ data }: { data: AuditRow }) => {
         audit.push(data);
@@ -285,7 +362,7 @@ export function createOperatorsDb() {
      * real database, not here.
      */
     $transaction: async <T>(work: (tx: unknown) => Promise<T>): Promise<T> => {
-      const tables = [users, locations, links, tokens, sessions, audit] as unknown[][];
+      const tables = [users, locations, links, tokens, sessions, pendingSignups, audit] as unknown[][];
       const before = tables.map((rows) => rows.map((row) => ({ ...(row as object) })));
       try {
         return await work(db);
@@ -303,6 +380,7 @@ export function createOperatorsDb() {
     links,
     tokens,
     sessions,
+    pendingSignups,
     audit,
     addLocation(id: string, organizationId: string): LocationRow {
       const location: LocationRow = {
@@ -328,6 +406,7 @@ export function createOperatorsDb() {
         passwordHash: "x:y",
         role,
         pendingInviteAt: null,
+        emailVerifiedAt: new Date("2026-12-01T00:00:00.000Z"),
         operatorOrganizationId,
         deletedAt: null,
       };

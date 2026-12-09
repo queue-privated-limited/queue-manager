@@ -83,7 +83,8 @@ model User {
   dob          DateTime?
   phone        String?   // E.164 (QM-33). Required at USER self-registration (QM-30); optional for providers/operators
   role         Role      @default(USER)
-  isVerified   Boolean   @default(false)
+  isVerified   Boolean   @default(false) // unused; QM-112 records confirmation in emailVerifiedAt
+  emailVerifiedAt DateTime? // QM-112: when the holder proved they own the address (sign-up link, or any set-password link); backfilled with createdAt for accounts before QM-112, except unaccepted invites. Written, not yet read: backfill accounts created between migrate and deploy before gating on it
   pendingInviteAt DateTime? // QM-67: invited operator who has not set a password yet; cleared whenever a known password is written
   operatorOrganizationId String? // QM-67: the organization an OPERATOR account belongs to (the one that invited it); FK to Organization, SetNull
   createdAt    DateTime  @default(now())
@@ -108,6 +109,27 @@ model RefreshToken {
   createdAt DateTime  @default(now())
 
   @@index([userId])
+}
+
+// QM-112: a sign-up waiting for its confirmation link. Not an account: it holds no address (no unique
+// email), several may wait for one address, and it lapses with its 24-hour link. Using the link creates
+// the User; the after-response sweep deletes it a day after its link expired.
+model PendingSignup {
+  id                 String    @id @default(cuid())
+  email              String
+  name               String
+  chosenPasswordHash String    // scrypt; moved to User.passwordHash on confirmation, then cleared
+  dob                DateTime?
+  phone              String?
+  role               Role
+  organizationName   String?
+  category           String?
+  tokenHash          String    @unique // SHA-256 of the link's token
+  expiresAt          DateTime
+  usedAt             DateTime?
+  createdAt          DateTime  @default(now())
+
+  @@index([email])
 }
 
 model PasswordResetToken {

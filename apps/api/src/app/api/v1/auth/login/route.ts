@@ -1,8 +1,17 @@
 import { NextResponse } from "next/server";
 import { LoginRequestSchema } from "@qm/shared";
 import { verifyPassword } from "@/lib/auth/password";
+import { findOwnPendingSignup, MAX_LIVE_SIGNUPS_PER_ADDRESS, padPasswordChecks } from "@/lib/auth/pendingSignup";
+
+/**
+ * Password checks every login does once past the rate limits, whatever the address (QM-112): an
+ * address with no account checks its waiting sign-ups (always this many, padded), so one with an
+ * account pads its own check to the same number, and timing doesn't show whether it exists.
+ */
+export const LOGIN_PASSWORD_CHECKS = MAX_LIVE_SIGNUPS_PER_ADDRESS;
 import { issueAuthSession } from "@/lib/auth/session";
 import { apiError, parseJsonBody } from "@/lib/http";
+import { isUnacceptedInvite } from "@/lib/operators/operators";
 import { getPrisma } from "@/lib/prisma";
 import { checkRateLimit, getClientIp, refundRateLimit } from "@/lib/rate-limit";
 
@@ -42,11 +51,20 @@ export async function POST(request: Request) {
     include: { serviceProfile: true },
   });
 
-  if (!user || user.deletedAt) {
+  // QM-112: no account whose holder knows a password (none, deleted, or an invite nobody
+  // accepted). A sign-up made with this email and password that is waiting for its confirmation
+  // link gets its own answer, so the app can say "check your email" and offer a new link. Only
+  // someone who knows the password learns that such a sign-up exists.
+  if (!user || user.deletedAt || isUnacceptedInvite(user)) {
+    if (await findOwnPendingSignup(prisma, email, password)) {
+      reserved.forEach(refundRateLimit);
+      return apiError(403, "EMAIL_NOT_VERIFIED", "Confirm your email address first: use the link we emailed you");
+    }
     return apiError(401, "INVALID_CREDENTIALS", "Invalid email or password");
   }
 
   const valid = await verifyPassword(password, user.passwordHash);
+  await padPasswordChecks(password, LOGIN_PASSWORD_CHECKS - 1);
   if (!valid) {
     return apiError(401, "INVALID_CREDENTIALS", "Invalid email or password");
   }

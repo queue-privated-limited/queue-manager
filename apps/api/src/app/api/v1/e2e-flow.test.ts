@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as prismaModule from "@/lib/prisma";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { runAfterTasks } from "@/test/after-response";
+import * as resendModule from "@/lib/email/resend";
+import { POST as loginPost } from "./auth/login/route";
 import { POST as registerPost } from "./auth/register/route";
+import { POST as verifyEmailPost } from "./auth/verify-email/route";
 import { POST as inviteOperatorPost } from "./auth/invite-operator/route";
 import { GET as insightsGet } from "./insights/route";
 import { POST as locationsPost } from "./locations/route";
@@ -85,6 +88,8 @@ function createInMemoryPrisma() {
     createdAt: Date;
   }> = [];
   const auditLogs: Array<{ id: string; action: string; entityId: string }> = [];
+  // QM-112: sign-ups waiting for their confirmation link.
+  const pendingSignups: Array<{ id: string; email: string; tokenHash: string; expiresAt: Date; usedAt: Date | null; [key: string]: unknown }> = [];
 
   // Stands in for the Insights aggregate; the SQL itself runs against Postgres in
   // insights/route.db.test.ts.
@@ -119,9 +124,12 @@ function createInMemoryPrisma() {
       }),
     },
     user: {
-      findUnique: vi.fn(async ({ where }) =>
-        users.find((u) => u.email === where.email || u.id === where.id) ?? null,
-      ),
+      findUnique: vi.fn(async ({ where, include }) => {
+        const user = users.find((u) => u.email === where.email || u.id === where.id);
+        if (!user) return null;
+        // Sign-in reads the provider's organization through the profile.
+        return include?.serviceProfile ? { ...user, serviceProfile: profiles.find((p) => p.userId === user.id) ?? null } : user;
+      }),
       create: vi.fn(async ({ data }) => {
         const u = {
           id: nextId("usr"),
@@ -300,6 +308,34 @@ function createInMemoryPrisma() {
         notificationLogs.filter((l) => l.queueEntryId === where.queueEntryId),
       ),
     },
+    pendingSignup: {
+      create: vi.fn(async ({ data }) => {
+        const row = { id: nextId("ps"), usedAt: null, createdAt: new Date(), ...data };
+        pendingSignups.push(row);
+        return row;
+      }),
+      // A copy, as a row read from a real database is: later writes don't change it.
+      findUnique: vi.fn(async ({ where }) => {
+        const row = pendingSignups.find((p) => p.tokenHash === where.tokenHash || p.id === where.id);
+        return row ? { ...row } : null;
+      }),
+      update: vi.fn(async ({ where, data }) => Object.assign(pendingSignups.find((p) => p.id === where.id)!, data)),
+      deleteMany: vi.fn(async ({ where }) => {
+        const keep = pendingSignups.filter((p) => p.email !== where.email);
+        const count = pendingSignups.length - keep.length;
+        pendingSignups.splice(0, pendingSignups.length, ...keep);
+        return { count };
+      }),
+      count: vi.fn(
+        async ({ where }) =>
+          pendingSignups.filter((p) => p.email === where.email && p.usedAt === null && p.expiresAt > where.expiresAt.gt).length,
+      ),
+      updateMany: vi.fn(async ({ where, data }) => {
+        const hit = pendingSignups.filter((p) => p.id === where.id && p.usedAt === null);
+        hit.forEach((p) => Object.assign(p, data));
+        return { count: hit.length };
+      }),
+    },
     auditLog: {
       create: vi.fn(async ({ data }) => {
         const aud = { id: nextId("aud"), ...data };
@@ -313,10 +349,30 @@ function createInMemoryPrisma() {
   return db as unknown as ReturnType<typeof prismaModule.getPrisma>;
 }
 
+const json = (url: string, body: unknown) =>
+  new Request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+/**
+ * QM-112: sign up, follow the confirmation link from the email (the only place its token exists),
+ * then sign in. Returns the access token.
+ */
+async function signUpAndConfirm(body: { email: string; password: string } & Record<string, unknown>): Promise<string> {
+  const reg = await registerPost(json("http://localhost/api/v1/auth/register", body));
+  expect(reg.status).toBe(202);
+  const text = vi.mocked(resendModule.sendEmail).mock.calls.at(-1)![0].text;
+  const token = /verify-email\?token=([a-f0-9]+)/.exec(text)![1];
+  expect((await verifyEmailPost(json("http://localhost/api/v1/auth/verify-email", { token, password: body.password }))).status).toBe(200);
+  const login = await loginPost(json("http://localhost/api/v1/auth/login", { email: body.email, password: body.password }));
+  expect(login.status).toBe(200);
+  return (await login.json()).tokens.accessToken as string;
+}
+
 describe("Queue Manager MVP E2E Multi-Role Journey", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     resetRateLimiterForTests();
+    process.env.WEB_APP_URL = "https://app.example.com";
+    vi.spyOn(resendModule, "sendEmail").mockResolvedValue({ ok: true, id: "email_1" });
   });
 
   it("executes Register -> Location -> User Join -> Operator Walk-In -> Provider Call/Complete -> Notifications -> Insights", async () => {
@@ -324,22 +380,14 @@ describe("Queue Manager MVP E2E Multi-Role Journey", () => {
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue(mockDb);
 
     // 1. Register SERVICE_PROVIDER & create ServiceLocation & invite OPERATOR
-    const spReg = await registerPost(
-      new Request("http://localhost/api/v1/auth/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+    const spToken = await signUpAndConfirm({
           name: "Dr. Rohikar",
           email: "provider@clinic.example",
           password: "Password123!",
           role: "SERVICE_PROVIDER",
           organizationName: "Rohikar Clinic",
           category: "Clinic",
-        }),
-      }),
-    );
-    expect(spReg.status).toBe(201);
-    const spToken = (await spReg.json()).tokens.accessToken as string;
+        });
 
     const locRes = await locationsPost(
       new Request("http://localhost/api/v1/locations", {
@@ -376,25 +424,17 @@ describe("Queue Manager MVP E2E Multi-Role Journey", () => {
     expect(invRes.status).toBe(201);
 
     // 2. Register USER & join queue online
-    const userReg = await registerPost(
-      new Request("http://localhost/api/v1/auth/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+    const userToken = await signUpAndConfirm({
           name: "Rohit",
           email: "rohit@example.com",
           password: "Password123!",
           phone: "+919876543210",
           role: "USER",
-        }),
-      }),
-    );
-    expect(userReg.status).toBe(201);
+        });
     // QM-30: the phone given at registration is stored, so queue join can use it.
     expect(
       (await mockDb.user.findUnique({ where: { email: "rohit@example.com" } }))?.phone,
     ).toBe("+919876543210");
-    const userToken = (await userReg.json()).tokens.accessToken as string;
 
     const joinRes = await joinPost(
       new Request("http://localhost/api/v1/queue/join", {
@@ -546,20 +586,13 @@ describe("Queue Manager MVP E2E Multi-Role Journey", () => {
     expect(closeRes.status).toBe(200);
     expect(await closeRes.json()).toMatchObject({ expired: 1, location: { isQueueOpen: true, closedForToday: true } });
 
-    const lateReg = await registerPost(
-      new Request("http://localhost/api/v1/auth/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+    const lateToken = await signUpAndConfirm({
           name: "Meera",
           email: "meera@example.com",
           password: "Password123!",
           phone: "+919876500000",
           role: "USER",
-        }),
-      }),
-    );
-    const lateToken = (await lateReg.json()).tokens.accessToken as string;
+        });
     const lateJoin = () =>
       joinPost(
         new Request("http://localhost/api/v1/queue/join", {

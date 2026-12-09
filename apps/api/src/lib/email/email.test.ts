@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildOperatorInviteEmail } from "./operatorInvite";
 import { buildPasswordResetEmail, passwordResetLink } from "./passwordReset";
 import { sendEmail } from "./resend";
+import { buildSignupConfirmationEmail } from "./signupConfirmation";
 
 const ENV = { ...process.env };
 afterEach(() => {
@@ -91,5 +92,28 @@ describe("operator invite email", () => {
   it("builds no email when WEB_APP_URL isn't set", () => {
     delete process.env.WEB_APP_URL;
     expect(buildOperatorInviteEmail({ to: "desk@clinic.example", token: "abc123token" })).toBeNull();
+  });
+});
+
+// QM-112: sign-up sends a link that confirms the address before any account exists.
+describe("sign-up confirmation email", () => {
+  it("links to the web app's confirmation screen, says the link lasts 24 hours, and keeps the token out of the subject", () => {
+    process.env.WEB_APP_URL = "https://app.example.com/";
+    const email = buildSignupConfirmationEmail({ to: "asha@example.com", token: "abc123token" })!;
+    expect(email.to).toBe("asha@example.com");
+    expect(email.subject).not.toContain("abc123token");
+    expect(email.text).toContain("https://app.example.com/verify-email?token=abc123token");
+    expect(email.html).toContain('href="https://app.example.com/verify-email?token=abc123token"');
+    for (const body of [email.text, email.html]) {
+      expect(body).toMatch(/works once, within 24 hours of signing up/);
+      expect(body).toMatch(/If you didn(&#39;|')t try to sign up, ignore this email; no account is created\./);
+      // The link alone creates nothing: the email asks for the password chosen at sign-up.
+      expect(body).toMatch(/enter the password you chose when signing up/);
+    }
+  });
+
+  it("builds no email when WEB_APP_URL isn't set", () => {
+    delete process.env.WEB_APP_URL;
+    expect(buildSignupConfirmationEmail({ to: "asha@example.com", token: "abc123token" })).toBeNull();
   });
 });
