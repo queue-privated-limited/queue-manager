@@ -10,12 +10,20 @@ import {
 } from "./appVersion";
 import { createApiFetch } from "./apiFetch";
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
 
 const updateRequiredBody = (details: unknown = { minVersion: "0.9.0", updateUrl: "https://example.com/app" }) => ({
   error: { code: "APP_UPDATE_REQUIRED", message: "This version of Queue Manager is no longer supported.", details },
 });
+
+/** The API's 426, with the link in its header as the API sends it (QM-118). */
+const updateRequired426 = (updateUrl: string | null = "https://example.com/app") =>
+  json(
+    426,
+    updateRequiredBody(updateUrl ? { minVersion: "0.9.0", updateUrl } : { minVersion: "0.9.0" }),
+    updateUrl ? { "X-App-Update-Url": updateUrl } : {},
+  );
 
 // QM-116
 describe("appVersionHeaders", () => {
@@ -32,24 +40,22 @@ describe("appVersionHeaders", () => {
 });
 
 describe("readUpdateRequired", () => {
-  it("reads the API's 426 APP_UPDATE_REQUIRED answer and its link, leaving the body unread", async () => {
-    const res = json(426, updateRequiredBody());
-    expect(await readUpdateRequired(res)).toEqual({ updateUrl: "https://example.com/app" });
+  it("reads the API's 426 and the link from its header, leaving the body unread", () => {
+    const res = updateRequired426();
+    expect(readUpdateRequired(res)).toEqual({ updateUrl: "https://example.com/app" });
     expect(res.bodyUsed).toBe(false);
   });
 
-  it("works without a link, and drops a link that isn't http(s)", async () => {
-    expect(await readUpdateRequired(json(426, updateRequiredBody({ minVersion: "0.9.0" })))).toEqual({ updateUrl: null });
-    expect(
-      await readUpdateRequired(json(426, updateRequiredBody({ minVersion: "0.9.0", updateUrl: "javascript:alert(1)" }))),
-    ).toEqual({ updateUrl: null });
+  it("works without a link, and drops a link that isn't http(s)", () => {
+    expect(readUpdateRequired(updateRequired426(null))).toEqual({ updateUrl: null });
+    expect(readUpdateRequired(json(426, {}, { "X-App-Update-Url": "javascript:alert(1)" }))).toEqual({ updateUrl: null });
   });
 
-  it("ignores every other answer", async () => {
-    expect(await readUpdateRequired(json(200, { ok: true }))).toBeNull();
-    expect(await readUpdateRequired(json(401, { error: { code: "UNAUTHORIZED", message: "x" } }))).toBeNull();
-    expect(await readUpdateRequired(json(426, { error: { code: "SOMETHING_ELSE", message: "x" } }))).toBeNull();
-    expect(await readUpdateRequired(new Response("not json", { status: 426 }))).toBeNull();
+  it("decides from the status alone: any 426, whatever its body; nothing else", () => {
+    // Only the API's minimum-version check answers 426 (ADR-005), and the body may be unreadable.
+    expect(readUpdateRequired(new Response("not json", { status: 426 }))).toEqual({ updateUrl: null });
+    expect(readUpdateRequired(json(200, { ok: true }))).toBeNull();
+    expect(readUpdateRequired(json(401, { error: { code: "UNAUTHORIZED", message: "x" } }))).toBeNull();
   });
 });
 
@@ -110,7 +116,7 @@ describe("withAppVersion", () => {
 
   it("reports a 426 from any call and still hands the response to the caller", async () => {
     const onUpdateRequired = vi.fn();
-    const wrapped = withAppVersion(async () => json(426, updateRequiredBody()), { headers: null, onUpdateRequired });
+    const wrapped = withAppVersion(async () => updateRequired426(), { headers: null, onUpdateRequired });
     const res = await wrapped("https://api.example/queue/join", { method: "POST" });
     expect(res.status).toBe(426);
     expect((await res.json()).error.code).toBe("APP_UPDATE_REQUIRED");
@@ -118,7 +124,7 @@ describe("withAppVersion", () => {
   });
 
   it("is not retried by apiFetch: a read answered 426 is sent once", async () => {
-    const fetchImpl = vi.fn(async () => json(426, updateRequiredBody()));
+    const fetchImpl = vi.fn(async () => updateRequired426());
     const store = createUpdateRequiredStore();
     const apiFetch = createApiFetch({
       fetchImpl: withAppVersion(fetchImpl, { headers: null, onUpdateRequired: store.set }),

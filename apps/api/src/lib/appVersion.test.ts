@@ -53,6 +53,8 @@ describe("appUpdateRequired (QM-116)", () => {
     const res = check("/queue/my", phone("0.8.9"), { minVersion: "0.9.0", updateUrl: "https://example.com/get-app" });
     expect(res?.status).toBe(426);
     expect(res?.headers.get("cache-control")).toBe("no-store");
+    // QM-118: the app reads the link from the header, without reading the body.
+    expect(res?.headers.get("x-app-update-url")).toBe("https://example.com/get-app");
     const body = ApiErrorSchema.parse(await res!.json());
     expect(body.error.code).toBe("APP_UPDATE_REQUIRED");
     expect(body.error.message).toBe(UPDATE_REQUIRED_MESSAGE);
@@ -83,6 +85,7 @@ describe("appUpdateRequired (QM-116)", () => {
       updateUrl: `${WEB}/`,
     });
     expect(await details({})).toEqual({ minVersion: "0.9.0" });
+    expect(check("/queue/my", phone("0.1.0"), { minVersion: "0.9.0" })!.headers.has("x-app-update-url")).toBe(false);
   });
 
   describe("apps too old to report a version (before QM-116)", () => {

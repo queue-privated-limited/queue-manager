@@ -1,6 +1,7 @@
 import {
   APP_PLATFORM_HEADER,
   APP_UPDATE_REQUIRED_CODE,
+  APP_UPDATE_URL_HEADER,
   APP_VERSION_HEADER,
   type AppUpdateRequiredDetails,
 } from "@qm/shared";
@@ -118,5 +119,7 @@ export function appUpdateRequired(
   const details: AppUpdateRequiredDetails = { minVersion: min.join("."), ...(updateUrl ? { updateUrl } : {}) };
   const response = apiError(426, APP_UPDATE_REQUIRED_CODE, UPDATE_REQUIRED_MESSAGE, details);
   response.headers.set("Cache-Control", "no-store");
+  // The app reads the link from here, so it never has to read the body to show the screen (QM-118).
+  if (updateUrl) response.headers.set(APP_UPDATE_URL_HEADER, updateUrl);
   return response;
 }

@@ -1,10 +1,4 @@
-import {
-  APP_PLATFORM_HEADER,
-  APP_UPDATE_REQUIRED_CODE,
-  APP_VERSION_HEADER,
-  ApiErrorSchema,
-  AppUpdateRequiredDetailsSchema,
-} from "@qm/shared";
+import { APP_PLATFORM_HEADER, APP_UPDATE_URL_HEADER, APP_VERSION_HEADER } from "@qm/shared";
 
 /**
  * "Update required" (QM-116, ADR-005). The phone app tells the API its version on every call; when
@@ -79,13 +73,15 @@ export function safeUpdateUrl(raw: unknown): string | null {
   }
 }
 
-/** The update details if `res` is the API's "update required" answer, else null. Leaves `res` unread. */
-export async function readUpdateRequired(res: Response): Promise<UpdateRequired | null> {
+/**
+ * The update details if `res` is the API's "update required" answer, else null. Only the API's
+ * minimum-version check answers `426` (ADR-005), so the status decides; the link comes from a
+ * header. The body is never read (QM-118): on the phone's fetch a read of a copy of the body can
+ * fail or never finish, and the first 426s after launch then showed the screens' own errors.
+ */
+export function readUpdateRequired(res: Pick<Response, "status" | "headers">): UpdateRequired | null {
   if (res.status !== 426) return null;
-  const body = ApiErrorSchema.safeParse(await res.clone().json().catch(() => null));
-  if (!body.success || body.data.error.code !== APP_UPDATE_REQUIRED_CODE) return null;
-  const details = AppUpdateRequiredDetailsSchema.partial().safeParse(body.data.error.details);
-  return { updateUrl: details.success ? safeUpdateUrl(details.data.updateUrl) : null };
+  return { updateUrl: safeUpdateUrl(res.headers.get(APP_UPDATE_URL_HEADER)) };
 }
 
 /** The parts of expo-updates "Try again" uses. */
@@ -117,7 +113,7 @@ export async function tryAgain(updates: OverTheAirUpdates, store: Pick<UpdateReq
   return "cleared";
 }
 
-type FetchImpl =(input: string, init?: RequestInit) => Promise<Response>;
+type FetchImpl = (input: string, init?: RequestInit) => Promise<Response>;
 
 /**
  * Wraps the app's fetch: adds the version headers (none on web) and reports an "update required"
@@ -136,7 +132,8 @@ export function withAppVersion(
       request = { ...init, headers: merged };
     }
     const res = await fetchImpl(input, request);
-    const info = await readUpdateRequired(res);
+    // Before the caller sees the response, and without touching its body.
+    const info = readUpdateRequired(res);
     if (info) onUpdateRequired(info);
     return res;
   };
