@@ -96,10 +96,10 @@ Checked against each tool's documentation on 2026-12-10 (sources in the QM-122 P
 
 | Tool | Reads this file | Persona skills from | Agent definitions (§4) |
 | :--- | :--- | :--- | :--- |
-| Claude Code | natively, when no `CLAUDE.md` exists | `.claude/skills/` (symlinks) | `.claude/agents/qm-*.md`. The reviewers get no edit tools, but keep Bash to read diffs, so their shell is read-only by instruction |
+| Claude Code | natively from v2.1.277, as long as the repo has no `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` (any of them stops that read) | `.claude/skills/` (symlinks) | `.claude/agents/qm-*.md`. The reviewers get no edit tools; they keep Bash to read diffs, and a `PreToolUse` hook (`.claude/hooks/reviewer-readonly-bash.sh`, needs `jq`) blocks state-changing commands. The hook is a guard rail, not a sandbox: a determined command could get round its denylist, and the parent session's permission mode still applies |
 | OpenAI Codex | natively | `.agents/skills/` | `.codex/agents/qm-*.toml`, named `qm_builder` etc. Subagents inherit the parent's sandbox, so the reviewers are read-only only by instruction unless the parent session is read-only (`/permissions`) |
-| Gemini CLI | via `GEMINI.md` (`@AGENTS.md`) | `.agents/skills/` | `.gemini/agents/qm-*.md`; the reviewers have only read and search tools and no shell |
-| Antigravity | natively | `.agents/skills/` | none: its tool names aren't documented and a wrong one hangs the subagent |
+| Gemini CLI (paid API keys only: it stopped serving Google AI Pro/Ultra and free users on 2026-06-18, replaced by Antigravity CLI) | via `GEMINI.md` (`@AGENTS.md`) | `.agents/skills/` | `.gemini/agents/qm-*.md`; the reviewers have only read and search tools and no shell |
+| Antigravity (IDE and CLI) | natively | `.agents/skills/` | none: `.agents/agents/` documents only `read_file`, `edit_file`, `write_file` and `run_command`, no search or list tool, so a reviewer would need the shell, and a wrong tool name hangs the subagent |
 | Cursor | natively | `.agents/skills/` | reads `.claude/agents/` (`readonly: true` on the reviewers) |
 | GitHub Copilot (VS Code, coding agent) | natively | `.agents/skills/` | `.github/agents/qm-*.agent.md`; the reviewers have only `read` and `search`. The coding agent has no `twg` and opens its own PR branch, so its `qm-builder` needs the issue already In Progress. VS Code also lists `.claude/agents/` |
 | Windsurf (Devin Desktop) | natively | `.agents/skills/` | none: custom subagents aren't documented yet |

@@ -67,7 +67,7 @@ The solo founder acts as **Product Owner & Release Approver** at 3 lightweight g
 Before an AI agent starts work on `Queue-Manager`, ensure the local environment has:
 
 1. **Repo SDLC Skills** *(auto-discovered)*: `.agents/skills/sdlc-*` (8 persona skills). Process skills from the `superpowers` plugin are mapped to ADLC steps in `AGENTS.md` §2.
-   - Check that your tool sees the persona skills and the four agents (`AGENTS.md` §4–§5). Claude Code: `/agents` lists `qm-builder`, `qm-code-reviewer`, `qm-security-reviewer` and `qm-verifier`, and `/sdlc-code-reviewer` resolves.
+   - Check that your tool sees the persona skills and the four agents (`AGENTS.md` §4–§5). Claude Code: from the checkout, `claude -p "List every subagent type whose name starts with qm- and every skill whose name starts with sdlc-" --max-turns 1` names the four `qm-*` agents and the eight `sdlc-*` skills.
    - Windows: `.claude/skills/` holds symlinks. Enable Developer Mode and `git config core.symlinks true` before checking out, or follow the fallback in `AGENTS.md` §5.
    - Use `qm-builder` for implementation, `qm-code-reviewer` (and `qm-security-reviewer` for auth or personal data) for the independent review, and `qm-verifier` for QA on dev.
 2. **Global Stack Skills**:
