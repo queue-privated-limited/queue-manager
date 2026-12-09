@@ -38,9 +38,10 @@ describe("withoutFieldError (QM-114)", () => {
   });
 
   it("returns the same object when the field has no error, so typing doesn't re-render the form", () => {
-    const errors = { password: "Too short." };
+    // Typed as forms type them: every field optional.
+    const errors: Partial<Record<"email" | "password", string>> = { password: "Too short." };
     expect(withoutFieldError(errors, "email")).toBe(errors);
-    const none = {};
+    const none: Partial<Record<"email", string>> = {};
     expect(withoutFieldError(none, "email")).toBe(none);
   });
 

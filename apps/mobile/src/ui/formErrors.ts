@@ -21,7 +21,7 @@ export function firstShownError<K extends string>(
  */
 export function withoutFieldError<E extends Readonly<Partial<Record<string, string | null | undefined>>>>(
   errors: E,
-  key: string,
+  key: keyof E & string,
 ): E {
   if (!errors[key]) return errors;
   const { [key]: _dropped, ...rest } = errors;
