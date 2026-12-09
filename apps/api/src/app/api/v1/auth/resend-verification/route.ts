@@ -1,9 +1,8 @@
-import { NextResponse } from "next/server";
+import * as Sentry from "@sentry/nextjs";
+import { after, NextResponse } from "next/server";
 import { ResendVerificationRequestSchema } from "@qm/shared";
 import {
   findOwnPendingSignup,
-  MAX_LIVE_SIGNUPS_PER_ADDRESS,
-  padPasswordChecks,
   renewPendingSignupLink,
   reserveResend,
   sendSignupConfirmation,
@@ -16,7 +15,12 @@ import { checkRateLimit, getClientIp, refundRateLimit } from "@/lib/rate-limit";
 /**
  * Wrong passwords one network's resends for one address take in 15 minutes before they stop
  * checking. Per (address, IP), so a stranger's guesses from their network can't silence the owner's
- * resend from theirs; the answer and the work are the same either way, so it isn't a password oracle.
+ * resend from theirs.
+ *
+ * There is deliberately no per-address cap on failures (security review): it would let anyone
+ * stop the owner's resends with wrong guesses, and resend is no password oracle to protect. The
+ * answer and the work before it are the same whether or not a password matched, and a match only
+ * emails the address's own inbox. Guessing stays bounded by this cap and the per-IP limit.
  */
 export const RESEND_FAILURES_PER_ADDRESS_IP = 10;
 
@@ -44,21 +48,29 @@ export async function POST(request: Request) {
   // the answer is the same, so neither the cap nor the guess shows.
   const failKey = `auth:resend-verification:fail:${email}:${ip}`;
   const checking = checkRateLimit(failKey, RESEND_FAILURES_PER_ADDRESS_IP, 15 * 60_000).allowed;
-  const signup = checking
-    ? await findOwnPendingSignup(prisma, email, password, now)
-    : await padPasswordChecks(password, MAX_LIVE_SIGNUPS_PER_ADDRESS).then(() => null);
+  // The same lookup and password checks either way; past the cap the result is just not used.
+  const found = await findOwnPendingSignup(prisma, email, password, now);
+  const signup = checking ? found : null;
   if (signup) {
     refundRateLimit(failKey);
-    // Once the address has a real account, its waiting sign-ups can only answer EMAIL_EXISTS.
-    const account = await prisma.user.findUnique({
-      where: { email },
-      select: { id: true, role: true, deletedAt: true, pendingInviteAt: true },
+    // Everything a match does beyond the checks happens after the response, so the answer takes
+    // as long whether or not the password matched.
+    after(async () => {
+      try {
+        // Once the address has a real account, its waiting sign-ups can only answer EMAIL_EXISTS.
+        const account = await prisma.user.findUnique({
+          where: { email },
+          select: { id: true, role: true, deletedAt: true, pendingInviteAt: true },
+        });
+        const free = !account || isUnacceptedInvite(account);
+        if (free && reserveResend(signup.id)) {
+          const rawToken = await renewPendingSignupLink(prisma, signup.id, now);
+          if (rawToken) sendSignupConfirmation(email, rawToken, "[resend-verification]");
+        }
+      } catch (err) {
+        Sentry.captureException(err);
+      }
     });
-    const free = !account || isUnacceptedInvite(account);
-    if (free && reserveResend(signup.id)) {
-      const rawToken = await renewPendingSignupLink(prisma, signup.id, now);
-      if (rawToken) sendSignupConfirmation(email, rawToken, "[resend-verification]");
-    }
   }
 
   return NextResponse.json(

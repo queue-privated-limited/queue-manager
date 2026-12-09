@@ -12,7 +12,8 @@ import { createOperatorsDb } from "@/test/operatorsDb";
 import { POST as invitePost } from "./invite-operator/route";
 import { POST as loginPost } from "./login/route";
 import { POST as registerPost } from "./register/route";
-import { POST as resendPost } from "./resend-verification/route";
+import { runAfterTasks } from "@/test/after-response";
+import { POST as resendRoute } from "./resend-verification/route";
 import { POST as verifyEmailPost } from "./verify-email/route";
 
 /**
@@ -42,6 +43,13 @@ const resend = (email = EMAIL, password = PASSWORD) => resendPost(post("resend-v
 const confirm = (token: string, password = PASSWORD, ip?: string) => verifyEmailPost(post("verify-email", { token, password }, ip));
 const later = (ms: number) => vi.setSystemTime(new Date(Date.now() + ms));
 const errorCode = async (res: Response) => ((await res.json()) as { error: { code: string } }).error.code;
+
+/** Resend, then the work it does after its response (renewing and emailing the link), as Next would. */
+async function resendPost(request: Request): Promise<Response> {
+  const response = await resendRoute(request);
+  await runAfterTasks();
+  return response;
+}
 
 /** Confirmation tokens emailed so far, oldest first (the email is the only place one exists). */
 function emailedTokens(): string[] {
@@ -420,6 +428,18 @@ describe("email confirmation at sign-up (QM-112)", () => {
       expect(await count(() => resend("nobody@example.com", "NotMyPassword1"))).toBe(3);
       expect(await count(() => resend(EMAIL, "NotMyPassword1"))).toBe(3);
       expect(await count(() => resend())).toBe(3);
+    });
+
+    it("answers a matching resend before renewing or emailing anything, so it takes as long as a miss", async () => {
+      await signUp();
+      const tokenHash = state.pendingSignups[0]!.tokenHash;
+      const res = await resendRoute(post("resend-verification", { email: EMAIL, password: PASSWORD }));
+      expect(res.status).toBe(200);
+      expect(state.pendingSignups[0]!.tokenHash).toBe(tokenHash); // not renewed yet
+      expect(emailedTokens()).toHaveLength(1); // only the sign-up's
+      await runAfterTasks();
+      expect(state.pendingSignups[0]!.tokenHash).not.toBe(tokenHash);
+      expect(emailedTokens()).toHaveLength(2);
     });
 
     it("stops checking one network's resend passwords for an address after 10 wrong ones, with the same answer and work", async () => {
