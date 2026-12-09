@@ -69,7 +69,7 @@ jobs:
             # Google service-account key stored in EAS credentials (see Play-Store-Listing.md).
             SUBMIT_FLAG="--auto-submit"
           fi
-          npx --yes eas-cli@latest build \
+          npx --yes eas-cli@28.2.0 build \
             --platform "${{ inputs.platform }}" \
             --profile "${{ inputs.profile }}" \
             --non-interactive \

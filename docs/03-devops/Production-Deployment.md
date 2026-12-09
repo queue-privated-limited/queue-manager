@@ -219,7 +219,7 @@ Builds of `0.8.0` and older have no `expo-updates`: they need one reinstall of a
 | Text, styles, layouts, images and fonts loaded from JavaScript | `app.json` changes to native settings: plugins, permissions, icon, splash, package id, scheme, `updates`, `runtimeVersion` |
 | Fixes that work with the API already released to the channel's API | `eas.json` build settings (build type, distribution, signing) |
 
-The runtime version is a fingerprint of the native code (ADR-004), so you don't decide this by hand: a change in the right-hand column changes the fingerprint, and an update built from it only reaches builds made from the same native code. Phones on older builds keep what they have until they install a new build. The app `version` doesn't take part, so a JavaScript-only release (`v0.8.1`) reaches phones still on the `v0.8.0` build.
+The runtime version is a fingerprint of the native code (ADR-004; `package.json` scripts and the app `version` are left out, see `apps/mobile/fingerprint.config.js`), so you don't decide this by hand: a change in the right-hand column changes the fingerprint, and an update built from it only reaches builds made from the same native code. Phones on older builds keep what they have until they install a new build. The app `version` doesn't take part, so a JavaScript-only release (`v0.8.1`) reaches phones still on the `v0.8.0` build.
 
 **Publishing an update.** Only through **Actions → Mobile EAS Update**, never `eas update` from a laptop:
 
@@ -231,7 +231,7 @@ The runtime version is a fingerprint of the native code (ADR-004), so you don't 
 4. The workflow typechecks and tests the app, bundles Android with the channel's API URL from `eas.json`, refuses to publish if the bundle doesn't contain it, then publishes. The run summary shows the runtime version and the update group id. Keep the group id for a rollback.
 5. Check it on a phone on that channel: close the app fully, open it, and the fix should be there (on a slow connection, close and open once more). If nothing arrives, compare the summary's runtime version with the build's on expo.dev: a different one means the phone's build has other native code and needs a new build.
 
-**Rolling back an update.** The one thing done from the owner's machine, since it only re-sends code that was already published or built. Find the last good update group (`npx eas-cli@28.2.0 update:list --branch <channel> --json`, or expo.dev → the project → Updates), then publish it again to the channel:
+**Rolling back an update.** The one thing done from the owner's machine, since it only re-sends code that was already published or built. Find the last good update group **on the same runtime version** as the bad one (`npx eas-cli@28.2.0 update:list --branch <channel> --runtime-version <runtime version from the run summary> --json`, or expo.dev → the project → Updates); a group for another runtime reaches none of the affected phones. Then publish it again to the channel:
 
 ```bash
 cd apps/mobile
