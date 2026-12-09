@@ -221,7 +221,8 @@ flowchart TD
   C -->|Send a new link| C
   C -->|Use a different email| R
   M[Email link /verify-email?token=...] --> V[Confirm your email]
-  V -->|Confirm my email, 200| D[Email confirmed: Sign in]
+  V -->|password + Confirm my email, 200| D[Email confirmed: Sign in]
+  V -->|PASSWORD_MISMATCH| V
   V -->|USED| VU[Already confirmed: Sign in]
   V -->|EXPIRED| VE[Expired: Create your account again]
   V -->|INVALID| VI[Doesn't work: use the latest email, or sign in]
@@ -234,10 +235,12 @@ flowchart TD
 Check your email                           Confirm your email
 ──────────────────────────────────         ──────────────────────────────────
 We've sent a link to asha@example.com.     Confirm this email address to
-Open it to confirm your address and        finish creating your Queue Manager
-create your account, then sign in.         account.
+Open it and enter the password you just     Enter the password you chose when you
+chose to create your account, then sign    signed up to confirm this address and
+in.                                        create your account.
 
-The link works once and expires in         [ Confirm my email ]
+The link works once and expires in         Password  [••••••••••]
+                                           [ Confirm my email ]
 24 hours. If it hasn't arrived after a
 few minutes, check your spam folder or     ── after the tap ──
 send a new one.                            Email confirmed
@@ -249,12 +252,12 @@ send a new one.                            Email confirmed
 
 | State | Check your email | Confirm your email |
 | :--- | :--- | :--- |
-| Default | The address, the 24-hour hint, **Send a new link**, and a way back to the form | A sentence and **Confirm my email**. Nothing happens until the tap, so a mail scanner opening the link doesn't use it up |
+| Default | The address, the 24-hour hint, **Send a new link**, and a way back to the form | A sentence, a **Password** field (the one chosen at sign-up) and **Confirm my email**. Nothing happens until the tap, so a mail scanner opening the link doesn't use it up, and the link alone never creates an account |
 | Loading | "Sending..." on the button; a second tap is ignored | "Confirming..." on the button; a second tap is ignored |
 | Success | "We've sent a new link if your sign-up is still waiting. Earlier links no longer work." The same text whatever the API found, so it reveals nothing | "Email confirmed" and **Sign in** |
-| Error | 429: "Too many requests. Wait a minute…"; no connection: its message. The button stays | Each unusable link says what to do next (table above) with one link to that step. A server or network problem keeps **Confirm my email** for a retry |
+| Error | 429: "Too many requests. Wait a minute…"; no connection: its message. The button stays | An empty password: a field error. A wrong one: "That isn't the password you chose when you signed up…", the form stays (5 tries per 15 minutes, then "Wait 15 minutes"). Each unusable link says what to do next (diagram above) with one button to that step. A server or network problem keeps the form for a retry |
 
 - **Sign in before confirming**: the right password for a waiting sign-up shows the "Check your email" state ("Confirm your email address before you sign in…") with **Send a new link** and **Back to sign in**. A wrong password gets the usual "don't match" message, so nothing is revealed to someone without the password.
-- **New link**: sent for the sign-up made with the email and password just entered; the app keeps them in memory only while this state is on screen. The API sends at most 5 confirmation emails an hour to one address.
+- **New link**: sent for the sign-up made with the email and password just entered; the app keeps them in memory only while this state is on screen. The API sends at most 5 confirmation emails an hour to one address from one network and 20 in all; past that the answer is the same and the sign-up is kept, so a later **Send a new link** works.
 - **Accessibility**: each state has a heading; the result line is a polite live region and is announced again after each tap; errors use the alert role. The used, expired or unusable token is removed from the address bar and history.
 - **Copy rules**: no message says whether an address has an account, except the sign-up form's `409` (capped per network, `QM-76`) and the confirmation link itself, which only the address's owner has.

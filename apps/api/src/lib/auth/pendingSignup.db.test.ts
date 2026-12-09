@@ -21,6 +21,7 @@ const url = testDatabaseUrl();
 
 const run = `qm112${Date.now().toString(36)}`;
 const address = (name: string) => `${name}@${run}.example`;
+const PASSWORD = "MyOwnPassword1";
 
 it.runIf(!url && process.env.CI)("needs TEST_DATABASE_URL in CI", () => {
   expect.fail("TEST_DATABASE_URL is not set, so the sign-up confirmation database tests did not run");
@@ -37,7 +38,7 @@ describe.skipIf(!url)("sign-up confirmation against Postgres (QM-112)", () => {
 
   beforeAll(async () => {
     db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
-    chosenPasswordHash = await hashPassword("MyOwnPassword1");
+    chosenPasswordHash = await hashPassword(PASSWORD);
     await db.organization.create({ data: { id: orgId, name: "QM-112 Clinic", slug: orgId } });
     await db.serviceLocation.create({ data: { id: locationId, organizationId: orgId, name: "Desk" } });
     await db.user.create({ data: { id: `${run}_owner`, name: "Owner", email: address("owner"), passwordHash: "x", role: "SERVICE_PROVIDER" } });
@@ -64,7 +65,7 @@ describe.skipIf(!url)("sign-up confirmation against Postgres (QM-112)", () => {
   it("creates one account when the same link is followed twice at once", async () => {
     const email = address("same_link");
     const token = await pending(email);
-    const results = await Promise.all([confirmPendingSignup(db, token), confirmPendingSignup(db, token)]);
+    const results = await Promise.all([confirmPendingSignup(db, token, PASSWORD), confirmPendingSignup(db, token, PASSWORD)]);
     expect(results.map((r) => (r.ok ? "ok" : r.code)).sort()).toEqual(["VERIFICATION_LINK_USED", "ok"]);
     expect(await db.user.count({ where: { email } })).toBe(1);
   });
@@ -72,7 +73,7 @@ describe.skipIf(!url)("sign-up confirmation against Postgres (QM-112)", () => {
   it("gives the address to one of two sign-ups confirmed at once; the other is told it is taken", async () => {
     const email = address("two_signups");
     const [first, second] = [await pending(email), await pending(email)];
-    const results = await Promise.all([confirmPendingSignup(db, first), confirmPendingSignup(db, second)]);
+    const results = await Promise.all([confirmPendingSignup(db, first, PASSWORD), confirmPendingSignup(db, second, PASSWORD)]);
     expect(results.map((r) => (r.ok ? "ok" : r.code)).sort()).toEqual(["EMAIL_EXISTS", "ok"]);
     const account = await db.user.findUniqueOrThrow({ where: { email } });
     expect(account.emailVerifiedAt).toBeInstanceOf(Date);
@@ -87,7 +88,7 @@ describe.skipIf(!url)("sign-up confirmation against Postgres (QM-112)", () => {
     const inviteToken = /token=([a-f0-9]+)&invite=1/.exec(vi.mocked(resendModule.sendEmail).mock.calls[0]![0].text)![1];
 
     const [confirmed, setPassword] = await Promise.all([
-      confirmPendingSignup(db, token),
+      confirmPendingSignup(db, token, PASSWORD),
       resetPasswordPost(
         new Request("http://localhost/api/v1/auth/reset-password", {
           method: "POST",

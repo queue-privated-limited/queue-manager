@@ -168,9 +168,13 @@ export const RegisterResponseSchema = z.object({
 });
 export type RegisterResponse = z.infer<typeof RegisterResponseSchema>;
 
-/** QM-112: the one-time token from a sign-up confirmation link. */
+/**
+ * QM-112: the one-time token from a sign-up confirmation link, and the password chosen at sign-up.
+ * Both are needed: the link proves the address, the password proves who signed up.
+ */
 export const VerifyEmailRequestSchema = z.object({
   token: z.string().min(16).max(256),
+  password: z.string().min(1).max(128),
 });
 export type VerifyEmailRequest = z.infer<typeof VerifyEmailRequestSchema>;
 
@@ -189,6 +193,7 @@ export const VerifyEmailErrorCodeSchema = z.enum([
   "VERIFICATION_LINK_INVALID",
   "VERIFICATION_LINK_EXPIRED",
   "VERIFICATION_LINK_USED",
+  "VERIFICATION_PASSWORD_MISMATCH",
   "EMAIL_EXISTS",
 ]);
 export type VerifyEmailErrorCode = z.infer<typeof VerifyEmailErrorCodeSchema>;

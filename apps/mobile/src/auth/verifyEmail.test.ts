@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkEmailCopy, isIncompleteToken, loginErrorMessage, resendOutcome, verifyEmailOutcome } from "./verifyEmail";
+import { checkEmailCopy, confirmPasswordError, isIncompleteToken, loginErrorMessage, resendOutcome, verifyEmailOutcome } from "./verifyEmail";
 
 describe("sign-up confirmation copy (QM-112)", () => {
   it("names the address and the 24 hours, after sign-up and after a refused sign-in", () => {
@@ -27,7 +27,14 @@ describe("sign-up confirmation copy (QM-112)", () => {
     expect(verifyEmailOutcome(409, "EMAIL_EXISTS")).toMatchObject({ action: { href: "/forgot-password" } });
   });
 
-  it("offers to try the same link again only for a network or server problem", () => {
+  it("asks for the sign-up password again when it doesn't match, keeping the form (security review)", () => {
+    expect(verifyEmailOutcome(400, "VERIFICATION_PASSWORD_MISMATCH")).toMatchObject({ ok: false, retry: true, action: null });
+    expect(verifyEmailOutcome(400, "VERIFICATION_PASSWORD_MISMATCH").text).toMatch(/password you chose/);
+    expect(confirmPasswordError("")).toMatch(/Enter the password/);
+    expect(confirmPasswordError("anything")).toBeNull();
+  });
+
+  it("offers to try the same link again only for a network or server problem or a limit", () => {
     expect(verifyEmailOutcome(429, "RATE_LIMITED")).toMatchObject({ ok: false, retry: true, action: null });
     expect(verifyEmailOutcome(503, undefined)).toMatchObject({ ok: false, retry: true });
   });

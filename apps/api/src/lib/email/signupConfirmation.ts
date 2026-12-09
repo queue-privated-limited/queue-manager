@@ -21,8 +21,8 @@ export function buildSignupConfirmationEmail({ to, token }: { to: string; token:
   if (!link) return null;
   const subject = "Confirm your email for Queue Manager";
   const intro =
-    "Someone used this email address to create a Queue Manager account. If it was you, confirm the address with this link, then sign in:";
-  const outro = `The link works once and expires in ${SIGNUP_LINK_HOURS} hours. If you didn't create an account, ignore this email: no account is created and nothing else happens.`;
+    "Someone used this email address to sign up for Queue Manager. If it was you, open this link and enter the password you chose when signing up:";
+  const outro = `The link works once and expires in ${SIGNUP_LINK_HOURS} hours. If you didn't try to sign up, ignore this email; no account is created.`;
   const text = ["Hi,", "", intro, link, "", outro, "", "Queue Manager"].join("\n");
   const safeLink = escapeHtml(link);
   const html = [

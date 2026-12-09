@@ -316,9 +316,10 @@ function createInMemoryPrisma() {
       }),
       // A copy, as a row read from a real database is: later writes don't change it.
       findUnique: vi.fn(async ({ where }) => {
-        const row = pendingSignups.find((p) => p.tokenHash === where.tokenHash);
+        const row = pendingSignups.find((p) => p.tokenHash === where.tokenHash || p.id === where.id);
         return row ? { ...row } : null;
       }),
+      update: vi.fn(async ({ where, data }) => Object.assign(pendingSignups.find((p) => p.id === where.id)!, data)),
       updateMany: vi.fn(async ({ where, data }) => {
         const hit = pendingSignups.filter((p) => p.id === where.id && p.usedAt === null);
         hit.forEach((p) => Object.assign(p, data));
@@ -350,7 +351,7 @@ async function signUpAndConfirm(body: { email: string; password: string } & Reco
   expect(reg.status).toBe(202);
   const text = vi.mocked(resendModule.sendEmail).mock.calls.at(-1)![0].text;
   const token = /verify-email\?token=([a-f0-9]+)/.exec(text)![1];
-  expect((await verifyEmailPost(json("http://localhost/api/v1/auth/verify-email", { token }))).status).toBe(200);
+  expect((await verifyEmailPost(json("http://localhost/api/v1/auth/verify-email", { token, password: body.password }))).status).toBe(200);
   const login = await loginPost(json("http://localhost/api/v1/auth/login", { email: body.email, password: body.password }));
   expect(login.status).toBe(200);
   return (await login.json()).tokens.accessToken as string;

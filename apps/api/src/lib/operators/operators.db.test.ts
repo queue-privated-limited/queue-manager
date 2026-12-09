@@ -428,7 +428,7 @@ describe.skipIf(!url)("operator management against Postgres (QM-67)", () => {
           new Request("http://localhost/api/v1/auth/verify-email", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ token }),
+            body: JSON.stringify({ token, password: "MyOwnPassword1" }),
           }),
         )
       ).status;

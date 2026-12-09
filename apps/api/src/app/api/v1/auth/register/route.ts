@@ -1,11 +1,6 @@
 import { NextResponse } from "next/server";
 import { RegisterRequestSchema, type RegisterRequest, type RegisterResponse } from "@qm/shared";
-import {
-  createPendingSignup,
-  sendSignupConfirmation,
-  signupEmailKey,
-  SIGNUP_EMAILS_PER_ADDRESS_PER_HOUR,
-} from "@/lib/auth/pendingSignup";
+import { createPendingSignup, reserveSignupEmail, sendSignupConfirmation } from "@/lib/auth/pendingSignup";
 import { hashPassword } from "@/lib/auth/password";
 import { PASSWORD_BREACHED_MESSAGE, isBreachedPassword } from "@/lib/auth/breachedPassword";
 import { apiError, parseJsonBody } from "@/lib/http";
@@ -50,7 +45,7 @@ export async function POST(request: Request) {
   }
   let answeredEmailExists = false;
   try {
-    const response = await register(body.data);
+    const response = await register(body.data, ip);
     answeredEmailExists = response.status === 409;
     return response;
   } finally {
@@ -62,7 +57,7 @@ export async function POST(request: Request) {
  * QM-112: sign-up creates no account. It stores the sign-up and emails a link that confirms the
  * address; following it (`POST /auth/verify-email`) creates the account, which can then sign in.
  */
-async function register(data: RegisterRequest): Promise<Response> {
+async function register(data: RegisterRequest, ip: string): Promise<Response> {
   const { email, password } = data;
   const prisma = getPrisma();
 
@@ -79,14 +74,13 @@ async function register(data: RegisterRequest): Promise<Response> {
     return apiError(409, "EMAIL_EXISTS", "An account with this email already exists");
   }
 
-  // Hashed whether or not the email goes out, so the answer takes about as long either way.
+  // Always stored, so its maker can ask for a link later (resend) even when no email goes out now.
   const chosenPasswordHash = await hashPassword(password);
-  // Past the per-address cap nothing is stored or sent and the answer is the same, so a stranger
-  // can't flood an inbox with confirmation emails, nor learn that a cap was reached.
-  if (checkRateLimit(signupEmailKey(email), SIGNUP_EMAILS_PER_ADDRESS_PER_HOUR, 60 * 60_000).allowed) {
-    const rawToken = await createPendingSignup(prisma, { ...data, chosenPasswordHash });
-    sendSignupConfirmation(email, rawToken, "[register]");
-  }
+  const rawToken = await createPendingSignup(prisma, { ...data, chosenPasswordHash });
+  // Emailed within the per-(address, IP) and per-address caps; past them the answer is the same,
+  // so a stranger can't flood an inbox, can't use up the owner's emails from their own network,
+  // and can't learn that a cap was reached.
+  if (reserveSignupEmail(email, ip)) sendSignupConfirmation(email, rawToken, "[register]");
 
   const response: RegisterResponse = {
     status: "VERIFICATION_SENT",
