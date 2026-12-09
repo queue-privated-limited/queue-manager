@@ -28,4 +28,4 @@ The `production` profile builds an `.aab`. With the **submit** input of **Action
 
 ## Over-the-Air Updates (`QM-71`)
 
-Every build is tied to the EAS channel named after its profile and takes JavaScript-only updates for its app version on launch. Publish them with **Actions → Mobile EAS Update**. When a change ships over the air and when it needs a new build, and how to roll back: [Production-Deployment.md, section 3b](Production-Deployment.md#3b-over-the-air-updates-for-android-qm-71). Policy: [ADR-004](../02-architecture/ADR-004-Over-The-Air-Updates.md).
+Every build is tied to the EAS channel named after its profile and takes JavaScript-only updates built for the same native code on launch. Publish them with **Actions → Mobile EAS Update**. When a change ships over the air and when it needs a new build, and how to roll back: [Production-Deployment.md, section 3b](Production-Deployment.md#3b-over-the-air-updates-for-android-qm-71). Policy: [ADR-004](../02-architecture/ADR-004-Over-The-Air-Updates.md).

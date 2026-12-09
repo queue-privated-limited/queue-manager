@@ -5,7 +5,7 @@
     "owner": "q-private-limited",
     "version": "0.8.0",
     "runtimeVersion": {
-      "policy": "appVersion"
+      "policy": "fingerprint"
     },
     "updates": {
       "url": "https://u.expo.dev/e9591573-84ba-4fab-845d-e0986e38605e",

@@ -207,42 +207,42 @@ Installed Android builds take JavaScript-only fixes without a reinstall, through
 | `production` (AAB, Play) | `production` | production API |
 | `development` (dev client) | `development` | loads code from the dev server; not used for updates |
 
-On every cold start the app asks its channel for a newer update **for its own app version**, and waits at most 3 seconds. If the update downloads in time the app starts on it; otherwise (slow, offline, or the update service unreachable) the app opens the version it has, and an update that finishes in the background is used from the next launch. Resuming the app from the background doesn't check. If a new update crashes before its first screen, `expo-updates` goes back to the previous one on that phone.
+On every cold start the app asks its channel for a newer update **built for the same native code** (its runtime fingerprint), and waits at most 3 seconds. If the update downloads in time the app starts on it; otherwise (slow, offline, or the update service unreachable) the app opens the version it has, and an update that finishes in the background is used from the next launch. Resuming the app from the background doesn't check. If a new update crashes right after launch, `expo-updates` goes back to the previous one on that phone.
 
 Builds of `0.8.0` and older have no `expo-updates`: they need one reinstall of a newer build.
 
 **Over the air, or a new build?**
 
-| Ships over the air | Needs a new build (and a `version` bump) |
+| Ships over the air | Needs a new build |
 | --- | --- |
 | Changes to `apps/mobile/app`, `apps/mobile/src` and the `packages/shared` code they use | Adding, removing or upgrading a package with native code (`npx expo install` of a module with an `android/` folder), an Expo SDK or React Native upgrade |
-| Text, styles, layouts, images and fonts loaded from JavaScript | `app.json` changes: plugins, permissions, icon, splash, package id, scheme, `updates`, `runtimeVersion` |
+| Text, styles, layouts, images and fonts loaded from JavaScript | `app.json` changes to native settings: plugins, permissions, icon, splash, package id, scheme, `updates`, `runtimeVersion` |
 | Fixes that work with the API already released to the channel's API | `eas.json` build settings (build type, distribution, signing) |
 
-The update's runtime version is the `version` in `apps/mobile/app.json`. **Any change in the right-hand column must bump that version in the same pull request**, so the change gets a new runtime version and no older install is offered code it can't run. Every release bumps it anyway (release-prep PR), so a release's build never takes updates published for an earlier version.
+The runtime version is a fingerprint of the native code (ADR-004), so you don't decide this by hand: a change in the right-hand column changes the fingerprint, and an update built from it only reaches builds made from the same native code. Phones on older builds keep what they have until they install a new build. The app `version` doesn't take part, so a JavaScript-only release (`v0.8.1`) reaches phones still on the `v0.8.0` build.
 
-**Publishing an update.** Only through **Actions → Mobile EAS Update** (never `eas update` from a laptop):
+**Publishing an update.** Only through **Actions → Mobile EAS Update**, never `eas update` from a laptop:
 
-1. Pick the ref under **Use workflow from**. The update reaches only builds whose app version equals the `version` in that ref:
-   - **dev:** `main` (dev APKs are built from `main` and carry its version).
-   - **production / preview:** phones run the last release. If `main` still has that release's version, `main` works, but it ships *everything* merged since the release. Otherwise, and to ship one fix alone, branch off the release tag (`git switch -c fix/QM-<id>-<slug> vX.Y.Z`), cherry-pick the merged fix, push the branch, and run the workflow from it. Don't bump the version on that branch.
-2. Choose the channel and write a message naming the ticket (`QM-123: …`). The workflow adds the commit's short sha.
-3. The workflow bundles Android with the channel's API URL from `eas.json`, refuses to publish if the bundle doesn't contain it, then publishes. The run summary shows the app version and the update group id. Keep the group id for a rollback.
-4. A production update that needs a new API must wait until that API is released by tag (section 3).
-5. Check it on a phone on that channel: close the app fully, open it, and the fix should be there (on a slow connection, close and open once more).
+1. Pick the ref under **Use workflow from**:
+   - **dev:** `main`. Dev APKs are built from `main`.
+   - **preview / production:** a release tag `vX.Y.Z`; the workflow refuses anything else. An urgent fix is released the usual way first (merge to `main`, confirm on dev, push a patch tag, section 3), which also releases the API it talks to. Then run the workflow from that tag.
+2. Choose the channel and write a message naming the ticket (`QM-123: …`). The workflow adds the ref and short sha.
+3. **production** waits for approval in the `production` environment, like a release.
+4. The workflow typechecks and tests the app, bundles Android with the channel's API URL from `eas.json`, refuses to publish if the bundle doesn't contain it, then publishes. The run summary shows the runtime version and the update group id. Keep the group id for a rollback.
+5. Check it on a phone on that channel: close the app fully, open it, and the fix should be there (on a slow connection, close and open once more). If nothing arrives, compare the summary's runtime version with the build's on expo.dev: a different one means the phone's build has other native code and needs a new build.
 
-**Rolling back an update.** Find the last good update group (`npx eas-cli@latest update:list --branch <channel> --json`, or expo.dev → the project → Updates), then publish it again to the channel:
+**Rolling back an update.** The one thing done from the owner's machine, since it only re-sends code that was already published or built. Find the last good update group (`npx eas-cli@28.2.0 update:list --branch <channel> --json`, or expo.dev → the project → Updates), then publish it again to the channel:
 
 ```bash
 cd apps/mobile
-npx eas-cli@latest update:republish --group <last good group id> --message "Roll back QM-123"
+npx eas-cli@28.2.0 update:republish --group <last good group id> --platform android --message "Roll back QM-123"
 # or, to go back to the code inside the installed build:
-npx eas-cli@latest update:roll-back-to-embedded --channel <channel> --platform android --runtime-version <app version> --message "Roll back QM-123"
+npx eas-cli@28.2.0 update:roll-back-to-embedded --channel <channel> --platform android --runtime-version <runtime version from the run summary> --message "Roll back QM-123"
 ```
 
 Phones move to the rollback on their next launch, like any update. Then fix forward on `main` as usual.
 
-**Who can publish.** Without update code signing (a paid EAS plan feature, see ADR-004), anyone with an Expo token for this project can publish. That is the `EXPO_TOKEN` repository secret and the owner's Expo account (2FA on): treat both like the production deploy secrets.
+**Who can publish.** Without update code signing (a paid EAS plan feature, see ADR-004), anyone with an Expo token for this project can publish. That is the `EXPO_TOKEN` secret and the owner's Expo account (2FA on): treat both like the production deploy secrets. `EXPO_TOKEN` is a repository secret today; the production gate is the `production` environment's approval, not the token.
 
 ## 4. Verify Live Deployment
 ```bash

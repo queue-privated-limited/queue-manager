@@ -70,8 +70,8 @@ describe("update configuration (ADR-004)", () => {
     expect(app.expo.updates.enabled).toBe(true);
   });
 
-  it("ties updates to the app version, so a native change needs a version bump", () => {
-    expect(app.expo.runtimeVersion).toEqual({ policy: "appVersion" });
+  it("ties updates to the native code, so a native change never reaches an older build", () => {
+    expect(app.expo.runtimeVersion).toEqual({ policy: "fingerprint" });
   });
 
   it("checks on launch but waits at most a few seconds before opening the current version", () => {
