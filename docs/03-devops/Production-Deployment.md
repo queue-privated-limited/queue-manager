@@ -11,7 +11,7 @@ Queue Manager (`apps/api`) deploys to **Render Free Tier** (Docker runtime, supp
 | Render | Production workspace, Blueprint `render.yaml` | Separate dev workspace, Blueprint `render.dev.yaml` |
 | Database | Neon production database | A separate Neon database holding only the dev seed (Goregaon East clinics, QM-85). Never a copy of production. |
 | Messaging | Twilio, push and Resend configured | Email only, through its own send-only Resend key (`RESEND_API_KEY`, `EMAIL_FROM` on the dev API): password resets and operator invites go to whatever address is entered. Dev never sends SMS, WhatsApp or push |
-| Android build | EAS `production` (AAB) or `preview` (APK) | EAS `dev` (APK) |
+| Android build | EAS `production` (AAB) or `preview` (APK); JavaScript fixes over the air on channel `production` / `preview` (QM-71, section 3b) | EAS `dev` (APK); over the air on channel `dev` |
 | Deploys | Only when a version tag `vX.Y.Z` is pushed (QM-87): migrate, then deploy the API and the web app at the tagged commit. Both services build the `production` branch, which only that release moves (QM-106) | On every merge to `main` that can change the API: migrate, seed, deploy, wait for `/health` and `/health/ready`. The dev web app deploys on every commit |
 
 Use development for end-to-end and device testing, with the dev demo accounts: the visitor `visitor@queue-manager-dev.example`, and for each seeded clinic `owner@<slug>.example` and `desk@<slug>.example` (see section 3, QM-85). Their password is the `DEV_SEED_DEMO_PASSWORD` secret.
@@ -193,6 +193,56 @@ DATABASE_URL="postgresql://..." npm run db:deploy --workspace=@qm/api
 DATABASE_URL="postgresql://..." SEED_DEMO_PASSWORD="<random-strong-password>" npm run db:seed --workspace=@qm/api
 ```
 > The repo is public, so never seed production with the default `SEED_DEMO_PASSWORD` (`DemoPass123!`): it would expose working demo `OPERATOR` / `SERVICE_PROVIDER` logins.
+
+## 3b. Over-the-air updates for Android (`QM-71`)
+
+Installed Android builds take JavaScript-only fixes without a reinstall, through `expo-updates` and EAS Update. The policy and the reasons are in [ADR-004](../02-architecture/ADR-004-Over-The-Air-Updates.md).
+
+**How a phone gets an update.** Each build belongs to the EAS channel named after its build profile:
+
+| Build profile | Channel | API the update must talk to |
+| --- | --- | --- |
+| `dev` (APK) | `dev` | dev API |
+| `preview` (APK) | `preview` | production API |
+| `production` (AAB, Play) | `production` | production API |
+| `development` (dev client) | `development` | loads code from the dev server; not used for updates |
+
+On every cold start the app asks its channel for a newer update **for its own app version**, and waits at most 3 seconds. If the update downloads in time the app starts on it; otherwise (slow, offline, or the update service unreachable) the app opens the version it has, and an update that finishes in the background is used from the next launch. Resuming the app from the background doesn't check. If a new update crashes before its first screen, `expo-updates` goes back to the previous one on that phone.
+
+Builds of `0.8.0` and older have no `expo-updates`: they need one reinstall of a newer build.
+
+**Over the air, or a new build?**
+
+| Ships over the air | Needs a new build (and a `version` bump) |
+| --- | --- |
+| Changes to `apps/mobile/app`, `apps/mobile/src` and the `packages/shared` code they use | Adding, removing or upgrading a package with native code (`npx expo install` of a module with an `android/` folder), an Expo SDK or React Native upgrade |
+| Text, styles, layouts, images and fonts loaded from JavaScript | `app.json` changes: plugins, permissions, icon, splash, package id, scheme, `updates`, `runtimeVersion` |
+| Fixes that work with the API already released to the channel's API | `eas.json` build settings (build type, distribution, signing) |
+
+The update's runtime version is the `version` in `apps/mobile/app.json`. **Any change in the right-hand column must bump that version in the same pull request**, so the change gets a new runtime version and no older install is offered code it can't run. Every release bumps it anyway (release-prep PR), so a release's build never takes updates published for an earlier version.
+
+**Publishing an update.** Only through **Actions → Mobile EAS Update** (never `eas update` from a laptop):
+
+1. Pick the ref under **Use workflow from**. The update reaches only builds whose app version equals the `version` in that ref:
+   - **dev:** `main` (dev APKs are built from `main` and carry its version).
+   - **production / preview:** phones run the last release. If `main` still has that release's version, `main` works, but it ships *everything* merged since the release. Otherwise, and to ship one fix alone, branch off the release tag (`git switch -c fix/QM-<id>-<slug> vX.Y.Z`), cherry-pick the merged fix, push the branch, and run the workflow from it. Don't bump the version on that branch.
+2. Choose the channel and write a message naming the ticket (`QM-123: …`). The workflow adds the commit's short sha.
+3. The workflow bundles Android with the channel's API URL from `eas.json`, refuses to publish if the bundle doesn't contain it, then publishes. The run summary shows the app version and the update group id. Keep the group id for a rollback.
+4. A production update that needs a new API must wait until that API is released by tag (section 3).
+5. Check it on a phone on that channel: close the app fully, open it, and the fix should be there (on a slow connection, close and open once more).
+
+**Rolling back an update.** Find the last good update group (`npx eas-cli@latest update:list --branch <channel> --json`, or expo.dev → the project → Updates), then publish it again to the channel:
+
+```bash
+cd apps/mobile
+npx eas-cli@latest update:republish --group <last good group id> --message "Roll back QM-123"
+# or, to go back to the code inside the installed build:
+npx eas-cli@latest update:roll-back-to-embedded --channel <channel> --platform android --runtime-version <app version> --message "Roll back QM-123"
+```
+
+Phones move to the rollback on their next launch, like any update. Then fix forward on `main` as usual.
+
+**Who can publish.** Without update code signing (a paid EAS plan feature, see ADR-004), anyone with an Expo token for this project can publish. That is the `EXPO_TOKEN` repository secret and the owner's Expo account (2FA on): treat both like the production deploy secrets.
 
 ## 4. Verify Live Deployment
 ```bash
