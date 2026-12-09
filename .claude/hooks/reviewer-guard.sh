@@ -24,7 +24,9 @@
 #  2. The words must start with one of the PREFIXES below.
 #  3. Every word starting with - must be one of that prefix's options, spelled exactly (no
 #     abbreviations, clustered flags or attached values). Options marked "=" take the next word.
-#  4. No word may start with /, contain ../ or name a secret file.
+#  4. No word may start with /, contain ../ or name a secret file. File arguments of cat, head,
+#     tail, ls, wc and grep are also resolved (following symlinks) and confined like file-tool paths.
+# Grep's type field must be one of GREP_TYPES.
 # There is no recursive grep and no git fetch: reviewers search with the Grep tool, which skips
 # git-ignored files, and the caller fetches before the review.
 
@@ -56,6 +58,7 @@ PREFIXES=(
   "wc|-l -w -c"
   "grep|-n -i -l -c -E -F -w -h"
 )
+GREP_TYPES='ts js json md yaml sql sh'
 GLOB_EXTENSIONS='ts|tsx|js|jsx|mjs|cjs|json|md|mdx|yml|yaml|toml|prisma|sql|sh|css|html|txt'
 FILE_TOOL_FIELDS=' file_path offset limit pages pattern path glob output_mode type multiline head_limit -i -n -A -B -C context '
 
@@ -92,19 +95,19 @@ check_path() { # $1 = given path, $2 = label; refuses secrets and anything outsi
   return 0
 }
 
+command -v python3 >/dev/null 2>&1 || block "python3 is not installed, so paths can't be resolved"
+cwd=$(printf '%s' "$input" | jq -r '.cwd // empty'); [[ -n $cwd ]] || cwd=$PWD
+root=${CLAUDE_PROJECT_DIR:-$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)}
+[[ -n $root ]] || block "can't find the repository root"
+root=$(cwd=/ resolve "$root") || block "can't resolve the repository root"
+
 if [[ $tool == Read || $tool == Grep || $tool == Glob ]]; then
-  command -v python3 >/dev/null 2>&1 || block "python3 is not installed, so the path can't be resolved"
   printf '%s' "$input" | jq -e '.tool_input | type == "object"' >/dev/null 2>&1 || block "can't parse the $tool input"
   keys=$(printf '%s' "$input" | jq -r '.tool_input | keys[]')
   for key in $keys; do
     [[ $FILE_TOOL_FIELDS == *" $key "* ]] || block "$tool field $key is not one this guard knows"
   done
-  cwd=$(printf '%s' "$input" | jq -r '.cwd // empty'); [[ -n $cwd ]] || cwd=$PWD
-  root=${CLAUDE_PROJECT_DIR:-$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)}
-  [[ -n $root ]] || block "can't find the repository root"
-  root=$(cwd=/ resolve "$root") || block "can't resolve the repository root"
-
-  for field in file_path path glob pattern; do
+  for field in file_path path glob pattern type; do
     [[ $field == pattern && $tool != Glob ]] && continue
     printf '%s' "$input" | jq -e --arg f "$field" '.tool_input | has($f)' >/dev/null || continue
     value=$(printf '%s' "$input" | jq -er --arg f "$field" '.tool_input[$f] | strings') || block "$tool $field is not a string"
@@ -114,6 +117,7 @@ if [[ $tool == Read || $tool == Grep || $tool == Glob ]]; then
     printf '%s' "$input" | jq -e --arg f "$field" --arg re "$charset" '.tool_input[$f] | test($re)' >/dev/null \
       || block "$tool $field may contain only letters, digits and ._/@+- (and * in globs)"
     case $field in
+      type) [[ " $GREP_TYPES " == *" $value "* ]] || block "Grep type must be one of: $GREP_TYPES" ;;
       file_path) check_path "$value" "$field" ;;
       path)
         check_path "$value" "$field"
@@ -158,6 +162,13 @@ for entry in "${PREFIXES[@]}"; do
         i=$((i + 1))
       elif [[ $prefix =~ ^git\ (diff|log|show)$ && ( $w =~ ^-U[0-9]+$ || $w =~ ^--format=[A-Za-z%:,]+$ ) ]]; then :
       else block "option $w is not allowed for $prefix"
+      fi
+    elif [[ $prefix != git* && $prefix != gh* && $prefix != twg* ]]; then
+      # A file argument of cat, head, tail, ls, wc or grep (grep's first one is its pattern):
+      # resolve symlinks and confine it like the file tools. git reads committed blobs rather
+      # than following working-tree symlinks, and git paths are already checked by name above.
+      if [[ $prefix == grep && -z $grep_pattern_seen ]]; then grep_pattern_seen=1
+      else check_path "$w" "argument"
       fi
     fi
     i=$((i + 1))
