@@ -409,7 +409,19 @@ describe("email confirmation at sign-up (QM-112)", () => {
       const member = state.addUser("member@example.com", "USER");
       Object.assign(member, knownPassword(await passwordModule.hashPassword("MemberPassword1")));
       await signUp();
+      const { token } = await signAccessToken({ sub: "sp_1", email: "sp_1@clinic.example", role: "SERVICE_PROVIDER", organizationId: "org_1" });
+      await invitePost(
+        new Request("http://localhost/api/v1/auth/invite-operator", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ locationId: "loc_1", name: "Front Desk", email: "invited@example.com" }),
+        }),
+      );
+      const gone = state.addUser("gone@example.com", "USER");
+      gone.deletedAt = new Date();
       const signIns = {
+        unacceptedInvite: await count(() => signIn("invited@example.com", "NotMyPassword1")),
+        deletedAccount: await count(() => signIn("gone@example.com", "NotMyPassword1")),
         noAccount: await count(() => signIn("nobody@example.com", "NotMyPassword1")),
         accountWrongPassword: await count(() => signIn("member@example.com", "NotMyPassword1")),
         accountRightPassword: await count(() => signIn("member@example.com", "MemberPassword1")),
@@ -417,6 +429,8 @@ describe("email confirmation at sign-up (QM-112)", () => {
         waitingRightPassword: await count(() => signIn()),
       };
       expect(signIns).toEqual({
+        unacceptedInvite: 3,
+        deletedAccount: 3,
         noAccount: 3,
         accountWrongPassword: 3,
         accountRightPassword: 3,

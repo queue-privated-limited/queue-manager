@@ -79,7 +79,8 @@ async function register(data: RegisterRequest, ip: string): Promise<Response> {
   // Not stored (or emailed) when the address already has its few waiting sign-ups or this network
   // has stored its hourly share; the answer is the same, so it shows neither.
   const rawToken = await storePendingSignup(prisma, { ...data, chosenPasswordHash }, ip);
-  if (rawToken) sendSignupConfirmation(email, rawToken, "[register]");
+  // Not awaited, so the answer takes as long whether or not anything was stored and sent.
+  if (rawToken) void sendSignupConfirmation(email, rawToken, "[register]");
 
   const response: RegisterResponse = {
     status: "VERIFICATION_SENT",

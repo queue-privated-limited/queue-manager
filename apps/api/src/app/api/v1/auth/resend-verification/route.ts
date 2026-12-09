@@ -65,7 +65,8 @@ export async function POST(request: Request) {
         const free = !account || isUnacceptedInvite(account);
         if (free && reserveResend(signup.id)) {
           const rawToken = await renewPendingSignupLink(prisma, signup.id, now);
-          if (rawToken) sendSignupConfirmation(email, rawToken, "[resend-verification]");
+          // Awaited, so `after()` keeps the instance alive until the email is handed over.
+          if (rawToken) await sendSignupConfirmation(email, rawToken, "[resend-verification]");
         }
       } catch (err) {
         Sentry.captureException(err);

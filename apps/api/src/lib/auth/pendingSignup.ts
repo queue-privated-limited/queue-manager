@@ -3,7 +3,7 @@ import type { Prisma, PrismaClient } from "../../../generated/prisma/client";
 import { buildSignupConfirmationEmail, SIGNUP_LINK_TTL_MS } from "../email/signupConfirmation";
 import { sendEmail } from "../email/resend";
 import { cancelInviteForConfirmedSignup, isUnacceptedInvite } from "../operators/operators";
-import { isUniqueConstraintError } from "../prismaErrors";
+import { isDeadlockError, isUniqueConstraintError } from "../prismaErrors";
 import { checkRateLimit, refundRateLimit } from "../rate-limit";
 import { knownPassword } from "./accountPassword";
 import { generateOpaqueToken, hashPassword, hashToken, verifyPassword } from "./password";
@@ -115,6 +115,8 @@ export async function createPendingSignup(
 /** A hash nobody's password matches, so `findOwnPendingSignup` can do the same work every time. */
 let paddingHash: Promise<string> | null = null;
 const getPaddingHash = () => (paddingHash ??= hashPassword(generateOpaqueToken(16)));
+// Made at load, so an instance's first padded check isn't slower than the rest.
+void getPaddingHash();
 
 /** Runs `count` password checks that can't match: the cost of checking a sign-up, without one. */
 export async function padPasswordChecks(password: string, count: number): Promise<void> {
@@ -173,15 +175,15 @@ export async function renewPendingSignupLink(
  * Emails the confirmation link. Not awaited by callers, so a real sign-up doesn't answer
  * noticeably slower than a refused one. Never logs the token.
  */
-export function sendSignupConfirmation(to: string, rawToken: string, logPrefix: string): void {
+export async function sendSignupConfirmation(to: string, rawToken: string, logPrefix: string): Promise<void> {
   const email = buildSignupConfirmationEmail({ to, token: rawToken });
   if (!email) {
     console.warn(`${logPrefix} confirmation email not sent: EMAIL_NOT_CONFIGURED (WEB_APP_URL)`);
     return;
   }
-  void sendEmail(email).then((result) => {
-    if (!result.ok) console.warn(`${logPrefix} confirmation email not sent: ${result.error}`);
-  });
+  // `sendEmail` reports failures in its result and never rejects.
+  const result = await sendEmail(email);
+  if (!result.ok) console.warn(`${logPrefix} confirmation email not sent: ${result.error}`);
 }
 
 function slugifyOrg(name: string): string {
@@ -302,9 +304,10 @@ export async function confirmPendingSignup(
   try {
     return await attempt();
   } catch (err) {
-    if (!isUniqueConstraintError(err)) throw err;
+    if (!isUniqueConstraintError(err) && !isDeadlockError(err)) throw err;
     // An invite or another sign-up's confirmation created the address's account between the look
-    // and the create; nothing was kept. Once more, deciding about that account under its lock.
+    // and the create, or (rarely) an invite read as unaccepted was accepted and its account deleted
+    // meanwhile, and Postgres broke the resulting lock cycle. Nothing was kept: once more.
     try {
       return await attempt();
     } catch (again) {
