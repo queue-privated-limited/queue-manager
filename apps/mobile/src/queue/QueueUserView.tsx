@@ -28,6 +28,7 @@ import { createLatestRequestGuard } from "./latestRequest";
 import { eventTouchesClinicList, watchedLocationIds } from "./watchedLocations";
 import { useCalledSignal } from "./useCalledSignal";
 import { BrowserAlertsControl } from "./BrowserAlertsControl";
+import { joinAlertsLabel, leaveQueueLabel, stayInQueueLabel } from "./ticketLabels";
 
 const ACTIVE = ["WAITING", "NOTIFIED", "IN_PROGRESS"];
 
@@ -404,20 +405,28 @@ export function QueueUserView() {
               ) : null}
               <Button
                 label="Leave queue"
+                accessibilityLabel={leaveQueueLabel(entry)}
                 loadingLabel="Leaving..."
                 variant="danger"
                 loading={cancellingId === entry.id}
                 onPress={() => void handleCancel(entry.id)}
                 style={styles.leave}
               />
-              <Button label="Stay in the queue" variant="secondary" onPress={() => {
+              <Button
+                label="Stay in the queue"
+                accessibilityLabel={stayInQueueLabel(entry)}
+                variant="secondary"
+                onPress={() => {
                   setConfirmLeaveId(null);
                   setLeaveError(null);
-                }} style={styles.leave} />
+                }}
+                style={styles.leave}
+              />
             </View>
           ) : (
             <Button
               label="Leave queue"
+              accessibilityLabel={leaveQueueLabel(entry)}
               variant="secondary"
               onPress={() => {
                 setLeaveError(null);
@@ -479,7 +488,7 @@ export function QueueUserView() {
                 <Switch
                   value={alertsOn}
                   onValueChange={setAlertsOn}
-                  accessibilityLabel="Text me on SMS and WhatsApp when my turn is near"
+                  accessibilityLabel={joinAlertsLabel(joinable.map((loc) => loc.name), hasMore)}
                   trackColor={{ true: colors.ink, false: colors.controlBorder }}
                 />
               </View>

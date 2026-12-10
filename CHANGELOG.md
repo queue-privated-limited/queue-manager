@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- **Ticket buttons didn't say which clinic they were for, and status text was 12px (`QM-77`)**: a visitor holding tickets at several clinics heard just "Leave queue" or "Stay in the queue" on a screen reader. Each ticket's buttons are now named for the clinic and token, "Leave queue at Apollo Andheri, token 12", including the button that confirms leaving, while still showing the short text. The "Text me when my turn is near" switch names the clinic when only one can be joined, and otherwise says it is for the next clinic joined. Status pills, field hints, field errors and the reconnecting banner go from 12–13px to 14px, the smallest size left in the type scale (the `caption` size is gone), with the same AA-contrast colours.
+
 ## [0.9.0] - 2026-12-10
 
 ### Added
