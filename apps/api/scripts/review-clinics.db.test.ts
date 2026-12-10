@@ -130,7 +130,7 @@ describe.skipIf(!url)("review-clinics script (QM-81)", () => {
     expect(changes).toHaveLength(1);
     expect(changes[0]).toContain(`location=${id("approved_loc")}`);
     expect(changes[0]).toContain(`clinic=${id("approved")}`);
-    expect(changes[0]).toContain('name: "Main" -> "Apollo \\u001b[2J Hospital"');
+    expect(changes[0]).toContain('"name": "Main" -> "Apollo \\u001b[2J Hospital"');
     expect(changes[0]).not.toContain("\u001b");
     // Older than --since: not shown.
     expect(await script(["list", "--since=2999-01-01"]).done).toBe(0);
@@ -224,6 +224,38 @@ describe.skipIf(!url)("review-clinics script (QM-81)", () => {
       `    location=${id("pending_loc")} name="Apollo\\u200b Hospital" address="Greams Road, \\u202eChennai" timezone="Asia/Kolkata"`,
     );
     expect(lines.join("\n")).not.toContain(id("pending_gone"));
+  });
+
+  // Commit review of QM-81: C1 controls (a one-byte CSI, U+009B) and DEL are not escaped by
+  // JSON.stringify, and could rewrite the founder's terminal.
+  it("prints owner-typed names, categories, addresses and emails with every control and bidi character escaped", async () => {
+    const c = (code: number) => String.fromCharCode(code);
+    const hostile = `${run} Evil${c(0x1b)}[2K${c(0x9b)}2K${c(0x7f)}${c(0x202e)}\nAPPROVED`;
+    await db.organization.create({ data: { id: id("ctrl"), name: hostile, slug: id("ctrl") } });
+    await db.user.create({
+      data: { id: id("ctrl_owner"), name: "Ctrl", email: `${id("ctrl_owner")}${c(0x9b)}@qm81.example`, passwordHash: "x", role: "SERVICE_PROVIDER" },
+    });
+    await db.serviceProviderProfile.create({ data: { userId: id("ctrl_owner"), organizationId: id("ctrl"), category: `Den${c(0x9b)}tal` } });
+    await db.serviceLocation.create({
+      data: { id: id("ctrl_loc"), organizationId: id("ctrl"), name: hostile, address: `Road${c(0x85)}${c(0x1b)}]8;;x`, timezone: "Asia/Kolkata" },
+    });
+    const raw = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+    try {
+      for (const argv of [["list"], ["reject", id("ctrl"), "--reason=IMPERSONATION"]]) {
+        expect(await script(argv).done).toBe(0);
+        const printed = lines.filter((line) => line.includes(id("ctrl")) || line.includes(run + " Evil"));
+        expect(printed.length).toBeGreaterThan(0);
+        for (const line of lines) expect(line).not.toMatch(raw);
+        expect(lines.join("\n")).toContain(`"${run} Evil\\u001b[2K\\u009b2K\\u007f\\u202e\\nAPPROVED"`);
+      }
+      expect(await script(["list"]).done).toBe(0);
+      expect(lines.join("\n")).toContain(`category="Den\\u009btal"`);
+      expect(lines.join("\n")).toContain(`address="Road\\u0085\\u001b]8;;x"`);
+      expect(lines.join("\n")).toContain(`\\u009b@qm81.example`);
+    } finally {
+      await db.serviceLocation.delete({ where: { id: id("ctrl_loc") } });
+      await db.user.delete({ where: { id: id("ctrl_owner") } });
+    }
   });
 
   it("accepts the clinic's id typed back, for a name that can't be typed, and prints the name escaped", async () => {

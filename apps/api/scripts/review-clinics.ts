@@ -52,13 +52,15 @@ const LOCATION_CHANGES_SHOWN = 500;
 const AUDIT_BY = "review-clinics";
 
 /**
- * Quotes owner-typed text for the terminal. JSON.stringify escapes control characters, so the text
- * can't move the cursor or fake a line; invisible format characters (zero-width spaces, bidi
- * controls) and line separators are escaped too, so a look-alike name shows what it really holds.
+ * Quotes owner-derived text for the terminal; every such value the script prints goes through it.
+ * JSON.stringify escapes only U+0000-U+001F, so all other control characters (DEL, and the C1
+ * controls U+0080-U+009F, where U+009B is a one-byte CSI some terminals obey), invisible format
+ * characters (zero-width spaces, bidi controls) and line separators are escaped here as \uXXXX.
+ * The text then can't move the cursor, rewrite or fake a line, or hide what a name really holds.
  */
 export function quote(value: unknown): string {
   return JSON.stringify(value ?? null).replace(
-    /[\p{Cf}\p{Zl}\p{Zp}]/gu,
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
     (char) => `\\u${char.codePointAt(0)!.toString(16).padStart(4, "0")}`,
   );
 }
@@ -212,12 +214,12 @@ async function list(db: PrismaClient, status: OrganizationReviewStatus | "ALL", 
     io.out(
       [
         org.id,
-        org.reviewStatus + (org.reviewReasonCode ? `(${org.reviewReasonCode})` : ""),
+        org.reviewStatus + (org.reviewReasonCode ? `(${quote(org.reviewReasonCode)})` : ""),
         org.createdAt.toISOString(),
         quote(org.name),
         `category=${quote(org.members[0]?.category ?? "")}`,
         `locations=${org._count.locations}`,
-        `owner=${owners}`,
+        `owner=${quote(owners)}`,
       ].join("  "),
     );
     printLocations(locations.get(org.id) ?? [], io);
@@ -289,7 +291,7 @@ async function listLocationChanges(db: PrismaClient, since: Date, io: ScriptIo):
     const detail =
       row.action === LOCATION_CREATED_ACTION
         ? `new: name=${quote(metadata.name)} address=${quote(metadata.address)} timezone=${quote(metadata.timezone)}`
-        : `${String(metadata.field)}: ${quote(metadata.from)} -> ${quote(metadata.to)}`;
+        : `${quote(metadata.field)}: ${quote(metadata.from)} -> ${quote(metadata.to)}`;
     io.out(
       [row.createdAt.toISOString(), row.action, `location=${row.entityId}`, `clinic=${orgId} ${quote(approved.get(orgId))}`, detail].join("  "),
     );
