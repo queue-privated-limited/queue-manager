@@ -5,6 +5,7 @@ import { UpdateLocationRequestSchema } from "@qm/shared";
 import { requireRole } from "@/lib/auth/rbac";
 import { notifyFounderOfLocationChangeAfterResponse } from "@/lib/email/founderReview";
 import { apiError, parseJsonBody } from "@/lib/http";
+import { LOCATION_CHANGE_ACTIONS, monitoredChanges } from "@/lib/locations/monitoredChanges";
 import { VISITOR_VISIBLE_LOCATION } from "@/lib/locations/visibility";
 import { getPrisma } from "@/lib/prisma";
 import { LOCATION_SELECT, toLocationDto } from "@/lib/queue/dayClose";
@@ -61,7 +62,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     );
   }
 
-  const renamed = body.data.name !== undefined && body.data.name !== existing.name;
+  const changes = monitoredChanges(existing, body.data);
   const location = await prisma.$transaction(async (tx) => {
     const updated = await tx.serviceLocation.update({
       where: { id },
@@ -92,15 +93,16 @@ export async function PATCH(request: Request, context: RouteContext) {
         metadata: body.data,
       },
     });
-    // QM-81: a rename is what visitors see, so it gets its own row with the name it replaced.
-    if (renamed) {
+    // QM-81: each change to what describes the location to visitors gets its own row, with the
+    // value it replaced (lib/locations/monitoredChanges.ts).
+    for (const change of changes) {
       await tx.auditLog.create({
         data: {
           actorId: auth.user.sub,
-          action: "LOCATION_RENAMED",
+          action: LOCATION_CHANGE_ACTIONS[change.field],
           entityType: "ServiceLocation",
           entityId: updated.id,
-          metadata: { organizationId: existing.organizationId, from: existing.name, to: updated.name },
+          metadata: { organizationId: existing.organizationId, field: change.field, from: change.from, to: change.to },
         },
       });
     }
@@ -108,10 +110,10 @@ export async function PATCH(request: Request, context: RouteContext) {
     return updated;
   });
 
-  // QM-81: a renamed location of an approved clinic is visible at once (accepted risk), so the
-  // founder is told after the response.
-  if (renamed) {
-    notifyFounderOfLocationChangeAfterResponse(prisma, { locationId: id, change: "RENAMED", previousName: existing.name });
+  // QM-81: in an approved clinic the change is visible at once (accepted risk), so the founder is
+  // told after the response.
+  if (changes.length > 0) {
+    notifyFounderOfLocationChangeAfterResponse(prisma, { locationId: id, change: "UPDATED", changes });
   }
   return NextResponse.json({ location: toLocationDto(location) }, { status: 200 });
 }

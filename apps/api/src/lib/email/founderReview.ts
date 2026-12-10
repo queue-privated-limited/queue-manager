@@ -1,6 +1,7 @@
 import { after } from "next/server";
 import * as Sentry from "@sentry/nextjs";
 import type { PrismaClient } from "../../../generated/prisma/client";
+import type { LocationFieldChange } from "../locations/monitoredChanges";
 import { checkRateLimit, refundRateLimit } from "../rate-limit";
 import { escapeHtml } from "./passwordReset";
 import { sendEmail, type EmailMessage } from "./resend";
@@ -14,38 +15,65 @@ import { sendEmail, type EmailMessage } from "./resend";
  *
  * The recipient is `FOUNDER_REVIEW_EMAIL`; unset, nothing is sent and `NOT_CONFIGURED` is logged.
  * Subjects are fixed. Everything an owner typed is HTML-escaped, and the emails hold no links and
- * no phone numbers. All founder emails share one cap (`FOUNDER_EMAILS_PER_HOUR`,
- * `FOUNDER_EMAILS_PER_DAY`), so a flood of sign-ups can't flood the founder's inbox; like every
- * limit in the API it is kept in memory per instance (accepted risk, QM-72 moves them). Logs carry
- * ids and outcome codes only.
+ * no phone numbers. Logs carry ids and outcome codes only.
+ *
+ * Caps, so a flood can't flood the founder's inbox. Each kind of email has its own budget, so
+ * sign-ups can't use up the alerts about approved clinics' locations, and one clinic can't use up
+ * the location budget for the others. Like every limit in the API they are kept in memory per
+ * instance (accepted risk, QM-72 moves them). The email is never the only signal: every new clinic
+ * is in `review-clinics list`, and every location change in it too (from the audit log), so an
+ * email the caps drop loses nothing.
  */
 export const FOUNDER_REVIEW_SUBJECT = "Queue Manager: a new clinic is waiting for review";
-export const FOUNDER_LOCATION_SUBJECT = "Queue Manager: an approved clinic added or renamed a location";
-export const FOUNDER_EMAILS_PER_HOUR = 10;
-export const FOUNDER_EMAILS_PER_DAY = 30;
+export const FOUNDER_LOCATION_SUBJECT = "Queue Manager: an approved clinic added or changed a location";
 
-const HOUR_KEY = "founder-email:hour";
-const DAY_KEY = "founder-email:day";
+const HOUR_MS = 60 * 60_000;
+const DAY_MS = 24 * HOUR_MS;
+
+type Cap = { key: string; limit: number; windowMs: number };
+
+/** New clinics waiting for review: 10 an hour and 30 a day. */
+export const NEW_CLINIC_CAPS: Cap[] = [
+  { key: "founder-email:new-clinic:hour", limit: 10, windowMs: HOUR_MS },
+  { key: "founder-email:new-clinic:day", limit: 30, windowMs: DAY_MS },
+];
+/** Location changes in approved clinics, all clinics together: 10 an hour and 30 a day. */
+export const LOCATION_CHANGE_CAPS: Cap[] = [
+  { key: "founder-email:location:hour", limit: 10, windowMs: HOUR_MS },
+  { key: "founder-email:location:day", limit: 30, windowMs: DAY_MS },
+];
+/** Location changes of one clinic: 3 an hour and 10 a day, inside the budget above. */
+export const locationChangeCapsFor = (organizationId: string): Cap[] => [
+  { key: `founder-email:location:${organizationId}:hour`, limit: 3, windowMs: HOUR_MS },
+  { key: `founder-email:location:${organizationId}:day`, limit: 10, windowMs: DAY_MS },
+];
 
 export type FounderEmailOutcome = "SENT" | "SKIPPED" | "NOT_CONFIGURED" | "RATE_LIMITED" | string;
 
-/** Takes one slot of both caps, or none. */
-function reserveFounderEmail(): boolean {
-  if (!checkRateLimit(HOUR_KEY, FOUNDER_EMAILS_PER_HOUR, 60 * 60_000).allowed) return false;
-  if (!checkRateLimit(DAY_KEY, FOUNDER_EMAILS_PER_DAY, 24 * 60 * 60_000).allowed) {
-    refundRateLimit(HOUR_KEY);
-    return false;
+/** Takes one slot of every cap, or none. */
+function reserve(caps: Cap[]): boolean {
+  const taken: Cap[] = [];
+  for (const cap of caps) {
+    if (!checkRateLimit(cap.key, cap.limit, cap.windowMs).allowed) {
+      release(taken);
+      return false;
+    }
+    taken.push(cap);
   }
   return true;
 }
 
-function releaseFounderEmail(): void {
-  refundRateLimit(HOUR_KEY);
-  refundRateLimit(DAY_KEY);
+function release(caps: Cap[]): void {
+  for (const cap of caps) refundRateLimit(cap.key);
 }
 
-/** Sends one founder email within the caps; `ids` is what the log line names (ids only). */
-async function sendToFounder(kind: string, ids: string, build: (to: string) => EmailMessage): Promise<FounderEmailOutcome> {
+/** Sends one founder email within `caps`; `ids` is what the log line names (ids only). */
+async function sendToFounder(
+  kind: string,
+  ids: string,
+  caps: Cap[],
+  build: (to: string) => EmailMessage,
+): Promise<FounderEmailOutcome> {
   const to = process.env.FOUNDER_REVIEW_EMAIL?.trim();
   const log = (outcome: string) => {
     const line = `[founder-review] ${kind} ${ids} outcome=${outcome}`;
@@ -54,11 +82,11 @@ async function sendToFounder(kind: string, ids: string, build: (to: string) => E
     return outcome;
   };
   if (!to) return log("NOT_CONFIGURED");
-  if (!reserveFounderEmail()) return log("RATE_LIMITED");
+  if (!reserve(caps)) return log("RATE_LIMITED");
   // `sendEmail` never throws, and its error is a code, never the message body.
   const result = await sendEmail(build(to));
   if (!result.ok) {
-    releaseFounderEmail();
+    release(caps);
     return log(result.error);
   }
   return log("SENT");
@@ -122,26 +150,29 @@ export function buildNewClinicEmail(to: string, facts: NewClinicFacts): EmailMes
   return { to, subject: FOUNDER_REVIEW_SUBJECT, text, html };
 }
 
-export type LocationChangeFacts = {
-  organizationId: string;
-  organizationName: string;
+export type LocationChange = {
   locationId: string;
-  change: "CREATED" | "RENAMED";
-  name: string;
-  previousName: string | null;
+  change: "CREATED" | "UPDATED";
+  /** For a new location, each monitored field with `from: null`. */
+  changes: LocationFieldChange[];
 };
+
+export type LocationChangeFacts = LocationChange & { organizationId: string; organizationName: string };
+
+const shown = (value: string | null) => (value === null ? "(none)" : value);
 
 export function buildLocationChangeEmail(to: string, facts: LocationChangeFacts): EmailMessage {
   const lines: Line[] = [
     ["Clinic id", facts.organizationId],
     ["Clinic", facts.organizationName],
     ["Location id", facts.locationId],
-    ["Change", facts.change === "CREATED" ? "new location" : "renamed"],
-    ...(facts.previousName !== null ? ([["Previous name", facts.previousName]] as Line[]) : []),
-    ["Name", facts.name],
+    ["Change", facts.change === "CREATED" ? "new location" : "changed location"],
+    ...facts.changes.map(({ field, from, to: value }): Line =>
+      facts.change === "CREATED" ? [field, shown(value)] : [field, `${shown(from)} -> ${shown(value)}`],
+    ),
   ];
   const { text, html } = render(
-    "An approved clinic added or renamed a location. Visitors can already see it; suspend the clinic if it isn't right.",
+    "An approved clinic added a location or changed what visitors see of one. Visitors can already see it; suspend the clinic if it isn't right.",
     lines,
     SCRIPT_HINT,
   );
@@ -180,7 +211,7 @@ export async function notifyFounderOfNewClinic(prisma: PrismaClient, organizatio
     take: PAST_REFUSALS_CHECKED,
   });
   const owner = org.members[0];
-  return sendToFounder("new-clinic", ids, (to) =>
+  return sendToFounder("new-clinic", ids, NEW_CLINIC_CAPS, (to) =>
     buildNewClinicEmail(to, {
       organizationId: org.id,
       name: org.name,
@@ -193,34 +224,34 @@ export async function notifyFounderOfNewClinic(prisma: PrismaClient, organizatio
   );
 }
 
-/** Emails the founder that a location of an approved clinic was added or renamed. */
-export async function notifyFounderOfLocationChange(
-  prisma: PrismaClient,
-  change: { locationId: string; change: LocationChangeFacts["change"]; previousName: string | null },
-): Promise<FounderEmailOutcome> {
+/**
+ * Emails the founder that an approved clinic added a location or changed a monitored field of one
+ * (lib/locations/monitoredChanges.ts). The changes come from the request that made them; the audit
+ * rows it wrote hold the same values.
+ */
+export async function notifyFounderOfLocationChange(prisma: PrismaClient, change: LocationChange): Promise<FounderEmailOutcome> {
   const location = await prisma.serviceLocation.findUnique({
     where: { id: change.locationId },
     select: {
       id: true,
-      name: true,
       organizationId: true,
       organization: { select: { name: true, deletedAt: true, reviewStatus: true } },
     },
   });
+  const kind = `location-${change.change.toLowerCase()}`;
   const ids = `location=${change.locationId}${location ? ` org=${location.organizationId}` : ""}`;
   // A clinic under review is looked at as a whole when the founder reviews it.
   if (!location || location.organization.deletedAt || location.organization.reviewStatus !== "APPROVED") {
-    console.info(`[founder-review] location-${change.change.toLowerCase()} ${ids} outcome=SKIPPED`);
+    console.info(`[founder-review] ${kind} ${ids} outcome=SKIPPED`);
     return "SKIPPED";
   }
-  return sendToFounder(`location-${change.change.toLowerCase()}`, ids, (to) =>
+  // The clinic's own cap first, so a clinic past it doesn't spend the shared budget.
+  const caps = [...locationChangeCapsFor(location.organizationId), ...LOCATION_CHANGE_CAPS];
+  return sendToFounder(kind, ids, caps, (to) =>
     buildLocationChangeEmail(to, {
+      ...change,
       organizationId: location.organizationId,
       organizationName: location.organization.name,
-      locationId: location.id,
-      change: change.change,
-      name: location.name,
-      previousName: change.previousName,
     }),
   );
 }

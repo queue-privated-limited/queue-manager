@@ -1,0 +1,201 @@
+import { PrismaPg } from "@prisma/adapter-pg";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { PrismaClient } from "../generated/prisma/client";
+import { getLocationQueueDate } from "../src/lib/queue/date";
+import { testDatabaseUrl } from "../src/test/testDatabase";
+import { SCRIPT_VERSION, main, type ScriptIo } from "./review-clinics";
+
+/**
+ * QM-81: the founder's review script against a real Postgres. Runs only when TEST_DATABASE_URL
+ * names a migrated test database; CI sets it (the script itself refuses under CI, so these tests
+ * pass it an environment without CI).
+ */
+const url = testDatabaseUrl();
+const run = `qm81s${Date.now().toString(36)}`;
+const id = (name: string) => `${run}_${name}`;
+
+it.runIf(!url && process.env.CI)("needs TEST_DATABASE_URL in CI", () => {
+  throw new Error("TEST_DATABASE_URL is not set, so the review script database test cannot run");
+});
+
+describe.skipIf(!url)("review-clinics script (QM-81)", () => {
+  let db: PrismaClient;
+  let lines: string[];
+
+  const script = (argv: string[], answer = "", onAsk?: () => Promise<void>) => {
+    lines = [];
+    const io: ScriptIo = {
+      env: { DATABASE_URL: url },
+      out: (line) => lines.push(line),
+      err: (line) => lines.push(line),
+      ask: vi.fn(async () => {
+        await onAsk?.();
+        return answer;
+      }),
+      // A client of its own each run: the script disconnects it when done.
+      connect: (connectionString) => new PrismaClient({ adapter: new PrismaPg({ connectionString }) }),
+    };
+    return { done: main(argv, io), io };
+  };
+  const status = async (org: string) => (await db.organization.findUniqueOrThrow({ where: { id: id(org) } })).reviewStatus;
+  const audit = (org: string) => db.auditLog.findMany({ where: { entityId: id(org) }, orderBy: { createdAt: "asc" } });
+
+  beforeAll(async () => {
+    db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
+    await db.organization.createMany({
+      data: [
+        { id: id("pending"), name: `${run} Pending Clinic`, slug: id("pending") },
+        { id: id("approved"), name: `${run} Approved Clinic`, slug: id("approved"), reviewStatus: "APPROVED" },
+        { id: id("other"), name: `${run} Other Pending`, slug: id("other") },
+      ],
+    });
+    await db.user.create({ data: { id: id("owner"), name: "Owner", email: `${id("owner")}@qm81.example`, passwordHash: "x", role: "SERVICE_PROVIDER" } });
+    await db.serviceProviderProfile.create({ data: { userId: id("owner"), organizationId: id("pending"), category: "Dental" } });
+    await db.serviceLocation.createMany({
+      data: [
+        { id: id("approved_loc"), organizationId: id("approved"), name: "Main", timezone: "Asia/Kolkata" },
+        { id: id("other_loc"), organizationId: id("other"), name: "Main", timezone: "Asia/Kolkata" },
+      ],
+    });
+    const queueDate = getLocationQueueDate("Asia/Kolkata");
+    await db.queueEntry.createMany({
+      data: [
+        { id: id("t1"), locationId: id("approved_loc"), patientName: "A", phoneNumber: "", tokenNumber: 1, queueDate },
+        { id: id("t2"), locationId: id("approved_loc"), patientName: "B", phoneNumber: "", tokenNumber: 2, queueDate, status: "IN_PROGRESS" },
+        { id: id("t3"), locationId: id("approved_loc"), patientName: "C", phoneNumber: "", tokenNumber: 3, queueDate, status: "COMPLETED" },
+      ],
+    });
+    // What the location routes write: a rename in the approved clinic, one in a pending clinic.
+    await db.auditLog.createMany({
+      data: [
+        {
+          action: "LOCATION_RENAMED",
+          entityType: "ServiceLocation",
+          entityId: id("approved_loc"),
+          metadata: { organizationId: id("approved"), field: "name", from: "Main", to: "Apollo \u001b[2J Hospital" },
+        },
+        {
+          action: "LOCATION_RENAMED",
+          entityType: "ServiceLocation",
+          entityId: id("other_loc"),
+          metadata: { organizationId: id("other"), field: "name", from: "Main", to: "Unseen" },
+        },
+      ],
+    });
+  });
+
+  afterAll(async () => {
+    if (!db) return;
+    await db.auditLog.deleteMany({ where: { entityId: { startsWith: run } } });
+    await db.queueEntry.deleteMany({ where: { id: { startsWith: run } } });
+    await db.serviceLocation.deleteMany({ where: { id: { startsWith: run } } });
+    await db.user.deleteMany({ where: { id: { startsWith: run } } });
+    await db.organization.deleteMany({ where: { id: { startsWith: run } } });
+    await db.$disconnect();
+  });
+
+  beforeEach(async () => {
+    await db.organization.update({ where: { id: id("pending") }, data: { reviewStatus: "PENDING", reviewReasonCode: null, reviewNote: null } });
+    await db.organization.update({ where: { id: id("approved") }, data: { reviewStatus: "APPROVED" } });
+    await db.auditLog.deleteMany({ where: { entityType: "Organization", entityId: { startsWith: run } } });
+  });
+
+  it("names the database by host and name only, and lists pending clinics without changing anything", async () => {
+    const before = await db.organization.findMany({ where: { id: { startsWith: run } }, orderBy: { id: "asc" } });
+    expect(await script(["list"]).done).toBe(0);
+    const output = lines.join("\n");
+    const parsed = new URL(url!);
+    expect(lines[0]).toBe(`Database: host=${parsed.hostname} name=${parsed.pathname.slice(1)}`);
+    expect(output).not.toContain(url!);
+    expect(output).toContain(id("pending"));
+    expect(output).toContain(`${id("owner")}@qm81.example`);
+    expect(output).toContain('category="Dental"');
+    expect(output).not.toContain(`${id("approved")}  APPROVED`);
+    expect(await db.organization.findMany({ where: { id: { startsWith: run } }, orderBy: { id: "asc" } })).toEqual(before);
+  });
+
+  // Security review of QM-81: a dropped founder email loses nothing, because list shows it too.
+  it("shows recent location changes of approved clinics, escaped, and not those of clinics under review", async () => {
+    expect(await script(["list"]).done).toBe(0);
+    const changes = lines.filter((line) => line.includes("LOCATION_RENAMED"));
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toContain(`location=${id("approved_loc")}`);
+    expect(changes[0]).toContain(`clinic=${id("approved")}`);
+    expect(changes[0]).toContain('name: "Main" -> "Apollo \\u001b[2J Hospital"');
+    expect(changes[0]).not.toContain("\u001b");
+    // Older than --since: not shown.
+    expect(await script(["list", "--since=2999-01-01"]).done).toBe(0);
+    expect(lines.filter((line) => line.includes("LOCATION_RENAMED"))).toHaveLength(0);
+  });
+
+  it("dry-runs by default", async () => {
+    const { done, io } = script(["approve", id("pending")]);
+    expect(await done).toBe(0);
+    expect(lines.join("\n")).toMatch(/PENDING -> APPROVED/);
+    expect(lines.join("\n")).toMatch(/Dry run: nothing changed/);
+    expect(io.ask).not.toHaveBeenCalled();
+    expect(await status("pending")).toBe("PENDING");
+    expect(await audit("pending")).toEqual([]);
+  });
+
+  it("changes nothing when the name typed back doesn't match", async () => {
+    expect(await script(["approve", id("pending"), "--apply"], "Some Other Clinic").done).toBe(1);
+    expect(await status("pending")).toBe("PENDING");
+    expect(await audit("pending")).toEqual([]);
+  });
+
+  it("approves with the name typed back, and writes one audit row with no free text in the same transaction", async () => {
+    expect(await script(["approve", id("pending"), "--apply"], `${run} Pending Clinic`).done).toBe(0);
+    const org = await db.organization.findUniqueOrThrow({ where: { id: id("pending") } });
+    expect(org.reviewStatus).toBe("APPROVED");
+    expect(org.reviewedAt).toBeInstanceOf(Date);
+    const rows = await audit("pending");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ actorId: null, action: "ORG_APPROVED", entityType: "Organization" });
+    expect(rows[0]!.metadata).toEqual({ by: "review-clinics", from: "PENDING", to: "APPROVED", reasonCode: null, scriptVersion: SCRIPT_VERSION });
+  });
+
+  it("rejects with a reason code; the note goes to the clinic for its owner, never to the audit log", async () => {
+    const note = "Use your clinic's registered name.";
+    expect(
+      await script(["reject", id("pending"), "--reason=IMPERSONATION", `--note=${note}`, "--apply"], `${run} Pending Clinic`).done,
+    ).toBe(0);
+    expect(await db.organization.findUniqueOrThrow({ where: { id: id("pending") } })).toMatchObject({
+      reviewStatus: "REJECTED",
+      reviewReasonCode: "IMPERSONATION",
+      reviewNote: note,
+    });
+    const [row] = await audit("pending");
+    expect(row!.metadata).toEqual({ by: "review-clinics", from: "PENDING", to: "REJECTED", reasonCode: "IMPERSONATION", scriptVersion: SCRIPT_VERSION });
+    expect(JSON.stringify(row)).not.toContain(note);
+  });
+
+  it("refuses a change from a status the decision doesn't allow", async () => {
+    expect(await script(["suspend", id("pending"), "--reason=OTHER", "--apply"], `${run} Pending Clinic`).done).toBe(1);
+    expect(await script(["reject", id("approved"), "--reason=OTHER", "--apply"], `${run} Approved Clinic`).done).toBe(1);
+    expect(await script(["approve", id("approved"), "--apply"], `${run} Approved Clinic`).done).toBe(1);
+    expect(await script(["approve", id("no_such_clinic")]).done).toBe(1);
+    expect(await status("pending")).toBe("PENDING");
+    expect(await status("approved")).toBe("APPROVED");
+    expect(await db.auditLog.count({ where: { entityType: "Organization", entityId: { startsWith: run } } })).toBe(0);
+  });
+
+  it("changes nothing and exits non-zero when the status changed while it waited for the name", async () => {
+    const { done } = script(["approve", id("pending"), "--apply"], `${run} Pending Clinic`, async () => {
+      // Someone else (another run of the script) rejected it meanwhile.
+      await db.organization.update({ where: { id: id("pending") }, data: { reviewStatus: "REJECTED" } });
+    });
+    expect(await done).toBe(1);
+    expect(lines.join("\n")).toMatch(/changed while this ran/);
+    expect(await status("pending")).toBe("REJECTED");
+    expect(await audit("pending")).toEqual([]);
+  });
+
+  it("shows today's active tickets before a suspension", async () => {
+    expect(await script(["suspend", id("approved"), "--reason=POLICY_VIOLATION"]).done).toBe(0);
+    expect(lines.join("\n")).toContain("Active tickets today: 2");
+    expect(await script(["suspend", id("approved"), "--reason=POLICY_VIOLATION", "--apply"], `${run} Approved Clinic`).done).toBe(0);
+    expect(await status("approved")).toBe("SUSPENDED");
+    expect((await audit("approved")).map((r) => r.action)).toEqual(["ORG_SUSPENDED"]);
+  });
+});

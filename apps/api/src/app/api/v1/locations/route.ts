@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { CreateLocationRequestSchema, LocationListQuerySchema } from "@qm/shared";
 import { requireAuth, requireRole } from "@/lib/auth/rbac";
 import { notifyFounderOfLocationChangeAfterResponse } from "@/lib/email/founderReview";
+import { LOCATION_CREATED_ACTION, MONITORED_LOCATION_FIELDS } from "@/lib/locations/monitoredChanges";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { decodeLocationCursor, listLocations } from "@/lib/locations/list";
 import { getPrisma } from "@/lib/prisma";
@@ -89,10 +90,11 @@ export async function POST(request: Request) {
     await tx.auditLog.create({
       data: {
         actorId: auth.user.sub,
-        action: "LOCATION_CREATED",
+        action: LOCATION_CREATED_ACTION,
         entityType: "ServiceLocation",
         entityId: created.id,
-        metadata: { name: created.name, organizationId },
+        // QM-81: what visitors see of it, for the founder's `review-clinics list`.
+        metadata: { name: created.name, address: created.address, timezone: created.timezone, organizationId },
       },
     });
 
@@ -101,6 +103,10 @@ export async function POST(request: Request) {
 
   // QM-81: a new location of an approved clinic is visible at once (accepted risk), so the founder
   // is told after the response; one of a clinic under review is seen when the founder reviews it.
-  notifyFounderOfLocationChangeAfterResponse(prisma, { locationId: location.id, change: "CREATED", previousName: null });
+  notifyFounderOfLocationChangeAfterResponse(prisma, {
+    locationId: location.id,
+    change: "CREATED",
+    changes: MONITORED_LOCATION_FIELDS.map((field) => ({ field, from: null, to: location[field] })),
+  });
   return NextResponse.json({ location: toLocationDto(location) }, { status: 201 });
 }

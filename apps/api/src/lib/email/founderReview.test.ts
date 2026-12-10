@@ -2,8 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import * as resend from "./resend";
 import {
-  FOUNDER_EMAILS_PER_DAY,
-  FOUNDER_EMAILS_PER_HOUR,
   FOUNDER_LOCATION_SUBJECT,
   FOUNDER_REVIEW_SUBJECT,
   buildLocationChangeEmail,
@@ -11,10 +9,12 @@ import {
   notifyFounderOfLocationChange,
   notifyFounderOfNewClinic,
   similarName,
+  type LocationChange,
 } from "./founderReview";
 
 const FOUNDER = "founder@example.com";
 const CREATED = new Date("2026-12-11T05:30:00.000Z");
+const HOUR = 60 * 60_000;
 
 const hostileName = `<a href="https://evil.example">Apollo</a> & "Co" <script>x</script>`;
 
@@ -32,22 +32,30 @@ function clinic(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function prismaWith(org: unknown, rejectedNames: string[] = []) {
+/** A database whose clinic is `org`, and whose locations belong to `locationOrg` (approved unless said). */
+function prismaWith(org: unknown, { rejectedNames = [] as string[], locationOrg = "org_1", locationStatus = "APPROVED" } = {}) {
   return {
     organization: {
       findUnique: vi.fn(async () => org),
       findMany: vi.fn(async () => rejectedNames.map((name) => ({ name }))),
     },
     serviceLocation: {
-      findUnique: vi.fn(async () => ({
-        id: "loc_1",
-        name: "Main <b>Branch</b>",
-        organizationId: "org_1",
-        organization: { name: "Asha Clinic", deletedAt: null, reviewStatus: "APPROVED" },
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => ({
+        id: where.id,
+        organizationId: locationOrg,
+        organization: { name: "Asha Clinic", deletedAt: null, reviewStatus: locationStatus },
       })),
     },
   } as never;
 }
+
+const rename = (locationId = "loc_1"): LocationChange => ({
+  locationId,
+  change: "UPDATED",
+  changes: [{ field: "name", from: "Old", to: "New" }],
+});
+const notifyRename = (locationOrg = "org_1") => notifyFounderOfLocationChange(prismaWith(null, { locationOrg }), rename());
+const notifyNewClinic = (id = "org_1") => notifyFounderOfNewClinic(prismaWith(clinic({ id })), id);
 
 describe("founder review emails (QM-81)", () => {
   let send: MockInstance<typeof resend.sendEmail>;
@@ -63,6 +71,7 @@ describe("founder review emails (QM-81)", () => {
   });
   afterEach(() => {
     delete process.env.FOUNDER_REVIEW_EMAIL;
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -102,7 +111,7 @@ describe("founder review emails (QM-81)", () => {
 
   describe("notifyFounderOfNewClinic", () => {
     it("emails the founder about a pending clinic, without the owner's phone, and logs ids and codes only", async () => {
-      expect(await notifyFounderOfNewClinic(prismaWith(clinic()), "org_1")).toBe("SENT");
+      expect(await notifyNewClinic()).toBe("SENT");
       expect(send).toHaveBeenCalledTimes(1);
       const email = send.mock.calls[0]![0];
       expect(email.to).toBe(FOUNDER);
@@ -117,15 +126,16 @@ describe("founder review emails (QM-81)", () => {
     });
 
     it("flags a name like one rejected or suspended before", async () => {
-      await notifyFounderOfNewClinic(prismaWith(clinic({ name: "APOLLO  clinic!" }), ["Apollo Clinic"]), "org_1");
+      await notifyFounderOfNewClinic(prismaWith(clinic({ name: "APOLLO  clinic!" }), { rejectedNames: ["Apollo Clinic"] }), "org_1");
       expect(send.mock.calls[0]![0].text).toMatch(/rejected or suspended before: yes/);
-      await notifyFounderOfNewClinic(prismaWith(clinic({ id: "org_2", name: "Zen Care" }), ["Apollo Clinic"]), "org_2");
+      await notifyFounderOfNewClinic(prismaWith(clinic({ id: "org_2", name: "Zen Care" }), { rejectedNames: ["Apollo Clinic"] }), "org_2");
       expect(send.mock.calls[1]![0].text).toMatch(/rejected or suspended before: no/);
     });
 
     it("logs NOT_CONFIGURED and sends nothing when FOUNDER_REVIEW_EMAIL isn't set", async () => {
       delete process.env.FOUNDER_REVIEW_EMAIL;
-      expect(await notifyFounderOfNewClinic(prismaWith(clinic()), "org_1")).toBe("NOT_CONFIGURED");
+      expect(await notifyNewClinic()).toBe("NOT_CONFIGURED");
+      expect(await notifyRename()).toBe("NOT_CONFIGURED");
       expect(send).not.toHaveBeenCalled();
       expect(logged()).toContain("NOT_CONFIGURED");
     });
@@ -138,76 +148,105 @@ describe("founder review emails (QM-81)", () => {
 
     it("logs the provider's error code, not the message", async () => {
       send.mockResolvedValueOnce({ ok: false, error: "EMAIL_PROVIDER_HTTP_500" });
-      expect(await notifyFounderOfNewClinic(prismaWith(clinic()), "org_1")).toBe("EMAIL_PROVIDER_HTTP_500");
+      expect(await notifyNewClinic()).toBe("EMAIL_PROVIDER_HTTP_500");
       expect(logged()).toContain("EMAIL_PROVIDER_HTTP_500");
     });
   });
 
-  describe("the global cap", () => {
-    it(`sends at most ${FOUNDER_EMAILS_PER_HOUR} an hour and ${FOUNDER_EMAILS_PER_DAY} a day, across both kinds`, async () => {
+  describe("caps", () => {
+    it("sends at most 10 new-clinic emails an hour and 30 a day", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
-      try {
+      const sentPerHour: number[] = [];
+      for (let hour = 0; hour < 4; hour += 1) {
         const outcomes: string[] = [];
-        for (let hour = 0; hour < 4; hour += 1) {
-          for (let i = 0; i < 12; i += 1) {
-            const notify =
-              i % 2 === 0
-                ? notifyFounderOfNewClinic(prismaWith(clinic({ id: `org_${hour}_${i}` })), `org_${hour}_${i}`)
-                : notifyFounderOfLocationChange(prismaWith(clinic()), { locationId: "loc_1", change: "RENAMED", previousName: "Old" });
-            outcomes.push(await notify);
-          }
-          vi.setSystemTime(Date.now() + 60 * 60_000 + 1);
-        }
-        const sentPerHour = [0, 1, 2, 3].map((h) => outcomes.slice(h * 12, h * 12 + 12).filter((o) => o === "SENT").length);
-        expect(sentPerHour).toEqual([10, 10, 10, 0]);
-        expect(outcomes.filter((o) => o === "RATE_LIMITED")).toHaveLength(48 - 30);
-        expect(send).toHaveBeenCalledTimes(30);
-        expect(logged()).toContain("RATE_LIMITED");
-      } finally {
-        vi.useRealTimers();
+        for (let i = 0; i < 12; i += 1) outcomes.push(await notifyNewClinic(`org_${hour}_${i}`));
+        sentPerHour.push(outcomes.filter((o) => o === "SENT").length);
+        vi.setSystemTime(Date.now() + HOUR + 1);
       }
+      expect(sentPerHour).toEqual([10, 10, 10, 0]);
+      expect(logged()).toContain("RATE_LIMITED");
+    });
+
+    // Security review of QM-81: sign-ups must not be able to silence the alerts about approved
+    // clinics changing their locations.
+    it("keeps a separate budget for location changes: a rename still goes out once sign-ups used theirs", async () => {
+      for (let i = 0; i < 12; i += 1) await notifyNewClinic(`org_${i}`);
+      expect(await notifyNewClinic("org_one_more")).toBe("RATE_LIMITED");
+      expect(await notifyRename()).toBe("SENT");
+      expect(send.mock.calls.at(-1)![0].subject).toBe(FOUNDER_LOCATION_SUBJECT);
+    });
+
+    it("caps one clinic's location changes at 3 an hour, without using up the other clinics' budget", async () => {
+      const outcomes: string[] = [];
+      for (let i = 0; i < 5; i += 1) outcomes.push(await notifyRename("org_noisy"));
+      expect(outcomes).toEqual(["SENT", "SENT", "SENT", "RATE_LIMITED", "RATE_LIMITED"]);
+      // 10 an hour across clinics: 3 used by the noisy one, 7 left for everyone else.
+      const others: string[] = [];
+      for (let i = 0; i < 8; i += 1) others.push(await notifyRename(`org_other_${i}`));
+      expect(others.filter((o) => o === "SENT")).toHaveLength(7);
+    });
+
+    it("caps one clinic's location changes at 10 a day", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      let sent = 0;
+      for (let hour = 0; hour < 5; hour += 1) {
+        for (let i = 0; i < 3; i += 1) if ((await notifyRename("org_busy")) === "SENT") sent += 1;
+        vi.setSystemTime(Date.now() + HOUR + 1);
+      }
+      expect(sent).toBe(10);
     });
 
     it("gives the slot back when the email isn't sent", async () => {
       send.mockResolvedValue({ ok: false, error: "EMAIL_PROVIDER_UNREACHABLE" });
-      for (let i = 0; i < FOUNDER_EMAILS_PER_HOUR; i += 1) await notifyFounderOfNewClinic(prismaWith(clinic()), "org_1");
+      for (let i = 0; i < 10; i += 1) await notifyNewClinic();
+      for (let i = 0; i < 3; i += 1) await notifyRename();
       send.mockResolvedValue({ ok: true, id: "em_2" });
-      expect(await notifyFounderOfNewClinic(prismaWith(clinic()), "org_1")).toBe("SENT");
+      expect(await notifyNewClinic()).toBe("SENT");
+      expect(await notifyRename()).toBe("SENT");
     });
   });
 
   describe("location changes in an approved clinic", () => {
-    it("has a fixed subject and escapes the names", () => {
+    it("has a fixed subject and lists each changed field, old and new, escaped", () => {
       const email = buildLocationChangeEmail(FOUNDER, {
         organizationId: "org_1",
         organizationName: hostileName,
         locationId: "loc_1",
-        change: "RENAMED",
-        name: "<b>New</b>",
-        previousName: "<i>Old</i>",
+        change: "UPDATED",
+        changes: [
+          { field: "address", from: "<i>MG Road</i>", to: `<a href="https://evil.example">Apollo Hospital, Greams Road</a>` },
+          { field: "timezone", from: "Asia/Kolkata", to: "Asia/Dubai" },
+        ],
       });
       expect(email.subject).toBe(FOUNDER_LOCATION_SUBJECT);
       expect(email.html).not.toMatch(/<(a|b|i|script)[ >]/);
-      expect(email.html).toContain("&lt;b&gt;New&lt;/b&gt;");
-      expect(email.html).toContain("&lt;i&gt;Old&lt;/i&gt;");
+      expect(email.html).toContain("address: &lt;i&gt;MG Road&lt;/i&gt; -&gt; &lt;a href=&quot;https://evil.example&quot;&gt;Apollo Hospital, Greams Road&lt;/a&gt;");
+      expect(email.text).toContain("timezone: Asia/Kolkata -> Asia/Dubai");
       expect(email.text).toContain("loc_1");
+      expect(email.text).not.toMatch(/^name:/m);
     });
 
-    it("emails the founder for an approved clinic only", async () => {
-      expect(
-        await notifyFounderOfLocationChange(prismaWith(clinic()), { locationId: "loc_1", change: "CREATED", previousName: null }),
-      ).toBe("SENT");
-      expect(send.mock.calls[0]![0].html).toContain("Main &lt;b&gt;Branch&lt;/b&gt;");
-
-      const pending = prismaWith(clinic()) as unknown as { serviceLocation: { findUnique: ReturnType<typeof vi.fn> } };
-      pending.serviceLocation.findUnique.mockResolvedValueOnce({
-        id: "loc_1",
-        name: "Main",
+    it("lists what a new location shows visitors", () => {
+      const email = buildLocationChangeEmail(FOUNDER, {
         organizationId: "org_1",
-        organization: { name: "Asha Clinic", deletedAt: null, reviewStatus: "PENDING" },
+        organizationName: "Asha Clinic",
+        locationId: "loc_9",
+        change: "CREATED",
+        changes: [
+          { field: "name", from: null, to: "Main <b>Branch</b>" },
+          { field: "address", from: null, to: null },
+        ],
       });
+      expect(email.html).toContain("name: Main &lt;b&gt;Branch&lt;/b&gt;");
+      expect(email.text).toContain("address: (none)");
+    });
+
+    it("emails the founder for an approved clinic only, and logs ids only", async () => {
+      expect(await notifyRename()).toBe("SENT");
+      expect(logged()).toContain("location=loc_1 org=org_1");
+      expect(logged()).not.toMatch(/Old|New|Asha/);
       expect(
-        await notifyFounderOfLocationChange(pending as never, { locationId: "loc_1", change: "CREATED", previousName: null }),
+        await notifyFounderOfLocationChange(prismaWith(null, { locationStatus: "PENDING" }), rename()),
       ).toBe("SKIPPED");
       expect(send).toHaveBeenCalledTimes(1);
     });

@@ -347,7 +347,7 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
       delete process.env.FOUNDER_REVIEW_EMAIL;
     });
 
-    it("in an approved clinic: a new or renamed location emails the founder, and a rename is audited", async () => {
+    it("in an approved clinic: a new location, or a change to its name or address, emails the founder and is audited", async () => {
       const auth = await ownerOf(orgs.approved);
       const created = await locationsPost(
         new Request("http://localhost/api/v1/locations", {
@@ -363,6 +363,12 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
       expect(founderEmails()).toHaveLength(1);
       expect(founderEmails()[0]!.subject).toBe(FOUNDER_LOCATION_SUBJECT);
       expect(founderEmails()[0]!.html).toContain("new &lt;b&gt;branch&lt;/b&gt;");
+      expect((await db.auditLog.findFirstOrThrow({ where: { entityId: newId, action: "LOCATION_CREATED" } })).metadata).toEqual({
+        name: `${run} new <b>branch</b>`,
+        address: null,
+        timezone: "Asia/Kolkata",
+        organizationId: orgs.approved,
+      });
 
       const renamed = await locationPatch(
         new Request(`http://localhost/api/v1/locations/${newId}`, {
@@ -375,23 +381,42 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
       expect(renamed.status).toBe(200);
       await runAfterTasks();
       expect(founderEmails()).toHaveLength(2);
-      expect(founderEmails()[1]!.text).toContain(`Previous name: ${run} new <b>branch</b>`);
+      expect(founderEmails()[1]!.text).toContain(`name: ${run} new <b>branch</b> -> ${run} Apollo Clinic`);
       const audit = await db.auditLog.findMany({ where: { entityId: newId, action: "LOCATION_RENAMED" } });
       expect(audit.map((a) => a.metadata)).toEqual([
-        { organizationId: orgs.approved, from: `${run} new <b>branch</b>`, to: `${run} Apollo Clinic` },
+        { organizationId: orgs.approved, field: "name", from: `${run} new <b>branch</b>`, to: `${run} Apollo Clinic` },
       ]);
 
-      // Saving the same name again is not a rename.
+      // Security review: keeping the name and changing the address is monitored the same way.
+      const moved = await locationPatch(
+        new Request(`http://localhost/api/v1/locations/${newId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", Authorization: auth },
+          body: JSON.stringify({ name: `${run} Apollo Clinic`, address: "Greams Road, <Chennai>" }),
+        }),
+        { params: Promise.resolve({ id: newId }) },
+      );
+      expect(moved.status).toBe(200);
+      await runAfterTasks();
+      expect(founderEmails()).toHaveLength(3);
+      expect(founderEmails()[2]!.html).toContain("address: (none) -&gt; Greams Road, &lt;Chennai&gt;");
+      expect(founderEmails()[2]!.text).not.toMatch(/^name:/m);
+      const addressRows = await db.auditLog.findMany({ where: { entityId: newId, action: "LOCATION_ADDRESS_CHANGED" } });
+      expect(addressRows.map((a) => a.metadata)).toEqual([
+        { organizationId: orgs.approved, field: "address", from: null, to: "Greams Road, <Chennai>" },
+      ]);
+
+      // Saving the same values again, or switching the queue, is not a monitored change.
       await locationPatch(
         new Request(`http://localhost/api/v1/locations/${newId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json", Authorization: auth },
-          body: JSON.stringify({ name: `${run} Apollo Clinic`, isQueueOpen: false }),
+          body: JSON.stringify({ name: `${run} Apollo Clinic`, address: "Greams Road, <Chennai>", isQueueOpen: false }),
         }),
         { params: Promise.resolve({ id: newId }) },
       );
       await runAfterTasks();
-      expect(founderEmails()).toHaveLength(2);
+      expect(founderEmails()).toHaveLength(3);
       expect(await db.auditLog.count({ where: { entityId: newId, action: "LOCATION_RENAMED" } })).toBe(1);
       await db.auditLog.deleteMany({ where: { entityId: newId } });
       await db.serviceLocation.delete({ where: { id: newId } });

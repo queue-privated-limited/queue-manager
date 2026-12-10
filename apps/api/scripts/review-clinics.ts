@@ -1,0 +1,355 @@
+/**
+ * QM-81 (ADR-007): the founder's clinic review. The only way a clinic's review status changes:
+ * there is no API route for it, and nothing in `src/` imports this file (a guard test checks).
+ *
+ *   DATABASE_URL=... npm run review-clinics --workspace=@qm/api -- list [--status=PENDING|APPROVED|REJECTED|SUSPENDED|ALL] [--since=YYYY-MM-DD]
+ *   DATABASE_URL=... npm run review-clinics --workspace=@qm/api -- approve <orgId> [--apply]
+ *   DATABASE_URL=... npm run review-clinics --workspace=@qm/api -- reject  <orgId> --reason=<CODE> [--note="..."] [--apply]
+ *   DATABASE_URL=... npm run review-clinics --workspace=@qm/api -- suspend <orgId> --reason=<CODE> [--note="..."] [--apply]
+ *
+ * Safety rules:
+ * - DATABASE_URL must be given explicitly: no `.env` file is read. Only the founder holds the
+ *   production one; agents never run this against production.
+ * - Refuses to run under CI (`CI` or `GITHUB_ACTIONS` set).
+ * - Prints the database's host and name, never the URL (it holds the password).
+ * - `list` only reads. It shows the clinics in a status (PENDING by default), then every location
+ *   change in approved clinics since `--since` (7 days by default), from the audit log, so a founder
+ *   email the cap dropped loses nothing.
+ * - `approve`, `reject` and `suspend` are dry runs unless `--apply` is given,
+ *   and then the clinic's name must be typed back.
+ * - A change is conditional on the status shown (else nothing changes and it exits non-zero), and
+ *   is written in the same transaction as one AuditLog row (`ORG_APPROVED`, `ORG_REJECTED`,
+ *   `ORG_SUSPENDED`; no actor; metadata `{by, from, to, reasonCode, scriptVersion}`, no free text).
+ * - A suspension first shows how many tickets are active today at the clinic.
+ *
+ * Reason codes: REVIEW_REASON_CODES in @qm/shared. The note (at most 500 characters) is shown to the
+ * owner in the app and kept on the clinic only, never in the audit log.
+ */
+import { pathToFileURL } from "node:url";
+import { createInterface } from "node:readline/promises";
+import { PrismaPg } from "@prisma/adapter-pg";
+import {
+  OrganizationReviewStatusSchema,
+  REVIEW_NOTE_MAX_LENGTH,
+  REVIEW_REASON_CODES,
+  ReviewReasonCodeSchema,
+  type OrganizationReviewStatus,
+  type ReviewReasonCode,
+} from "@qm/shared";
+import { PrismaClient } from "../generated/prisma/client";
+import { LOCATION_CREATED_ACTION, MONITORED_LOCATION_ACTIONS } from "../src/lib/locations/monitoredChanges";
+import { getLocationQueueDate } from "../src/lib/queue/date";
+import { ACTIVE_QUEUE_STATUSES } from "../src/lib/queue/token";
+
+export const SCRIPT_VERSION = "1";
+/** How far back `list` shows location changes by default. */
+export const LOCATION_CHANGES_DEFAULT_DAYS = 7;
+/** At most this many location changes are shown; narrow `--since` to see the rest. */
+const LOCATION_CHANGES_SHOWN = 500;
+const AUDIT_BY = "review-clinics";
+
+type Decision = "approve" | "reject" | "suspend";
+
+/** Which status each decision moves to, and from which it may. */
+const TRANSITIONS: Record<Decision, { to: OrganizationReviewStatus; from: OrganizationReviewStatus[]; action: string }> = {
+  approve: { to: "APPROVED", from: ["PENDING", "REJECTED", "SUSPENDED"], action: "ORG_APPROVED" },
+  reject: { to: "REJECTED", from: ["PENDING"], action: "ORG_REJECTED" },
+  suspend: { to: "SUSPENDED", from: ["APPROVED"], action: "ORG_SUSPENDED" },
+};
+
+export type ScriptIo = {
+  env: Record<string, string | undefined>;
+  out: (line: string) => void;
+  err: (line: string) => void;
+  /** Asks a question on the terminal and returns the answer. */
+  ask: (question: string) => Promise<string>;
+  /** Opens the database; tests pass their own client. */
+  connect?: (url: string) => PrismaClient;
+};
+
+const USAGE = [
+  "Usage:",
+  "  review-clinics list [--status=PENDING|APPROVED|REJECTED|SUSPENDED|ALL] [--since=YYYY-MM-DD]",
+  `    Also lists approved clinics' location changes since --since (default ${LOCATION_CHANGES_DEFAULT_DAYS} days ago).`,
+  "  review-clinics approve <orgId> [--apply]",
+  "  review-clinics reject <orgId> --reason=<CODE> [--note=<text>] [--apply]",
+  "  review-clinics suspend <orgId> --reason=<CODE> [--note=<text>] [--apply]",
+  `Reason codes: ${REVIEW_REASON_CODES.join(", ")}`,
+].join("\n");
+
+export type ParsedArgs =
+  | { command: "list"; status: OrganizationReviewStatus | "ALL"; since: Date }
+  | { command: Decision; orgId: string; apply: boolean; reasonCode: ReviewReasonCode | null; note: string | null };
+
+/** Parses the command line; a string is the reason it can't. */
+export function parseArgs(argv: string[], now: Date = new Date()): ParsedArgs | string {
+  const [command, ...rest] = argv;
+  const flags = new Map<string, string | true>();
+  const positional: string[] = [];
+  for (const arg of rest) {
+    const match = /^--([a-z]+)(?:=(.*))?$/s.exec(arg);
+    if (match) flags.set(match[1]!, match[2] ?? true);
+    else positional.push(arg);
+  }
+  const known = new Set(command === "list" ? ["status", "since"] : ["apply", "reason", "note"]);
+  const unknown = [...flags.keys()].find((flag) => !known.has(flag));
+  if (unknown) return `Unknown option --${unknown}`;
+
+  if (command === "list") {
+    if (positional.length > 0) return "list takes no clinic id";
+    const sinceFlag = flags.get("since");
+    let since = new Date(now.getTime() - LOCATION_CHANGES_DEFAULT_DAYS * 24 * 60 * 60_000);
+    if (sinceFlag !== undefined) {
+      if (typeof sinceFlag !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(sinceFlag)) return "--since takes a date, YYYY-MM-DD";
+      since = new Date(`${sinceFlag}T00:00:00.000Z`);
+      if (Number.isNaN(since.getTime())) return "--since takes a date, YYYY-MM-DD";
+    }
+    const status = flags.get("status") ?? "PENDING";
+    if (status === "ALL") return { command, status, since };
+    const parsed = OrganizationReviewStatusSchema.safeParse(status);
+    return parsed.success ? { command, status: parsed.data, since } : `Unknown status ${String(status)}`;
+  }
+  if (command !== "approve" && command !== "reject" && command !== "suspend") return "Unknown command";
+  if (positional.length !== 1) return `${command} takes exactly one clinic id`;
+
+  const reason = flags.get("reason");
+  const note = flags.get("note");
+  const apply = flags.get("apply");
+  if (apply !== undefined && apply !== true) return "--apply takes no value";
+  if (command === "approve" && (reason !== undefined || note !== undefined)) return "approve takes no --reason or --note";
+  let reasonCode: ReviewReasonCode | null = null;
+  if (command !== "approve") {
+    const parsed = ReviewReasonCodeSchema.safeParse(reason);
+    if (!parsed.success) return `${command} needs --reason=<CODE>`;
+    reasonCode = parsed.data;
+  }
+  if (note === true) return "--note needs a value";
+  const noteText = typeof note === "string" ? note.trim() : "";
+  if (noteText.length > REVIEW_NOTE_MAX_LENGTH) return `--note is at most ${REVIEW_NOTE_MAX_LENGTH} characters`;
+  return { command, orgId: positional[0]!, apply: apply === true, reasonCode, note: noteText || null };
+}
+
+/**
+ * The database's host and name, or the reason the URL can't be used. Never returns the URL or
+ * anything from its user or password part.
+ */
+export function describeDatabase(env: Record<string, string | undefined>): { host: string; name: string } | string {
+  if (env.CI || env.GITHUB_ACTIONS) return "Refusing to run under CI (CI or GITHUB_ACTIONS is set).";
+  const url = env.DATABASE_URL?.trim();
+  if (!url) return "DATABASE_URL is not set. Give it explicitly for this command; no .env file is read.";
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "postgresql:" && parsed.protocol !== "postgres:") throw new Error("protocol");
+    const name = decodeURIComponent(parsed.pathname.replace(/^\//, ""));
+    if (!parsed.hostname || !name) throw new Error("incomplete");
+    return { host: parsed.hostname, name };
+  } catch {
+    return "DATABASE_URL is not a postgresql:// URL with a host and a database name.";
+  }
+}
+
+const defaultConnect = (url: string) => new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
+
+/** Runs the script; returns the exit code. */
+export async function main(argv: string[], io: ScriptIo): Promise<number> {
+  const args = parseArgs(argv);
+  if (typeof args === "string") {
+    io.err(args);
+    io.err(USAGE);
+    return 2;
+  }
+  const database = describeDatabase(io.env);
+  if (typeof database === "string") {
+    io.err(database);
+    return 2;
+  }
+  io.out(`Database: host=${database.host} name=${database.name}`);
+
+  const db = (io.connect ?? defaultConnect)(io.env.DATABASE_URL!.trim());
+  try {
+    if (args.command !== "list") return await decide(db, args, io);
+    const code = await list(db, args.status, io);
+    await listLocationChanges(db, args.since, io);
+    return code;
+  } finally {
+    await db.$disconnect();
+  }
+}
+
+async function list(db: PrismaClient, status: OrganizationReviewStatus | "ALL", io: ScriptIo): Promise<number> {
+  const orgs = await db.organization.findMany({
+    where: { deletedAt: null, ...(status === "ALL" ? {} : { reviewStatus: status }) },
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      name: true,
+      reviewStatus: true,
+      reviewReasonCode: true,
+      createdAt: true,
+      _count: { select: { locations: { where: { deletedAt: null } } } },
+      members: { select: { category: true, user: { select: { email: true } } } },
+    },
+  });
+  io.out(`${orgs.length} clinic(s) ${status === "ALL" ? "in all states" : status}:`);
+  for (const org of orgs) {
+    const owners = org.members.map((m) => m.user.email).join(", ") || "-";
+    io.out(
+      [
+        org.id,
+        org.reviewStatus + (org.reviewReasonCode ? `(${org.reviewReasonCode})` : ""),
+        org.createdAt.toISOString(),
+        JSON.stringify(org.name),
+        `category=${JSON.stringify(org.members[0]?.category ?? "")}`,
+        `locations=${org._count.locations}`,
+        `owner=${owners}`,
+      ].join("  "),
+    );
+  }
+  return 0;
+}
+
+/**
+ * Security review of QM-81: the founder email about an approved clinic's location changes can be
+ * dropped by its cap, so `list` also shows every such change from the audit log (new locations,
+ * and changes to the name, address or time zone) for clinics that are approved now.
+ */
+async function listLocationChanges(db: PrismaClient, since: Date, io: ScriptIo): Promise<void> {
+  const rows = await db.auditLog.findMany({
+    where: { entityType: "ServiceLocation", action: { in: MONITORED_LOCATION_ACTIONS }, createdAt: { gte: since } },
+    orderBy: { createdAt: "asc" },
+    take: LOCATION_CHANGES_SHOWN + 1,
+    select: { action: true, entityId: true, metadata: true, createdAt: true },
+  });
+  const organizationOf = (metadata: unknown) => {
+    const value = (metadata as { organizationId?: unknown } | null)?.organizationId;
+    return typeof value === "string" ? value : null;
+  };
+  const ids = [...new Set(rows.map((row) => organizationOf(row.metadata)).filter((id): id is string => id !== null))];
+  const approved = new Map(
+    (
+      await db.organization.findMany({
+        where: { id: { in: ids }, reviewStatus: "APPROVED", deletedAt: null },
+        select: { id: true, name: true },
+      })
+    ).map((org) => [org.id, org.name]),
+  );
+  const shown = rows.slice(0, LOCATION_CHANGES_SHOWN).filter((row) => approved.has(organizationOf(row.metadata) ?? ""));
+
+  io.out("");
+  io.out(`Location changes in approved clinics since ${since.toISOString().slice(0, 10)}: ${shown.length}`);
+  for (const row of shown) {
+    const orgId = organizationOf(row.metadata)!;
+    const metadata = row.metadata as Record<string, unknown>;
+    // JSON.stringify quotes what owners typed and escapes control characters, so it can't move
+    // the terminal's cursor or fake a line.
+    const detail =
+      row.action === LOCATION_CREATED_ACTION
+        ? `new: name=${JSON.stringify(metadata.name ?? null)} address=${JSON.stringify(metadata.address ?? null)} timezone=${JSON.stringify(metadata.timezone ?? null)}`
+        : `${String(metadata.field)}: ${JSON.stringify(metadata.from ?? null)} -> ${JSON.stringify(metadata.to ?? null)}`;
+    io.out(
+      [row.createdAt.toISOString(), row.action, `location=${row.entityId}`, `clinic=${orgId} ${JSON.stringify(approved.get(orgId))}`, detail].join("  "),
+    );
+  }
+  if (rows.length > LOCATION_CHANGES_SHOWN) io.out(`More than ${LOCATION_CHANGES_SHOWN} changes; use a later --since to see the rest.`);
+}
+
+/** Tickets waiting, notified or being served today, across the clinic's locations. */
+async function activeTicketsToday(db: PrismaClient, organizationId: string): Promise<number> {
+  const locations = await db.serviceLocation.findMany({
+    where: { organizationId, deletedAt: null },
+    select: { id: true, timezone: true },
+  });
+  let total = 0;
+  for (const location of locations) {
+    total += await db.queueEntry.count({
+      where: { locationId: location.id, queueDate: getLocationQueueDate(location.timezone), status: { in: ACTIVE_QUEUE_STATUSES } },
+    });
+  }
+  return total;
+}
+
+async function decide(db: PrismaClient, args: Extract<ParsedArgs, { orgId: string }>, io: ScriptIo): Promise<number> {
+  const transition = TRANSITIONS[args.command];
+  const org = await db.organization.findFirst({
+    where: { id: args.orgId, deletedAt: null },
+    select: { id: true, name: true, reviewStatus: true },
+  });
+  if (!org) {
+    io.err(`No clinic with id ${args.orgId}.`);
+    return 1;
+  }
+  const from = org.reviewStatus;
+  if (!transition.from.includes(from)) {
+    io.err(`Can't ${args.command} a clinic that is ${from} (allowed from ${transition.from.join(", ")}). Nothing changed.`);
+    return 1;
+  }
+
+  io.out(`Clinic: ${org.id} ${JSON.stringify(org.name)}`);
+  io.out(`Change: ${from} -> ${transition.to}${args.reasonCode ? `, reason ${args.reasonCode}` : ""}${args.note ? ", with a note to the owner" : ""}`);
+  if (args.command === "suspend") {
+    io.out(`Active tickets today: ${await activeTicketsToday(db, org.id)} (their holders stop seeing the clinic; staff keep working).`);
+  }
+  if (!args.apply) {
+    io.out("Dry run: nothing changed. Add --apply to make the change.");
+    return 0;
+  }
+
+  const typed = await io.ask("Type the clinic's name to confirm: ");
+  if (typed.trim() !== org.name.trim()) {
+    io.err("That isn't the clinic's name. Nothing changed.");
+    return 1;
+  }
+
+  const reviewedAt = new Date();
+  const changed = await db.$transaction(async (tx) => {
+    // Only from the status shown above: if it changed meanwhile, nothing is written.
+    const updated = await tx.organization.updateMany({
+      where: { id: org.id, reviewStatus: from, deletedAt: null },
+      data: {
+        reviewStatus: transition.to,
+        reviewedAt,
+        reviewReasonCode: args.reasonCode,
+        reviewNote: args.note,
+      },
+    });
+    if (updated.count !== 1) return false;
+    await tx.auditLog.create({
+      data: {
+        actorId: null,
+        action: transition.action,
+        entityType: "Organization",
+        entityId: org.id,
+        metadata: { by: AUDIT_BY, from, to: transition.to, reasonCode: args.reasonCode, scriptVersion: SCRIPT_VERSION },
+      },
+    });
+    return true;
+  });
+  if (!changed) {
+    io.err(`The clinic is no longer ${from}; it changed while this ran. Nothing changed; list it again.`);
+    return 1;
+  }
+  io.out(`Done: ${org.id} is ${transition.to}.`);
+  return 0;
+}
+
+async function runFromTerminal(): Promise<void> {
+  const terminal = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    process.exitCode = await main(process.argv.slice(2), {
+      env: process.env,
+      out: (line) => console.log(line),
+      err: (line) => console.error(line),
+      ask: (question) => terminal.question(question),
+    });
+  } catch (err) {
+    // The error's name only: a connection error's message can echo connection details.
+    console.error(`Failed: ${err instanceof Error ? err.name : "error"}`);
+    process.exitCode = 1;
+  } finally {
+    terminal.close();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  void runFromTerminal();
+}
