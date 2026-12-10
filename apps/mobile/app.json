@@ -3,7 +3,7 @@
     "name": "Queue Manager",
     "slug": "queue-manager",
     "owner": "q-private-limited",
-    "version": "0.8.0",
+    "version": "0.9.0",
     "runtimeVersion": {
       "policy": "fingerprint"
     },
