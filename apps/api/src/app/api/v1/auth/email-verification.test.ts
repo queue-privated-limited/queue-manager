@@ -16,6 +16,12 @@ import { runAfterTasks } from "@/test/after-response";
 import { POST as resendRoute } from "./resend-verification/route";
 import { POST as verifyEmailPost } from "./verify-email/route";
 
+// QM-126: these tests are about confirmation and its limits, not scrypt's cost; see lowCostPasswordHash.ts.
+vi.mock("@/lib/auth/password", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/auth/password")>()),
+  ...(await import("@/test/lowCostPasswordHash")).lowCostPasswordHashing,
+}));
+
 /**
  * QM-112: sign-up confirms the address before an account exists. Runs the routes against the
  * in-memory database the operator tests use; races and the migration are checked against
@@ -346,7 +352,7 @@ describe("email confirmation at sign-up (QM-112)", () => {
       expect((await signUp(EMAIL, PASSWORD, "198.51.100.7")).status).toBe(202);
       expect((await confirm(latestToken())).status).toBe(200);
       expect((await signIn()).status).toBe(200);
-    }, 30_000); // ~80 real scrypt checks: every resend does 3
+    });
 
     it("stores at most 20 sign-ups an hour from one network, whatever the address", async () => {
       for (let i = 0; i < 25; i += 1) {
