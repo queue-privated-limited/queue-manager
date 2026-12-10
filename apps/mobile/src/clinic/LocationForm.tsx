@@ -128,7 +128,7 @@ export function LocationForm({
 
 const styles = StyleSheet.create({
   form: { gap: space.l },
-  hint: { fontFamily: fonts.body, fontSize: type.caption, color: colors.muted },
+  hint: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
   error: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: space.m },
 });

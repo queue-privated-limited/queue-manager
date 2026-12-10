@@ -59,7 +59,8 @@ The layout is mobile-first and stays usable from 360px up to wide desktop screen
 - **Forms:** Enter submits the form; Esc closes dialogs.
 - **Semantic roles:** use `accessibilityRole` (renders as semantic HTML via react-native-web), labels on all inputs, and headings for each screen title.
 - **Live updates:** queue position changes are announced with `aria-live="polite"`, via `accessibilityLiveRegion` on web.
-- **Sizing:** targets are at least 44×44px; colour contrast meets WCAG AA.
+- **Sizing:** targets are at least 44×44px; colour contrast meets WCAG AA. No text is smaller than 14px, status pills, field hints and errors included, and at 200% text size (browser zoom on the web, the Android font setting on the phone) the ticket card and its pill wrap instead of being cut off or overlapping (`QM-77`).
+- **Ticket controls name their clinic (`QM-77`):** a visitor can hold several tickets, so each ticket card's buttons are named for the clinic and token while showing the short text: "Leave queue at Apollo Andheri, token 12" (both the first Leave queue and the one in the confirmation) and "Stay in the queue at Apollo Andheri, token 12". A ticket without a clinic name reads "Leave queue, token 12". The "Text me when my turn is near" switch applies to the next queue joined: it is named for that clinic when only one can be joined ("... when my turn is near at Aarey Hospital"), and otherwise says "..., for the next clinic I join". Each name starts with the visible text, so voice control finds the button by what it shows.
 - **Page titles:** each route sets `document.title`, e.g. "Login · Queue Manager".
 
 ### Desk keyboard shortcuts and new-arrival chime (`QM-73`)

@@ -302,8 +302,8 @@ const styles = StyleSheet.create({
   },
   inputFocused: { borderColor: colors.ink, borderWidth: 2, paddingHorizontal: space.m - 1 },
   inputError: { borderColor: colors.rose },
-  fieldHint: { fontFamily: fonts.body, fontSize: type.caption, color: colors.muted },
-  fieldError: { fontFamily: fonts.medium, fontSize: type.caption, color: colors.rose },
+  fieldHint: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
+  fieldError: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose },
   pill: { alignSelf: "flex-start", borderRadius: radius.pill, paddingHorizontal: space.m, paddingVertical: space.xs },
-  pillLabel: { fontFamily: fonts.semibold, fontSize: type.caption },
+  pillLabel: { fontFamily: fonts.semibold, fontSize: type.small },
 });

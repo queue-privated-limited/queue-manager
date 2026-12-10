@@ -34,10 +34,15 @@ export const fonts = {
   semibold: "InstrumentSans_600SemiBold",
 } as const;
 
-/** Type scale (px). Display sizes are for Big Shoulders numerals. */
+/** Smallest text size (px) anywhere in the UI: status pills, field hints and errors included (QM-77). */
+export const minTextSize = 14;
+
+/**
+ * Type scale (px). Display sizes are for Big Shoulders numerals. There is no size below `small`:
+ * the 12px `caption` used by pills, hints and errors was too small to read (QM-77).
+ */
 export const type = {
-  caption: 12,
-  small: 14,
+  small: minTextSize,
   body: 16,
   title: 20,
   heading: 28,

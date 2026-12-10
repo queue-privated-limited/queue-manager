@@ -1,4 +1,5 @@
 import { StyleSheet, Text } from "react-native";
+import { type } from "../ui/theme";
 import { showReconnectingBanner, type QueueLiveSyncStatus } from "./liveSync";
 
 /**
@@ -22,6 +23,6 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 12,
     marginBottom: 12,
-    fontSize: 13,
+    fontSize: type.small,
   },
 });
