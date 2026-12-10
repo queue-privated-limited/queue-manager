@@ -8,6 +8,7 @@ import {
   buildNewClinicEmail,
   notifyFounderOfLocationChange,
   notifyFounderOfNewClinic,
+  ownerTyped,
   similarName,
   type LocationChange,
 } from "./founderReview";
@@ -16,7 +17,17 @@ const FOUNDER = "founder@example.com";
 const CREATED = new Date("2026-12-11T05:30:00.000Z");
 const HOUR = 60 * 60_000;
 
-const hostileName = `<a href="https://evil.example">Apollo</a> & "Co" <script>x</script>`;
+const hostileName = `<a href="https://evil.example">Apollo</a> & "Co" <script>x</script> <SCRIPT >y</SCRIPT > < A HREF=x>z</ a>`;
+
+/**
+ * Every tag in an email's HTML, lower-cased: any `<` followed (after optional spaces and a slash)
+ * by a letter, whatever its case. The template writes only p, ul and li; anything else came from
+ * what an owner typed and wasn't escaped.
+ */
+function tagsIn(html: string): Set<string> {
+  return new Set([...html.matchAll(/<\s*\/?\s*([a-z][a-z0-9-]*)/gi)].map((match) => match[1]!.toLowerCase()));
+}
+const TEMPLATE_TAGS = new Set(["p", "ul", "li"]);
 
 /** A clinic as the founder email reads it. */
 function clinic(overrides: Record<string, unknown> = {}) {
@@ -93,9 +104,7 @@ describe("founder review emails (QM-81)", () => {
       const email = buildNewClinicEmail(FOUNDER, facts);
       expect(email.to).toBe(FOUNDER);
       expect(email.subject).toBe(FOUNDER_REVIEW_SUBJECT);
-      expect(email.html).not.toContain("<a ");
-      expect(email.html).not.toContain("<script>");
-      expect(email.html).not.toContain("<img");
+      expect(tagsIn(email.html)).toEqual(TEMPLATE_TAGS);
       // Escaped, and defanged so a mail client doesn't turn the text into a link.
       expect(email.html).toContain("&lt;a href=&quot;https[://]evil[.]example&quot;&gt;Apollo&lt;/a&gt; &amp; &quot;Co&quot;");
       expect(email.html).toContain("&lt;img src=x onerror=alert(1)&gt;");
@@ -224,7 +233,7 @@ describe("founder review emails (QM-81)", () => {
         ],
       });
       expect(email.subject).toBe(FOUNDER_LOCATION_SUBJECT);
-      expect(email.html).not.toMatch(/<(a|b|i|script)[ >]/);
+      expect(tagsIn(email.html)).toEqual(TEMPLATE_TAGS);
       expect(email.html).toContain(
         "address: &lt;i&gt;MG Road&lt;/i&gt; -&gt; &lt;a href=&quot;https[://]evil[.]example&quot;&gt;Apollo Hospital, Greams Road&lt;/a&gt;",
       );
@@ -252,6 +261,17 @@ describe("founder review emails (QM-81)", () => {
       expect(email.text).toContain("name: Main -> Apollo Location id: loc_9");
       // Dates and ids, which the owner didn't type, are left as they are.
       expect(email.text).toContain("Location id: loc_1");
+    });
+
+    it("defangs dotted IPs and look-alike dots, and leaves a dot before a space alone", () => {
+      const dot = (code: number) => String.fromCharCode(code);
+      expect(ownerTyped("Visit 10.0.0.1 or evil.example")).toBe("Visit 10[.]0[.]0[.]1 or evil[.]example");
+      expect(ownerTyped(`evil${dot(0xff0e)}example evil${dot(0x3002)}com evil${dot(0xff61)}in 1${dot(0xff0e)}2`)).toBe(
+        "evil[.]example evil[.]com evil[.]in 1[.]2",
+      );
+      expect(ownerTyped("Dr. Rao, Shop No. 5.")).toBe("Dr. Rao, Shop No. 5.");
+      expect(ownerTyped("hxxp://x")).toBe("hxxp[://]x");
+      expect(ownerTyped(null)).toBeNull();
     });
 
     it("lists what a new location shows visitors", () => {

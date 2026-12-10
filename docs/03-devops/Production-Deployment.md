@@ -304,7 +304,7 @@ DATABASE_URL='<production URL>' npm run review-clinics -- suspend <orgId> --reas
 - Each change is conditional on the status the script showed: if someone changed it meanwhile, nothing is written and it exits non-zero. Each change writes one `ORG_APPROVED` / `ORG_REJECTED` / `ORG_SUSPENDED` audit row in the same transaction.
 - Approval takes effect at once: the clinic appears in the visitor list and can be joined. A suspension hides it at once for new requests; visitors' open live streams keep receiving counts until they reconnect (accepted risk, ADR-007).
 
-**Dev:** clinics signed up on dev are pending too, and agents can't approve them; the seeded demo clinics are approved. Approving a dev sign-up is the owner's call (a decision is pending on QM-81).
+**Dev:** clinics signed up on dev are pending too, and agents can't approve them; the seeded demo clinics are approved. The owner decided they get approved by a dev-only GitHub Action, [QM-132](https://babe8901-jira.atlassian.net/browse/QM-132), built after QM-81 merges; until then dev sign-ups stay pending.
 
 ## 4. Verify Live Deployment
 ```bash

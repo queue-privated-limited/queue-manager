@@ -1,4 +1,5 @@
 import { PrismaPg } from "@prisma/adapter-pg";
+import { MAX_ACTIVE_TICKETS } from "@qm/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { PrismaClient } from "../../../../generated/prisma/client";
 import { deleteAccountData } from "@/lib/account/deleteAccount";
@@ -230,6 +231,42 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
       }
     });
 
+    // QM-74's cap must not become an oracle: a visitor at the cap gets the unknown-id answer for a
+    // hidden clinic, not 409 ACTIVE_TICKET_LIMIT, so the order of the checks can't leak it.
+    it("answers a visitor at the active-ticket cap like an unknown id for a hidden clinic, with the same number of queries", async () => {
+      const queueDate = getLocationQueueDate("Asia/Kolkata");
+      await db.queueEntry.createMany({
+        data: Array.from({ length: MAX_ACTIVE_TICKETS }, (_, i) => ({
+          id: id(`cap_${i}`),
+          locationId: id("approved_a"),
+          userId: id("visitor"),
+          patientName: "Visitor",
+          phoneNumber: "+919811111111",
+          tokenNumber: 900 + i,
+          queueDate,
+        })),
+      });
+      try {
+        // The cap is in force: an approved clinic refuses the join.
+        const refused = await join(id("approved_b"));
+        expect(refused.status).toBe(409);
+        expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("ACTIVE_TICKET_LIMIT");
+
+        vi.spyOn(prismaModule, "getPrisma").mockReturnValue(counted);
+        queries = 0;
+        const unknown = await snapshot(await join(UNKNOWN));
+        const unknownQueries = queries;
+        expect(unknown.status).toBe(404);
+        for (const locationId of [id("pending_a"), id("pending_closed"), id("rejected_a"), id("suspended_a")]) {
+          queries = 0;
+          expect(await snapshot(await join(locationId)), locationId).toEqual(unknown);
+          expect(queries, locationId).toBe(unknownQueries);
+        }
+      } finally {
+        await db.queueEntry.deleteMany({ where: { id: { startsWith: id("cap_") } } });
+      }
+    });
+
     it("lets a visitor join an approved clinic, and the clinic becomes joinable the moment it is approved", async () => {
       expect((await join(id("pending_b"))).status).toBe(404);
       await db.organization.update({ where: { id: orgs.pending }, data: { reviewStatus: "APPROVED" } });
@@ -408,6 +445,28 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
         { organizationId: orgs.approved, field: "address", from: null, to: "Greams Road, <Chennai>" },
       ]);
 
+      // A time-zone change alone is monitored too: it changes the hours visitors see. This is the
+      // clinic's fourth change this hour, past its cap of 3 founder emails (tested on its own in
+      // founderReview.test.ts), so the limiter is reset to check the email itself.
+      resetRateLimiterForTests();
+      const rezoned = await locationPatch(
+        new Request(`http://localhost/api/v1/locations/${newId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", Authorization: auth },
+          body: JSON.stringify({ timezone: "Asia/Dubai" }),
+        }),
+        { params: Promise.resolve({ id: newId }) },
+      );
+      expect(rezoned.status).toBe(200);
+      await runAfterTasks();
+      expect(founderEmails()).toHaveLength(4);
+      expect(founderEmails()[3]!.text).toContain("timezone: Asia/Kolkata -> Asia/Dubai");
+      expect(founderEmails()[3]!.text).not.toMatch(/^(name|address):/m);
+      const zoneRows = await db.auditLog.findMany({ where: { entityId: newId, action: "LOCATION_TIMEZONE_CHANGED" } });
+      expect(zoneRows.map((a) => a.metadata)).toEqual([
+        { organizationId: orgs.approved, field: "timezone", from: "Asia/Kolkata", to: "Asia/Dubai" },
+      ]);
+
       // Saving the same values again, or switching the queue, is not a monitored change.
       await locationPatch(
         new Request(`http://localhost/api/v1/locations/${newId}`, {
@@ -418,7 +477,7 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
         { params: Promise.resolve({ id: newId }) },
       );
       await runAfterTasks();
-      expect(founderEmails()).toHaveLength(3);
+      expect(founderEmails()).toHaveLength(4);
       expect(await db.auditLog.count({ where: { entityId: newId, action: "LOCATION_RENAMED" } })).toBe(1);
       await db.auditLog.deleteMany({ where: { entityId: newId } });
       await db.serviceLocation.delete({ where: { id: newId } });

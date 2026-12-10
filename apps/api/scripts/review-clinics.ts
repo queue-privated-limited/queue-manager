@@ -184,7 +184,7 @@ export async function main(argv: string[], io: ScriptIo): Promise<number> {
 
   const db = (io.connect ?? defaultConnect)(io.env.DATABASE_URL!.trim());
   try {
-    if (args.command !== "list") return await decide(db, args, io);
+    if (args.command !== "list") return await decide(db, args, database, io);
     const code = await list(db, args.status, io);
     await listLocationChanges(db, args.since, io);
     return code;
@@ -314,7 +314,12 @@ async function activeTicketsToday(db: PrismaClient, organizationId: string): Pro
   return total;
 }
 
-async function decide(db: PrismaClient, args: Extract<ParsedArgs, { orgId: string }>, io: ScriptIo): Promise<number> {
+async function decide(
+  db: PrismaClient,
+  args: Extract<ParsedArgs, { orgId: string }>,
+  database: { host: string; name: string },
+  io: ScriptIo,
+): Promise<number> {
   const transition = TRANSITIONS[args.command];
   const org = await db.organization.findFirst({
     where: { id: args.orgId, deletedAt: null },
@@ -345,7 +350,13 @@ async function decide(db: PrismaClient, args: Extract<ParsedArgs, { orgId: strin
 
   // The id is accepted too: a name can hold characters nobody can type (zero-width, look-alikes),
   // which would otherwise block an urgent suspension.
-  const typed = (await io.ask("Type the clinic's id or name to confirm: ")).trim();
+  // The database again, right at the prompt, so the founder can't confirm against the wrong one:
+  // its host and name only, never the URL (it holds the password).
+  const typed = (
+    await io.ask(
+      `${transition.to} ${org.id} in database host=${database.host} name=${database.name}. Type the clinic's id or name to confirm: `,
+    )
+  ).trim();
   if (typed !== org.id && typed !== org.name.trim()) {
     io.err("That isn't the clinic's id or name. Nothing changed.");
     return 1;

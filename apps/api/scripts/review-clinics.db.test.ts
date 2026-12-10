@@ -154,7 +154,14 @@ describe.skipIf(!url)("review-clinics script (QM-81)", () => {
   });
 
   it("approves with the name typed back, and writes one audit row with no free text in the same transaction", async () => {
-    expect(await script(["approve", id("pending"), "--apply"], `${run} Pending Clinic`).done).toBe(0);
+    const { done, io } = script(["approve", id("pending"), "--apply"], `${run} Pending Clinic`);
+    expect(await done).toBe(0);
+    // The prompt names the database again, by host and name only.
+    const parsed = new URL(url!);
+    const prompt = vi.mocked(io.ask).mock.calls[0]![0];
+    expect(prompt).toContain(`host=${parsed.hostname} name=${parsed.pathname.slice(1)}`);
+    expect(prompt).toContain(id("pending"));
+    expect(prompt).not.toContain(url!);
     const org = await db.organization.findUniqueOrThrow({ where: { id: id("pending") } });
     expect(org.reviewStatus).toBe("APPROVED");
     expect(org.reviewedAt).toBeInstanceOf(Date);

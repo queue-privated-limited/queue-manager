@@ -112,7 +112,9 @@ type Line = [label: string, value: string];
  * Code review of QM-81: what an owner typed (clinic, category, location fields) is only trimmed at
  * the edges by the request schemas. Here line breaks and invisible characters become a space, so a
  * value can't add a line of its own to the email, and URL-like text is defanged
- * (`https[://]evil[.]example`) so mail clients don't turn it into a link.
+ * (`https[://]evil[.]example`, `10[.]0[.]0[.]1`) so mail clients don't turn it into a link. A dot
+ * between letters or digits is defanged, and so are the full-width and ideographic dots that some
+ * clients read as one (U+FF0E, U+3002, U+FF61).
  */
 export function ownerTyped(value: string | null): string | null {
   if (value === null) return null;
@@ -120,7 +122,7 @@ export function ownerTyped(value: string | null): string | null {
     .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
     .trim()
     .replace(/:\/\//g, "[://]")
-    .replace(/(?<=[\p{L}\p{N}])\.(?=\p{L})/gu, "[.]");
+    .replace(/(?<=[\p{L}\p{N}])[.\u{FF0E}\u{3002}\u{FF61}](?=[\p{L}\p{N}])/gu, "[.]");
 }
 
 function render(intro: string, lines: Line[], outro: string): { text: string; html: string } {
@@ -136,7 +138,7 @@ function render(intro: string, lines: Line[], outro: string): { text: string; ht
 }
 
 const SCRIPT_HINT =
-  "Review it with the review-clinics script (apps/api/scripts/review-clinics.ts): list, then approve, reject or suspend.";
+  "Review it with the review-clinics script in the API (npm run review-clinics): list, then approve, reject or suspend.";
 
 export type NewClinicFacts = {
   organizationId: string;
