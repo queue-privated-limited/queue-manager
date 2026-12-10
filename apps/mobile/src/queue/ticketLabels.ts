@@ -28,10 +28,11 @@ export function stayInQueueLabel(ticket: TicketRef): string {
 
 /**
  * The "Text me when my turn is near" switch. It applies to the next queue the visitor joins, so it
- * names that clinic when only one can be joined, and says so plainly when there is a choice.
+ * names that clinic when it is the only one that can be joined (`moreToLoad` false), and says so
+ * plainly when there is a choice.
  */
-export function joinAlertsLabel(joinableNames: readonly string[]): string {
-  const base = "Text me on SMS and WhatsApp when my turn is near";
-  const only = joinableNames.length === 1 ? joinableNames[0]?.trim() : undefined;
-  return only ? `${base} at ${only}` : `${base}, for the next clinic I join`;
+export function joinAlertsLabel(joinableNames: readonly string[], moreToLoad: boolean): string {
+  const only = joinableNames.length === 1 && !moreToLoad ? joinableNames[0]?.trim() : undefined;
+  const scope = only ? `at ${only}` : "for the next clinic I join";
+  return `Text me when my turn is near, ${scope}, by SMS and WhatsApp`;
 }

@@ -488,7 +488,7 @@ export function QueueUserView() {
                 <Switch
                   value={alertsOn}
                   onValueChange={setAlertsOn}
-                  accessibilityLabel={joinAlertsLabel(joinable.map((loc) => loc.name))}
+                  accessibilityLabel={joinAlertsLabel(joinable.map((loc) => loc.name), hasMore)}
                   trackColor={{ true: colors.ink, false: colors.controlBorder }}
                 />
               </View>
