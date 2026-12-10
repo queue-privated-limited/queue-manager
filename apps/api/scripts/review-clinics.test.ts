@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { describeDatabase, main, parseArgs } from "./review-clinics";
+import { databaseFingerprint, describeDatabase, main, maskEmail, parseArgs } from "./review-clinics";
 
 // QM-81: the founder's review script refuses before it connects when anything is off.
 const SECRET_URL = "postgresql://founder:s3cr3t-pass@db.example.com:5432/qm_prod?sslmode=require";
@@ -42,7 +42,7 @@ describe("review-clinics safety (QM-81)", () => {
   });
 
   it("names the host and database, never the URL or its password", () => {
-    expect(describeDatabase({ DATABASE_URL: SECRET_URL })).toEqual({ host: "db.example.com", name: "qm_prod" });
+    expect(describeDatabase({ DATABASE_URL: SECRET_URL })).toEqual({ host: "db.example.com", name: "qm_prod", devWorkflow: false });
     const refusal = describeDatabase({ DATABASE_URL: "mysql://founder:s3cr3t-pass@db.example.com/x" });
     expect(refusal).toEqual(expect.any(String));
     expect(String(refusal)).not.toContain("s3cr3t");
@@ -58,14 +58,18 @@ describe("review-clinics safety (QM-81)", () => {
     });
     expect(parseArgs(["list", "--since=last week"])).toMatch(/YYYY-MM-DD/);
     expect(parseArgs(["list", "--since=2026-13-45"])).toMatch(/YYYY-MM-DD/);
-    expect(parseArgs(["approve", "org_1"])).toEqual({ command: "approve", orgId: "org_1", apply: false, reasonCode: null, note: null });
+    expect(parseArgs(["approve", "org_1"])).toEqual({ command: "approve", orgId: "org_1", apply: false, reasonCode: null, note: null, confirm: null });
     expect(parseArgs(["reject", "org_1", "--reason=IMPERSONATION", "--note=Use your own name.", "--apply"])).toEqual({
       command: "reject",
       orgId: "org_1",
       apply: true,
       reasonCode: "IMPERSONATION",
       note: "Use your own name.",
+      confirm: null,
     });
+    expect(parseArgs(["approve", "org_1", "--apply", "--confirm=org_1"])).toMatchObject({ apply: true, confirm: "org_1" });
+    expect(parseArgs(["approve", "org_1", "--confirm"])).toMatch(/--confirm needs/);
+    expect(parseArgs(["list", "--confirm=org_1"])).toMatch(/Unknown option/);
     expect(parseArgs(["reject", "org_1"])).toMatch(/--reason/);
     expect(parseArgs(["suspend", "org_1", "--reason=MADE_UP"])).toMatch(/--reason/);
     expect(parseArgs(["approve", "org_1", "--reason=OTHER"])).toMatch(/approve takes no/);
@@ -74,5 +78,97 @@ describe("review-clinics safety (QM-81)", () => {
     expect(parseArgs(["approve", "org_1", "--yes"])).toMatch(/Unknown option/);
     expect(parseArgs(["delete", "org_1"])).toBe("Unknown command");
     expect(parseArgs(["approve", "org_1", "--apply=no"])).toMatch(/no value/);
+  });
+});
+
+// QM-132: the one exception to "refuses under CI", for the dev-only review workflow.
+describe("review-clinics in the dev workflow (QM-132)", () => {
+  const DEV_SHA = databaseFingerprint("ep-dev-123.ap-southeast-1.aws.neon.tech", "qm_dev");
+  const DEV_URL = "postgresql://qa:s3cr3t-pass@ep-dev-123.ap-southeast-1.aws.neon.tech/qm_dev?sslmode=require";
+  const devEnv = (overrides: Record<string, string | undefined> = {}) => ({
+    CI: "true",
+    GITHUB_ACTIONS: "true",
+    REVIEW_TARGET: "dev",
+    REVIEW_DEV_DATABASE_SHA256: DEV_SHA,
+    DATABASE_URL: DEV_URL,
+    ...overrides,
+  });
+
+  it("runs under GitHub Actions only with REVIEW_TARGET=dev and the dev database's host and name", () => {
+    // What the owner gets from: printf '%s' 'ep-dev-123.ap-southeast-1.aws.neon.tech/qm_dev' | shasum -a 256
+    expect(DEV_SHA).toBe("0e8bd7a034bfe29bc3aabddc2ac8cd9c2f9014d30668caf733862e7480ed1142");
+    expect(describeDatabase(devEnv())).toEqual({ host: "ep-dev-123.ap-southeast-1.aws.neon.tech", name: "qm_dev", devWorkflow: true });
+    // Host names are case-insensitive (the URL parser lowercases them); the hash may be upper case.
+    expect(describeDatabase(devEnv({ DATABASE_URL: DEV_URL.replace("ep-dev-123", "EP-DEV-123") }))).toMatchObject({ devWorkflow: true });
+    expect(describeDatabase(devEnv({ REVIEW_DEV_DATABASE_SHA256: ` ${DEV_SHA.toUpperCase()}\n` }))).toMatchObject({ devWorkflow: true });
+  });
+
+  it("still refuses under CI for anything else, without naming the database it was given", () => {
+    const PROD_URL = "postgresql://founder:s3cr3t-pass@ep-prod-999.ap-southeast-1.aws.neon.tech/qm_dev";
+    const refused = [
+      devEnv({ REVIEW_TARGET: undefined }),
+      devEnv({ REVIEW_TARGET: "production" }),
+      devEnv({ REVIEW_TARGET: "DEV" }),
+      // Another host with the dev database's name: dev and production may share a Neon project.
+      devEnv({ DATABASE_URL: PROD_URL }),
+      devEnv({ DATABASE_URL: DEV_URL.replace("/qm_dev", "/qm_prod") }),
+      devEnv({ REVIEW_DEV_DATABASE_SHA256: undefined }),
+      devEnv({ REVIEW_DEV_DATABASE_SHA256: "" }),
+      devEnv({ REVIEW_DEV_DATABASE_SHA256: "ep-dev-123.ap-southeast-1.aws.neon.tech/qm_dev" }),
+      devEnv({ REVIEW_DEV_DATABASE_SHA256: undefined, DATABASE_URL: PROD_URL }),
+      // CI without GitHub Actions is not the workflow.
+      devEnv({ GITHUB_ACTIONS: undefined }),
+      // A subdomain or suffix trick is not the dev host.
+      devEnv({ DATABASE_URL: DEV_URL.replace("ep-dev-123.ap-southeast-1.aws.neon.tech", "ep-dev-123.ap-southeast-1.aws.neon.tech.evil.example") }),
+    ];
+    for (const env of refused) {
+      const result = describeDatabase(env);
+      expect(result).toEqual(expect.any(String));
+      expect(String(result)).not.toContain("s3cr3t");
+      expect(String(result)).not.toContain("ep-prod-999");
+    }
+  });
+
+  it("refuses REVIEW_TARGET outside GitHub Actions, so the exception can't be switched on by hand", () => {
+    const result = describeDatabase(devEnv({ CI: undefined, GITHUB_ACTIONS: undefined }));
+    expect(result).toMatch(/REVIEW_TARGET/);
+  });
+
+  it("refuses --confirm outside the dev workflow: the founder types the clinic back", async () => {
+    const run = io({ DATABASE_URL: SECRET_URL });
+    expect(await main(["approve", "org_1", "--apply", "--confirm=org_1"], run.io)).toBe(2);
+    expect(run.lines.join("\n")).toMatch(/--confirm/);
+    expect(run.connect).not.toHaveBeenCalled();
+  });
+
+  it("in the dev workflow, --apply needs --confirm with the same clinic id, checked before connecting", async () => {
+    for (const argv of [
+      ["approve", "org_1", "--apply"],
+      ["approve", "org_1", "--apply", "--confirm=org_2"],
+      ["suspend", "org_1", "--reason=OTHER", "--apply", "--confirm=Some Clinic"],
+    ]) {
+      const run = io(devEnv());
+      expect(await main(argv, run.io)).toBe(2);
+      expect(run.lines.join("\n")).toMatch(/--confirm/);
+      expect(run.connect).not.toHaveBeenCalled();
+      expect(run.io.ask).not.toHaveBeenCalled();
+    }
+  });
+
+  it("prints the database's host and name, never the URL or its password", async () => {
+    const run = io(devEnv());
+    // The test's connect throws once the checks pass: the line before it is what the log shows.
+    await expect(main(["list"], run.io)).rejects.toThrow("must not connect");
+    // GitHub masks the host before it is printed; the ::add-mask:: line itself isn't shown.
+    expect(run.lines).toEqual([
+      "::add-mask::ep-dev-123.ap-southeast-1.aws.neon.tech",
+      "Database: host=ep-dev-123.ap-southeast-1.aws.neon.tech name=qm_dev (dev workflow)",
+    ]);
+  });
+
+  it("masks owner emails for the public workflow log", () => {
+    expect(maskEmail("priya.sharma@gmail.com")).toBe("p***@gmail.com");
+    expect(maskEmail("a@b.example")).toBe("a***@b.example");
+    expect(maskEmail("not-an-email")).toBe("***");
   });
 });

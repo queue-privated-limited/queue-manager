@@ -1,0 +1,142 @@
+name: Review a dev clinic
+
+# QM-132: approve, reject or suspend a clinic on DEV, or list them, without anyone holding a
+# database credential, so QA (people and agents) can test the QM-81 review flow end to end.
+# Production clinics are reviewed only by the founder, from their own machine (ADR-007,
+# Production-Deployment.md section 3d); this workflow can't reach production:
+#
+# - The only database secret it reads is DEV_DATABASE_URL, and only in the step that runs the
+#   script. It uses no environment, so the `production` and `production-backup` secrets are out of
+#   reach.
+# - The script refuses under CI unless REVIEW_TARGET=dev and the SHA-256 of the URL's
+#   `<host>/<database name>` equals the repository variable DEV_DATABASE_SHA256, which the owner
+#   sets apart from the secret. A production URL pasted into DEV_DATABASE_URL by mistake is refused.
+#   A hash rather than the host: variables are shown unmasked in the job log, and the hash says
+#   nothing about the database.
+# - Runs only from main, one at a time. Inputs reach the shell only through env and are checked
+#   against fixed lists before anything is installed (no ${{ }} inside run: scripts).
+# - Dry run unless `apply` is ticked. The dispatch is the confirmation: the script gets the clinic id
+#   again as --confirm, which it accepts only in this workflow.
+# - This repository is public, and so are its Actions logs: the script prints the database host and
+#   name (it has GitHub mask the host), never the URL, and shortens owner emails in `list`.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "list (read only), approve, reject or suspend"
+        type: choice
+        required: true
+        default: list
+        options: [list, approve, reject, suspend]
+      orgId:
+        description: "The clinic's id (from list); empty for list"
+        type: string
+        required: false
+        default: ""
+      reasonCode:
+        description: "reject and suspend only: the reason code; none for list and approve"
+        type: choice
+        required: true
+        default: none
+        # Must equal REVIEW_REASON_CODES in packages/shared, plus none (a test checks).
+        options: [none, NOT_A_CLINIC, IMPERSONATION, INCOMPLETE_DETAILS, DUPLICATE, POLICY_VIOLATION, OTHER]
+      apply:
+        description: "Make the change (unticked: dry run, nothing changes)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One review at a time. Never cancelled mid-change; a decision is one short transaction.
+concurrency:
+  group: dev-review-clinics
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check the inputs
+        env:
+          ACTION: ${{ inputs.action }}
+          ORG_ID: ${{ inputs.orgId }}
+          REASON_CODE: ${{ inputs.reasonCode }}
+          APPLY: ${{ inputs.apply }}
+        run: |
+          case "${ACTION}" in
+            list)
+              if [ -n "${ORG_ID}" ] || [ "${REASON_CODE}" != "none" ] || [ "${APPLY}" = "true" ]; then
+                echo "::error::list takes no orgId, reasonCode or apply."
+                exit 1
+              fi ;;
+            approve|reject|suspend)
+              # Clinic ids are Prisma cuid()s: c and 24 lowercase letters or digits. Matched against
+              # the whole value (grep would match line by line and let a second line through).
+              if ! [[ "${ORG_ID}" =~ ^c[a-z0-9]{24}$ ]]; then
+                echo "::error::orgId must be a clinic id from list (c followed by 24 lowercase letters or digits)."
+                exit 1
+              fi
+              if [ "${ACTION}" = "approve" ] && [ "${REASON_CODE}" != "none" ]; then
+                echo "::error::approve takes no reasonCode."
+                exit 1
+              fi
+              if [ "${ACTION}" != "approve" ]; then
+                case "${REASON_CODE}" in
+                  NOT_A_CLINIC|IMPERSONATION|INCOMPLETE_DETAILS|DUPLICATE|POLICY_VIOLATION|OTHER) ;;
+                  *) echo "::error::${ACTION} needs a reasonCode."; exit 1 ;;
+                esac
+              fi
+              case "${APPLY}" in true|false) ;; *) echo "::error::apply must be true or false."; exit 1 ;; esac ;;
+            *)
+              echo "::error::action must be list, approve, reject or suspend."
+              exit 1 ;;
+          esac
+
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared packages & generate Prisma client
+        run: |
+          npm run build --workspace=@qm/shared
+          npm run db:generate --workspace=@qm/api
+
+      - name: Run review-clinics against the dev database
+        env:
+          DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+          REVIEW_TARGET: dev
+          REVIEW_DEV_DATABASE_SHA256: ${{ vars.DEV_DATABASE_SHA256 }}
+          ACTION: ${{ inputs.action }}
+          ORG_ID: ${{ inputs.orgId }}
+          REASON_CODE: ${{ inputs.reasonCode }}
+          APPLY: ${{ inputs.apply }}
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then
+            echo "::error::The DEV_DATABASE_URL secret is not set."
+            exit 1
+          fi
+          if [ -z "${REVIEW_DEV_DATABASE_SHA256}" ]; then
+            echo "::error::Set the repository variable DEV_DATABASE_SHA256 to the SHA-256 of the dev database's <host>/<name> (Production-Deployment.md section 3d)."
+            exit 1
+          fi
+          ARGS=("${ACTION}")
+          if [ "${ACTION}" != "list" ]; then
+            ARGS+=("${ORG_ID}")
+            if [ "${ACTION}" != "approve" ]; then ARGS+=("--reason=${REASON_CODE}"); fi
+            if [ "${APPLY}" = "true" ]; then ARGS+=("--apply" "--confirm=${ORG_ID}"); fi
+          fi
+          echo "review-clinics ${ARGS[*]}"
+          npm run --silent review-clinics --workspace=@qm/api -- "${ARGS[@]}" < /dev/null

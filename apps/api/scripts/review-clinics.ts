@@ -10,7 +10,14 @@
  * Safety rules:
  * - DATABASE_URL must be given explicitly: no `.env` file is read. Only the founder holds the
  *   production one; agents never run this against production.
- * - Refuses to run under CI (`CI` or `GITHUB_ACTIONS` set).
+ * - Refuses to run under CI (`CI` or `GITHUB_ACTIONS` set), with one exception (QM-132): the
+ *   dev-only workflow `.github/workflows/dev-review-clinics.yml`. Under GitHub Actions it runs only
+ *   with `REVIEW_TARGET=dev` and a DATABASE_URL whose `<host>/<database name>` has the SHA-256 in
+ *   `REVIEW_DEV_DATABASE_SHA256` (the repository variable DEV_DATABASE_SHA256, which the owner sets
+ *   apart from the secret). There the workflow dispatch is the confirmation: `--apply` needs
+ *   `--confirm=<orgId>` instead of a typed answer; the host is masked and owner emails shortened
+ *   (Actions logs of this public repository are public); audit rows say `by: "dev-workflow"`.
+ *   `--confirm` and `REVIEW_TARGET` are refused anywhere else.
  * - Prints the database's host and name, never the URL (it holds the password).
  * - `list` only reads. It shows the clinics in a status (PENDING by default), then every location
  *   change in approved clinics since `--since` (7 days by default), from the audit log, so a founder
@@ -28,6 +35,7 @@
  * Reason codes: REVIEW_REASON_CODES in @qm/shared. The note (at most 500 characters) is shown to the
  * owner in the app and kept on the clinic only, never in the audit log.
  */
+import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline/promises";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -50,6 +58,8 @@ export const LOCATION_CHANGES_DEFAULT_DAYS = 7;
 /** At most this many location changes are shown; narrow `--since` to see the rest. */
 const LOCATION_CHANGES_SHOWN = 500;
 const AUDIT_BY = "review-clinics";
+/** QM-132: the audit `by` of a change made by the dev-only review workflow. */
+export const DEV_WORKFLOW_AUDIT_BY = "dev-workflow";
 
 /**
  * Quotes owner-derived text for the terminal; every such value the script prints goes through it.
@@ -96,7 +106,15 @@ const USAGE = [
 
 export type ParsedArgs =
   | { command: "list"; status: OrganizationReviewStatus | "ALL"; since: Date }
-  | { command: Decision; orgId: string; apply: boolean; reasonCode: ReviewReasonCode | null; note: string | null };
+  | {
+      command: Decision;
+      orgId: string;
+      apply: boolean;
+      reasonCode: ReviewReasonCode | null;
+      note: string | null;
+      /** QM-132: the clinic id given in place of a typed answer; only the dev workflow accepts it. */
+      confirm: string | null;
+    };
 
 /** Parses the command line; a string is the reason it can't. */
 export function parseArgs(argv: string[], now: Date = new Date()): ParsedArgs | string {
@@ -108,7 +126,7 @@ export function parseArgs(argv: string[], now: Date = new Date()): ParsedArgs | 
     if (match) flags.set(match[1]!, match[2] ?? true);
     else positional.push(arg);
   }
-  const known = new Set(command === "list" ? ["status", "since"] : ["apply", "reason", "note"]);
+  const known = new Set(command === "list" ? ["status", "since"] : ["apply", "reason", "note", "confirm"]);
   const unknown = [...flags.keys()].find((flag) => !known.has(flag));
   if (unknown) return `Unknown option --${unknown}`;
 
@@ -132,6 +150,7 @@ export function parseArgs(argv: string[], now: Date = new Date()): ParsedArgs | 
   const reason = flags.get("reason");
   const note = flags.get("note");
   const apply = flags.get("apply");
+  const confirm = flags.get("confirm");
   if (apply !== undefined && apply !== true) return "--apply takes no value";
   if (command === "approve" && (reason !== undefined || note !== undefined)) return "approve takes no --reason or --note";
   let reasonCode: ReviewReasonCode | null = null;
@@ -141,28 +160,94 @@ export function parseArgs(argv: string[], now: Date = new Date()): ParsedArgs | 
     reasonCode = parsed.data;
   }
   if (note === true) return "--note needs a value";
+  if (confirm === true || confirm === "") return "--confirm needs the clinic's id";
   const noteText = typeof note === "string" ? note.trim() : "";
   if (noteText.length > REVIEW_NOTE_MAX_LENGTH) return `--note is at most ${REVIEW_NOTE_MAX_LENGTH} characters`;
-  return { command, orgId: positional[0]!, apply: apply === true, reasonCode, note: noteText || null };
+  return {
+    command,
+    orgId: positional[0]!,
+    apply: apply === true,
+    reasonCode,
+    note: noteText || null,
+    confirm: typeof confirm === "string" ? confirm : null,
+  };
 }
+
+export type Database = {
+  host: string;
+  name: string;
+  /** QM-132: running in the dev-only review workflow, against the dev database. */
+  devWorkflow: boolean;
+};
 
 /**
  * The database's host and name, or the reason the URL can't be used. Never returns the URL or
  * anything from its user or password part.
+ *
+ * Under CI it refuses, except in the dev workflow (QM-132): GitHub Actions, `REVIEW_TARGET=dev`, and
+ * the URL's `<host>/<name>` matching `REVIEW_DEV_DATABASE_SHA256`. The name counts too because dev
+ * and production may share one Neon project (Production-Deployment.md, dev setup), and then a
+ * host. A hash, not the host itself: repository variables are printed unmasked in the public job
+ * log, and the hash says nothing about the database. A refusal never names the database it was given.
  */
-export function describeDatabase(env: Record<string, string | undefined>): { host: string; name: string } | string {
-  if (env.CI || env.GITHUB_ACTIONS) return "Refusing to run under CI (CI or GITHUB_ACTIONS is set).";
+export function describeDatabase(env: Record<string, string | undefined>): Database | string {
+  const underCi = Boolean(env.CI || env.GITHUB_ACTIONS);
+  if (env.REVIEW_TARGET !== undefined && env.GITHUB_ACTIONS !== "true") {
+    return "REVIEW_TARGET is only for the dev review workflow under GitHub Actions; unset it.";
+  }
+  const devWorkflow = env.REVIEW_TARGET === "dev";
+  if (underCi && !devWorkflow) return "Refusing to run under CI (CI or GITHUB_ACTIONS is set).";
+
   const url = env.DATABASE_URL?.trim();
   if (!url) return "DATABASE_URL is not set. Give it explicitly for this command; no .env file is read.";
+  let host: string;
+  let name: string;
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== "postgresql:" && parsed.protocol !== "postgres:") throw new Error("protocol");
-    const name = decodeURIComponent(parsed.pathname.replace(/^\//, ""));
-    if (!parsed.hostname || !name) throw new Error("incomplete");
-    return { host: parsed.hostname, name };
+    name = decodeURIComponent(parsed.pathname.replace(/^\//, ""));
+    host = parsed.hostname;
+    if (!host || !name) throw new Error("incomplete");
   } catch {
     return "DATABASE_URL is not a postgresql:// URL with a host and a database name.";
   }
+  if (!devWorkflow) return { host, name, devWorkflow };
+
+  const expected = env.REVIEW_DEV_DATABASE_SHA256?.trim().toLowerCase();
+  if (!expected || !/^[0-9a-f]{64}$/.test(expected)) {
+    return "REVIEW_TARGET=dev needs REVIEW_DEV_DATABASE_SHA256, the SHA-256 of the dev database's <host>/<name> (repository variable DEV_DATABASE_SHA256).";
+  }
+  if (databaseFingerprint(host, name) !== expected) {
+    return "Refusing: REVIEW_TARGET=dev, but DATABASE_URL is not the dev database (its <host>/<name> doesn't match REVIEW_DEV_DATABASE_SHA256).";
+  }
+  return { host, name, devWorkflow };
+}
+
+/** QM-132: the SHA-256 (hex) of `<host>/<name>`, which the dev workflow's variable holds. */
+export function databaseFingerprint(host: string, name: string): string {
+  return createHash("sha256").update(`${host.toLowerCase()}/${name}`).digest("hex");
+}
+
+/** QM-132: an owner email as the public workflow log shows it: first letter and domain. */
+export function maskEmail(email: string): string {
+  const at = email.lastIndexOf("@");
+  if (at < 1 || at === email.length - 1) return "***";
+  return `${email[0]}***${email.slice(at)}`;
+}
+
+/**
+ * QM-132: the dev workflow has no terminal, so the dispatch is the confirmation: `--apply` needs
+ * `--confirm` with the same clinic id. Anywhere else the founder types it, so `--confirm` is
+ * refused there. Returns the reason, or null when the flags are right.
+ */
+function checkConfirmation(args: ParsedArgs, database: Database): string | null {
+  if (args.command === "list") return null;
+  if (!database.devWorkflow) {
+    return args.confirm === null ? null : "--confirm is only for the dev review workflow; type the clinic's id or name back instead.";
+  }
+  if (!args.apply) return args.confirm === null ? null : "--confirm goes with --apply.";
+  if (args.confirm !== args.orgId) return "In the dev review workflow, --apply needs --confirm=<the same clinic id>.";
+  return null;
 }
 
 const defaultConnect = (url: string) => new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
@@ -180,12 +265,19 @@ export async function main(argv: string[], io: ScriptIo): Promise<number> {
     io.err(database);
     return 2;
   }
-  io.out(`Database: host=${database.host} name=${database.name}`);
+  const confirmation = checkConfirmation(args, database);
+  if (confirmation) {
+    io.err(confirmation);
+    return 2;
+  }
+  // The dev workflow's log is public: GitHub masks the host from here on (the command isn't shown).
+  if (database.devWorkflow) io.out(`::add-mask::${database.host}`);
+  io.out(`Database: host=${database.host} name=${database.name}${database.devWorkflow ? " (dev workflow)" : ""}`);
 
   const db = (io.connect ?? defaultConnect)(io.env.DATABASE_URL!.trim());
   try {
     if (args.command !== "list") return await decide(db, args, database, io);
-    const code = await list(db, args.status, io);
+    const code = await list(db, args.status, database, io);
     await listLocationChanges(db, args.since, io);
     return code;
   } finally {
@@ -193,7 +285,7 @@ export async function main(argv: string[], io: ScriptIo): Promise<number> {
   }
 }
 
-async function list(db: PrismaClient, status: OrganizationReviewStatus | "ALL", io: ScriptIo): Promise<number> {
+async function list(db: PrismaClient, status: OrganizationReviewStatus | "ALL", database: Database, io: ScriptIo): Promise<number> {
   const orgs = await db.organization.findMany({
     where: { deletedAt: null, ...(status === "ALL" ? {} : { reviewStatus: status }) },
     orderBy: { createdAt: "asc" },
@@ -210,7 +302,8 @@ async function list(db: PrismaClient, status: OrganizationReviewStatus | "ALL", 
   io.out(`${orgs.length} clinic(s) ${status === "ALL" ? "in all states" : status}:`);
   const locations = await liveLocations(db, orgs.map((org) => org.id));
   for (const org of orgs) {
-    const owners = org.members.map((m) => m.user.email).join(", ") || "-";
+    // The dev workflow's log is public: owners' emails are masked there.
+    const owners = org.members.map((m) => (database.devWorkflow ? maskEmail(m.user.email) : m.user.email)).join(", ") || "-";
     io.out(
       [
         org.id,
@@ -317,7 +410,7 @@ async function activeTicketsToday(db: PrismaClient, organizationId: string): Pro
 async function decide(
   db: PrismaClient,
   args: Extract<ParsedArgs, { orgId: string }>,
-  database: { host: string; name: string },
+  database: Database,
   io: ScriptIo,
 ): Promise<number> {
   const transition = TRANSITIONS[args.command];
@@ -352,11 +445,14 @@ async function decide(
   // which would otherwise block an urgent suspension.
   // The database again, right at the prompt, so the founder can't confirm against the wrong one:
   // its host and name only, never the URL (it holds the password).
-  const typed = (
-    await io.ask(
-      `${transition.to} ${org.id} in database host=${database.host} name=${database.name}. Type the clinic's id or name to confirm: `,
-    )
-  ).trim();
+  // QM-132: in the dev workflow the dispatch confirmed it (--confirm, checked equal to the id).
+  const typed = database.devWorkflow
+    ? (args.confirm ?? "")
+    : (
+        await io.ask(
+          `${transition.to} ${org.id} in database host=${database.host} name=${database.name}. Type the clinic's id or name to confirm: `,
+        )
+      ).trim();
   if (typed !== org.id && typed !== org.name.trim()) {
     io.err("That isn't the clinic's id or name. Nothing changed.");
     return 1;
@@ -381,7 +477,7 @@ async function decide(
         action: transition.action,
         entityType: "Organization",
         entityId: org.id,
-        metadata: { by: AUDIT_BY, from, to: transition.to, reasonCode: args.reasonCode, scriptVersion: SCRIPT_VERSION },
+        metadata: { by: database.devWorkflow ? DEV_WORKFLOW_AUDIT_BY : AUDIT_BY, from, to: transition.to, reasonCode: args.reasonCode, scriptVersion: SCRIPT_VERSION },
       },
     });
     return true;
