@@ -24,8 +24,8 @@ type Scope = {
  *   call. It doesn't depend on the audit trail, which can be pruned.
  * - Wait (join to call) and service (call to done) are summed over the same visits: completed,
  *   with a completion time and a recorded call (`timedVisits`). The call always precedes the
- *   completion, so neither duration is negative (the database stamps the call and the API the
- *   completion; their clocks agree to well under a second).
+ *   completion, so in practice neither duration is negative (the database stamps the call and the
+ *   API the completion; their clocks agree to well under a second).
  * - Days are closed out lazily (`expireStaleEntries`), so an entry still active on an earlier
  *   queue day is counted as EXPIRED, which is what it becomes when the desk next opens.
  */

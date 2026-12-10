@@ -29,9 +29,9 @@ Using `calledAt` would change the numbers of every no-show seen later (the QM-69
    - to `WAITING`, `NOTIFIED` or `NO_SHOW`: cleared;
    - any other change: kept.
 
-   This is the QM-69 audit rule applied as each change happens, so the two agree on every history.
+   This is the QM-69 audit rule applied as each change happens, so the two agree on every history the desk routes audit; a status change that never wrote an audit row is now timed too. The trigger runs on updates only: an entry inserted already `IN_PROGRESS` or `COMPLETED` (today only seed data; every app path inserts `WAITING`) gets no time.
 3. **The migration backfills** past entries from the audit history with the same rule, after the trigger exists, skipping rows the trigger has already set or that are back in the line. Past visits keep the times Insights showed for them.
-4. **Expand-only, safe with the app running**: the nullable column needs no table rewrite, and the previous API version neither reads nor writes it. Because the trigger fills the column for every status change, visits called by the previous version between the migration and the deploy are timed too; there is no gap to backfill later and no contract step.
+4. **Expand-only, safe with the app running**: the nullable column needs no table rewrite (the migration sets a 5 second `lock_timeout`, so a blocked lock fails the deploy job rather than stalling the desk), and the previous API version neither reads nor writes it. Because the trigger fills the column for every status change, visits called by the previous version between the migration and the deploy are timed too; there is no gap to backfill later and no contract step.
 5. The audit rows are still written: they are the desk's record of who did what. Nothing in Insights depends on them.
 
 ## Alternatives considered

@@ -214,7 +214,7 @@ model QueueEntry {
   /// NOTIFIED or NO_SHOW. Moving back to one of those clears it; reopening a completed visit keeps
   /// it. Written only by the database trigger "QueueEntry_track_visit_start" on every status change,
   /// so no code path can skip it; never set it from the app. Unlike calledAt, undoing a no-show
-  /// restarts it.
+  /// restarts it. Updates only: an entry inserted already IN_PROGRESS or COMPLETED gets no time.
   visitStartedAt DateTime?
   completedAt    DateTime?
   anonymizedAt   DateTime?

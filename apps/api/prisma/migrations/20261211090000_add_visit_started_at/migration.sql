@@ -6,6 +6,10 @@
 -- fills it on every status change whichever code makes it (the previous API version included, so
 -- visits called between this migration and the deploy are timed too), and a backfill of the
 -- visits called before it. The previous API version never reads the column.
+--
+-- Adding the column and the trigger briefly locks "QueueEntry". If a long transaction holds it,
+-- fail the deploy job (it can be re-run) instead of queueing every desk request behind the wait.
+SET lock_timeout = '5s';
 
 -- When the visit being timed began: the call that led to it. Not QueueEntry."calledAt" (QM-68),
 -- which drives the "it's your turn" signal: undoing a no-show doesn't signal again, but the visit

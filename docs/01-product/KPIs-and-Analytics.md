@@ -55,7 +55,7 @@ Core domain events to emit (can be wired to PostHog / GA4 / Amplitude in `QM-16`
 
 **Timed visits.** A visit is timed when it is `COMPLETED`, has a `completedAt`, and its call is on record. The call time is stored on the entry, `QueueEntry.visitStartedAt` (`QM-89`), which the database keeps on every status change, whichever code makes it ([ADR-006](../02-architecture/ADR-006-Stored-Visit-Start.md)). Insights doesn't read the audit trail, so pruning it changes no number:
 
-- It is the move to `IN_PROGRESS` since the entry was last `WAITING`, `NOTIFIED` or `NO_SHOW`. Wait is joining (`createdAt`) to that call; visit time is that call to `completedAt`.
+- It is the most recent move to `IN_PROGRESS` from `WAITING`, `NOTIFIED` or `NO_SHOW`. Wait is joining (`createdAt`) to that call; visit time is that call to `completedAt`.
 - An undone Start is not the call: the next Start is.
 - A no-show is called when they are next seen, whether they were marked missed while waiting or mid-visit, and whether they went straight back to `IN_PROGRESS` or were brought back into the line first (original token or a new one at the end). The time they were away is wait, not visit time. Example: joined 09:30, called 10:00, marked no-show 10:05, back with the provider 11:00, done 11:10 gives a 90 minute wait and a 10 minute visit.
 - Reopening a completed visit is not a new call, so the time it stayed reopened counts as visit time (at most the 10 minute reopen window plus the rest of the visit).

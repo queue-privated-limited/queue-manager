@@ -193,6 +193,17 @@ describe.skipIf(!url)("QueueEntry.visitStartedAt against Postgres (QM-89)", () =
       expect((await move(id("t-reopen"), "COMPLETED")).visitStartedAt).toEqual(call.visitStartedAt);
     });
 
+    it("stores UTC whatever the session's timezone", async () => {
+      const { id: entryId } = await addDeskEntry("t-zone");
+      const before = Date.now();
+      const visitStartedAt = await db.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(`SET LOCAL TIME ZONE 'Pacific/Chatham'`);
+        return (await tx.queueEntry.update({ where: { id: entryId }, data: { status: "IN_PROGRESS" } })).visitStartedAt;
+      });
+      // Against the test's own clock, not a database expression; any zone offset is hours.
+      expect(Math.abs(visitStartedAt!.getTime() - (before + Date.now()) / 2)).toBeLessThan(60_000);
+    });
+
     it("leaves it alone on writes that don't change the status", async () => {
       const { id: entryId } = await addDeskEntry("t-other");
       const call = await move(entryId, "IN_PROGRESS");
