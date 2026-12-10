@@ -22,7 +22,7 @@ Every text/background pair the components use is listed in `textPairs` and check
 **Type**:
 - **Big Shoulders Display** 800/700 (`fonts.display`), for **numbers only**: tokens, people ahead, counts and KPIs, always with tabular figures.
 - **Instrument Sans** 400/500/600, for everything else.
-- **Scale**: 12 / 14 / 16 / 20 / 28; display 48 / 72 / 128.
+- **Scale**: 14 / 16 / 20 / 28; display 48 / 72 / 128. **Nothing is smaller than 14px** (`minTextSize`, checked in `theme.test.ts`): the 12px `caption` size that status pills, field hints and errors used was removed in `QM-77`; they use `small` (14).
 - **Loading**: fonts load through `expo-font` in `app/_layout.tsx` using per-weight imports (5 files, about 410 KB). The splash screen holds until they're ready, and the app falls back to system fonts if they fail.
 
 **Space**: 4 / 8 / 12 / 16 / 24 / 32. **Radius** varies by hierarchy: control 10, row 12, panel 16, pill fully rounded. **Touch target**: at least 44px.
