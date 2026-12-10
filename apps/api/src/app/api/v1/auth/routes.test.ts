@@ -13,35 +13,11 @@ import { POST as inviteOperatorPost } from "./invite-operator/route";
 import { GET as meGet } from "./me/route";
 import { PASSWORD_BREACHED_MESSAGE, isBreachedPassword } from "@/lib/auth/breachedPassword";
 
-// QM-124: these tests are about the rate limits, not about scrypt's cost (auth.test.ts tests the
-// real one). Production scrypt (N=16384) takes ~50 ms a check and every login does 3 (QM-112), so
-// under CPU load a 12-login test passed its 5 s timeout. Vitest doesn't stop a timed-out test, so
-// its remaining logins ran on into the next test and reserved or refunded slots in its freshly
-// reset limiter. The same scrypt, salt:hex format and constant-time compare at N=256 cost
-// 1/64 as much: the backstop test's ~600 checks take well under its 5 s timeout under load
-// (N=1024 took 3 s of it).
-vi.mock("@/lib/auth/password", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/auth/password")>();
-  const { randomBytes, scrypt, timingSafeEqual } = await import("node:crypto");
-  const derive = (password: string, salt: string) =>
-    new Promise<Buffer>((resolve, reject) =>
-      scrypt(password, salt, 64, { N: 256, r: 8, p: 1 }, (error, key) => (error ? reject(error) : resolve(key))),
-    );
-  return {
-    ...actual,
-    hashPassword: async (password: string) => {
-      const salt = randomBytes(16).toString("hex");
-      return `${salt}:${(await derive(password, salt)).toString("hex")}`;
-    },
-    verifyPassword: async (password: string, storedHash: string) => {
-      const [salt, hexKey] = storedHash.split(":");
-      if (!salt || !hexKey) return false;
-      const expected = Buffer.from(hexKey, "hex");
-      const derived = await derive(password, salt);
-      return expected.length === derived.length && timingSafeEqual(expected, derived);
-    },
-  };
-});
+// QM-124: these tests are about the rate limits, not scrypt's cost; see lowCostPasswordHash.ts.
+vi.mock("@/lib/auth/password", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/auth/password")>()),
+  ...(await import("@/test/lowCostPasswordHash")).lowCostPasswordHashing,
+}));
 
 describe("Auth & RBAC API routes", () => {
   beforeEach(() => {
