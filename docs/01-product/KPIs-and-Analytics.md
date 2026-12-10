@@ -53,14 +53,16 @@ Core domain events to emit (can be wired to PostHog / GA4 / Amplitude in `QM-16`
 
 `totalServed + noShowCount + cancelledCount + expiredCount + activeCount = totalEntries`.
 
-**Timed visits.** A visit is timed when it is `COMPLETED`, has a `completedAt`, and its call is on record. The call time comes from the audit trail (`AuditLog` rows for the entry whose `metadata.to` is `IN_PROGRESS`), which records every status change made at the desk (call-next and `PATCH /queue/:id/status`):
+**Timed visits.** A visit is timed when it is `COMPLETED`, has a `completedAt`, and its call is on record. The call time is stored on the entry, `QueueEntry.visitStartedAt` (`QM-89`), which the database keeps on every status change, whichever code makes it ([ADR-006](../02-architecture/ADR-006-Stored-Visit-Start.md)). Insights doesn't read the audit trail, so pruning it changes no number:
 
-- It is the **first** move to `IN_PROGRESS` since the entry was last `WAITING`, `NOTIFIED` or `NO_SHOW`. Wait is joining (`createdAt`) to that call; visit time is that call to `completedAt`.
+- It is the most recent move to `IN_PROGRESS` from `WAITING`, `NOTIFIED` or `NO_SHOW`. Wait is joining (`createdAt`) to that call; visit time is that call to `completedAt`.
 - An undone Start is not the call: the next Start is.
 - A no-show is called when they are next seen, whether they were marked missed while waiting or mid-visit, and whether they went straight back to `IN_PROGRESS` or were brought back into the line first (original token or a new one at the end). The time they were away is wait, not visit time. Example: joined 09:30, called 10:00, marked no-show 10:05, back with the provider 11:00, done 11:10 gives a 90 minute wait and a 10 minute visit.
 - Reopening a completed visit is not a new call, so the time it stayed reopened counts as visit time (at most the 10 minute reopen window plus the rest of the visit).
 - A completed entry with no recorded call (for example seeded history) counts as served but is in neither average; `timedVisitCount` says how many are.
 
-**Known limitation.** There is no `calledAt` column yet; the call time depends on the audit rows above keeping their `entityType`, `entityId` and `metadata.from` / `metadata.to` shape. `apps/api/src/app/api/v1/insights/audit-contract.test.ts` fails if call-next or the status route stops writing it. A follow-up ticket will add the column.
+**Not `calledAt`.** `QueueEntry.calledAt` (`QM-68`) is the time behind the visitor's "it's your turn" signal, with different rules: undoing a no-show keeps it (the visitor is already at the counter, so they aren't signalled again), and undoing a Start leaves it set. Timing from it would turn the example above into a 30 minute wait and a 70 minute visit, so Insights has its own column.
+
+**Past visits.** Visits from before `QM-89` were given the call time the audit trail recorded, by the same rule, when the column was added, so their numbers didn't change. A completed visit with no recorded call stays out of both averages.
 
 The counts are aggregated in the database, so there is no row limit.

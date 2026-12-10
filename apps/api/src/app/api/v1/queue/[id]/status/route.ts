@@ -174,7 +174,8 @@ export async function PATCH(request: Request, context: RouteContext) {
 
     if (claimed.count === 0) return { error: "STATUS_CHANGED" };
 
-    // Insights reads call times from these rows' `from`/`to` and timestamp (QM-69).
+    // The desk's record of who changed what. Insights doesn't read it: the database keeps the
+    // visit's call time itself (visitStartedAt, QM-89).
     await tx.auditLog.create({
       data: {
         actorId: auth.user.sub,

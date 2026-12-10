@@ -5,6 +5,7 @@ import { signAccessToken } from "@/lib/auth/jwt";
 import * as prismaModule from "@/lib/prisma";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { testDatabaseUrl } from "@/test/testDatabase";
+import { backfillVisitStarts } from "@/test/visitStartBackfill";
 import { GET as insightsGet } from "./route";
 
 /**
@@ -12,6 +13,10 @@ import { GET as insightsGet } from "./route";
  * The numbers are aggregated in SQL, so a mocked client can't check them. Runs only when
  * TEST_DATABASE_URL names a migrated database whose name contains "test"; the test adds and
  * removes its own rows. CI sets it, and fails if it is missing instead of skipping.
+ *
+ * The fixtures are written as past visits were: rows plus their status-change audit history, with
+ * call times filled in by the QM-89 migration's backfill. So the hand-computed numbers below, which
+ * QM-69 read from the audit history, also show that the backfill kept every past visit's times.
  */
 const url = testDatabaseUrl();
 
@@ -202,6 +207,8 @@ describe.skipIf(!url)("GET /api/v1/insights against Postgres (QM-69)", () => {
         completedAt: i < 5000 ? new Date("2026-12-06T05:20:00.000Z") : null,
       })),
     });
+
+    await backfillVisitStarts(db, run);
   }, 60_000);
 
   afterAll(async () => {
@@ -334,6 +341,12 @@ describe.skipIf(!url)("GET /api/v1/insights against Postgres (QM-69)", () => {
       avgWaitMinutes: null,
       avgServiceMinutes: null,
     });
+  });
+
+  // QM-89: last, since it deletes the fixtures' audit history.
+  it("keeps every number when the audit history is deleted", async () => {
+    await db.auditLog.deleteMany({ where: { entityId: { startsWith: run } } });
+    expect(await insights(`range=7d&locationId=${id("mumbai")}`)).toEqual(MUMBAI_7D);
   });
 });
 

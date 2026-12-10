@@ -72,7 +72,8 @@ export async function POST(request: Request) {
       return { kind: "conflict" as const };
     }
 
-    // Insights reads the call time from this row's `from`/`to` and timestamp (QM-69).
+    // The desk's record of who called whom. Insights doesn't read it: the database keeps the
+    // visit's call time itself (visitStartedAt, QM-89).
     await tx.auditLog.create({
       data: {
         actorId: auth.user.sub,

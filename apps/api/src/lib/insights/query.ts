@@ -17,14 +17,15 @@ type Scope = {
  *
  * - The period is whole clinic days: `queueDate` within the last `days` queue days of the entry's
  *   own location (04:00 to 04:00 in its timezone, the same rule as `getLocationQueueDate`).
- * - A visit's call time is read from the audit trail, which records every status change made at
- *   the desk (pinned by `insights/audit-contract.test.ts`): the first move to IN_PROGRESS since
- *   the entry was last WAITING, NOTIFIED or NO_SHOW. So an undone Start doesn't count, a no-show
- *   is called when they are next seen (time away is wait, not visit), and reopening a completed
- *   visit isn't a new call.
+ * - A visit's call time is `QueueEntry.visitStartedAt` (QM-89, ADR-006), which a database
+ *   trigger keeps on every status change: the move to IN_PROGRESS since the entry was last
+ *   WAITING, NOTIFIED or NO_SHOW. So an undone Start doesn't count, a no-show is called when they
+ *   are next seen (time away is wait, not visit), and reopening a completed visit isn't a new
+ *   call. It doesn't depend on the audit trail, which can be pruned.
  * - Wait (join to call) and service (call to done) are summed over the same visits: completed,
  *   with a completion time and a recorded call (`timedVisits`). The call always precedes the
- *   completion, so neither duration is negative.
+ *   completion, so in practice neither duration is negative (the database stamps the call and the
+ *   API the completion; their clocks agree to well under a second).
  * - Days are closed out lazily (`expireStaleEntries`), so an entry still active on an earlier
  *   queue day is counted as EXPIRED, which is what it becomes when the desk next opens.
  */
@@ -51,28 +52,11 @@ export async function fetchInsightTotals(
         END AS status,
         e."createdAt",
         e."completedAt",
-        visit."calledAt"
+        CASE
+          WHEN e.status = 'COMPLETED' AND e."completedAt" IS NOT NULL THEN e."visitStartedAt"
+        END AS "calledAt"
       FROM "QueueEntry" e
       JOIN scope s ON s.id = e."locationId"
-      LEFT JOIN LATERAL (
-        SELECT min(a."createdAt") AS "calledAt"
-        FROM "AuditLog" a
-        WHERE a."entityType" = 'QueueEntry'
-          AND a."entityId" = e.id
-          AND a.metadata->>'to' = 'IN_PROGRESS'
-          AND e.status = 'COMPLETED'
-          AND e."completedAt" IS NOT NULL
-          AND a."createdAt" > COALESCE(
-            (
-              SELECT max(back."createdAt")
-              FROM "AuditLog" back
-              WHERE back."entityType" = 'QueueEntry'
-                AND back."entityId" = e.id
-                AND back.metadata->>'to' IN ('WAITING', 'NOTIFIED', 'NO_SHOW')
-            ),
-            '-infinity'::timestamp
-          )
-      ) visit ON true
       WHERE e."queueDate" BETWEEN s.today - (${days}::int - 1) AND s.today
     )
     SELECT
