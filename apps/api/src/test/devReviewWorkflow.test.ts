@@ -47,6 +47,10 @@ describe("dev review workflow (QM-132)", () => {
     const blocks = runBlocks();
     expect(blocks.length).toBeGreaterThan(10);
     expect(blocks.filter((line) => line.includes("${{"))).toEqual([]);
+    // One-line run steps too.
+    expect(lines.filter((line) => /^\s+(?:- )?run: (?!\|)/.test(line) && line.includes("${{"))).toEqual([]);
+    // Inputs appear only as env values.
+    for (const line of lines.filter((l) => l.includes("${{ inputs."))) expect(line).toMatch(/^ {10}[A-Z_]+: \$\{\{ inputs\.\w+ \}\}$/);
   });
 
   it("pins every action to a commit", () => {

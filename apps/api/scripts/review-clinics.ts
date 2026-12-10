@@ -15,8 +15,9 @@
  *   with `REVIEW_TARGET=dev` and a DATABASE_URL whose `<host>/<database name>` has the SHA-256 in
  *   `REVIEW_DEV_DATABASE_SHA256` (the repository variable DEV_DATABASE_SHA256, which the owner sets
  *   apart from the secret). There the workflow dispatch is the confirmation: `--apply` needs
- *   `--confirm=<orgId>` instead of a typed answer; the host is masked and owner emails shortened
- *   (Actions logs of this public repository are public); audit rows say `by: "dev-workflow"`.
+ *   `--confirm=<orgId>` instead of a typed answer; audit rows say `by: "dev-workflow"`. Actions logs
+ *   of this public repository are public, so there it prints no owner-typed text at all: ids,
+ *   statuses, reason codes, counts, times and time zones only, and the database host is masked.
  *   `--confirm` and `REVIEW_TARGET` are refused anywhere else.
  * - Prints the database's host and name, never the URL (it holds the password).
  * - `list` only reads. It shows the clinics in a status (PENDING by default), then every location
@@ -228,13 +229,6 @@ export function databaseFingerprint(host: string, name: string): string {
   return createHash("sha256").update(`${host.toLowerCase()}/${name}`).digest("hex");
 }
 
-/** QM-132: an owner email as the public workflow log shows it: first letter and domain. */
-export function maskEmail(email: string): string {
-  const at = email.lastIndexOf("@");
-  if (at < 1 || at === email.length - 1) return "***";
-  return `${email[0]}***${email.slice(at)}`;
-}
-
 /**
  * QM-132: the dev workflow has no terminal, so the dispatch is the confirmation: `--apply` needs
  * `--confirm` with the same clinic id. Anywhere else the founder types it, so `--confirm` is
@@ -278,7 +272,7 @@ export async function main(argv: string[], io: ScriptIo): Promise<number> {
   try {
     if (args.command !== "list") return await decide(db, args, database, io);
     const code = await list(db, args.status, database, io);
-    await listLocationChanges(db, args.since, io);
+    await listLocationChanges(db, args.since, database, io);
     return code;
   } finally {
     await db.$disconnect();
@@ -294,6 +288,7 @@ async function list(db: PrismaClient, status: OrganizationReviewStatus | "ALL", 
       name: true,
       reviewStatus: true,
       reviewReasonCode: true,
+      reviewedAt: true,
       createdAt: true,
       _count: { select: { locations: { where: { deletedAt: null } } } },
       members: { select: { category: true, user: { select: { email: true } } } },
@@ -302,20 +297,22 @@ async function list(db: PrismaClient, status: OrganizationReviewStatus | "ALL", 
   io.out(`${orgs.length} clinic(s) ${status === "ALL" ? "in all states" : status}:`);
   const locations = await liveLocations(db, orgs.map((org) => org.id));
   for (const org of orgs) {
-    // The dev workflow's log is public: owners' emails are masked there.
-    const owners = org.members.map((m) => (database.devWorkflow ? maskEmail(m.user.email) : m.user.email)).join(", ") || "-";
-    io.out(
-      [
-        org.id,
-        org.reviewStatus + (org.reviewReasonCode ? `(${quote(org.reviewReasonCode)})` : ""),
-        org.createdAt.toISOString(),
-        quote(org.name),
-        `category=${quote(org.members[0]?.category ?? "")}`,
-        `locations=${org._count.locations}`,
-        `owner=${quote(owners)}`,
-      ].join("  "),
-    );
-    printLocations(locations.get(org.id) ?? [], io);
+    const owners = org.members.map((m) => m.user.email).join(", ") || "-";
+    const status = org.reviewStatus + (org.reviewReasonCode ? `(${quote(org.reviewReasonCode)})` : "");
+    // QM-132: the dev workflow's log is public, so no owner-typed text: ids, codes, counts, times.
+    const fields = database.devWorkflow
+      ? [org.id, status, org.createdAt.toISOString(), `reviewedAt=${org.reviewedAt?.toISOString() ?? "-"}`, `locations=${org._count.locations}`]
+      : [
+          org.id,
+          status,
+          org.createdAt.toISOString(),
+          quote(org.name),
+          `category=${quote(org.members[0]?.category ?? "")}`,
+          `locations=${org._count.locations}`,
+          `owner=${quote(owners)}`,
+        ];
+    io.out(fields.join("  "));
+    printLocations(locations.get(org.id) ?? [], database, io);
   }
   return 0;
 }
@@ -340,10 +337,13 @@ async function liveLocations(db: PrismaClient, organizationIds: string[]): Promi
   return byOrganization;
 }
 
-function printLocations(locations: LiveLocation[], io: ScriptIo): void {
+function printLocations(locations: LiveLocation[], database: Database, io: ScriptIo): void {
   for (const location of locations) {
+    // QM-132: no name or address in the dev workflow's public log.
     io.out(
-      `    location=${location.id} name=${quote(location.name)} address=${quote(location.address)} timezone=${quote(location.timezone)}`,
+      database.devWorkflow
+        ? `    location=${location.id} timezone=${quote(location.timezone)}`
+        : `    location=${location.id} name=${quote(location.name)} address=${quote(location.address)} timezone=${quote(location.timezone)}`,
     );
   }
 }
@@ -353,7 +353,7 @@ function printLocations(locations: LiveLocation[], io: ScriptIo): void {
  * dropped by its cap, so `list` also shows every such change from the audit log (new locations,
  * and changes to the name, address or time zone) for clinics that are approved now.
  */
-async function listLocationChanges(db: PrismaClient, since: Date, io: ScriptIo): Promise<void> {
+async function listLocationChanges(db: PrismaClient, since: Date, database: Database, io: ScriptIo): Promise<void> {
   const rows = await db.auditLog.findMany({
     where: { entityType: "ServiceLocation", action: { in: MONITORED_LOCATION_ACTIONS }, createdAt: { gte: since } },
     orderBy: { createdAt: "asc" },
@@ -379,6 +379,12 @@ async function listLocationChanges(db: PrismaClient, since: Date, io: ScriptIo):
   io.out(`Location changes in approved clinics since ${since.toISOString().slice(0, 10)}: ${shown.length}`);
   for (const row of shown) {
     const orgId = organizationOf(row.metadata)!;
+    // QM-132: in the dev workflow's public log, only which location changed what, and when (the
+    // action names the field: LOCATION_RENAMED, LOCATION_ADDRESS_CHANGED, ...); no values or names.
+    if (database.devWorkflow) {
+      io.out([row.createdAt.toISOString(), row.action, `location=${row.entityId}`, `clinic=${orgId}`].join("  "));
+      continue;
+    }
     const metadata = row.metadata as Record<string, unknown>;
     // Quoted, so what owners typed can't move the terminal's cursor, fake a line or hide characters.
     const detail =
@@ -428,10 +434,10 @@ async function decide(
     return 1;
   }
 
-  io.out(`Clinic: ${org.id} ${quote(org.name)}`);
+  io.out(database.devWorkflow ? `Clinic: ${org.id}` : `Clinic: ${org.id} ${quote(org.name)}`);
   const locations = (await liveLocations(db, [org.id])).get(org.id) ?? [];
   io.out(`Locations visitors ${transition.to === "APPROVED" ? "will see once it is approved" : "see now"}: ${locations.length}`);
-  printLocations(locations, io);
+  printLocations(locations, database, io);
   io.out(`Change: ${from} -> ${transition.to}${args.reasonCode ? `, reason ${args.reasonCode}` : ""}${args.note ? ", with a note to the owner" : ""}`);
   if (args.command === "suspend") {
     io.out(`Active tickets today: ${await activeTicketsToday(db, org.id)} (their holders stop seeing the clinic; staff keep working).`);

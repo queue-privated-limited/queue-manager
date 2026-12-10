@@ -285,15 +285,51 @@ describe.skipIf(!url)("review-clinics script (QM-81)", () => {
       });
     };
 
-    it("lists with owner emails masked, since the workflow's log is public", async () => {
+    it("lists ids, statuses, counts and time zones only, since the workflow's log is public", async () => {
       expect(await devWorkflow(["list"]).done).toBe(0);
       const output = lines.join("\n");
       expect(lines[0]).toBe(`::add-mask::${new URL(url!).hostname}`);
       expect(lines[1]).toMatch(/^Database: host=\S+ name=\S+ \(dev workflow\)$/);
       expect(output).not.toContain(url!);
-      expect(output).toContain(id("pending"));
-      expect(output).toContain(`owner="${id("owner")[0]}***@qm81.example"`);
-      expect(output).not.toContain(`${id("owner")}@qm81.example`);
+      expect(output).toMatch(new RegExp(`^${id("pending")}  PENDING  \\S+  reviewedAt=\\S+  locations=1$`, "m"));
+      expect(output).toContain(`    location=${id("pending_loc")} timezone="Asia/Kolkata"`);
+      // The approved clinic's rename: which location, which change, when; not the names.
+      expect(output).toMatch(new RegExp(`LOCATION_RENAMED  location=${id("approved_loc")}  clinic=${id("approved")}$`, "m"));
+    });
+
+    // Coordinator security finding on QM-132: the public log carries no owner-typed text at all.
+    it("prints no clinic name, category, owner email, location name or address in any command", async () => {
+      const output: string[] = [];
+      const runAll = async (argv: string[], expected: number) => {
+        expect(await devWorkflow(argv).done).toBe(expected);
+        output.push(...lines);
+      };
+      await runAll(["list", "--status=ALL"], 0);
+      await runAll(["approve", id("pending")], 0);
+      await runAll(["reject", id("pending"), "--reason=DUPLICATE", "--note=Owner-facing note", "--apply", `--confirm=${id("pending")}`], 0);
+      await runAll(["approve", id("pending"), "--apply", `--confirm=${id("pending")}`], 0);
+      await runAll(["suspend", id("approved"), "--reason=OTHER"], 0);
+      await runAll(["suspend", id("approved"), "--reason=OTHER", "--apply", `--confirm=${id("approved")}`], 0);
+      await runAll(["suspend", id("approved"), "--reason=OTHER", "--apply", `--confirm=${id("approved")}`], 1);
+      await runAll(["approve", `${run}_missing`, "--apply", `--confirm=${run}_missing`], 1);
+      const text = output.join("\n");
+      expect(text).toContain(`Done: ${id("approved")} is SUSPENDED.`);
+      for (const ownerText of [
+        "Pending Clinic",
+        "Approved Clinic",
+        "Other Pending",
+        "Dental",
+        "@qm81.example",
+        "Apollo",
+        "Hospital",
+        "Greams",
+        "Chennai",
+        "Main",
+        "Deleted",
+        "Owner-facing note",
+      ]) {
+        expect(text).not.toContain(ownerText);
+      }
     });
 
     it("dry-runs without --apply, and asks nothing", async () => {

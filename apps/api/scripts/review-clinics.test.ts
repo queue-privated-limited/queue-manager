@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { databaseFingerprint, describeDatabase, main, maskEmail, parseArgs } from "./review-clinics";
+import { databaseFingerprint, describeDatabase, main, parseArgs } from "./review-clinics";
 
 // QM-81: the founder's review script refuses before it connects when anything is off.
 const SECRET_URL = "postgresql://founder:s3cr3t-pass@db.example.com:5432/qm_prod?sslmode=require";
@@ -164,11 +164,5 @@ describe("review-clinics in the dev workflow (QM-132)", () => {
       "::add-mask::ep-dev-123.ap-southeast-1.aws.neon.tech",
       "Database: host=ep-dev-123.ap-southeast-1.aws.neon.tech name=qm_dev (dev workflow)",
     ]);
-  });
-
-  it("masks owner emails for the public workflow log", () => {
-    expect(maskEmail("priya.sharma@gmail.com")).toBe("p***@gmail.com");
-    expect(maskEmail("a@b.example")).toBe("a***@b.example");
-    expect(maskEmail("not-an-email")).toBe("***");
   });
 });

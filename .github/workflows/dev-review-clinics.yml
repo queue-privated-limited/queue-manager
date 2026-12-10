@@ -3,22 +3,26 @@ name: Review a dev clinic
 # QM-132: approve, reject or suspend a clinic on DEV, or list them, without anyone holding a
 # database credential, so QA (people and agents) can test the QM-81 review flow end to end.
 # Production clinics are reviewed only by the founder, from their own machine (ADR-007,
-# Production-Deployment.md section 3d); this workflow can't reach production:
+# Production-Deployment.md section 3d). What keeps it off production:
 #
-# - The only database secret it reads is DEV_DATABASE_URL, and only in the step that runs the
-#   script. It uses no environment, so the `production` and `production-backup` secrets are out of
-#   reach.
+# - It names one secret, DEV_DATABASE_URL, only in the step that runs the script, and no
+#   environment (a test checks). Note that the production DATABASE_URL is a repository secret, so
+#   it is kept out by this file never naming it, not by GitHub.
 # - The script refuses under CI unless REVIEW_TARGET=dev and the SHA-256 of the URL's
 #   `<host>/<database name>` equals the repository variable DEV_DATABASE_SHA256, which the owner
 #   sets apart from the secret. A production URL pasted into DEV_DATABASE_URL by mistake is refused.
 #   A hash rather than the host: variables are shown unmasked in the job log, and the hash says
 #   nothing about the database.
-# - Runs only from main, one at a time. Inputs reach the shell only through env and are checked
-#   against fixed lists before anything is installed (no ${{ }} inside run: scripts).
+# - Runs only from main (the job's `if`; a dispatch on another branch runs that branch's copy of
+#   this file, so this holds against mistakes, not against someone who can push), one at a time.
+#   Inputs reach the shell only through env and are checked against fixed lists before anything is
+#   installed (no ${{ }} inside run: scripts).
 # - Dry run unless `apply` is ticked. The dispatch is the confirmation: the script gets the clinic id
 #   again as --confirm, which it accepts only in this workflow.
-# - This repository is public, and so are its Actions logs: the script prints the database host and
-#   name (it has GitHub mask the host), never the URL, and shortens owner emails in `list`.
+# - This repository is public, and so are its Actions logs: there the script prints no owner-typed
+#   text (no clinic, location or owner names, addresses, categories or emails), only ids, statuses,
+#   reason codes, counts, times and time zones. It has GitHub mask the database host, and never
+#   prints the URL. `list` lists clinics in every status, so suspend and re-approve can find ids.
 on:
   workflow_dispatch:
     inputs:
@@ -133,6 +137,7 @@ jobs:
             exit 1
           fi
           ARGS=("${ACTION}")
+          if [ "${ACTION}" = "list" ]; then ARGS+=("--status=ALL"); fi
           if [ "${ACTION}" != "list" ]; then
             ARGS+=("${ORG_ID}")
             if [ "${ACTION}" != "approve" ]; then ARGS+=("--reason=${REASON_CODE}"); fi
