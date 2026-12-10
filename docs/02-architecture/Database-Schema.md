@@ -13,7 +13,9 @@
    - Online joins send the visitor's own choice from the "Text me when my turn is near" switch, which starts off (QM-57). `GET /api/v1/queue/my` returns `smsConsent` on the visitor's own entries only; staff endpoints never return it.
    - `QueueEntry.notes` is strictly for **non-clinical operational notes** (e.g., *"requested callback"*, *"wheelchair needed"*), never medical diagnoses/PHI.
    - Support soft-delete (`deletedAt`) and PII anonymization (`anonymizedAt`) for retention compliance.
-4. **Database-maintained columns**: `QueueEntry.visitStartedAt` (QM-89) is written only by the trigger `QueueEntry_track_visit_start` (migration `20261211090000_add_visit_started_at`) on every status change, so no code path can skip it. The Prisma schema can't show the trigger; never set the column from the app. Rules and rationale: [ADR-006](ADR-006-Stored-Visit-Start.md).
+4. **Clinic review (QM-81, [ADR-007](ADR-007-Clinic-Review.md))**: `Organization.reviewStatus` (`PENDING` by default, so a new clinic fails closed), `reviewedAt`, `reviewReasonCode` and `reviewNote`. Every visitor path filters on one rule, `VISITOR_VISIBLE_LOCATION` in `apps/api/src/lib/locations/visibility.ts` (location not deleted, clinic not deleted and `APPROVED`); staff paths don't. Only `apps/api/scripts/review-clinics.ts` changes the status, each change with an `ORG_APPROVED` / `ORG_REJECTED` / `ORG_SUSPENDED` audit row (no free text). Migration `20261212090000_add_organization_review` set every clinic that existed to `APPROVED` and wrote one `ORG_REVIEW_BACKFILLED` row. Location audit rows for the founder: `LOCATION_CREATED` (name, address, time zone), and one row per changed field with `from`/`to`: `LOCATION_RENAMED`, `LOCATION_ADDRESS_CHANGED`, `LOCATION_TIMEZONE_CHANGED`.
+   - **DPDP data inventory additions**: (a) `Organization.reviewNote`, the founder's note to the clinic owner, shown only to that owner by `GET /auth/me`; cleared when the owner's account is deleted (`deleteAccountData`). The reason code is a fixed list and the clinic's status stays (it is about the clinic, not the person). (b) The founder notification email (to `FOUNDER_REVIEW_EMAIL`, through Resend) holds the clinic's name, category, location count, creation time and the **owner's email address**; no phone number and no links. It isn't stored by the API. Server logs about it hold ids and outcome codes only.
+5. **Database-maintained columns**: `QueueEntry.visitStartedAt` (QM-89) is written only by the trigger `QueueEntry_track_visit_start` (migration `20261211090000_add_visit_started_at`) on every status change, so no code path can skip it. The Prisma schema can't show the trigger; never set the column from the app. Rules and rationale: [ADR-006](ADR-006-Stored-Visit-Start.md).
 
 ---
 
@@ -64,6 +66,13 @@ enum NotificationKind { // QM-68
   CALLED
 }
 
+enum OrganizationReviewStatus { // QM-81, ADR-007
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
 model Organization {
   id        String   @id @default(cuid())
   name      String
@@ -72,8 +81,15 @@ model Organization {
   updatedAt DateTime @updatedAt
   deletedAt DateTime?
 
+  reviewStatus     OrganizationReviewStatus @default(PENDING) // QM-81: visitors see APPROVED only; changed only by scripts/review-clinics.ts
+  reviewedAt       DateTime?
+  reviewReasonCode String?                 // one of REVIEW_REASON_CODES (@qm/shared), for REJECTED or SUSPENDED
+  reviewNote       String?  @db.VarChar(500) // the founder's note to the owner (personal data; cleared on account deletion)
+
   members   ServiceProviderProfile[]
   locations ServiceLocation[]
+
+  @@index([reviewStatus])
 }
 
 model User {

@@ -91,7 +91,8 @@ export async function POST(request: Request) {
     );
   }
   // QM-81: a clinic the founder hasn't approved can email UNREVIEWED_INVITES_PER_DAY invites a day,
-  // so an unvetted sign-up can't send invites in bulk. Counted like the caps above.
+  // so an unvetted sign-up can't send invites in bulk. Counted like the caps above, and like them
+  // kept in memory per instance (accepted risk, ADR-007; QM-72 moves them).
   const review = await prisma.organization.findUnique({ where: { id: organizationId }, select: { reviewStatus: true } });
   const unreviewedKey = review?.reviewStatus === "APPROVED" ? null : `auth:invite:unreviewed-clinic:${organizationId}`;
   if (unreviewedKey && !checkRateLimit(unreviewedKey, UNREVIEWED_INVITES_PER_DAY, 24 * 60 * 60_000).allowed) {

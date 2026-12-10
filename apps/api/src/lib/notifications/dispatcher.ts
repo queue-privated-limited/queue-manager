@@ -28,6 +28,8 @@ export async function dispatchTurnApproachingNotifications(
   providers: NotificationProviders = defaultNotificationProviders,
 ): Promise<DispatchSummary> {
   // QM-81: a clinic visitors can't see sends no alerts and logs none; its tickets stay WAITING.
+  // Accepted risk (ADR-007): an approved clinic's alert text still carries the names its staff
+  // typed (patient and location). Fixed separately: QM-129.
   const location = await prisma.serviceLocation.findFirst({
     where: { id: locationId, ...VISITOR_VISIBLE_LOCATION },
     select: { id: true, name: true, notifyThreshold: true },
