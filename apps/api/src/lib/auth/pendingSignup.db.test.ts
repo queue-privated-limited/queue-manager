@@ -33,6 +33,7 @@ describe.skipIf(!url)("sign-up confirmation against Postgres (QM-112)", () => {
   let chosenPasswordHash: string;
   const orgId = `${run}_org`;
   const locationId = `${run}_loc`;
+  const otherSuiteUserId = `${run}_other_suite`;
 
   const pending = (email: string) =>
     createPendingSignup(db, { name: "Asha", email, chosenPasswordHash, phone: "+919876543210", role: "USER" });
@@ -43,6 +44,11 @@ describe.skipIf(!url)("sign-up confirmation against Postgres (QM-112)", () => {
     await db.organization.create({ data: { id: orgId, name: "QM-112 Clinic", slug: orgId } });
     await db.serviceLocation.create({ data: { id: locationId, organizationId: orgId, name: "Desk" } });
     await db.user.create({ data: { id: `${run}_owner`, name: "Owner", email: address("owner"), passwordHash: "x", role: "SERVICE_PROVIDER" } });
+    // QM-125: the database is shared with the other *.db.test.ts files, which run at the same
+    // time. This holds one of their accounts, like the legacy_access@… one operators.db.test.ts
+    // keeps while it runs, so a test here that reads rows it didn't make fails every time, not now
+    // and then.
+    await db.user.create({ data: { id: otherSuiteUserId, name: "Legacy", email: `legacy_access@${run}.other.example`, passwordHash: "x", role: "OPERATOR" } });
   });
 
   afterAll(async () => {
@@ -50,7 +56,7 @@ describe.skipIf(!url)("sign-up confirmation against Postgres (QM-112)", () => {
     await db.auditLog.deleteMany({
       where: { OR: [{ entityId: { in: users.map((u) => u.id) } }, { entityId: { startsWith: locationId } }, { actorId: `${run}_owner` }] },
     });
-    await db.user.deleteMany({ where: { email: { endsWith: `@${run}.example` } } });
+    await db.user.deleteMany({ where: { OR: [{ email: { endsWith: `@${run}.example` } }, { id: otherSuiteUserId }] } });
     await db.pendingSignup.deleteMany({ where: { email: { endsWith: `@${run}.example` } } });
     await db.organization.deleteMany({ where: { id: orgId } });
     await db.$disconnect();
@@ -173,24 +179,29 @@ describe.skipIf(!url)("sign-up confirmation against Postgres (QM-112)", () => {
       "utf8",
     );
     const backfill = /UPDATE "User"[^;]+;/.exec(sql)![0];
-    const createdAt = new Date("2026-01-02T03:04:05.000Z");
+    // QM-125: the statement names "User" unqualified and updates every row it matches. Run on the
+    // shared table, it locked the other suites' accounts until this transaction ended, and reading
+    // back took theirs too. A temporary table of the same shape shadows the shared one for this
+    // transaction (Postgres looks in pg_temp first), so the statement and the read reach only the
+    // two rows made here. The transaction still rolls back, so if the shadowing ever stopped
+    // working the statement would leave the shared accounts as they were.
+    let rows: Array<{ email: string; emailVerifiedAt: string | null }> = [];
     const rollback = new Error("rollback");
     await expect(
       db.$transaction(async (tx) => {
-        await tx.user.createMany({
-          data: [
-            { email: address("legacy_member"), name: "Member", passwordHash: "x", role: "USER", createdAt },
-            { email: address("legacy_invite"), name: "Invite", passwordHash: "x", role: "OPERATOR", createdAt, pendingInviteAt: createdAt },
-          ],
-        });
+        await tx.$executeRawUnsafe(`CREATE TEMP TABLE "User" (LIKE public."User" INCLUDING DEFAULTS) ON COMMIT DROP`);
+        await tx.$executeRawUnsafe(`
+          INSERT INTO "User" (id, name, email, "passwordHash", role, "createdAt", "updatedAt", "pendingInviteAt") VALUES
+            ('member', 'Member', 'legacy_member', 'x', 'USER', '2026-01-02 03:04:05', '2026-01-02 03:04:05', NULL),
+            ('invite', 'Invite', 'legacy_invite', 'x', 'OPERATOR', '2026-01-02 03:04:05', '2026-01-02 03:04:05', '2026-01-02 03:04:05')`);
         await tx.$executeRawUnsafe(backfill);
-        const rows = await tx.user.findMany({ where: { email: { startsWith: "legacy_" } }, orderBy: { email: "asc" } });
-        expect(rows.map((r) => [r.email.split("@")[0], r.emailVerifiedAt])).toEqual([
-          ["legacy_invite", null],
-          ["legacy_member", createdAt],
-        ]);
-        throw rollback; // leave the shared test database as it was
+        rows = await tx.$queryRawUnsafe(`SELECT email, "emailVerifiedAt"::text AS "emailVerifiedAt" FROM "User" ORDER BY email`);
+        throw rollback;
       }),
     ).rejects.toBe(rollback);
+    expect(rows.map((r) => [r.email, r.emailVerifiedAt])).toEqual([
+      ["legacy_invite", null],
+      ["legacy_member", "2026-01-02 03:04:05"],
+    ]);
   });
 });
