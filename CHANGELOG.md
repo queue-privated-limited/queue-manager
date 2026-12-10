@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- **Insights times visits from a stored call time (`QM-89`)**: the average wait and average visit were worked out from the status-change audit history, so pruning that history, or a future status change that didn't write its audit row, would have quietly changed them. Each visit now records when it began (`QueueEntry.visitStartedAt`), kept by the database itself on every status change, and Insights reads that. The rules are unchanged: a patient called, marked no-show and called again is timed from the later call, an undone Start from the next call, and reopening a completed visit isn't a new call. Past visits were given the times the audit history recorded, so every number stays the same. Who can see Insights is unchanged. Database: an additive migration (a nullable column, a trigger and a backfill), safe to apply with the app running. Not the same as `calledAt` (`QM-68`), which drives the "it's your turn" signal: KPIs-and-Analytics.md section 3, ADR-006.
+
 ## [0.9.0] - 2026-12-10
 
 ### Added

@@ -210,6 +210,12 @@ model QueueEntry {
   /// When the desk last called this ticket (WAITING/NOTIFIED -> IN_PROGRESS), QM-68. Each call sets
   /// a new time, so the app signals once per call; undoing a call leaves it until the next call.
   calledAt       DateTime?
+  /// When the visit Insights times began (QM-89, ADR-006): the move to IN_PROGRESS from WAITING,
+  /// NOTIFIED or NO_SHOW. Moving back to one of those clears it; reopening a completed visit keeps
+  /// it. Written only by the database trigger "QueueEntry_track_visit_start" on every status change,
+  /// so no code path can skip it; never set it from the app. Unlike calledAt, undoing a no-show
+  /// restarts it.
+  visitStartedAt DateTime?
   completedAt    DateTime?
   anonymizedAt   DateTime?
   createdAt      DateTime        @default(now())

@@ -13,6 +13,7 @@
    - Online joins send the visitor's own choice from the "Text me when my turn is near" switch, which starts off (QM-57). `GET /api/v1/queue/my` returns `smsConsent` on the visitor's own entries only; staff endpoints never return it.
    - `QueueEntry.notes` is strictly for **non-clinical operational notes** (e.g., *"requested callback"*, *"wheelchair needed"*), never medical diagnoses/PHI.
    - Support soft-delete (`deletedAt`) and PII anonymization (`anonymizedAt`) for retention compliance.
+4. **Database-maintained columns**: `QueueEntry.visitStartedAt` (QM-89) is written only by the trigger `QueueEntry_track_visit_start` (migration `20261211090000_add_visit_started_at`) on every status change, so no code path can skip it. The Prisma schema can't show the trigger; never set the column from the app. Rules and rationale: [ADR-006](ADR-006-Stored-Visit-Start.md).
 
 ---
 
@@ -204,6 +205,7 @@ model QueueEntry {
   notes            String?           // Non-clinical operational notes only
   notifiedAt       DateTime?
   calledAt         DateTime?         // QM-68: last call (WAITING/NOTIFIED -> IN_PROGRESS); a new value is a new call
+  visitStartedAt   DateTime?         // QM-89: start of the visit Insights times; set by a database trigger only (ADR-006)
   completedAt      DateTime?
   anonymizedAt     DateTime?
   createdAt        DateTime          @default(now())
