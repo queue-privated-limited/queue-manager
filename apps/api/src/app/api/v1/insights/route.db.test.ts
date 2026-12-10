@@ -335,6 +335,12 @@ describe.skipIf(!url)("GET /api/v1/insights against Postgres (QM-69)", () => {
       avgServiceMinutes: null,
     });
   });
+
+  // QM-89: last, since it deletes the fixtures' audit history.
+  it("keeps every number when the audit history is deleted", async () => {
+    await db.auditLog.deleteMany({ where: { entityId: { startsWith: run } } });
+    expect(await insights(`range=7d&locationId=${id("mumbai")}`)).toEqual(MUMBAI_7D);
+  });
 });
 
 // A missing database must not look like a pass in CI.
