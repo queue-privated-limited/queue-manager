@@ -1,3 +1,4 @@
+import { CLINIC_REVIEW_NOTICE } from "@qm/shared";
 import { describe, expect, it } from "vitest";
 import { PRIVACY_CONTACT_EMAIL, PRIVACY_LEGAL_NAME, privacyPolicy } from "./privacyPolicy";
 
@@ -26,6 +27,13 @@ describe("privacyPolicy", () => {
     for (const item of ["name", "email", "phone", "age", "gender", "token", "password"]) {
       expect(text).toContain(item);
     }
+  });
+
+  // QM-81: owners are told their clinic and email are reviewed, and what happens to the note.
+  it("says clinics are reviewed before they are listed, and that the reviewer's note is deleted with the owner", () => {
+    expect(allText()).toContain(CLINIC_REVIEW_NOTICE);
+    expect(allText()).toMatch(/owner's email address/);
+    expect(allText()).toMatch(/also deletes any note our reviewer left/);
   });
 
   it("has an effective date", () => {
