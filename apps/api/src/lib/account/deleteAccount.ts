@@ -83,6 +83,10 @@ export async function deleteAccountData(
     });
   }
 
+  // QM-81: the founder's review note is addressed to the clinic's owner (DPDP inventory); it goes
+  // with the owner's account. The review status stays: it is about the clinic, not the person.
+  await tx.organization.updateMany({ where: { members: { some: { userId } } }, data: { reviewNote: null } });
+
   await tx.user.delete({ where: { id: userId } });
 
   const counts = { cancelledEntries: cancelled.count, anonymizedEntries: anonymized.count };

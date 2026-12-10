@@ -38,6 +38,7 @@ function mockTx({
       updateMany: step("auditLog.scrubInvites", { count: 1 }),
       create: step("auditLog.create", {}),
     },
+    organization: { updateMany: step("organization.clearReviewNote", { count: 0 }) },
     user: {
       findUnique: step("user.findEmail", { email: "desk@clinic.example" }),
       delete: step("user.delete", { id: "u_1" }),
@@ -63,9 +64,15 @@ describe("deleteAccountData", () => {
       "auditLog.scrubInvites",
       "user.findEmail",
       "auditLog.scrubInvites",
+      "organization.clearReviewNote",
       "user.delete",
       "auditLog.create",
     ]);
+    // QM-81: the founder's note to an owner goes with the owner's account.
+    expect(tx.organization.updateMany).toHaveBeenCalledWith({
+      where: { members: { some: { userId: "u_1" } } },
+      data: { reviewNote: null },
+    });
 
     const active = { userId: "u_1", status: { in: ["WAITING", "NOTIFIED", "IN_PROGRESS"] } };
     expect(tx.queueEntry.findMany).toHaveBeenNthCalledWith(1, {

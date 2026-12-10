@@ -1,18 +1,22 @@
 import { PrismaPg } from "@prisma/adapter-pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { PrismaClient } from "../../../../generated/prisma/client";
+import { deleteAccountData } from "@/lib/account/deleteAccount";
 import { signAccessToken } from "@/lib/auth/jwt";
+import { FOUNDER_LOCATION_SUBJECT } from "@/lib/email/founderReview";
+import * as resend from "@/lib/email/resend";
 import { listLocations } from "@/lib/locations/list";
 import { dispatchCalledNotification, dispatchTurnApproachingNotifications } from "@/lib/notifications/dispatcher";
 import { defaultNotificationProviders } from "@/lib/notifications/providers";
 import * as prismaModule from "@/lib/prisma";
 import { getLocationQueueDate } from "@/lib/queue/date";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
-import { dropAfterTasks } from "@/test/after-response";
+import { dropAfterTasks, runAfterTasks } from "@/test/after-response";
 import { testDatabaseUrl } from "@/test/testDatabase";
+import { POST as inviteOperatorPost } from "./auth/invite-operator/route";
 import { GET as meGet } from "./auth/me/route";
-import { GET as locationGet } from "./locations/[id]/route";
-import { GET as listGet } from "./locations/route";
+import { GET as locationGet, PATCH as locationPatch } from "./locations/[id]/route";
+import { GET as listGet, POST as locationsPost } from "./locations/route";
 import { POST as joinPost } from "./queue/join/route";
 import { GET as staffLocationsGet } from "./queue/locations/route";
 import { GET as streamGet } from "./queue/stream/route";
@@ -325,6 +329,123 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
     });
   });
 
+  describe("location changes", () => {
+    const ownerOf = async (org: string) => {
+      const { token } = await signAccessToken({ sub: id("owner"), email: `${id("owner")}@qm81.example`, role: "SERVICE_PROVIDER", organizationId: org });
+      return `Bearer ${token}`;
+    };
+    const founderEmails = () => send.mock.calls.filter(([message]) => message.to === "founder@example.com").map(([m]) => m);
+    let send: MockInstance<typeof resend.sendEmail>;
+
+    beforeEach(() => {
+      process.env.FOUNDER_REVIEW_EMAIL = "founder@example.com";
+      send = vi.spyOn(resend, "sendEmail").mockResolvedValue({ ok: true, id: "em" });
+      vi.spyOn(console, "info").mockImplementation(() => {});
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+    });
+    afterAll(() => {
+      delete process.env.FOUNDER_REVIEW_EMAIL;
+    });
+
+    it("in an approved clinic: a new or renamed location emails the founder, and a rename is audited", async () => {
+      const auth = await ownerOf(orgs.approved);
+      const created = await locationsPost(
+        new Request("http://localhost/api/v1/locations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: auth },
+          body: JSON.stringify({ name: `${run} new <b>branch</b>` }),
+        }),
+      );
+      expect(created.status).toBe(201);
+      const newId = ((await created.json()) as { location: { id: string } }).location.id;
+      expect(founderEmails()).toHaveLength(0);
+      await runAfterTasks();
+      expect(founderEmails()).toHaveLength(1);
+      expect(founderEmails()[0]!.subject).toBe(FOUNDER_LOCATION_SUBJECT);
+      expect(founderEmails()[0]!.html).toContain("new &lt;b&gt;branch&lt;/b&gt;");
+
+      const renamed = await locationPatch(
+        new Request(`http://localhost/api/v1/locations/${newId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", Authorization: auth },
+          body: JSON.stringify({ name: `${run} Apollo Clinic` }),
+        }),
+        { params: Promise.resolve({ id: newId }) },
+      );
+      expect(renamed.status).toBe(200);
+      await runAfterTasks();
+      expect(founderEmails()).toHaveLength(2);
+      expect(founderEmails()[1]!.text).toContain(`Previous name: ${run} new <b>branch</b>`);
+      const audit = await db.auditLog.findMany({ where: { entityId: newId, action: "LOCATION_RENAMED" } });
+      expect(audit.map((a) => a.metadata)).toEqual([
+        { organizationId: orgs.approved, from: `${run} new <b>branch</b>`, to: `${run} Apollo Clinic` },
+      ]);
+
+      // Saving the same name again is not a rename.
+      await locationPatch(
+        new Request(`http://localhost/api/v1/locations/${newId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", Authorization: auth },
+          body: JSON.stringify({ name: `${run} Apollo Clinic`, isQueueOpen: false }),
+        }),
+        { params: Promise.resolve({ id: newId }) },
+      );
+      await runAfterTasks();
+      expect(founderEmails()).toHaveLength(2);
+      expect(await db.auditLog.count({ where: { entityId: newId, action: "LOCATION_RENAMED" } })).toBe(1);
+      await db.auditLog.deleteMany({ where: { entityId: newId } });
+      await db.serviceLocation.delete({ where: { id: newId } });
+    });
+
+    it("in a clinic under review: no founder email for a new location (the founder reviews the clinic as a whole)", async () => {
+      const created = await locationsPost(
+        new Request("http://localhost/api/v1/locations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: await ownerOf(orgs.pending) },
+          body: JSON.stringify({ name: `${run} pending new` }),
+        }),
+      );
+      expect(created.status).toBe(201);
+      await runAfterTasks();
+      expect(founderEmails()).toHaveLength(0);
+      const newId = ((await created.json()) as { location: { id: string } }).location.id;
+      await db.auditLog.deleteMany({ where: { entityId: newId } });
+      await db.serviceLocation.delete({ where: { id: newId } });
+    });
+  });
+
+  describe("operator invites from a clinic under review", () => {
+    it("are capped at 5 emailed invites a day; an approved clinic's are not", async () => {
+      process.env.WEB_APP_URL = "https://app.example.com";
+      vi.spyOn(resend, "sendEmail").mockResolvedValue({ ok: true, id: "em" });
+      const invite = async (n: number, locationId: string) =>
+        inviteOperatorPost(
+          new Request("http://localhost/api/v1/auth/invite-operator", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: await bearer("owner") },
+            body: JSON.stringify({ locationId, name: `Desk ${n}`, email: `${run}-desk${n}@qm81.example` }),
+          }),
+        );
+      try {
+        const statuses: number[] = [];
+        for (let n = 0; n < 6; n += 1) statuses.push((await invite(n, id("rejected_a"))).status);
+        expect(statuses).toEqual([201, 201, 201, 201, 201, 429]);
+        const refusal = await db.auditLog.findFirst({
+          where: { actorId: id("owner"), metadata: { path: ["reason"], equals: "RATE_LIMITED_UNREVIEWED_CLINIC" } },
+        });
+        expect(refusal).not.toBeNull();
+
+        // Once approved, the clinic's invites have only the usual caps.
+        await db.organization.update({ where: { id: orgs.rejected }, data: { reviewStatus: "APPROVED" } });
+        expect((await invite(6, id("rejected_a"))).status).toBe(201);
+      } finally {
+        await db.organization.update({ where: { id: orgs.rejected }, data: { reviewStatus: "REJECTED" } });
+        delete process.env.WEB_APP_URL;
+        await db.user.deleteMany({ where: { email: { startsWith: `${run}-desk` } } });
+      }
+    });
+  });
+
   describe("GET /auth/me", () => {
     const me = async (who: "owner" | "operator" | "visitor") => {
       const res = await meGet(new Request("http://localhost/api/v1/auth/me", { headers: { Authorization: await bearer(who) } }));
@@ -347,6 +468,26 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
       const visitor = await me("visitor");
       expect(visitor.organizationReviewStatus).toBeNull();
       expect(visitor).not.toHaveProperty("reviewNote");
+    });
+  });
+
+  describe("account deletion", () => {
+    it("clears the founder's note to the owner, and keeps the clinic's review status", async () => {
+      await db.user.create({
+        data: { id: id("owner2"), name: "Owner 2", email: `${id("owner2")}@qm81.example`, passwordHash: "x", role: "SERVICE_PROVIDER" },
+      });
+      await db.serviceProviderProfile.create({ data: { userId: id("owner2"), organizationId: orgs.suspended, category: "Clinic" } });
+      await db.organization.update({ where: { id: orgs.suspended }, data: { reviewReasonCode: "OTHER", reviewNote: "A note for the owner." } });
+
+      await db.$transaction((tx) => deleteAccountData(tx, id("owner2")));
+
+      expect(await db.organization.findUniqueOrThrow({ where: { id: orgs.suspended } })).toMatchObject({
+        reviewNote: null,
+        reviewStatus: "SUSPENDED",
+        reviewReasonCode: "OTHER",
+      });
+      // Another clinic's note is untouched.
+      expect((await db.organization.findUniqueOrThrow({ where: { id: orgs.rejected } })).reviewNote).toBe("Use your own clinic's name.");
     });
   });
 });

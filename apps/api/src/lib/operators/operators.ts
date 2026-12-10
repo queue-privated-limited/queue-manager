@@ -247,7 +247,8 @@ export type InviteRefusalReason =
   | "LOCATION_NOT_FOUND"
   | "RATE_LIMITED_OWNER"
   | "RATE_LIMITED_ADDRESS"
-  | "RATE_LIMITED_ADDRESS_ALL_CLINICS";
+  | "RATE_LIMITED_ADDRESS_ALL_CLINICS"
+  | "RATE_LIMITED_UNREVIEWED_CLINIC";
 
 /**
  * Records a refused invite (QM-104): who tried, for which organization and location, and why.

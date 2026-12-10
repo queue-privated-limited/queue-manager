@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { CreateLocationRequestSchema, LocationListQuerySchema } from "@qm/shared";
 import { requireAuth, requireRole } from "@/lib/auth/rbac";
+import { notifyFounderOfLocationChangeAfterResponse } from "@/lib/email/founderReview";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { decodeLocationCursor, listLocations } from "@/lib/locations/list";
 import { getPrisma } from "@/lib/prisma";
@@ -98,5 +99,8 @@ export async function POST(request: Request) {
     return created;
   });
 
+  // QM-81: a new location of an approved clinic is visible at once (accepted risk), so the founder
+  // is told after the response; one of a clinic under review is seen when the founder reviews it.
+  notifyFounderOfLocationChangeAfterResponse(prisma, { locationId: location.id, change: "CREATED", previousName: null });
   return NextResponse.json({ location: toLocationDto(location) }, { status: 201 });
 }

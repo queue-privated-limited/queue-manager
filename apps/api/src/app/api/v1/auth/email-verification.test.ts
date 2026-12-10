@@ -125,7 +125,49 @@ describe("email confirmation at sign-up (QM-112)", () => {
 
       expect((await confirm(latestToken())).status).toBe(200);
       expect(organizations).toEqual([expect.objectContaining({ name: "Rao Clinic" })]);
+      // QM-81: created without a review status, so the database's default (PENDING) applies.
+      expect(organizations[0]).not.toHaveProperty("reviewStatus");
       expect(state.users).toEqual([expect.objectContaining({ email: "rao@clinic.example", role: "SERVICE_PROVIDER" })]);
+    });
+
+    // QM-81: the founder hears about a clinic waiting for review once its owner's confirmation has
+    // committed, after the response (not awaited); a visitor's confirmation sends nothing.
+    it("emails the founder after a clinic owner's confirmation, and not for a visitor", async () => {
+      process.env.FOUNDER_REVIEW_EMAIL = "founder@example.com";
+      try {
+        Object.assign(state.db, {
+          organization: {
+            create: vi.fn(async ({ data }: { data: object }) => ({ id: "org_new", ...data })),
+            findUnique: vi.fn(async () => ({
+              id: "org_new",
+              name: "Rao Clinic",
+              createdAt: START,
+              reviewStatus: "PENDING",
+              deletedAt: null,
+              _count: { locations: 0 },
+              members: [{ category: "Dental", user: { email: "rao@clinic.example" } }],
+            })),
+            findMany: vi.fn(async () => []),
+          },
+          serviceProviderProfile: { create: vi.fn(async ({ data }: { data: object }) => ({ id: "sp_new", ...data })) },
+        });
+        await registerPost(
+          post("register", { name: "Dr Rao", email: "rao@clinic.example", password: PASSWORD, role: "SERVICE_PROVIDER", organizationName: "Rao Clinic", category: "Dental" }),
+        );
+        expect((await confirm(latestToken())).status).toBe(200);
+        const toFounder = () => send.mock.calls.filter(([message]) => message.to === "founder@example.com");
+        expect(toFounder()).toHaveLength(0);
+        await runAfterTasks();
+        expect(toFounder()).toHaveLength(1);
+        expect(toFounder()[0]![0].text).toContain("org_new");
+
+        await signUp();
+        expect((await confirm(latestToken())).status).toBe(200);
+        await runAfterTasks();
+        expect(toFounder()).toHaveLength(1);
+      } finally {
+        delete process.env.FOUNDER_REVIEW_EMAIL;
+      }
     });
 
     it("sends a new link from the 'check your email' screen; the previous one stops working", async () => {
