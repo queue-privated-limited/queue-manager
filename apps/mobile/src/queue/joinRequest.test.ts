@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { JoinQueueRequestSchema } from "@qm/shared";
-import { alertNote, buildJoinRequest, DEFAULT_ALERTS_ON } from "./joinRequest";
+import { ACTIVE_TICKET_LIMIT_MESSAGE, JoinQueueRequestSchema, MAX_ACTIVE_TICKETS } from "@qm/shared";
+import { alertNote, buildJoinRequest, DEFAULT_ALERTS_ON, joinFailure } from "./joinRequest";
 
 // QM-57: online joins send the visitor's own alert choice, never a hard-coded consent.
 describe("buildJoinRequest", () => {
@@ -27,5 +27,29 @@ describe("alertNote", () => {
     expect(alertNote(true)).toMatch(/again when you're called/);
     expect(alertNote(false)).toMatch(/off/);
     expect(alertNote(undefined)).toMatch(/off/);
+  });
+});
+
+// QM-74: the cap's refusal is shown beside the clinic's Join button, in the shared wording.
+describe("joinFailure", () => {
+  const fallback = "Couldn't join the queue.";
+
+  it("puts the active-ticket cap beside the Join button with the shared message", () => {
+    const body = { error: { code: "ACTIVE_TICKET_LIMIT", message: "server text", details: { limit: MAX_ACTIVE_TICKETS } } };
+    expect(joinFailure(body, fallback)).toEqual({ message: ACTIVE_TICKET_LIMIT_MESSAGE, atClinic: true });
+    expect(ACTIVE_TICKET_LIMIT_MESSAGE).toContain(`up to ${MAX_ACTIVE_TICKETS} tickets`);
+  });
+
+  it("shows other refusals with the server's message, at the top as before", () => {
+    expect(joinFailure({ error: { code: "QUEUE_CLOSED", message: "Queue is closed for today" } }, fallback)).toEqual({
+      message: "Queue is closed for today",
+      atClinic: false,
+    });
+  });
+
+  it("falls back when the answer has no usable message", () => {
+    expect(joinFailure(null, fallback)).toEqual({ message: fallback, atClinic: false });
+    expect(joinFailure({ error: { code: "X", message: "" } }, fallback)).toEqual({ message: fallback, atClinic: false });
+    expect(joinFailure("not json", fallback)).toEqual({ message: fallback, atClinic: false });
   });
 });
