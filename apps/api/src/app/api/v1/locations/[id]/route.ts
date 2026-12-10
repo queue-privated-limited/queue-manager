@@ -4,6 +4,7 @@ import { publishQueueUpdate } from "@/lib/queue/events";
 import { UpdateLocationRequestSchema } from "@qm/shared";
 import { requireRole } from "@/lib/auth/rbac";
 import { apiError, parseJsonBody } from "@/lib/http";
+import { VISITOR_VISIBLE_LOCATION } from "@/lib/locations/visibility";
 import { getPrisma } from "@/lib/prisma";
 import { LOCATION_SELECT, toLocationDto } from "@/lib/queue/dayClose";
 
@@ -11,12 +12,16 @@ interface RouteContext {
   params: Promise<{ id: string }>;
 }
 
+/**
+ * Public (no sign-in). QM-81: a location of a clinic that isn't approved answers exactly like an
+ * unknown id. Staff read their own locations through `/queue/locations` and `mine=true`.
+ */
 export async function GET(_request: Request, context: RouteContext) {
   const { id } = await context.params;
   const prisma = getPrisma();
 
   const location = await prisma.serviceLocation.findFirst({
-    where: { id, deletedAt: null },
+    where: { id, ...VISITOR_VISIBLE_LOCATION },
     select: LOCATION_SELECT,
   });
 

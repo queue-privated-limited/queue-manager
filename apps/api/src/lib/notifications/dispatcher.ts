@@ -1,4 +1,5 @@
 import type { NotificationChannel, PrismaClient } from "../../../generated/prisma/client";
+import { isOrganizationVisibleToVisitors, VISITOR_VISIBLE_LOCATION } from "@/lib/locations/visibility";
 import { publishQueueUpdate } from "@/lib/queue/events";
 import { ACTIVE_QUEUE_STATUSES } from "@/lib/queue/token";
 import {
@@ -26,8 +27,9 @@ export async function dispatchTurnApproachingNotifications(
   queueDate: Date,
   providers: NotificationProviders = defaultNotificationProviders,
 ): Promise<DispatchSummary> {
+  // QM-81: a clinic visitors can't see sends no alerts and logs none; its tickets stay WAITING.
   const location = await prisma.serviceLocation.findFirst({
-    where: { id: locationId, deletedAt: null },
+    where: { id: locationId, ...VISITOR_VISIBLE_LOCATION },
     select: { id: true, name: true, notifyThreshold: true },
   });
 
@@ -169,12 +171,14 @@ export async function dispatchCalledNotification(
       status: true,
       calledAt: true,
       locationId: true,
-      location: { select: { name: true } },
+      location: { select: { name: true, organization: { select: { deletedAt: true, reviewStatus: true } } } },
     },
   });
   if (!entry || entry.status !== "IN_PROGRESS" || entry.calledAt?.getTime() !== calledAt.getTime()) {
     return { channels: [] };
   }
+  // QM-81: nothing goes out, and nothing is logged, for a clinic visitors can't see.
+  if (!isOrganizationVisibleToVisitors(entry.location.organization)) return { channels: [] };
 
   const payload: NotificationPayload = {
     kind: "CALLED",

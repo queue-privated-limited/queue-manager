@@ -48,7 +48,9 @@ export async function GET(request: Request) {
 
   // QM-86: search, the open filter (QM-67's closed-for-today included) and the order are all
   // applied in the query, before the page limit.
-  const page = await listLocations(getPrisma(), { q, limit, openOnly, organizationId, cursor });
+  // QM-81: visitors see approved clinics only; `mine=true` is the owner's own, under review or not.
+  const audience = ownOrganizationId ? "owner" : "visitor";
+  const page = await listLocations(getPrisma(), { q, limit, openOnly, organizationId, cursor, audience });
   return NextResponse.json(page, { status: 200 });
 }
 

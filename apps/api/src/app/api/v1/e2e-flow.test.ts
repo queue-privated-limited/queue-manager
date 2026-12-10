@@ -29,7 +29,7 @@ function createInMemoryPrisma() {
   let idSeq = 1;
   const nextId = (prefix: string) => `${prefix}_${idSeq++}`;
 
-  const orgs: Array<{ id: string; name: string; slug: string }> = [];
+  const orgs: Array<{ id: string; name: string; slug: string; reviewStatus?: string }> = [];
   const users: Array<{
     id: string;
     name: string;
@@ -109,9 +109,14 @@ function createInMemoryPrisma() {
   });
 
   const db = {
-    // Row-lock queries get the locations back.
+    // Row-lock queries get the locations back, with their clinic's review columns (QM-81).
     $queryRaw: vi.fn().mockImplementation(async (sql: TemplateStringsArray) =>
-      sql.join("").includes('FROM "QueueEntry"') ? [insightTotals()] : locations,
+      sql.join("").includes('FROM "QueueEntry"')
+        ? [insightTotals()]
+        : locations.map((l) => {
+            const org = orgs.find((o) => o.id === l.organizationId);
+            return { ...l, organizationDeletedAt: null, reviewStatus: org?.reviewStatus ?? "PENDING" };
+          }),
     ),
     organization: {
       findUnique: vi.fn(async ({ where }) =>
@@ -164,7 +169,10 @@ function createInMemoryPrisma() {
         locations.find(
           (l) =>
             l.id === where.id &&
-            (where.deletedAt === undefined || l.deletedAt === where.deletedAt),
+            (where.deletedAt === undefined || l.deletedAt === where.deletedAt) &&
+            // The visitor filter (QM-81): the clinic's review status.
+            (where.organization?.reviewStatus === undefined ||
+              orgs.find((o) => o.id === l.organizationId)?.reviewStatus === where.organization.reviewStatus),
         ) ?? null,
       ),
       update: vi.fn(async ({ where, data }) => {
@@ -222,10 +230,15 @@ function createInMemoryPrisma() {
             (where.idempotencyKey && e.idempotencyKey === where.idempotencyKey),
         );
         if (!found) return null;
+        const location = locations.find((l) => l.id === found.locationId);
         return {
           ...found,
           location: {
-            name: locations.find((l) => l.id === found.locationId)?.name ?? "Clinic",
+            name: location?.name ?? "Clinic",
+            organization: {
+              deletedAt: null,
+              reviewStatus: orgs.find((o) => o.id === location?.organizationId)?.reviewStatus ?? "PENDING",
+            },
           },
         };
       }),
@@ -435,6 +448,21 @@ describe("Queue Manager MVP E2E Multi-Role Journey", () => {
     expect(
       (await mockDb.user.findUnique({ where: { email: "rohit@example.com" } }))?.phone,
     ).toBe("+919876543210");
+
+    // QM-81: a new clinic waits for the founder's review; until then a visitor's join answers 404.
+    const joinBody = { locationId, smsConsent: true, idempotencyKey: "e2e-join-key-1234" };
+    const earlyJoin = await joinPost(
+      new Request("http://localhost/api/v1/queue/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${userToken}` },
+        body: JSON.stringify(joinBody),
+      }),
+    );
+    expect(earlyJoin.status).toBe(404);
+    // The founder approves it (apps/api/scripts/review-clinics.ts; no API route can).
+    const joinedLocation = await mockDb.serviceLocation.findUnique({ where: { id: locationId } });
+    const clinic = await mockDb.organization.findUnique({ where: { id: joinedLocation!.organizationId } });
+    clinic!.reviewStatus = "APPROVED";
 
     const joinRes = await joinPost(
       new Request("http://localhost/api/v1/queue/join", {

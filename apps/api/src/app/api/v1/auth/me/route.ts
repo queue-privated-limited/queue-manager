@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { DeleteAccountRequestSchema, UpdateProfileRequestSchema, type ProfileDto } from "@qm/shared";
+import { DeleteAccountRequestSchema, ReviewReasonCodeSchema, UpdateProfileRequestSchema, type ProfileDto } from "@qm/shared";
 import { deleteAccountData } from "@/lib/account/deleteAccount";
 import { verifyPassword } from "@/lib/auth/password";
 import { notifyTurnApproachingAfterResponse } from "@/lib/notifications/after-response";
@@ -18,13 +18,19 @@ const PROFILE_SELECT = {
   phone: true,
   deletedAt: true,
   serviceProfile: {
-    select: { organizationId: true, organization: { select: { name: true } } },
+    select: {
+      organizationId: true,
+      organization: { select: { name: true, reviewStatus: true, reviewReasonCode: true, reviewNote: true } },
+    },
   },
+  // QM-81: an operator sees whether the clinic they work for is under review, nothing more.
+  operatorOrganization: { select: { reviewStatus: true } },
 } as const;
 
 type ProfileRow = Prisma.UserGetPayload<{ select: typeof PROFILE_SELECT }>;
 
 function toProfile(user: ProfileRow): ProfileDto {
+  const ownOrganization = user.serviceProfile?.organization;
   return {
     id: user.id,
     name: user.name,
@@ -32,7 +38,17 @@ function toProfile(user: ProfileRow): ProfileDto {
     role: user.role,
     phone: user.phone,
     organizationId: user.serviceProfile?.organizationId ?? null,
-    organizationName: user.serviceProfile?.organization.name ?? null,
+    organizationName: ownOrganization?.name ?? null,
+    // QM-81: the review status for the owner and the clinic's operators; the founder's reason and
+    // note go to the owner only.
+    organizationReviewStatus:
+      ownOrganization?.reviewStatus ?? (user.role === "OPERATOR" ? user.operatorOrganization?.reviewStatus : null) ?? null,
+    ...(ownOrganization
+      ? {
+          reviewReasonCode: ReviewReasonCodeSchema.safeParse(ownOrganization.reviewReasonCode).data ?? null,
+          reviewNote: ownOrganization.reviewNote,
+        }
+      : {}),
   };
 }
 

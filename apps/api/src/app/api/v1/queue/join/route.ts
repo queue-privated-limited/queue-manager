@@ -58,6 +58,8 @@ export async function POST(request: Request) {
     entryType: "ONLINE",
     idempotencyKey: body.data.idempotencyKey,
     actorId: user.id,
+    // QM-81: only approved clinics can be joined by visitors.
+    visitorJoin: true,
   });
 
   if (!result.ok) {

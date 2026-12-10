@@ -1,6 +1,7 @@
 import { QUEUE_STREAM_MAX_LOCATIONS } from "@qm/shared";
 import { requireRole } from "@/lib/auth/rbac";
 import { apiError } from "@/lib/http";
+import { VISITOR_VISIBLE_LOCATION } from "@/lib/locations/visibility";
 import { getPrisma } from "@/lib/prisma";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { subscribeQueueUpdates, subscribeStaffAccessRevoked } from "@/lib/queue/events";
@@ -79,9 +80,11 @@ export async function GET(request: Request) {
   if (!isStaff) {
     // Each location gets the check a single one always got, in one query. One that is gone has
     // no updates to send, so it is left out instead of costing the visitor the updates of the
-    // others. The order asked for is kept.
+    // others. The order asked for is kept. QM-81: a clinic that isn't approved is left out the
+    // same way, so a visitor can't tell it from a missing one.
+    // Accepted risk (QM-81): a stream opened before a suspension keeps its counts until it reconnects.
     const found = await prisma.serviceLocation.findMany({
-      where: { id: { in: requested }, deletedAt: null },
+      where: { id: { in: requested }, ...VISITOR_VISIBLE_LOCATION },
       select: { id: true },
     });
     const existing = new Set(found.map((location) => location.id));
