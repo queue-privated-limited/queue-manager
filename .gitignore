@@ -19,9 +19,17 @@ build/
 coverage/
 
 # Environment & Secrets
-.env
-.env.local
-.env.*.local
+.env*
+!.env.example
+.npmrc
+credentials.json
+*.pem
+*.p12
+*.key
+*.keystore
+*.jks
+google-services*.json
+GoogleService-Info.plist
 
 # Logs
 *.log
