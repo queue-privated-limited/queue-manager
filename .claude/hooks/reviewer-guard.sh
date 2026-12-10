@@ -10,6 +10,8 @@
 # Read, Grep, Glob (paths are resolved with python3, following symlinks):
 #  - file_path, path, glob and pattern may contain only [A-Za-z0-9._/@+-] (globs also *), so no
 #    ~ or $ expansion, glob lists, braces or negation reach the tool;
+#  - no path (given or resolved) may be inside .git or ignored by git (git check-ignore
+#    --no-index), except under node_modules; ignored files hold local secrets;
 #  - file_path and path must resolve inside the repository root ($CLAUDE_PROJECT_DIR, else
 #    git rev-parse --show-toplevel); the secret check runs on the given and the resolved path;
 #  - Grep and Glob paths may not have hidden parts (such as .claude);
@@ -33,7 +35,7 @@
 GIT_DIFF='--stat --name-only --name-status --oneline -p --no-color --no-ext-diff --no-textconv -- -n='
 PREFIXES=(
   "git diff|$GIT_DIFF"
-  "git log|$GIT_DIFF"
+  "git log|$GIT_DIFF -S= -G="
   "git show|$GIT_DIFF"
   "git status|--short --no-color"
   "git blame|--no-color -- -L="
@@ -85,13 +87,46 @@ resolve() { # $1 = path, relative to $cwd; prints the real path, following symli
   python3 -I -c 'import os, sys; print(os.path.realpath(os.path.join(sys.argv[2], sys.argv[1])))' "$1" "$cwd"
 }
 
-check_path() { # $1 = given path, $2 = label; refuses secrets and anything outside the repository
+lexical() { # $1 = path, relative to $cwd; prints it made absolute without following symlinks,
+             # cut after its first symlink below the root (git can't check a path beyond one)
+  python3 -I -c '
+import os, sys
+p = os.path.normpath(os.path.join(sys.argv[2], sys.argv[1])); root = sys.argv[3]
+if p.startswith(root + "/"):
+    acc = root
+    for part in p[len(root) + 1:].split("/"):
+        acc = os.path.join(acc, part)
+        if os.path.islink(acc):
+            p = acc
+            break
+print(p)' "$1" "$cwd" "$root"
+}
+
+check_repo_path() { # $1 = absolute path inside the repository, $2 = label; refuses .git and ignored files
+  local rel=${1#"$root"} status
+  rel=${rel#/}
+  [[ -z $rel ]] && return 0
+  [[ /$rel/ == */.git/* ]] && block "$tool $2 is inside .git"
+  # Ignored files hold local secrets (.env*, SENTRY_AUTH_TOKEN, .npmrc ...). node_modules is
+  # ignored too but stays readable for type definitions; secret names in it are still refused.
+  [[ $rel == node_modules/* || $rel == */node_modules/* ]] && return 0
+  git -C "$root" check-ignore -q --no-index -- "$rel"; status=$?
+  (( status == 0 )) && block "$tool $2 is a git-ignored file"
+  (( status == 1 )) || block "git check-ignore failed for the $tool $2"
+  return 0
+}
+
+check_path() { # $1 = given path, $2 = label; refuses secrets, ignored files and anything outside the repository
+  local plain
   real=""  # left set for the caller
   [[ -n $1 ]] || block "$tool $2 is empty"
   is_secret "$1" && block "$tool on a secret file ($2)"
   real=$(resolve "$1") && [[ -n $real ]] || block "can't resolve the $tool $2"
+  plain=$(lexical "$1") && [[ -n $plain ]] || block "can't resolve the $tool $2"
   [[ $real == "$root" || $real == "$root"/* ]] || block "$tool $2 is outside the repository"
   is_secret "${real#"$root"}" && block "$tool $2 resolves to a secret file"
+  [[ $plain == "$root" || $plain == "$root"/* ]] && check_repo_path "$plain" "$2"
+  check_repo_path "$real" "$2"
   return 0
 }
 
@@ -136,13 +171,18 @@ fi
 [[ $tool == Bash ]] || block "tool $tool is not checked by this guard"
 
 cmd=$(printf '%s' "$input" | jq -er '.tool_input.command // ""' 2>/dev/null) || block "can't parse the hook input"
-[[ $cmd =~ ^[A-Za-z0-9._/:=@,+%-]+(\ [A-Za-z0-9._/:=@,+%-]+)*$ ]] \
-  || block "only letters, digits, ._/:=@,+%- and single spaces are allowed (no shell syntax)"
+[[ $cmd =~ ^[A-Za-z0-9._/:=@,+%~^-]+(\ [A-Za-z0-9._/:=@,+%~^-]+)*$ ]] \
+  || block "only letters, digits, ._/:=@,+%- (and ~ or ^ in git revisions) and single spaces are allowed (no shell syntax)"
 read -r -a words <<< "$cmd"
 
+# A git revision with ~N or ^N suffixes, alone or as a range: HEAD~1, origin/main^, HEAD~3..HEAD.
+REV='[A-Za-z0-9_/@-][A-Za-z0-9._/@-]*([~^][0-9]*)*'
 for word in "${words[@]}"; do
   [[ $word == /* || $word == *../* || $word == .. ]] && block "path outside the repository: $word"
   is_secret "$word" && block "$word is a secret file"
+  if [[ $word == *[~^]* ]]; then  # never a home directory; only git revision suffixes
+    [[ ${words[0]} == git && $word =~ ^$REV(\.\.\.?$REV)?$ ]] || block "~ and ^ are allowed only as git revision suffixes: $word"
+  fi
 done
 
 for entry in "${PREFIXES[@]}"; do
