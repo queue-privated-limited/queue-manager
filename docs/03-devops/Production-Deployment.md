@@ -27,6 +27,7 @@ The `dev` and `preview` APKs share the app id `com.queuemanager.app`, so install
    - `RENDER_DEV_DEPLOY_HOOK_URL`: from `queue-manager-api-dev` → Settings → Deploy Hook.
    - `DEV_SEED_DEMO_PASSWORD`: the demo accounts' password in dev.
    - `RENDER_WEB_DEPLOY_HOOK_URL` (production, QM-87): from `queue-manager-web` → Settings → Deploy Hook. Tag releases fail their preflight until it is set.
+   - The repository **variable** (not secret) `DEV_DATABASE_SHA256` (QM-132): the fingerprint of the dev database, which the dev clinic review workflow checks (section 3d).
 3. **DNS:** CNAMEs at GoDaddy for `api.dev` and `app.dev` → the Render hostnames of the two dev services. Render then issues TLS certificates.
 
 ## 1. Provision Neon PostgreSQL (Free)
@@ -299,12 +300,47 @@ DATABASE_URL='<production URL>' npm run review-clinics -- suspend <orgId> --reas
 ```
 
 - The first line printed is `Database: host=... name=...`: check it is the database you mean. The URL itself is never printed. Put a space before the command (with `HISTCONTROL=ignorespace`) so the URL stays out of your shell history.
-- It refuses when `DATABASE_URL` isn't given and when `CI` or `GITHUB_ACTIONS` is set, so it can't run in a workflow.
+- It refuses when `DATABASE_URL` isn't given and when `CI` or `GITHUB_ACTIONS` is set. The one exception is the dev-only workflow below (QM-132), and it holds only against the dev database. Leave `REVIEW_TARGET` unset on your machine: the script refuses it outside GitHub Actions, and so refuses `--confirm`.
 - `approve` moves `PENDING`, `REJECTED` or `SUSPENDED` to `APPROVED`; `reject` moves `PENDING` to `REJECTED`; `suspend` moves `APPROVED` to `SUSPENDED`. Reason codes: `NOT_A_CLINIC`, `IMPERSONATION`, `INCOMPLETE_DETAILS`, `DUPLICATE`, `POLICY_VIOLATION`, `OTHER`. The owner sees the reason and the note (at most 500 characters) on their Clinic tab; the note isn't written to the audit log.
 - Each change is conditional on the status the script showed: if someone changed it meanwhile, nothing is written and it exits non-zero. Each change writes one `ORG_APPROVED` / `ORG_REJECTED` / `ORG_SUSPENDED` audit row in the same transaction.
 - Approval takes effect at once: the clinic appears in the visitor list and can be joined. A suspension hides it at once for new requests; visitors' open live streams keep receiving counts until they reconnect (accepted risk, ADR-007).
 
-**Dev:** clinics signed up on dev are pending too, and agents can't approve them; the seeded demo clinics are approved. The owner decided they get approved by a dev-only GitHub Action, [QM-132](https://babe8901-jira.atlassian.net/browse/QM-132), built after QM-81 merges; until then dev sign-ups stay pending.
+### Approving a clinic on dev (`QM-132`)
+
+Clinics signed up on dev are pending too; the seeded demo clinics are approved. QA, people and agents, approve, reject or suspend a dev clinic with the **Review a dev clinic** workflow (`.github/workflows/dev-review-clinics.yml`). Nobody needs a database credential: the workflow reads the `DEV_DATABASE_URL` secret itself, and nothing else.
+
+```bash
+gh workflow run dev-review-clinics.yml --ref main -f action=list                                   # dev clinics in every status, by id
+gh workflow run dev-review-clinics.yml --ref main -f action=approve -f orgId=<id>                   # dry run: shows the change
+gh workflow run dev-review-clinics.yml --ref main -f action=approve -f orgId=<id> -f apply=true     # approves it
+gh workflow run dev-review-clinics.yml --ref main -f action=reject  -f orgId=<id> -f reasonCode=INCOMPLETE_DETAILS -f apply=true
+gh workflow run dev-review-clinics.yml --ref main -f action=suspend -f orgId=<id> -f reasonCode=POLICY_VIOLATION -f apply=true
+gh run list --workflow=dev-review-clinics.yml --limit 1        # then: gh run view <run id> --log
+```
+
+Or from the Actions tab: **Review a dev clinic** → **Run workflow** on `main`.
+
+- **Inputs:** `action` is `list`, `approve`, `reject` or `suspend`. `orgId` is a clinic id from `list` (`c` and 24 lowercase letters or digits); `list` takes none. `reasonCode` is `none` for `list` and `approve`, and one of the reason codes above for `reject` and `suspend`. `apply` is unticked by default: a dry run that changes nothing. Inputs are checked before anything is installed; a wrong one fails the run.
+- **No note:** the workflow can't set the note to the owner. The owner sees the reason code alone.
+- **The dispatch is the confirmation:** with `apply`, the workflow passes the clinic id to the script again as `--confirm=<id>` in place of typing it back. The script honours `--confirm` only in this workflow.
+- **The log is public** (this repository is public), so it shows **ids only**: clinic and location ids, statuses, reason codes, counts, created and reviewed times, time zones, and for location changes the location, the kind of change and when. No clinic or location name, address, category or owner email, not even shortened, and no old or new values. Neither the database's host nor its name is printed (the line says `Database: the dev database (fingerprint matched)`), and never the URL.
+- **Finding your clinic:** `list` can't show names, so identify the clinic by its id. Sign up as the clinic owner on dev, sign in, and read `organizationId` from `GET /api/v1/auth/me` (the owner's own profile); its `organizationReviewStatus` shows the result after the run.
+- **Audit:** each change writes the usual audit row, with `by: "dev-workflow"` instead of `review-clinics`.
+- **One at a time:** runs queue behind each other and are never cancelled midway. GitHub keeps only the newest waiting run, so dispatching a third while one runs and one waits cancels the waiting one; check each run's result.
+- **Demo clinics:** each dev deploy runs the dev seed, which sets the seeded demo clinics back to `APPROVED`. A suspension of a demo clinic lasts until the next deploy; test suspensions on a clinic you signed up.
+
+**How it stays on dev.** The script refuses under CI except with `REVIEW_TARGET=dev`, which only this workflow sets, under GitHub Actions, and only when the URL's fingerprint equals the repository variable `DEV_DATABASE_SHA256`. The fingerprint is the SHA-256 (hex) of the host lowercased, `/`, and the database name, both **as pg resolves them** from the URL (with `pg-connection-string`, the parser pg itself uses), and the script connects with that same URL. pg lets query parameters override the URL (`?host=` connects elsewhere), so in this workflow the URL may carry only `sslmode`, `channel_binding`, `sslnegotiation`, `connect_timeout`, `application_name` and `schema`; any other (`host`, `hostaddr`, `port`, `database`, `dbname`, `user`, `service`, `options`, ...) is refused before it is parsed. Dev and production may share a Neon project (and so a host), which is why the name counts too. A production URL pasted into `DEV_DATABASE_URL` by mistake is refused before the script connects. It is a hash rather than the host because GitHub prints variables unmasked in the public log; the hash doesn't show the host. The workflow names no other secret and no environment (a test checks the file). That is what keeps the production `DATABASE_URL` out: it is a repository secret, readable by any workflow that names it, not an environment secret. "Only from `main`" is the job's `if`: a dispatch on another branch runs that branch's copy of the file, so it guards against mistakes, not against someone who can push a branch.
+
+**One-time setup (owner):** compute the fingerprint from the dev URL with the script's own parser, so it is exactly what the workflow checks. It prints only the 64-character hash, never the URL, and doesn't connect. From a checkout after `npm install`, with the dev URL from your password manager (the leading space keeps it out of shell history with `HISTCONTROL=ignorespace`):
+
+```bash
+ DATABASE_URL='<the value of DEV_DATABASE_URL>' npm run --silent review-clinics --workspace=@qm/api -- fingerprint
+gh variable set DEV_DATABASE_SHA256 --body '<the 64 hex characters it printed>'
+```
+
+It refuses a URL with a query parameter the workflow would refuse.
+
+Change it whenever `DEV_DATABASE_URL` moves to another database. Until it is set, or when it doesn't match, the workflow fails without touching the database.
 
 ## 4. Verify Live Deployment
 ```bash

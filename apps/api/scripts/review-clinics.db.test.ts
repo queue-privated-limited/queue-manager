@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { PrismaClient } from "../generated/prisma/client";
 import { getLocationQueueDate } from "../src/lib/queue/date";
 import { testDatabaseUrl } from "../src/test/testDatabase";
-import { SCRIPT_VERSION, main, type ScriptIo } from "./review-clinics";
+import { DEV_WORKFLOW_AUDIT_BY, SCRIPT_VERSION, databaseFingerprint, main, type ScriptIo } from "./review-clinics";
 
 /**
  * QM-81: the founder's review script against a real Postgres. Runs only when TEST_DATABASE_URL
@@ -22,10 +22,10 @@ describe.skipIf(!url)("review-clinics script (QM-81)", () => {
   let db: PrismaClient;
   let lines: string[];
 
-  const script = (argv: string[], answer = "", onAsk?: () => Promise<void>) => {
+  const script = (argv: string[], answer = "", onAsk?: () => Promise<void>, env: Record<string, string> = {}) => {
     lines = [];
     const io: ScriptIo = {
-      env: { DATABASE_URL: url },
+      env: { DATABASE_URL: url, ...env },
       out: (line) => lines.push(line),
       err: (line) => lines.push(line),
       ask: vi.fn(async () => {
@@ -271,5 +271,96 @@ describe.skipIf(!url)("review-clinics script (QM-81)", () => {
     expect(lines.join("\n")).toContain(`"${run} Apo\\u200bllo\\u202e Clinic"`);
     expect(lines.join("\n")).not.toMatch(/[\u200b\u202e]/);
     expect(await status("spoof")).toBe("SUSPENDED");
+  });
+
+  // QM-132: what the dev-only review workflow runs, against this database standing in for dev.
+  describe("in the dev workflow (QM-132)", () => {
+    const devWorkflow = (argv: string[]) => {
+      const parsed = new URL(url!);
+      return script(argv, "", undefined, {
+        CI: "true",
+        GITHUB_ACTIONS: "true",
+        REVIEW_TARGET: "dev",
+        REVIEW_DEV_DATABASE_SHA256: databaseFingerprint(parsed.hostname, decodeURIComponent(parsed.pathname.slice(1))),
+      });
+    };
+
+    it("lists ids, statuses, counts and time zones only, since the workflow's log is public", async () => {
+      expect(await devWorkflow(["list"]).done).toBe(0);
+      const output = lines.join("\n");
+      expect(lines[0]).toBe(`::add-mask::${new URL(url!).hostname}`);
+      expect(lines[1]).toBe("Database: the dev database (fingerprint matched)");
+      expect(output).not.toContain(url!);
+      expect(output).toMatch(new RegExp(`^${id("pending")}  PENDING  \\S+  reviewedAt=\\S+  locations=1$`, "m"));
+      expect(output).toContain(`    location=${id("pending_loc")} timezone="Asia/Kolkata"`);
+      // The approved clinic's rename: which location, which change, when; not the names.
+      expect(output).toMatch(new RegExp(`LOCATION_RENAMED  location=${id("approved_loc")}  clinic=${id("approved")}$`, "m"));
+    });
+
+    // Coordinator security finding on QM-132: the public log carries no owner-typed text at all.
+    it("prints no clinic name, category, owner email, location name or address in any command", async () => {
+      const output: string[] = [];
+      const runAll = async (argv: string[], expected: number) => {
+        expect(await devWorkflow(argv).done).toBe(expected);
+        output.push(...lines);
+      };
+      await runAll(["list", "--status=ALL"], 0);
+      await runAll(["approve", id("pending")], 0);
+      await runAll(["reject", id("pending"), "--reason=DUPLICATE", "--note=Owner-facing note", "--apply", `--confirm=${id("pending")}`], 0);
+      await runAll(["approve", id("pending"), "--apply", `--confirm=${id("pending")}`], 0);
+      await runAll(["suspend", id("approved"), "--reason=OTHER"], 0);
+      await runAll(["suspend", id("approved"), "--reason=OTHER", "--apply", `--confirm=${id("approved")}`], 0);
+      await runAll(["suspend", id("approved"), "--reason=OTHER", "--apply", `--confirm=${id("approved")}`], 1);
+      await runAll(["approve", `${run}_missing`, "--apply", `--confirm=${run}_missing`], 1);
+      const text = output.join("\n");
+      expect(text).toContain(`Done: ${id("approved")} is SUSPENDED.`);
+      for (const ownerText of [
+        "Pending Clinic",
+        "Approved Clinic",
+        "Other Pending",
+        "Dental",
+        "@qm81.example",
+        "Apollo",
+        "Hospital",
+        "Greams",
+        "Chennai",
+        "Main",
+        "Deleted",
+        "Owner-facing note",
+      ]) {
+        expect(text).not.toContain(ownerText);
+      }
+    });
+
+    it("dry-runs without --apply, and asks nothing", async () => {
+      const { done, io } = devWorkflow(["approve", id("pending")]);
+      expect(await done).toBe(0);
+      expect(lines.join("\n")).toMatch(/Dry run: nothing changed/);
+      expect(io.ask).not.toHaveBeenCalled();
+      expect(await status("pending")).toBe("PENDING");
+    });
+
+    it("approves with --confirm instead of a typed answer, and audits it as the dev workflow", async () => {
+      const { done, io } = devWorkflow(["approve", id("pending"), "--apply", `--confirm=${id("pending")}`]);
+      expect(await done).toBe(0);
+      expect(io.ask).not.toHaveBeenCalled();
+      expect(lines.join("\n")).toContain(`Done: ${id("pending")} is APPROVED.`);
+      expect(await status("pending")).toBe("APPROVED");
+      const rows = await audit("pending");
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.metadata).toEqual({ by: DEV_WORKFLOW_AUDIT_BY, from: "PENDING", to: "APPROVED", reasonCode: null, scriptVersion: SCRIPT_VERSION });
+    });
+
+    it("suspends with a reason code the same way", async () => {
+      expect(await devWorkflow(["suspend", id("approved"), "--reason=POLICY_VIOLATION", "--apply", `--confirm=${id("approved")}`]).done).toBe(0);
+      expect(await status("approved")).toBe("SUSPENDED");
+      expect((await audit("approved"))[0]!.metadata).toMatchObject({ by: DEV_WORKFLOW_AUDIT_BY, reasonCode: "POLICY_VIOLATION" });
+    });
+
+    it("changes nothing when --confirm names another clinic", async () => {
+      expect(await devWorkflow(["approve", id("pending"), "--apply", `--confirm=${id("other")}`]).done).toBe(2);
+      expect(await status("pending")).toBe("PENDING");
+      expect(await audit("pending")).toEqual([]);
+    });
   });
 });
