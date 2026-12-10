@@ -55,6 +55,15 @@ describe.skipIf(!url)("review-clinics script (QM-81)", () => {
       data: [
         { id: id("approved_loc"), organizationId: id("approved"), name: "Main", timezone: "Asia/Kolkata" },
         { id: id("other_loc"), organizationId: id("other"), name: "Main", timezone: "Asia/Kolkata" },
+        // Added while the clinic is pending: what visitors will see once it is approved.
+        {
+          id: id("pending_loc"),
+          organizationId: id("pending"),
+          name: "Apollo\u200b Hospital",
+          address: "Greams Road, \u202eChennai",
+          timezone: "Asia/Kolkata",
+        },
+        { id: id("pending_gone"), organizationId: id("pending"), name: "Deleted", timezone: "Asia/Kolkata", deletedAt: new Date() },
       ],
     });
     const queueDate = getLocationQueueDate("Asia/Kolkata");
@@ -197,5 +206,31 @@ describe.skipIf(!url)("review-clinics script (QM-81)", () => {
     expect(await script(["suspend", id("approved"), "--reason=POLICY_VIOLATION", "--apply"], `${run} Approved Clinic`).done).toBe(0);
     expect(await status("approved")).toBe("SUSPENDED");
     expect((await audit("approved")).map((r) => r.action)).toEqual(["ORG_SUSPENDED"]);
+  });
+
+  // Code review of QM-81: visitors see the locations, not the clinic's name, so the founder must
+  // see them before approving; a location added while pending sends no email.
+  it("shows each live location's name, address and time zone in list and before a decision, escaped", async () => {
+    expect(await script(["list"]).done).toBe(0);
+    const listed = lines.filter((line) => line.includes(`location=${id("pending_loc")}`));
+    expect(listed).toEqual([
+      `    location=${id("pending_loc")} name="Apollo\\u200b Hospital" address="Greams Road, \\u202eChennai" timezone="Asia/Kolkata"`,
+    ]);
+    expect(lines.join("\n")).not.toContain(id("pending_gone"));
+    expect(lines.join("\n")).not.toMatch(/[\u200b\u202e]/);
+
+    expect(await script(["approve", id("pending")]).done).toBe(0);
+    expect(lines).toContain(
+      `    location=${id("pending_loc")} name="Apollo\\u200b Hospital" address="Greams Road, \\u202eChennai" timezone="Asia/Kolkata"`,
+    );
+    expect(lines.join("\n")).not.toContain(id("pending_gone"));
+  });
+
+  it("accepts the clinic's id typed back, for a name that can't be typed, and prints the name escaped", async () => {
+    await db.organization.create({ data: { id: id("spoof"), name: `${run} Apo\u200bllo\u202e Clinic`, slug: id("spoof"), reviewStatus: "APPROVED" } });
+    expect(await script(["suspend", id("spoof"), "--reason=IMPERSONATION", "--apply"], id("spoof")).done).toBe(0);
+    expect(lines.join("\n")).toContain(`"${run} Apo\\u200bllo\\u202e Clinic"`);
+    expect(lines.join("\n")).not.toMatch(/[\u200b\u202e]/);
+    expect(await status("spoof")).toBe("SUSPENDED");
   });
 });

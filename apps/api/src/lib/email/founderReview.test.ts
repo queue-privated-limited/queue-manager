@@ -96,8 +96,13 @@ describe("founder review emails (QM-81)", () => {
       expect(email.html).not.toContain("<a ");
       expect(email.html).not.toContain("<script>");
       expect(email.html).not.toContain("<img");
-      expect(email.html).toContain("&lt;a href=&quot;https://evil.example&quot;&gt;Apollo&lt;/a&gt; &amp; &quot;Co&quot;");
+      // Escaped, and defanged so a mail client doesn't turn the text into a link.
+      expect(email.html).toContain("&lt;a href=&quot;https[://]evil[.]example&quot;&gt;Apollo&lt;/a&gt; &amp; &quot;Co&quot;");
       expect(email.html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+      for (const part of [email.text, email.html]) {
+        expect(part).not.toContain("://evil");
+        expect(part).not.toContain("evil.example");
+      }
       for (const part of [email.text, email.html]) {
         expect(part).toContain("org_1");
         expect(part).toContain("owner@example.com");
@@ -220,10 +225,33 @@ describe("founder review emails (QM-81)", () => {
       });
       expect(email.subject).toBe(FOUNDER_LOCATION_SUBJECT);
       expect(email.html).not.toMatch(/<(a|b|i|script)[ >]/);
-      expect(email.html).toContain("address: &lt;i&gt;MG Road&lt;/i&gt; -&gt; &lt;a href=&quot;https://evil.example&quot;&gt;Apollo Hospital, Greams Road&lt;/a&gt;");
+      expect(email.html).toContain(
+        "address: &lt;i&gt;MG Road&lt;/i&gt; -&gt; &lt;a href=&quot;https[://]evil[.]example&quot;&gt;Apollo Hospital, Greams Road&lt;/a&gt;",
+      );
       expect(email.text).toContain("timezone: Asia/Kolkata -> Asia/Dubai");
       expect(email.text).toContain("loc_1");
       expect(email.text).not.toMatch(/^name:/m);
+    });
+
+    // Code review of QM-81: owner-typed text can't add a line of its own to the email.
+    it("flattens line breaks and invisible characters in what the owner typed, so it can't forge a line", () => {
+      const email = buildLocationChangeEmail(FOUNDER, {
+        organizationId: "org_1",
+        organizationName: "Rao\nChange: none\r\nClinic id: org_2",
+        locationId: "loc_1",
+        change: "UPDATED",
+        changes: [{ field: "name", from: "Main", to: "Apollo\u2028Location id: loc_9\u200b\u202e" }],
+      });
+      for (const part of [email.text, email.html]) {
+        expect(part).not.toMatch(/^Change: none/m);
+        expect(part).not.toMatch(/^Clinic id: org_2/m);
+        expect(part).not.toMatch(/^Location id: loc_9/m);
+        expect(part).not.toMatch(/[\u2028\u200b\u202e\r]/);
+      }
+      expect(email.text).toContain("Clinic: Rao Change: none Clinic id: org_2");
+      expect(email.text).toContain("name: Main -> Apollo Location id: loc_9");
+      // Dates and ids, which the owner didn't type, are left as they are.
+      expect(email.text).toContain("Location id: loc_1");
     });
 
     it("lists what a new location shows visitors", () => {

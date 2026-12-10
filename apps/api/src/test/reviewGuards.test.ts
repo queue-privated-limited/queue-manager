@@ -7,7 +7,12 @@ import { describe, expect, it } from "vitest";
  * QM-81 (ADR-007): a clinic's review status is changed only by the founder's script
  * (apps/api/scripts/review-clinics.ts). These checks read the source, so a new route or module
  * that could approve a clinic fails here before review.
+ *
+ * They are a tripwire, not a proof: they read text, so they miss a write reached by aliasing
+ * (`const { organization } = tx`, `tx.organization["update"]`), a `data` object built in another
+ * file, or SQL assembled at run time. Code review still checks every Organization write.
  */
+const RAW_ORGANIZATION_WRITE = /(UPDATE|INSERT\s+INTO)\s+(?:"?public"?\.)?"Organization"/i;
 const API_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const SRC = join(API_ROOT, "src");
 
@@ -66,7 +71,7 @@ describe("only the founder's script changes a clinic's review status (QM-81)", (
       expect(text, `${path}: nested write to an organization`).not.toMatch(
         /organization\s*:\s*\{\s*(create|connectOrCreate|update|upsert)\b/i,
       );
-      expect(text, `${path}: raw SQL write to Organization`).not.toMatch(/(UPDATE|INSERT\s+INTO)\s+"Organization"/i);
+      expect(text, `${path}: raw SQL write to Organization`).not.toMatch(RAW_ORGANIZATION_WRITE);
     }
   });
 
@@ -77,7 +82,9 @@ describe("only the founder's script changes a clinic's review status (QM-81)", (
     expect(`tx.serviceLocation.update({ data: { organization: { update: { reviewStatus: "APPROVED" } } } })`).toMatch(
       /organization\s*:\s*\{\s*(create|connectOrCreate|update|upsert)\b/i,
     );
-    expect(`$executeRaw\`UPDATE "Organization" SET "reviewStatus" = 'APPROVED'\``).toMatch(/(UPDATE|INSERT\s+INTO)\s+"Organization"/i);
+    expect(`$executeRaw\`UPDATE "Organization" SET "reviewStatus" = 'APPROVED'\``).toMatch(RAW_ORGANIZATION_WRITE);
+    expect(`$executeRaw\`UPDATE "public"."Organization" SET "reviewStatus" = 'APPROVED'\``).toMatch(RAW_ORGANIZATION_WRITE);
+    expect(`$executeRaw\`insert into public."Organization" (id) values ('x')\``).toMatch(RAW_ORGANIZATION_WRITE);
   });
 
   it("the script reads DATABASE_URL only from its own environment, never from a .env file or the app's client", () => {

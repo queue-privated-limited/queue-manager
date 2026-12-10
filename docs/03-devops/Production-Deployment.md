@@ -145,7 +145,7 @@ Naming the commit means the result does not depend on where a branch points. The
 
 **If it goes wrong** (production serves something unexpected, or `/health/ready` is 503 with `"schema": "behind"`): deploy the last release again with `render deploys create <service id> --commit <last released commit> --wait`. The last released commit is the head of `production`: `git ls-remote origin refs/heads/production`.
 
-**Rolling back.** Render's rollback (or `render deploys create ... --commit <older release>`) puts older code on a newer schema, which is safe only while migrations follow the expand-then-contract rule below. The `production` branch still points at the newer release afterwards, so a dashboard deploy would bring that release back: leave the buttons alone until a fix is released, or move the branch back by hand as a repository admin (`git fetch origin production && git push --force-with-lease origin <older release commit>:production`). The next release moves it forward again.
+**Rolling back.** Render's rollback (or `render deploys create ... --commit <older release>`) puts older code on a newer schema, which is safe only while migrations follow the expand-then-contract rule below. The `production` branch still points at the newer release afterwards, so a dashboard deploy would bring that release back: leave the buttons alone until a fix is released, or move the branch back by hand as a repository admin (`git fetch origin production && git push --force-with-lease origin <older release commit>:production`). The next release moves it forward again. **Clinic review (QM-81, ADR-007):** code older than QM-81 doesn't read `Organization.reviewStatus`, so rolling the API back past it shows visitors every clinic that is pending, rejected or suspended, and lets them join it. Check `review-clinics list --status=ALL` first and prefer fixing forward.
 
 **One-time setup (owner)**, in this order, because Render must never see `branch: production` before the branch exists:
 
@@ -292,8 +292,8 @@ New clinics are hidden from visitors until the founder approves them ([ADR-007](
 cd apps/api
 DATABASE_URL='<production URL>' npm run review-clinics -- list                    # clinics waiting, then location changes of approved clinics in the last 7 days
 DATABASE_URL='<production URL>' npm run review-clinics -- list --status=ALL --since=2026-12-01
-DATABASE_URL='<production URL>' npm run review-clinics -- approve <orgId>          # dry run: shows the change
-DATABASE_URL='<production URL>' npm run review-clinics -- approve <orgId> --apply  # asks you to type the clinic's name back
+DATABASE_URL='<production URL>' npm run review-clinics -- approve <orgId>          # dry run: shows the change and every location visitors will see
+DATABASE_URL='<production URL>' npm run review-clinics -- approve <orgId> --apply  # asks you to type the clinic's id or name back
 DATABASE_URL='<production URL>' npm run review-clinics -- reject <orgId> --reason=INCOMPLETE_DETAILS --note="Add the clinic's street address." --apply
 DATABASE_URL='<production URL>' npm run review-clinics -- suspend <orgId> --reason=IMPERSONATION --apply   # shows today's active tickets first
 ```

@@ -14,7 +14,9 @@ import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { dropAfterTasks, runAfterTasks } from "@/test/after-response";
 import { testDatabaseUrl } from "@/test/testDatabase";
 import { POST as inviteOperatorPost } from "./auth/invite-operator/route";
-import { GET as meGet } from "./auth/me/route";
+import { GET as meGet, PATCH as mePatch } from "./auth/me/route";
+import { POST as registerPost } from "./auth/register/route";
+import { POST as verifyEmailPost } from "./auth/verify-email/route";
 import { GET as locationGet, PATCH as locationPatch } from "./locations/[id]/route";
 import { GET as listGet, POST as locationsPost } from "./locations/route";
 import { POST as joinPost } from "./queue/join/route";
@@ -468,6 +470,114 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
         delete process.env.WEB_APP_URL;
         await db.user.deleteMany({ where: { email: { startsWith: `${run}-desk` } } });
       }
+    });
+  });
+
+  // Code review of QM-81 (acceptance criterion): no request can set a clinic's review fields.
+  describe("review fields sent in requests", () => {
+    const REVIEW_FIELDS = {
+      reviewStatus: "APPROVED",
+      reviewedAt: "2026-12-01T00:00:00.000Z",
+      reviewReasonCode: "OTHER",
+      reviewNote: "Approved by myself",
+    };
+    const NOT_REVIEWED = { reviewStatus: "PENDING", reviewedAt: null, reviewReasonCode: null, reviewNote: null };
+    const reviewOf = (org: string) =>
+      db.organization.findUniqueOrThrow({
+        where: { id: org },
+        select: { reviewStatus: true, reviewedAt: true, reviewReasonCode: true, reviewNote: true },
+      });
+
+    it("are ignored at sign-up and its confirmation: the new clinic waits for review", async () => {
+      process.env.WEB_APP_URL = "https://app.example.com";
+      const send = vi.spyOn(resend, "sendEmail").mockResolvedValue({ ok: true, id: "em" });
+      vi.spyOn(console, "info").mockImplementation(() => {});
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const email = `${id("signup")}@qm81.example`;
+      const password = "MyOwnPassword1";
+      const registered = await registerPost(
+        new Request("http://localhost/api/v1/auth/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.81" },
+          body: JSON.stringify({
+            name: "Self Approver",
+            email,
+            password,
+            role: "SERVICE_PROVIDER",
+            organizationName: `${run} Self Approved`,
+            category: "Clinic",
+            ...REVIEW_FIELDS,
+            organization: REVIEW_FIELDS,
+          }),
+        }),
+      );
+      expect(registered.status).toBe(202);
+      await vi.waitFor(() => expect(send).toHaveBeenCalled());
+      const token = decodeURIComponent(/token=([^\s"&]+)/.exec(send.mock.calls[0]![0].text)![1]!);
+
+      const confirmed = await verifyEmailPost(
+        new Request("http://localhost/api/v1/auth/verify-email", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token, password, ...REVIEW_FIELDS }),
+        }),
+      );
+      expect(confirmed.status).toBe(200);
+      const profile = await db.serviceProviderProfile.findFirstOrThrow({ where: { user: { email } } });
+      try {
+        expect(await reviewOf(profile.organizationId)).toEqual(NOT_REVIEWED);
+      } finally {
+        await db.auditLog.deleteMany({ where: { OR: [{ actorId: profile.userId }, { entityId: profile.userId }] } });
+        await db.user.delete({ where: { id: profile.userId } });
+        await db.organization.delete({ where: { id: profile.organizationId } });
+        await db.pendingSignup.deleteMany({ where: { email } });
+      }
+    });
+
+    it("are ignored by POST /locations, PATCH /locations/:id and PATCH /auth/me", async () => {
+      const { token } = await signAccessToken({
+        sub: id("owner"),
+        email: `${id("owner")}@qm81.example`,
+        role: "SERVICE_PROVIDER",
+        organizationId: orgs.pending,
+      });
+      const auth = `Bearer ${token}`;
+      const created = await locationsPost(
+        new Request("http://localhost/api/v1/locations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: auth },
+          body: JSON.stringify({ name: `${run} self approved`, ...REVIEW_FIELDS, organization: REVIEW_FIELDS }),
+        }),
+      );
+      expect(created.status).toBe(201);
+      const newId = ((await created.json()) as { location: { id: string } }).location.id;
+      const patched = await locationPatch(
+        new Request(`http://localhost/api/v1/locations/${newId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", Authorization: auth },
+          body: JSON.stringify({ name: `${run} self approved 2`, ...REVIEW_FIELDS, organization: REVIEW_FIELDS }),
+        }),
+        { params: Promise.resolve({ id: newId }) },
+      );
+      expect(patched.status).toBe(200);
+      const profile = await mePatch(
+        new Request("http://localhost/api/v1/auth/me", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", Authorization: await bearer("owner") },
+          body: JSON.stringify({ phone: "+919822222222", ...REVIEW_FIELDS, organization: REVIEW_FIELDS }),
+        }),
+      );
+      expect(profile.status).toBe(200);
+
+      expect(await reviewOf(orgs.pending)).toEqual(NOT_REVIEWED);
+      // The owner's own clinic (rejected, with the founder's note) is unchanged too.
+      expect(await reviewOf(orgs.rejected)).toMatchObject({
+        reviewStatus: "REJECTED",
+        reviewReasonCode: "IMPERSONATION",
+        reviewNote: "Use your own clinic's name.",
+      });
+      await db.auditLog.deleteMany({ where: { entityId: newId } });
+      await db.serviceLocation.delete({ where: { id: newId } });
     });
   });
 

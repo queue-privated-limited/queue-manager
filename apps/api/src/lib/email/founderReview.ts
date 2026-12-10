@@ -108,6 +108,21 @@ export function similarName(a: string, b: string): boolean {
 
 type Line = [label: string, value: string];
 
+/**
+ * Code review of QM-81: what an owner typed (clinic, category, location fields) is only trimmed at
+ * the edges by the request schemas. Here line breaks and invisible characters become a space, so a
+ * value can't add a line of its own to the email, and URL-like text is defanged
+ * (`https[://]evil[.]example`) so mail clients don't turn it into a link.
+ */
+export function ownerTyped(value: string | null): string | null {
+  if (value === null) return null;
+  return value
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
+    .trim()
+    .replace(/:\/\//g, "[://]")
+    .replace(/(?<=[\p{L}\p{N}])\.(?=\p{L})/gu, "[.]");
+}
+
 function render(intro: string, lines: Line[], outro: string): { text: string; html: string } {
   const text = [intro, "", ...lines.map(([label, value]) => `${label}: ${value}`), "", outro].join("\n");
   const html = [
@@ -138,8 +153,8 @@ export function buildNewClinicEmail(to: string, facts: NewClinicFacts): EmailMes
     "A new clinic signed up and is waiting for your review. Visitors can't see it until you approve it.",
     [
       ["Clinic id", facts.organizationId],
-      ["Name", facts.name],
-      ["Category", facts.category],
+      ["Name", ownerTyped(facts.name)!],
+      ["Category", ownerTyped(facts.category)!],
       ["Locations", String(facts.locationCount)],
       ["Created", facts.createdAt.toISOString()],
       ["Owner's email", facts.ownerEmail],
@@ -164,11 +179,13 @@ const shown = (value: string | null) => (value === null ? "(none)" : value);
 export function buildLocationChangeEmail(to: string, facts: LocationChangeFacts): EmailMessage {
   const lines: Line[] = [
     ["Clinic id", facts.organizationId],
-    ["Clinic", facts.organizationName],
+    ["Clinic", ownerTyped(facts.organizationName)!],
     ["Location id", facts.locationId],
     ["Change", facts.change === "CREATED" ? "new location" : "changed location"],
     ...facts.changes.map(({ field, from, to: value }): Line =>
-      facts.change === "CREATED" ? [field, shown(value)] : [field, `${shown(from)} -> ${shown(value)}`],
+      facts.change === "CREATED"
+        ? [field, shown(ownerTyped(value))]
+        : [field, `${shown(ownerTyped(from))} -> ${shown(ownerTyped(value))}`],
     ),
   ];
   const { text, html } = render(

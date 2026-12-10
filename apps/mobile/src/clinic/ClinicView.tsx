@@ -36,8 +36,9 @@ export function ClinicView() {
       accessibilityRole="summary"
     >
       <Text style={styles.bannerTitle}>{banner.title}</Text>
-      {banner.lines.map((line) => (
-        <Text key={line} style={styles.bannerLine}>
+      {banner.lines.map((line, index) => (
+        // By position: the founder's note can repeat the reason's label word for word.
+        <Text key={index} style={styles.bannerLine}>
           {line}
         </Text>
       ))}

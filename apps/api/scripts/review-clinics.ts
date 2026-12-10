@@ -15,8 +15,11 @@
  * - `list` only reads. It shows the clinics in a status (PENDING by default), then every location
  *   change in approved clinics since `--since` (7 days by default), from the audit log, so a founder
  *   email the cap dropped loses nothing.
+ * - `list` and every decision show each live location's name, address and time zone: that, not the
+ *   clinic's name, is what visitors see.
  * - `approve`, `reject` and `suspend` are dry runs unless `--apply` is given,
- *   and then the clinic's name must be typed back.
+ *   and then the clinic's id or name must be typed back.
+ * - Owner-typed text is printed quoted, with control and invisible format characters escaped.
  * - A change is conditional on the status shown (else nothing changes and it exits non-zero), and
  *   is written in the same transaction as one AuditLog row (`ORG_APPROVED`, `ORG_REJECTED`,
  *   `ORG_SUSPENDED`; no actor; metadata `{by, from, to, reasonCode, scriptVersion}`, no free text).
@@ -47,6 +50,18 @@ export const LOCATION_CHANGES_DEFAULT_DAYS = 7;
 /** At most this many location changes are shown; narrow `--since` to see the rest. */
 const LOCATION_CHANGES_SHOWN = 500;
 const AUDIT_BY = "review-clinics";
+
+/**
+ * Quotes owner-typed text for the terminal. JSON.stringify escapes control characters, so the text
+ * can't move the cursor or fake a line; invisible format characters (zero-width spaces, bidi
+ * controls) and line separators are escaped too, so a look-alike name shows what it really holds.
+ */
+export function quote(value: unknown): string {
+  return JSON.stringify(value ?? null).replace(
+    /[\p{Cf}\p{Zl}\p{Zp}]/gu,
+    (char) => `\\u${char.codePointAt(0)!.toString(16).padStart(4, "0")}`,
+  );
+}
 
 type Decision = "approve" | "reject" | "suspend";
 
@@ -191,6 +206,7 @@ async function list(db: PrismaClient, status: OrganizationReviewStatus | "ALL", 
     },
   });
   io.out(`${orgs.length} clinic(s) ${status === "ALL" ? "in all states" : status}:`);
+  const locations = await liveLocations(db, orgs.map((org) => org.id));
   for (const org of orgs) {
     const owners = org.members.map((m) => m.user.email).join(", ") || "-";
     io.out(
@@ -198,14 +214,43 @@ async function list(db: PrismaClient, status: OrganizationReviewStatus | "ALL", 
         org.id,
         org.reviewStatus + (org.reviewReasonCode ? `(${org.reviewReasonCode})` : ""),
         org.createdAt.toISOString(),
-        JSON.stringify(org.name),
-        `category=${JSON.stringify(org.members[0]?.category ?? "")}`,
+        quote(org.name),
+        `category=${quote(org.members[0]?.category ?? "")}`,
         `locations=${org._count.locations}`,
         `owner=${owners}`,
       ].join("  "),
     );
+    printLocations(locations.get(org.id) ?? [], io);
   }
   return 0;
+}
+
+type LiveLocation = { id: string; name: string; address: string | null; timezone: string };
+
+/**
+ * Code review of QM-81: visitors see a clinic's locations (name, address, time zone), never its
+ * name, and a location added while the clinic is pending sends no email. So the founder sees every
+ * live location in `list` and before a decision.
+ */
+async function liveLocations(db: PrismaClient, organizationIds: string[]): Promise<Map<string, LiveLocation[]>> {
+  const rows = await db.serviceLocation.findMany({
+    where: { organizationId: { in: organizationIds }, deletedAt: null },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { id: true, name: true, address: true, timezone: true, organizationId: true },
+  });
+  const byOrganization = new Map<string, LiveLocation[]>();
+  for (const { organizationId, ...location } of rows) {
+    byOrganization.set(organizationId, [...(byOrganization.get(organizationId) ?? []), location]);
+  }
+  return byOrganization;
+}
+
+function printLocations(locations: LiveLocation[], io: ScriptIo): void {
+  for (const location of locations) {
+    io.out(
+      `    location=${location.id} name=${quote(location.name)} address=${quote(location.address)} timezone=${quote(location.timezone)}`,
+    );
+  }
 }
 
 /**
@@ -240,14 +285,13 @@ async function listLocationChanges(db: PrismaClient, since: Date, io: ScriptIo):
   for (const row of shown) {
     const orgId = organizationOf(row.metadata)!;
     const metadata = row.metadata as Record<string, unknown>;
-    // JSON.stringify quotes what owners typed and escapes control characters, so it can't move
-    // the terminal's cursor or fake a line.
+    // Quoted, so what owners typed can't move the terminal's cursor, fake a line or hide characters.
     const detail =
       row.action === LOCATION_CREATED_ACTION
-        ? `new: name=${JSON.stringify(metadata.name ?? null)} address=${JSON.stringify(metadata.address ?? null)} timezone=${JSON.stringify(metadata.timezone ?? null)}`
-        : `${String(metadata.field)}: ${JSON.stringify(metadata.from ?? null)} -> ${JSON.stringify(metadata.to ?? null)}`;
+        ? `new: name=${quote(metadata.name)} address=${quote(metadata.address)} timezone=${quote(metadata.timezone)}`
+        : `${String(metadata.field)}: ${quote(metadata.from)} -> ${quote(metadata.to)}`;
     io.out(
-      [row.createdAt.toISOString(), row.action, `location=${row.entityId}`, `clinic=${orgId} ${JSON.stringify(approved.get(orgId))}`, detail].join("  "),
+      [row.createdAt.toISOString(), row.action, `location=${row.entityId}`, `clinic=${orgId} ${quote(approved.get(orgId))}`, detail].join("  "),
     );
   }
   if (rows.length > LOCATION_CHANGES_SHOWN) io.out(`More than ${LOCATION_CHANGES_SHOWN} changes; use a later --since to see the rest.`);
@@ -284,7 +328,10 @@ async function decide(db: PrismaClient, args: Extract<ParsedArgs, { orgId: strin
     return 1;
   }
 
-  io.out(`Clinic: ${org.id} ${JSON.stringify(org.name)}`);
+  io.out(`Clinic: ${org.id} ${quote(org.name)}`);
+  const locations = (await liveLocations(db, [org.id])).get(org.id) ?? [];
+  io.out(`Locations visitors ${transition.to === "APPROVED" ? "will see once it is approved" : "see now"}: ${locations.length}`);
+  printLocations(locations, io);
   io.out(`Change: ${from} -> ${transition.to}${args.reasonCode ? `, reason ${args.reasonCode}` : ""}${args.note ? ", with a note to the owner" : ""}`);
   if (args.command === "suspend") {
     io.out(`Active tickets today: ${await activeTicketsToday(db, org.id)} (their holders stop seeing the clinic; staff keep working).`);
@@ -294,9 +341,11 @@ async function decide(db: PrismaClient, args: Extract<ParsedArgs, { orgId: strin
     return 0;
   }
 
-  const typed = await io.ask("Type the clinic's name to confirm: ");
-  if (typed.trim() !== org.name.trim()) {
-    io.err("That isn't the clinic's name. Nothing changed.");
+  // The id is accepted too: a name can hold characters nobody can type (zero-width, look-alikes),
+  // which would otherwise block an urgent suspension.
+  const typed = (await io.ask("Type the clinic's id or name to confirm: ")).trim();
+  if (typed !== org.id && typed !== org.name.trim()) {
+    io.err("That isn't the clinic's id or name. Nothing changed.");
     return 1;
   }
 
