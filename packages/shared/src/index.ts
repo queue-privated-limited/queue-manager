@@ -553,6 +553,29 @@ export const JoinQueueRequestSchema = z.object({
 });
 export type JoinQueueRequest = z.infer<typeof JoinQueueRequestSchema>;
 
+/**
+ * QM-74: the most active tickets (waiting, turn is near or in progress) a visitor may hold at
+ * once, across all clinics (owner decision, 2026-12-11). Desk walk-ins and bringing a ticket back
+ * are never refused because of it.
+ */
+export const MAX_ACTIVE_TICKETS = 3;
+export const ACTIVE_TICKET_LIMIT_MESSAGE = `You can hold up to ${MAX_ACTIVE_TICKETS} tickets at once. Leave one to join another.`;
+
+/**
+ * The error codes POST /queue/join can answer with, besides authentication, validation and
+ * rate-limit errors. ACTIVE_TICKET_LIMIT (QM-74) comes with `details: { limit }`.
+ */
+export const JoinQueueErrorCodeSchema = z.enum([
+  "PHONE_REQUIRED",
+  "PHONE_INVALID",
+  "LOCATION_NOT_FOUND",
+  "IDEMPOTENCY_KEY_CONFLICT",
+  "QUEUE_CLOSED",
+  "ALREADY_IN_QUEUE",
+  "ACTIVE_TICKET_LIMIT",
+]);
+export type JoinQueueErrorCode = z.infer<typeof JoinQueueErrorCodeSchema>;
+
 export const HealthResponseSchema = z.object({
   status: z.enum(["ok", "degraded"]),
   service: z.string(),

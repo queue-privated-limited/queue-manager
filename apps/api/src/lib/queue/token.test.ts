@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { ACTIVE_TICKET_LIMIT_MESSAGE, MAX_ACTIVE_TICKETS } from "@qm/shared";
 import { allocateQueueEntry } from "./token";
 import { getLocationQueueDate } from "./date";
 import { expireStaleEntries } from "./expire";
@@ -30,6 +31,8 @@ interface MockTxOptions {
     createdAt: Date;
   } | null;
   duplicate?: { id: string } | null;
+  /** The visitor's active tickets at every clinic (QM-74), with their clinic's timezone. */
+  heldTickets?: Array<{ queueDate: Date; location: { timezone: string } }>;
   maxTokenNumber?: number | null;
   positionAheadCount?: number;
 }
@@ -49,6 +52,7 @@ function createMockPrisma(opts: MockTxOptions) {
     queueEntry: {
       findUnique: vi.fn().mockResolvedValue(opts.existingByKey ?? null),
       findFirst: vi.fn().mockResolvedValue(opts.duplicate ?? null),
+      findMany: vi.fn().mockResolvedValue(opts.heldTickets ?? []),
       aggregate: vi.fn().mockResolvedValue({
         _max: { tokenNumber: opts.maxTokenNumber ?? null },
       }),
@@ -263,5 +267,99 @@ describe("allocateQueueEntry", () => {
       expect.objectContaining({ id: "loc-1", timezone: "UTC" }),
       { publish: false },
     );
+  });
+});
+
+describe("active ticket cap across clinics (QM-74)", () => {
+  const openClinic = [{ id: "loc-4", name: "Fourth Clinic", timezone: "UTC", isQueueOpen: true, deletedAt: null }];
+  const today = () => getLocationQueueDate("UTC");
+  const live = (n: number) => Array.from({ length: n }, () => ({ queueDate: today(), location: { timezone: "UTC" } }));
+  const onlineJoin = (prisma: never, extra: Partial<Parameters<typeof allocateQueueEntry>[1]> = {}) =>
+    allocateQueueEntry(prisma, {
+      locationId: "loc-4",
+      userId: "user-1",
+      patientName: "Alice",
+      phoneNumber: "+14155551234",
+      smsConsent: false,
+      entryType: "ONLINE",
+      ...extra,
+    });
+
+  it("caps a visitor at 3 active tickets", () => {
+    expect(MAX_ACTIVE_TICKETS).toBe(3);
+    expect(ACTIVE_TICKET_LIMIT_MESSAGE).toBe("You can hold up to 3 tickets at once. Leave one to join another.");
+  });
+
+  it("lets a visitor with fewer than the cap join", async () => {
+    const { prisma, tx } = createMockPrisma({ lockedLocations: openClinic, heldTickets: live(MAX_ACTIVE_TICKETS - 1) });
+    expect(await onlineJoin(prisma)).toMatchObject({ ok: true, replayed: false });
+    expect(tx.queueEntry.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: "user-1", status: { in: ["WAITING", "NOTIFIED", "IN_PROGRESS"] } },
+      }),
+    );
+  });
+
+  it("refuses a join past the cap with ACTIVE_TICKET_LIMIT and creates nothing", async () => {
+    const { prisma, tx } = createMockPrisma({ lockedLocations: openClinic, heldTickets: live(MAX_ACTIVE_TICKETS) });
+    expect(await onlineJoin(prisma)).toEqual({
+      ok: false,
+      status: 409,
+      code: "ACTIVE_TICKET_LIMIT",
+      message: ACTIVE_TICKET_LIMIT_MESSAGE,
+      details: { limit: MAX_ACTIVE_TICKETS },
+    });
+    expect(tx.queueEntry.create).not.toHaveBeenCalled();
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it("doesn't count a ticket left over from an earlier queue day of its clinic", async () => {
+    const yesterday = new Date(today().getTime() - 24 * 60 * 60 * 1000);
+    const { prisma } = createMockPrisma({
+      lockedLocations: openClinic,
+      heldTickets: [...live(MAX_ACTIVE_TICKETS - 1), { queueDate: yesterday, location: { timezone: "UTC" } }],
+    });
+    expect(await onlineJoin(prisma)).toMatchObject({ ok: true });
+  });
+
+  it("serializes a visitor's joins on a per-account lock taken before the clinic's row lock", async () => {
+    const { prisma, tx } = createMockPrisma({ lockedLocations: openClinic });
+    await onlineJoin(prisma);
+    const [lockSql, lockKey] = tx.$queryRaw.mock.calls[0] as [TemplateStringsArray, string];
+    expect(lockSql.join("?")).toContain("pg_advisory_xact_lock");
+    expect(lockKey).toBe("active-tickets:user-1");
+    expect((tx.$queryRaw.mock.calls[1] as [TemplateStringsArray])[0].join("?")).toContain('FROM "ServiceLocation"');
+  });
+
+  it("replays a retried join at the cap as the existing ticket", async () => {
+    const { prisma, tx } = createMockPrisma({
+      lockedLocations: openClinic,
+      heldTickets: live(MAX_ACTIVE_TICKETS),
+      existingByKey: {
+        id: "entry-3",
+        locationId: "loc-4",
+        userId: "user-1",
+        queueDate: today(),
+        tokenNumber: 4,
+        patientName: "Alice",
+        entryType: "ONLINE",
+        status: "WAITING",
+        createdAt: new Date(),
+      },
+    });
+    expect(await onlineJoin(prisma, { idempotencyKey: "key-3" })).toMatchObject({
+      ok: true,
+      replayed: true,
+      entry: { id: "entry-3" },
+    });
+    expect(tx.queueEntry.create).not.toHaveBeenCalled();
+  });
+
+  it("leaves desk walk-ins alone: no account, no lock, no cap", async () => {
+    const { prisma, tx } = createMockPrisma({ lockedLocations: openClinic, heldTickets: live(MAX_ACTIVE_TICKETS) });
+    const res = await onlineJoin(prisma, { userId: null, entryType: "WALK_IN", actorId: "operator-1" });
+    expect(res).toMatchObject({ ok: true, entry: { entryType: "WALK_IN" } });
+    expect(tx.queueEntry.findMany).not.toHaveBeenCalled();
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
   });
 });

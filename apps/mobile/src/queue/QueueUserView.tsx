@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
 import { ActivityIndicator, StyleSheet, Switch, Text, TextInput, View } from "react-native";
-import { LOCATION_SEARCH_MAX_LENGTH, type QueueEntryDto } from "@qm/shared";
+import { LOCATION_SEARCH_MAX_LENGTH, MAX_ACTIVE_TICKETS, type QueueEntryDto } from "@qm/shared";
 import { apiFetch } from "../api/client";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
 import { Button, Numeral, StatusPill, TextField, useRevealInScreen } from "../ui/components";
@@ -9,7 +9,7 @@ import { useQueueLiveSync, type LiveRefresh } from "./useQueueLiveSync";
 import { LiveSyncBanner } from "./LiveSyncBanner";
 import { ringProgress } from "./ringProgress";
 import { TokenRing } from "./TokenRing";
-import { alertNote, buildJoinRequest, DEFAULT_ALERTS_ON } from "./joinRequest";
+import { alertNote, buildJoinRequest, DEFAULT_ALERTS_ON, joinFailure } from "./joinRequest";
 import { useAnnouncer } from "../ui/useAnnouncer";
 import { announcement, formatVisitDate, recentVisits, visitOutcome } from "./outcome";
 import { statusPill } from "../ui/statusPill";
@@ -87,6 +87,8 @@ export function QueueUserView() {
   // QM-111: a failed leave is reported inside the confirmation, where the visitor is looking. The
   // screen's error box is at the top, which on a phone is scrolled out of view by then.
   const [leaveError, setLeaveError] = useState<{ entryId: string; message: string } | null>(null);
+  // QM-74: holding the most tickets allowed is reported beside the Join button that was tapped.
+  const [joinError, setJoinError] = useState<{ locationId: string; message: string } | null>(null);
   // Read when a leave fails: the visitor may have tapped Stay while it was still running.
   const confirmLeaveIdRef = useRef(confirmLeaveId);
   confirmLeaveIdRef.current = confirmLeaveId;
@@ -228,6 +230,11 @@ export function QueueUserView() {
   const { alertState, askForAlerts } = useCalledSignal(entries, !loading);
 
   const activeEntries = entries.filter((e) => ACTIVE.includes(e.status));
+  // The cap note goes once a ticket ends, however it ends (a leave, the desk, Close day).
+  const belowCap = activeEntries.length < MAX_ACTIVE_TICKETS;
+  useEffect(() => {
+    if (belowCap) setJoinError(null);
+  }, [belowCap]);
   // Joining where you already hold a ticket can only fail, so don't offer it.
   const isJoinable = (loc: { id: string }) => !activeEntries.some((e) => e.locationId === loc.id);
   const joinable = clinics.rows.filter(isJoinable);
@@ -263,6 +270,7 @@ export function QueueUserView() {
   async function handleJoin(locationId: string) {
     if (!signedIn) return;
     setError(null);
+    setJoinError(null);
     setJoiningId(locationId);
     try {
       const res = await authFetch(`/queue/join`, {
@@ -273,10 +281,10 @@ export function QueueUserView() {
         body: JSON.stringify(buildJoinRequest(locationId, alertsOn, createIdempotencyKey(locationId))),
       });
       if (!res.ok) {
-        setError({
-          from: "action",
-          message: await readApiErrorMessage(res, "Couldn't join the queue. You may already have an active token."),
-        });
+        const body: unknown = await res.json().catch(() => null);
+        const failure = joinFailure(body, "Couldn't join the queue. You may already have an active token.");
+        if (failure.atClinic) setJoinError({ locationId, message: failure.message });
+        else setError({ from: "action", message: failure.message });
         return;
       }
       await refresh();
@@ -498,6 +506,11 @@ export function QueueUserView() {
                     <View style={styles.rowText}>
                       <Text style={styles.rowTitle}>{loc.name}</Text>
                       {loc.address ? <Text style={styles.rowMuted}>{loc.address}</Text> : null}
+                      {joinError?.locationId === loc.id ? (
+                        <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
+                          {joinError.message}
+                        </Text>
+                      ) : null}
                     </View>
                     <Button
                       label="Join queue"

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ACTIVE_TICKET_LIMIT_MESSAGE, MAX_ACTIVE_TICKETS } from "@qm/shared";
 import { getLocationQueueDate } from "@/lib/queue/date";
 import { signAccessToken } from "@/lib/auth/jwt";
 import * as prismaModule from "@/lib/prisma";
@@ -153,6 +154,34 @@ describe("USER Queue API routes", () => {
       }),
     );
     expect(res.status).toBe(409);
+  });
+
+  it("answers a join past the active-ticket cap with 409 ACTIVE_TICKET_LIMIT and its limit (QM-74)", async () => {
+    const { token } = await signAccessToken({ sub: "u_1", email: "rohit@example.com", role: "USER" });
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      user: {
+        findUnique: vi.fn().mockResolvedValue({ id: "u_1", name: "Rohit", phone: "+919876543210", deletedAt: null }),
+      },
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    vi.spyOn(tokenModule, "allocateQueueEntry").mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      code: "ACTIVE_TICKET_LIMIT",
+      message: ACTIVE_TICKET_LIMIT_MESSAGE,
+      details: { limit: MAX_ACTIVE_TICKETS },
+    });
+
+    const res = await joinPost(
+      new Request("http://localhost/api/v1/queue/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ locationId: "loc_4", idempotencyKey: "idem-87654321" }),
+      }),
+    );
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: { code: "ACTIVE_TICKET_LIMIT", message: ACTIVE_TICKET_LIMIT_MESSAGE, details: { limit: MAX_ACTIVE_TICKETS } },
+    });
   });
 
   it("lists user queue entries with live positionAhead on GET /api/v1/queue/my", async () => {

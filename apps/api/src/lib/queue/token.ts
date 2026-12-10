@@ -1,4 +1,5 @@
-import type { EntryType, Gender, PrismaClient, QueueStatus } from "../../../generated/prisma/client";
+import { ACTIVE_TICKET_LIMIT_MESSAGE, MAX_ACTIVE_TICKETS } from "@qm/shared";
+import type { EntryType, Gender, Prisma, PrismaClient, QueueStatus } from "../../../generated/prisma/client";
 import { getLocationQueueDate } from "./date";
 import { isClosedForToday } from "./dayClose";
 import { expireStaleEntries } from "./expire";
@@ -53,14 +54,37 @@ export type AllocateResult =
     };
 
 /**
+ * The visitor's tickets that hold a place right now, at every clinic (QM-74). A ticket left active
+ * on an earlier queue day of its clinic doesn't: it is expired the next time that clinic is used.
+ */
+async function countLiveActiveTickets(tx: Prisma.TransactionClient, userId: string): Promise<number> {
+  const held = await tx.queueEntry.findMany({
+    where: { userId, status: { in: ACTIVE_QUEUE_STATUSES } },
+    select: { queueDate: true, location: { select: { timezone: true } } },
+  });
+  return held.filter((e) => e.queueDate >= getLocationQueueDate(e.location.timezone)).length;
+}
+
+/**
  * Atomically allocate the next sequential `tokenNumber` for `(locationId, queueDate)`
  * inside a transaction, locking the `ServiceLocation` row (`FOR UPDATE`).
+ *
+ * An online join (one with a `userId`) first takes a transaction-scoped advisory lock on the
+ * account, so that account's joins run one at a time whichever clinics they are for, and the
+ * active-ticket cap (QM-74) is counted only after any other join of theirs has committed or rolled
+ * back. Under READ COMMITTED each statement sees everything committed before it started, so the
+ * count taken after the lock is current. The account lock is always taken before the clinic's row
+ * lock and nothing else takes it, so the two can't deadlock.
  */
 export async function allocateQueueEntry(
   prisma: PrismaClient,
   input: CreateQueueEntryInput,
 ): Promise<AllocateResult> {
   return prisma.$transaction(async (tx) => {
+    if (input.userId) {
+      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${`active-tickets:${input.userId}`}))`;
+    }
+
     // Lock the location row to serialize concurrent tokenNumber allocations
     const lockedRows = await tx.$queryRaw<
       Array<{
@@ -165,6 +189,16 @@ export async function allocateQueueEntry(
           status: 409,
           code: "ALREADY_IN_QUEUE",
           message: "You already have an active queue entry at this location today",
+        };
+      }
+
+      if ((await countLiveActiveTickets(tx, input.userId)) >= MAX_ACTIVE_TICKETS) {
+        return {
+          ok: false,
+          status: 409,
+          code: "ACTIVE_TICKET_LIMIT",
+          message: ACTIVE_TICKET_LIMIT_MESSAGE,
+          details: { limit: MAX_ACTIVE_TICKETS },
         };
       }
     }
