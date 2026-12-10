@@ -1,5 +1,6 @@
 import { ACTIVE_TICKET_LIMIT_MESSAGE, MAX_ACTIVE_TICKETS } from "@qm/shared";
 import type { EntryType, Gender, Prisma, PrismaClient, QueueStatus } from "../../../generated/prisma/client";
+import { isVisibleToVisitors } from "../locations/visibility";
 import { getLocationQueueDate } from "./date";
 import { isClosedForToday } from "./dayClose";
 import { expireStaleEntries } from "./expire";
@@ -23,6 +24,12 @@ export interface CreateQueueEntryInput {
   actorId?: string | null;
   /** Walk-ins (QM-65): refuse with DUPLICATE_PHONE if this phone has an active token today. */
   checkDuplicatePhone?: boolean;
+  /**
+   * QM-81: a visitor's own join. Only a clinic visitors may see (`isVisibleToVisitors`) can be
+   * joined; any other answers LOCATION_NOT_FOUND, like an unknown id. Walk-ins leave it off: staff
+   * run the desk while their clinic is under review.
+   */
+  visitorJoin?: boolean;
 }
 
 export type AllocateResult =
@@ -85,7 +92,10 @@ export async function allocateQueueEntry(
       await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${`active-tickets:${input.userId}`}))`;
     }
 
-    // Lock the location row to serialize concurrent tokenNumber allocations
+    // Lock the location row to serialize concurrent tokenNumber allocations. QM-81: the clinic's
+    // review columns come with it (only the location row is locked), so a visitor's join of a
+    // clinic that isn't approved is refused here: before the replay and QUEUE_CLOSED below, with
+    // this one query, the same answer and query count as an unknown id.
     const lockedRows = await tx.$queryRaw<
       Array<{
         id: string;
@@ -94,11 +104,16 @@ export async function allocateQueueEntry(
         isQueueOpen: boolean;
         closedOn: Date | null;
         deletedAt: Date | null;
+        organizationDeletedAt: Date | null;
+        reviewStatus: string;
       }>
-    >`SELECT id, name, timezone, "isQueueOpen", "closedOn", "deletedAt" FROM "ServiceLocation" WHERE id = ${input.locationId} FOR UPDATE`;
+    >`SELECT l.id, l.name, l.timezone, l."isQueueOpen", l."closedOn", l."deletedAt",
+        o."deletedAt" AS "organizationDeletedAt", o."reviewStatus"::text AS "reviewStatus"
+      FROM "ServiceLocation" l JOIN "Organization" o ON o.id = l."organizationId"
+      WHERE l.id = ${input.locationId} FOR UPDATE OF l`;
 
     const location = lockedRows[0];
-    if (!location || location.deletedAt) {
+    if (!location || location.deletedAt || (input.visitorJoin && !isVisibleToVisitors(location))) {
       return {
         ok: false,
         status: 404,

@@ -3,13 +3,15 @@
  * Every statement must match the real data flows; update this file when they change
  * (e.g. push notifications going live, or QM-50 account deletion shipping).
  */
+import { CLINIC_REVIEW_NOTICE } from "@qm/shared";
+
 export const PRIVACY_LEGAL_NAME = "Q Private Limited";
 export const PRIVACY_CONTACT_EMAIL = "qprivatelimitedcompany@gmail.com";
 
 export type PolicySection = { heading: string; paragraphs: string[]; bullets?: string[] };
 
 export const privacyPolicy: { effectiveDate: string; intro: string; sections: PolicySection[] } = {
-  effectiveDate: "5 December 2026",
+  effectiveDate: "11 December 2026",
   intro: `Queue Manager is run by ${PRIVACY_LEGAL_NAME} ("we", "us"). This policy explains what we collect when you use the Queue Manager app or website, why, and the choices you have.`,
   sections: [
     {
@@ -17,6 +19,7 @@ export const privacyPolicy: { effectiveDate: string; intro: string; sections: Po
       paragraphs: ["We collect only what the queue needs to work:"],
       bullets: [
         "Account details: your name, email address, and a password, which we store only as a one-way hash. Organisation name for clinics and counters.",
+        `Clinic review: ${CLINIC_REVIEW_NOTICE} Our reviewer is emailed the clinic's name, category and locations and the owner's email address, and may leave the owner a short note explaining a decision.`,
         "Phone number: needed to join a queue. We use it only for turn alerts, and only if you turn them on.",
         "Queue details: the queues you join, your token number, status and times (joined, called, completed).",
         "Walk-in details entered by front-desk staff: the visitor's name and phone number, and optionally age and gender.",
@@ -53,7 +56,7 @@ export const privacyPolicy: { effectiveDate: string; intro: string; sections: Po
       ],
       bullets: [
         "the clinic or counter whose queue you join, and its staff, who see your name, token, status and times, your age and gender if given, and any visit notes, so they can serve you. The clinic also sees totals for its own queues;",
-        "service providers that run Queue Manager for us: Render (hosting; our servers are in Singapore and the website is served through its global network), Neon (database, in Singapore), Twilio (SMS and WhatsApp) and Resend (password reset emails). They may only use the data to provide their service to us;",
+        "service providers that run Queue Manager for us: Render (hosting; our servers are in Singapore and the website is served through its global network), Neon (database, in Singapore), Twilio (SMS and WhatsApp) and Resend (account emails, and clinic review emails to our reviewer). They may only use the data to provide their service to us;",
         "authorities, if the law requires it.",
       ],
     },
@@ -66,7 +69,7 @@ export const privacyPolicy: { effectiveDate: string; intro: string; sections: Po
     {
       heading: "How long we keep it",
       paragraphs: [
-        "We keep your account details for as long as your account is open, and queue history so clinics and counters can see their own totals. When you delete your account, we delete your account details and sign-ins, cancel any queue you're in, remove your name, phone number, notes, age and gender from your past queue entries, and clear the details of alerts sent to you, keeping only anonymous records for those totals.",
+        "We keep your account details for as long as your account is open, and queue history so clinics and counters can see their own totals. When you delete your account, we delete your account details and sign-ins, cancel any queue you're in, remove your name, phone number, notes, age and gender from your past queue entries, and clear the details of alerts sent to you, keeping only anonymous records for those totals. Deleting a clinic owner's account also deletes any note our reviewer left for the owner.",
       ],
     },
     {

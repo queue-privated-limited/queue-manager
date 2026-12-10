@@ -145,7 +145,7 @@ Naming the commit means the result does not depend on where a branch points. The
 
 **If it goes wrong** (production serves something unexpected, or `/health/ready` is 503 with `"schema": "behind"`): deploy the last release again with `render deploys create <service id> --commit <last released commit> --wait`. The last released commit is the head of `production`: `git ls-remote origin refs/heads/production`.
 
-**Rolling back.** Render's rollback (or `render deploys create ... --commit <older release>`) puts older code on a newer schema, which is safe only while migrations follow the expand-then-contract rule below. The `production` branch still points at the newer release afterwards, so a dashboard deploy would bring that release back: leave the buttons alone until a fix is released, or move the branch back by hand as a repository admin (`git fetch origin production && git push --force-with-lease origin <older release commit>:production`). The next release moves it forward again.
+**Rolling back.** Render's rollback (or `render deploys create ... --commit <older release>`) puts older code on a newer schema, which is safe only while migrations follow the expand-then-contract rule below. The `production` branch still points at the newer release afterwards, so a dashboard deploy would bring that release back: leave the buttons alone until a fix is released, or move the branch back by hand as a repository admin (`git fetch origin production && git push --force-with-lease origin <older release commit>:production`). The next release moves it forward again. **Clinic review (QM-81, ADR-007):** code older than QM-81 doesn't read `Organization.reviewStatus`, so rolling the API back past it shows visitors every clinic that is pending, rejected or suspended, and lets them join it. Check `review-clinics list --status=ALL` first and prefer fixing forward.
 
 **One-time setup (owner)**, in this order, because Render must never see `branch: production` before the branch exists:
 
@@ -279,6 +279,32 @@ Always reachable, whatever the settings: `/api/v1/health*` (wake-up ping, Render
 **Turning it off:** delete `MIN_APP_VERSION` (step 2). Phones showing the screen recover on **Try again** or their next launch.
 
 **Device check** after setting a minimum above a test phone's version: open the app and sign in (or open it signed in with a ticket). Every screen is replaced by "Update required"; **Get the latest version** opens `APP_UPDATE_URL`; **Try again** brings the screen back while the minimum still applies. Lower the minimum (or install the new build over the old one): **Try again** or a relaunch returns to the same account with the same ticket.
+
+## 3d. Clinic review: approving clinics (`QM-81`)
+
+New clinics are hidden from visitors until the founder approves them ([ADR-007](../02-architecture/ADR-007-Clinic-Review.md)). There is no admin screen and no API route for it: the founder runs `apps/api/scripts/review-clinics.ts` from their own machine. **Only the founder runs it against production, and only the founder holds the production `DATABASE_URL`.** Agents never do, never ask for it, and never run the script against the dev or production database.
+
+**Founder email.** Set `FOUNDER_REVIEW_EMAIL` on the production API (as in "Changing a production environment variable", section 3: **Save only**, then `render deploys create <service id> --commit <running commit> --wait`). It needs Resend configured (`RESEND_API_KEY`, `EMAIL_FROM`; section "Password reset email"). Unset, nothing is sent and the API logs `[founder-review] ... outcome=NOT_CONFIGURED`; the script's `list` still shows everything. The email says "a new clinic is waiting for review" after a clinic owner confirms their sign-up, and "an approved clinic added or changed a location" when one adds a location or changes a location's name, address or time zone. Each kind has its own budget (new clinics 10 an hour and 30 a day; location changes 10 an hour and 30 a day, at most 3 an hour and 10 a day per clinic). Past a budget, the email is dropped and logged `RATE_LIMITED`, which is why `list` is the record.
+
+**Running it** (from a checkout of the release that is live, after `npm install`; `DATABASE_URL` given on the command line for this command only, from your password manager; no `.env` file is read):
+
+```bash
+cd apps/api
+DATABASE_URL='<production URL>' npm run review-clinics -- list                    # clinics waiting, then location changes of approved clinics in the last 7 days
+DATABASE_URL='<production URL>' npm run review-clinics -- list --status=ALL --since=2026-12-01
+DATABASE_URL='<production URL>' npm run review-clinics -- approve <orgId>          # dry run: shows the change and every location visitors will see
+DATABASE_URL='<production URL>' npm run review-clinics -- approve <orgId> --apply  # asks you to type the clinic's id or name back
+DATABASE_URL='<production URL>' npm run review-clinics -- reject <orgId> --reason=INCOMPLETE_DETAILS --note="Add the clinic's street address." --apply
+DATABASE_URL='<production URL>' npm run review-clinics -- suspend <orgId> --reason=IMPERSONATION --apply   # shows today's active tickets first
+```
+
+- The first line printed is `Database: host=... name=...`: check it is the database you mean. The URL itself is never printed. Put a space before the command (with `HISTCONTROL=ignorespace`) so the URL stays out of your shell history.
+- It refuses when `DATABASE_URL` isn't given and when `CI` or `GITHUB_ACTIONS` is set, so it can't run in a workflow.
+- `approve` moves `PENDING`, `REJECTED` or `SUSPENDED` to `APPROVED`; `reject` moves `PENDING` to `REJECTED`; `suspend` moves `APPROVED` to `SUSPENDED`. Reason codes: `NOT_A_CLINIC`, `IMPERSONATION`, `INCOMPLETE_DETAILS`, `DUPLICATE`, `POLICY_VIOLATION`, `OTHER`. The owner sees the reason and the note (at most 500 characters) on their Clinic tab; the note isn't written to the audit log.
+- Each change is conditional on the status the script showed: if someone changed it meanwhile, nothing is written and it exits non-zero. Each change writes one `ORG_APPROVED` / `ORG_REJECTED` / `ORG_SUSPENDED` audit row in the same transaction.
+- Approval takes effect at once: the clinic appears in the visitor list and can be joined. A suspension hides it at once for new requests; visitors' open live streams keep receiving counts until they reconnect (accepted risk, ADR-007).
+
+**Dev:** clinics signed up on dev are pending too, and agents can't approve them; the seeded demo clinics are approved. The owner decided they get approved by a dev-only GitHub Action, [QM-132](https://babe8901-jira.atlassian.net/browse/QM-132), built after QM-81 merges; until then dev sign-ups stay pending.
 
 ## 4. Verify Live Deployment
 ```bash

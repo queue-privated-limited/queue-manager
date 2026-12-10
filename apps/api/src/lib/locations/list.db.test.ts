@@ -57,7 +57,8 @@ it.runIf(!url && process.env.CI)("needs TEST_DATABASE_URL in CI", () => {
 describe.skipIf(!url)("listLocations against Postgres (QM-86)", () => {
   let db: PrismaClient;
   const org = id("org");
-  const base: LocationListFilters = { q: [], limit: 20, openOnly: false, organizationId: org };
+  // The public list (QM-81: of an approved clinic).
+  const base: LocationListFilters = { q: [], limit: 20, openOnly: false, organizationId: org, audience: "visitor" };
 
   /** The ids of the organisation's listed rows in the database's own ORDER BY. */
   async function databaseOrder(openOnlyIds?: Set<string>): Promise<string[]> {
@@ -102,7 +103,7 @@ describe.skipIf(!url)("listLocations against Postgres (QM-86)", () => {
   beforeAll(async () => {
     expect(todayNewYork.getTime()).toBe(todayIndia.getTime() - DAY);
     db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
-    await db.organization.create({ data: { id: org, name: "QM-86 Clinics", slug: org } });
+    await db.organization.create({ data: { id: org, name: "QM-86 Clinics", slug: org, reviewStatus: "APPROVED" } });
     await db.serviceLocation.createMany({
       data: [
         // Ids run against the name order, so the id tie-break is not the insertion order.

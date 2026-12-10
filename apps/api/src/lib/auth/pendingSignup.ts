@@ -197,7 +197,8 @@ function slugifyOrg(name: string): string {
 }
 
 export type ConfirmSignupResult =
-  | { ok: true; userId: string; email: string }
+  /** `organizationId`: the clinic a SERVICE_PROVIDER's confirmation created (QM-81: under review). */
+  | { ok: true; userId: string; email: string; organizationId: string | null }
   | { ok: false; code: VerifyEmailErrorCode | "RATE_LIMITED" };
 
 const failed = (code: VerifyEmailErrorCode | "RATE_LIMITED"): ConfirmSignupResult => ({ ok: false, code });
@@ -290,15 +291,19 @@ export async function confirmPendingSignup(
           role: pending.role,
         },
       });
+      let organizationId: string | null = null;
       if (pending.role === "SERVICE_PROVIDER" && pending.organizationName) {
+        // QM-81: created PENDING (the column's default): hidden from visitors until the founder
+        // approves it with the review-clinics script.
         const org = await tx.organization.create({
           data: { name: pending.organizationName, slug: slugifyOrg(pending.organizationName) },
         });
         await tx.serviceProviderProfile.create({
           data: { userId: user.id, organizationId: org.id, category: pending.category ?? "General" },
         });
+        organizationId = org.id;
       }
-      return { ok: true, userId: user.id, email: user.email };
+      return { ok: true, userId: user.id, email: user.email, organizationId };
     });
 
   try {

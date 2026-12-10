@@ -283,7 +283,8 @@ describe("GET /api/v1/queue/stream (SSE)", () => {
       expect(new TextDecoder().decode((await reader.read()).value)).toContain('"locationIds":["loc_c","loc_a"]');
       expect(findMany).toHaveBeenCalledTimes(1);
       expect(findMany).toHaveBeenCalledWith({
-        where: { id: { in: ["loc_c", "loc_a"] }, deletedAt: null },
+        // QM-81: the visitor filter: not deleted, clinic not deleted and approved.
+        where: { id: { in: ["loc_c", "loc_a"] }, deletedAt: null, organization: { deletedAt: null, reviewStatus: "APPROVED" } },
         select: { id: true },
       });
       controller.abort();

@@ -112,6 +112,12 @@ export function createOperatorsDb() {
   }
 
   const db = {
+    // QM-81: these clinics are approved (the invite route reads the review status); account
+    // deletion clears an owner's review note, which these fixtures don't have.
+    organization: {
+      findUnique: async () => ({ reviewStatus: "APPROVED" }),
+      updateMany: async () => ({ count: 0 }),
+    },
     serviceLocation: {
       findFirst: async ({ where }: { where: { id: string } }) =>
         locations.find((l) => l.id === where.id && l.deletedAt === null) ?? null,

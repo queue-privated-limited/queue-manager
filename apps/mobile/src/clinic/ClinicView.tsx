@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, StyleSheet, Switch, Text, View } from "react-native";
-import type { ServiceLocationDto } from "@qm/shared";
+import { ProfileDtoSchema, type ProfileDto, type ServiceLocationDto } from "@qm/shared";
 import { useAuth } from "../auth/AuthContext";
 import { QueueDayControls } from "../queue/QueueDayControls";
 import { readApiErrorMessage } from "../ui/apiError";
@@ -9,6 +9,7 @@ import { colors, fonts, radius, space, type } from "../ui/theme";
 import { useAnnouncer } from "../ui/useAnnouncer";
 import { LocationForm } from "./LocationForm";
 import { OperatorsSection } from "./OperatorsSection";
+import { clinicReviewBanner, locationAddedNotice } from "./reviewBanner";
 
 /**
  * The provider's Clinic tab (QM-67): add and edit locations, switch a queue on or off, close or
@@ -26,7 +27,36 @@ export function ClinicView() {
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [review, setReview] = useState<ProfileDto | null>(null);
   const { announce, region } = useAnnouncer("polite");
+  const banner = review ? clinicReviewBanner(review) : null;
+  const reviewBanner = banner ? (
+    <View
+      style={[styles.banner, banner.tone === "error" ? styles.bannerError : styles.bannerInfo]}
+      accessibilityRole="summary"
+    >
+      <Text style={styles.bannerTitle}>{banner.title}</Text>
+      {banner.lines.map((line, index) => (
+        // By position: the founder's note can repeat the reason's label word for word.
+        <Text key={index} style={styles.bannerLine}>
+          {line}
+        </Text>
+      ))}
+    </View>
+  ) : null;
+
+  // QM-81: whether the founder has approved the clinic. Read alongside the locations; if it can't
+  // be read, no banner is shown and the tab works as before.
+  const loadReview = useCallback(async () => {
+    try {
+      const res = await authFetch(`/auth/me`);
+      if (!res.ok) return;
+      const parsed = ProfileDtoSchema.safeParse(((await res.json()) as { user: unknown }).user);
+      if (parsed.success) setReview(parsed.data);
+    } catch {
+      // Offline: the locations load reports it.
+    }
+  }, [authFetch]);
 
   const load = useCallback(async () => {
     if (!signedIn) {
@@ -34,6 +64,7 @@ export function ClinicView() {
       return;
     }
     setLoadError(null);
+    void loadReview();
     try {
       const res = await authFetch(`/queue/locations`);
       if (!res.ok) {
@@ -47,7 +78,7 @@ export function ClinicView() {
     } finally {
       setLoading(false);
     }
-  }, [signedIn, authFetch]);
+  }, [signedIn, authFetch, loadReview]);
 
   useEffect(() => {
     void load();
@@ -66,7 +97,7 @@ export function ClinicView() {
     if (created) {
       setLocations((list) => [...list, saved]);
       setAdding(false);
-      say(`${saved.name} added. It is open, so visitors can join its queue.`);
+      say(locationAddedNotice(saved.name, review?.organizationReviewStatus));
     } else {
       replaceLocation(saved);
       setEditingId(null);
@@ -126,6 +157,7 @@ export function ClinicView() {
     return (
       <View style={styles.container}>
         {region}
+        {reviewBanner}
         <View style={styles.panel}>
           <Text style={styles.sectionTitle} accessibilityRole="header">
             Add your first location
@@ -143,6 +175,7 @@ export function ClinicView() {
   return (
     <View style={styles.container}>
       {region}
+      {reviewBanner}
       {loadError ? (
         <Text style={styles.error} accessibilityRole="alert">
           {loadError}
@@ -246,4 +279,10 @@ const styles = StyleSheet.create({
   notice: { fontFamily: fonts.medium, fontSize: type.small, color: colors.tealText },
   error: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose },
   addButton: { alignSelf: "flex-start" },
+  // QM-81: the review banner. Ink text on the light washes keeps AA contrast.
+  banner: { borderRadius: radius.panel, padding: space.l, gap: space.s, borderLeftWidth: 4 },
+  bannerInfo: { backgroundColor: colors.amberWash, borderLeftColor: colors.amber },
+  bannerError: { backgroundColor: colors.roseWash, borderLeftColor: colors.rose },
+  bannerTitle: { fontFamily: fonts.semibold, fontSize: type.body, color: colors.ink },
+  bannerLine: { fontFamily: fonts.body, fontSize: type.small, lineHeight: 20, color: colors.ink },
 });

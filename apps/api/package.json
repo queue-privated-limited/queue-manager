@@ -13,7 +13,8 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "prisma generate && prisma db seed",
-    "db:seed:dev": "prisma generate && tsx prisma/seed-dev.ts"
+    "db:seed:dev": "prisma generate && tsx prisma/seed-dev.ts",
+    "review-clinics": "tsx scripts/review-clinics.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",

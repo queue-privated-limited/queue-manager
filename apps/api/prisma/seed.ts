@@ -16,6 +16,9 @@ async function main() {
     create: {
       name: "Dr. Rohikar Clinic",
       slug: "rohikar-clinic",
+      // QM-81: seeded clinics are approved, so visitors can see them.
+      reviewStatus: "APPROVED",
+      reviewedAt: new Date(),
     },
   });
 

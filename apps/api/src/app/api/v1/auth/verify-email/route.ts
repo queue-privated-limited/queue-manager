@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { VerifyEmailRequestSchema, type VerifyEmailErrorCode } from "@qm/shared";
 import { confirmPendingSignup } from "@/lib/auth/pendingSignup";
+import { notifyFounderOfNewClinicAfterResponse } from "@/lib/email/founderReview";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { sweepLapsedInvitesAfterResponse } from "@/lib/operators/operators";
 import { getPrisma } from "@/lib/prisma";
@@ -42,5 +43,8 @@ export async function POST(request: Request) {
     const { status, message } = REFUSALS[result.code];
     return apiError(status, result.code, message);
   }
+  // QM-81: the account and its clinic are committed; the founder is told a clinic is waiting
+  // for review once the response has gone out (not awaited).
+  if (result.organizationId) notifyFounderOfNewClinicAfterResponse(prisma, result.organizationId);
   return NextResponse.json({ email: result.email, message: "Email confirmed. You can sign in now." }, { status: 200 });
 }

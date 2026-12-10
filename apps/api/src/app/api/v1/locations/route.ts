@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { CreateLocationRequestSchema, LocationListQuerySchema } from "@qm/shared";
 import { requireAuth, requireRole } from "@/lib/auth/rbac";
+import { notifyFounderOfLocationChangeAfterResponse } from "@/lib/email/founderReview";
+import { LOCATION_CREATED_ACTION, MONITORED_LOCATION_FIELDS } from "@/lib/locations/monitoredChanges";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { decodeLocationCursor, listLocations } from "@/lib/locations/list";
 import { getPrisma } from "@/lib/prisma";
@@ -48,7 +50,9 @@ export async function GET(request: Request) {
 
   // QM-86: search, the open filter (QM-67's closed-for-today included) and the order are all
   // applied in the query, before the page limit.
-  const page = await listLocations(getPrisma(), { q, limit, openOnly, organizationId, cursor });
+  // QM-81: visitors see approved clinics only; `mine=true` is the owner's own, under review or not.
+  const audience = ownOrganizationId ? "owner" : "visitor";
+  const page = await listLocations(getPrisma(), { q, limit, openOnly, organizationId, cursor, audience });
   return NextResponse.json(page, { status: 200 });
 }
 
@@ -86,15 +90,23 @@ export async function POST(request: Request) {
     await tx.auditLog.create({
       data: {
         actorId: auth.user.sub,
-        action: "LOCATION_CREATED",
+        action: LOCATION_CREATED_ACTION,
         entityType: "ServiceLocation",
         entityId: created.id,
-        metadata: { name: created.name, organizationId },
+        // QM-81: what visitors see of it, for the founder's `review-clinics list`.
+        metadata: { name: created.name, address: created.address, timezone: created.timezone, organizationId },
       },
     });
 
     return created;
   });
 
+  // QM-81: a new location of an approved clinic is visible at once (accepted risk), so the founder
+  // is told after the response; one of a clinic under review is seen when the founder reviews it.
+  notifyFounderOfLocationChangeAfterResponse(prisma, {
+    locationId: location.id,
+    change: "CREATED",
+    changes: MONITORED_LOCATION_FIELDS.map((field) => ({ field, from: null, to: location[field] })),
+  });
   return NextResponse.json({ location: toLocationDto(location) }, { status: 201 });
 }

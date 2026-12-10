@@ -1,7 +1,7 @@
 import { useRef, useState, type ComponentRef } from "react";
 import { Link } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { RegisterRequestSchema, type SelfRegisterRole } from "@qm/shared";
+import { CLINIC_REVIEW_NOTICE, RegisterRequestSchema, type SelfRegisterRole } from "@qm/shared";
 import { apiFetch } from "../src/api/client";
 import { API_BASE_URL } from "../src/auth/AuthContext";
 import { CheckEmail } from "../src/auth/CheckEmail";
@@ -208,6 +208,12 @@ export default function RegisterScreen() {
             error={errors.organizationName}
             onSubmitEditing={handleSubmit}
           />
+        ) : null}
+        {role === "SERVICE_PROVIDER" ? (
+          // QM-81: new clinics are hidden from visitors until Queue Manager approves them.
+          <Text style={styles.note}>
+            {CLINIC_REVIEW_NOTICE} Until then you can set up locations, invite staff and use the desk.
+          </Text>
         ) : null}
 
         {errors._form ? (

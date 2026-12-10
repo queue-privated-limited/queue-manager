@@ -332,8 +332,21 @@ describe("dispatchCalledNotification", () => {
     status: "IN_PROGRESS",
     calledAt,
     locationId: "loc_1",
-    location: { name: "OPD Counter 1" },
+    location: { name: "OPD Counter 1", organization: { deletedAt: null, reviewStatus: "APPROVED" } },
     ...overrides,
+  });
+
+  // QM-81: a clinic visitors can't see sends nothing and logs nothing.
+  it.each(["PENDING", "REJECTED", "SUSPENDED"])("sends nothing for a %s clinic", async (reviewStatus) => {
+    const { prisma, logCreate, auditCreate } = mockPrisma(
+      calledEntry({ location: { name: "OPD Counter 1", organization: { deletedAt: null, reviewStatus } } }),
+    );
+    const providers = okProviders();
+    expect(await dispatchCalledNotification(prisma, "qe_1", calledAt, providers)).toEqual({ channels: [] });
+    expect(providers.sendPush).not.toHaveBeenCalled();
+    expect(providers.sendSms).not.toHaveBeenCalled();
+    expect(logCreate).not.toHaveBeenCalled();
+    expect(auditCreate).not.toHaveBeenCalled();
   });
   const mockPrisma = (entry: unknown) => {
     const logCreate = vi.fn().mockResolvedValue({ id: "log_1" });

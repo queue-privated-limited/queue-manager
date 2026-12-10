@@ -12,6 +12,8 @@ import { checkRateLimit, getClientIp, refundRateLimit } from "@/lib/rate-limit";
 const REFUSALS_AUDITED_PER_HOUR = 100;
 /** Invites to one address an hour from all clinics together (QM-104); each clinic has 5 of its own. */
 const INVITES_PER_ADDRESS_PER_HOUR = 20;
+/** Emailed invites a day from a clinic the founder hasn't approved (QM-81). */
+const UNREVIEWED_INVITES_PER_DAY = 5;
 
 /**
  * Invite an operator to a location the caller owns (QM-67). A new operator is emailed a link to
@@ -88,6 +90,24 @@ export async function POST(request: Request) {
       apiError(429, "RATE_LIMITED", "Too many invites to this address. Try again in an hour."),
     );
   }
+  // QM-81: a clinic the founder hasn't approved can email UNREVIEWED_INVITES_PER_DAY invites a day,
+  // so an unvetted sign-up can't send invites in bulk. Counted like the caps above, and like them
+  // kept in memory per instance (accepted risk, ADR-007; QM-72 moves them).
+  const review = await prisma.organization.findUnique({ where: { id: organizationId }, select: { reviewStatus: true } });
+  const unreviewedKey = review?.reviewStatus === "APPROVED" ? null : `auth:invite:unreviewed-clinic:${organizationId}`;
+  if (unreviewedKey && !checkRateLimit(unreviewedKey, UNREVIEWED_INVITES_PER_DAY, 24 * 60 * 60_000).allowed) {
+    refundRateLimit(ownKey);
+    refundRateLimit(sharedKey);
+    return refused(
+      organizationId,
+      "RATE_LIMITED_UNREVIEWED_CLINIC",
+      apiError(
+        429,
+        "RATE_LIMITED",
+        `While your clinic is under review you can invite ${UNREVIEWED_INVITES_PER_DAY} people a day. Try again tomorrow.`,
+      ),
+    );
+  }
 
   let emailed = false;
   try {
@@ -109,6 +129,7 @@ export async function POST(request: Request) {
     if (!emailed) {
       refundRateLimit(ownKey);
       refundRateLimit(sharedKey);
+      if (unreviewedKey) refundRateLimit(unreviewedKey);
     }
   }
 }

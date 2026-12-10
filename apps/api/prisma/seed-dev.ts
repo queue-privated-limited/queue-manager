@@ -74,8 +74,9 @@ async function main() {
   for (const clinic of DEV_CLINICS) {
     const org = await prisma.organization.upsert({
       where: { slug: clinic.slug },
-      update: { name: clinic.name, deletedAt: null },
-      create: { name: clinic.name, slug: clinic.slug },
+      // QM-81: the demo clinics are approved, so visitors on dev can see them.
+      update: { name: clinic.name, deletedAt: null, reviewStatus: "APPROVED" },
+      create: { name: clinic.name, slug: clinic.slug, reviewStatus: "APPROVED", reviewedAt: new Date() },
     });
 
     await signOutUnlessDemoAccount(prisma, devOwnerEmail(clinic), "SERVICE_PROVIDER", demoPassword);

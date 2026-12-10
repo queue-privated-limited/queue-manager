@@ -47,6 +47,9 @@ services:
         sync: false
       - key: EMAIL_FROM # e.g. "Queue Manager <no-reply@yourdomain>", a sender on a domain verified in Resend
         sync: false
+      # Clinic review (QM-81): the founder's address for "a clinic is waiting for review". Unset: none sent.
+      - key: FOUNDER_REVIEW_EMAIL
+        sync: false
       # Error tracking (QM-66): the API's Sentry DSN. Unset means no reports are sent.
       - key: SENTRY_DSN
         sync: false

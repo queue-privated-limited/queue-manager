@@ -63,6 +63,8 @@ describe("/api/v1/auth/me profile (QM-31)", () => {
       phone: "+919876543210",
       organizationId: null,
       organizationName: null,
+      // QM-81: a visitor has no clinic under review, and never gets a reason or note.
+      organizationReviewStatus: null,
     });
   });
 

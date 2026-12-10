@@ -7,6 +7,9 @@ export type LocationAccessResult =
   | { ok: true; location: ServiceLocation }
   | { ok: false; response: NextResponse };
 
+// Accepted risk (QM-81, ADR-007): staff routes answer 403 for another clinic's location and 404
+// for one that doesn't exist, so a signed-in owner can tell ids apart. Visitor paths can't (they
+// answer an unapproved clinic like an unknown id). Fixed separately: QM-130.
 const notFound = (): LocationAccessResult => ({
   ok: false,
   response: apiError(404, "LOCATION_NOT_FOUND", "Service location not found"),

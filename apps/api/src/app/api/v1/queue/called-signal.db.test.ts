@@ -29,7 +29,7 @@ describe.skipIf(!url)("calling a ticket signals the visitor once per call (QM-68
 
   beforeAll(async () => {
     db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
-    await db.organization.create({ data: { id: id("org"), name: "QM-68 Clinic", slug: id("org") } });
+    await db.organization.create({ data: { id: id("org"), name: "QM-68 Clinic", slug: id("org"), reviewStatus: "APPROVED" } });
     await db.user.createMany({
       data: [
         { id: id("owner"), name: "Owner", email: `${id("owner")}@qm68.example`, passwordHash: "x", role: "SERVICE_PROVIDER" },

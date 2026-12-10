@@ -52,6 +52,14 @@ enum NotificationKind {
   CALLED
 }
 
+/// QM-81 (ADR-007): where a clinic stands in the founder's review. Visitors see APPROVED only.
+enum OrganizationReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
 model Organization {
   id        String    @id @default(cuid())
   name      String
@@ -60,9 +68,20 @@ model Organization {
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
+  /// QM-81: new clinics start PENDING (fails closed). Changed only by the founder's script
+  /// (apps/api/scripts/review-clinics.ts), never by an API route.
+  reviewStatus     OrganizationReviewStatus @default(PENDING)
+  reviewedAt       DateTime?
+  /// One of REVIEW_REASON_CODES in @qm/shared, for a rejection or suspension.
+  reviewReasonCode String?
+  /// The founder's note to the owner. Personal data of the owner (DPDP): cleared on account deletion.
+  reviewNote       String?  @db.VarChar(500)
+
   members   ServiceProviderProfile[]
   locations ServiceLocation[]
   operatorAccounts User[] @relation("OperatorAccounts")
+
+  @@index([reviewStatus])
 }
 
 model User {

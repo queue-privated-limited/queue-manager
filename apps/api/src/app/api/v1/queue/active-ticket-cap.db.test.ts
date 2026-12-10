@@ -31,7 +31,7 @@ describe.skipIf(!url)("active ticket cap across clinics (QM-74)", () => {
 
   beforeAll(async () => {
     db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
-    await db.organization.create({ data: { id: id("org"), name: "QM-74 Clinics", slug: id("org") } });
+    await db.organization.create({ data: { id: id("org"), name: "QM-74 Clinics", slug: id("org"), reviewStatus: "APPROVED" } });
     await db.user.createMany({
       data: [
         { id: id("owner"), name: "Owner", email: `${id("owner")}@qm74.example`, passwordHash: "x", role: "SERVICE_PROVIDER" },

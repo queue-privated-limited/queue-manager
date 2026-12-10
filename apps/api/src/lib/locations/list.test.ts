@@ -92,7 +92,22 @@ function row(id: string, name: string, extra: Partial<Row> = {}): Row {
   };
 }
 
-const base: LocationListFilters = { q: [], limit: 20, openOnly: false };
+// The stand-in has no clinics table, so these run as the owner's list; the visitor filter
+// (QM-81) is checked below and against Postgres in clinic-review.db.test.ts.
+const base: LocationListFilters = { q: [], limit: 20, openOnly: false, audience: "owner" };
+
+describe("listLocations audience (QM-81)", () => {
+  it("adds the visitor filter to the query for visitors, and not for the owner's own list", async () => {
+    const findMany = vi.fn(async () => []);
+    const prisma = { serviceLocation: { findMany } } as unknown as Parameters<typeof listLocations>[0];
+    await listLocations(prisma, { ...base, audience: "visitor" }, NOW);
+    await listLocations(prisma, { ...base, audience: "owner", organizationId: "org_1" }, NOW);
+    const [visitor, owner] = findMany.mock.calls.map((call) => (call as unknown as [{ where: Where }])[0].where);
+    expect(visitor).toMatchObject({ deletedAt: null, organization: { deletedAt: null, reviewStatus: "APPROVED" } });
+    expect(owner).toMatchObject({ deletedAt: null, organizationId: "org_1" });
+    expect(owner).not.toHaveProperty("organization");
+  });
+});
 
 async function allPages(rows: Row[], filters: LocationListFilters): Promise<string[][]> {
   const { prisma } = fakePrisma(rows);

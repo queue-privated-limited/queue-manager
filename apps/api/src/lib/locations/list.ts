@@ -2,6 +2,7 @@ import type { LocationListQuery, LocationListResponse } from "@qm/shared";
 import type { Prisma, PrismaClient } from "../../../generated/prisma/client";
 import { getLocationQueueDate } from "../queue/date";
 import { LOCATION_SELECT, toLocationDto } from "../queue/dayClose";
+import { VISITOR_VISIBLE_LOCATION } from "./visibility";
 
 /** The last row of a page: the next page starts strictly after it in (name, id) order. */
 export type LocationCursor = { name: string; id: string };
@@ -62,6 +63,12 @@ async function notClosedToday(prisma: ListClient, now: Date): Promise<Prisma.Ser
 export type LocationListFilters = Pick<LocationListQuery, "q" | "limit" | "openOnly"> & {
   organizationId?: string;
   cursor?: LocationCursor;
+  /**
+   * QM-81: "visitor" lists approved clinics only (`VISITOR_VISIBLE_LOCATION`); "owner" is the
+   * caller's own clinic (`mine=true`), listed whatever its review status. Required, so no caller
+   * gets the wider list by leaving it out.
+   */
+  audience: "visitor" | "owner";
 };
 
 /**
@@ -74,7 +81,7 @@ export async function listLocations(
   filters: LocationListFilters,
   now: Date = new Date(),
 ): Promise<LocationListResponse> {
-  const { q, limit, openOnly, organizationId, cursor } = filters;
+  const { q, limit, openOnly, organizationId, cursor, audience } = filters;
   const conditions: Prisma.ServiceLocationWhereInput[] = q.map((word) => {
     const contains = escapeLike(word);
     return {
@@ -91,7 +98,8 @@ export async function listLocations(
 
   const rows = await prisma.serviceLocation.findMany({
     where: {
-      deletedAt: null,
+      // QM-81: part of the query, so the page limit counts listed rows only.
+      ...(audience === "visitor" ? VISITOR_VISIBLE_LOCATION : { deletedAt: null }),
       ...(openOnly ? { isQueueOpen: true } : {}),
       ...(organizationId ? { organizationId } : {}),
       AND: conditions,
