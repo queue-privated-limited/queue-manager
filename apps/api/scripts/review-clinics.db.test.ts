@@ -289,7 +289,7 @@ describe.skipIf(!url)("review-clinics script (QM-81)", () => {
       expect(await devWorkflow(["list"]).done).toBe(0);
       const output = lines.join("\n");
       expect(lines[0]).toBe(`::add-mask::${new URL(url!).hostname}`);
-      expect(lines[1]).toMatch(/^Database: host=\S+ name=\S+ \(dev workflow\)$/);
+      expect(lines[1]).toBe("Database: the dev database (fingerprint matched)");
       expect(output).not.toContain(url!);
       expect(output).toMatch(new RegExp(`^${id("pending")}  PENDING  \\S+  reviewedAt=\\S+  locations=1$`, "m"));
       expect(output).toContain(`    location=${id("pending_loc")} timezone="Asia/Kolkata"`);

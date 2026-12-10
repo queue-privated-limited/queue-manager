@@ -6,15 +6,16 @@
  *   DATABASE_URL=... npm run review-clinics --workspace=@qm/api -- approve <orgId> [--apply]
  *   DATABASE_URL=... npm run review-clinics --workspace=@qm/api -- reject  <orgId> --reason=<CODE> [--note="..."] [--apply]
  *   DATABASE_URL=... npm run review-clinics --workspace=@qm/api -- suspend <orgId> --reason=<CODE> [--note="..."] [--apply]
+ *   DATABASE_URL=... npm run review-clinics --workspace=@qm/api -- fingerprint   (QM-132: prints only the dev fingerprint)
  *
  * Safety rules:
  * - DATABASE_URL must be given explicitly: no `.env` file is read. Only the founder holds the
  *   production one; agents never run this against production.
  * - Refuses to run under CI (`CI` or `GITHUB_ACTIONS` set), with one exception (QM-132): the
  *   dev-only workflow `.github/workflows/dev-review-clinics.yml`. Under GitHub Actions it runs only
- *   with `REVIEW_TARGET=dev` and a DATABASE_URL whose `<host>/<database name>` has the SHA-256 in
- *   `REVIEW_DEV_DATABASE_SHA256` (the repository variable DEV_DATABASE_SHA256, which the owner sets
- *   apart from the secret). There the workflow dispatch is the confirmation: `--apply` needs
+ *   with `REVIEW_TARGET=dev` and a DATABASE_URL whose host and database, as pg resolves them, have the
+ *   fingerprint in `REVIEW_DEV_DATABASE_SHA256` (the repository variable DEV_DATABASE_SHA256, which
+ *   the owner sets apart from the secret, from `fingerprint`). There the workflow dispatch is the confirmation: `--apply` needs
  *   `--confirm=<orgId>` instead of a typed answer; audit rows say `by: "dev-workflow"`. Actions logs
  *   of this public repository are public, so there it prints no owner-typed text at all: ids,
  *   statuses, reason codes, counts, times and time zones only, and the database host is masked.
@@ -40,6 +41,7 @@ import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline/promises";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { parse as parseConnectionString } from "pg-connection-string";
 import {
   OrganizationReviewStatusSchema,
   REVIEW_NOTE_MAX_LENGTH,
@@ -102,11 +104,13 @@ const USAGE = [
   "  review-clinics approve <orgId> [--apply]",
   "  review-clinics reject <orgId> --reason=<CODE> [--note=<text>] [--apply]",
   "  review-clinics suspend <orgId> --reason=<CODE> [--note=<text>] [--apply]",
+  "  review-clinics fingerprint   (prints only the dev workflow's fingerprint of DATABASE_URL)",
   `Reason codes: ${REVIEW_REASON_CODES.join(", ")}`,
 ].join("\n");
 
 export type ParsedArgs =
   | { command: "list"; status: OrganizationReviewStatus | "ALL"; since: Date }
+  | { command: "fingerprint" }
   | {
       command: Decision;
       orgId: string;
@@ -127,9 +131,13 @@ export function parseArgs(argv: string[], now: Date = new Date()): ParsedArgs | 
     if (match) flags.set(match[1]!, match[2] ?? true);
     else positional.push(arg);
   }
-  const known = new Set(command === "list" ? ["status", "since"] : ["apply", "reason", "note", "confirm"]);
+  const known = new Set(
+    command === "list" ? ["status", "since"] : command === "fingerprint" ? [] : ["apply", "reason", "note", "confirm"],
+  );
   const unknown = [...flags.keys()].find((flag) => !known.has(flag));
   if (unknown) return `Unknown option --${unknown}`;
+
+  if (command === "fingerprint") return positional.length > 0 ? "fingerprint takes no arguments" : { command };
 
   if (command === "list") {
     if (positional.length > 0) return "list takes no clinic id";
@@ -182,14 +190,69 @@ export type Database = {
 };
 
 /**
+ * QM-132: the only query parameters a dev-workflow URL may carry. None of them changes where pg
+ * connects: TLS settings, timeouts, the application name, and Prisma's `schema`. Any other (`host`,
+ * `hostaddr`, `port`, `database`, `dbname`, `user`, `service`, `options`, ...) is refused, because pg
+ * lets the query override the URL: `postgresql://u:p@<dev host>/db?host=<prod host>` connects to
+ * the production host.
+ */
+const DEV_WORKFLOW_QUERY_PARAMS = new Set(["sslmode", "channel_binding", "sslnegotiation", "connect_timeout", "application_name", "schema"]);
+
+const INVALID_URL = "DATABASE_URL is not a postgresql:// URL with a host and a database name.";
+
+/** The URL's query parameter names, or null when it isn't a postgresql:// URL. */
+function queryParams(url: string): string[] | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "postgresql:" && parsed.protocol !== "postgres:") return null;
+    return [...new Set(parsed.searchParams.keys())];
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The host and database pg will connect to for this URL, resolved by the same parser pg uses
+ * (pg-connection-string), so a query `?host=` is reflected. A string is the reason it can't be
+ * used; it never holds the URL. (The parser reads files named by `sslrootcert` and the like.)
+ */
+function resolveTarget(url: string): { host: string; name: string } | string {
+  if (queryParams(url) === null) return INVALID_URL;
+  try {
+    const config = parseConnectionString(url);
+    if (!config.host || !config.database) return INVALID_URL;
+    return { host: config.host, name: config.database };
+  } catch {
+    return INVALID_URL;
+  }
+}
+
+/**
+ * QM-132: the dev fingerprint of a URL, or the reason the dev workflow would refuse it. The query is
+ * checked before pg's parser runs, so a refused parameter never takes effect, not even a file read.
+ */
+function devFingerprint(url: string): { host: string; name: string; fingerprint: string } | string {
+  const params = queryParams(url);
+  if (params === null) return INVALID_URL;
+  if (params.some((param) => !DEV_WORKFLOW_QUERY_PARAMS.has(param))) {
+    return `Refusing: in the dev workflow DATABASE_URL may carry only these query parameters: ${[...DEV_WORKFLOW_QUERY_PARAMS].join(", ")}.`;
+  }
+  const target = resolveTarget(url);
+  if (typeof target === "string") return target;
+  return { ...target, fingerprint: databaseFingerprint(target.host, target.name) };
+}
+
+/**
  * The database's host and name, or the reason the URL can't be used. Never returns the URL or
- * anything from its user or password part.
+ * anything from its user or password part. Host and name are what pg resolves (resolveTarget), and
+ * the script connects with that same URL string.
  *
- * Under CI it refuses, except in the dev workflow (QM-132): GitHub Actions, `REVIEW_TARGET=dev`, and
- * the URL's `<host>/<name>` matching `REVIEW_DEV_DATABASE_SHA256`. The name counts too because dev
- * and production may share one Neon project (Production-Deployment.md, dev setup), and then a
- * host. A hash, not the host itself: repository variables are printed unmasked in the public job
- * log, and the hash says nothing about the database. A refusal never names the database it was given.
+ * Under CI it refuses, except in the dev workflow (QM-132): GitHub Actions, `REVIEW_TARGET=dev`, no
+ * query parameter that could move the connection, and the resolved `<host>/<name>` matching
+ * `REVIEW_DEV_DATABASE_SHA256`. The name counts too because dev and production may share one Neon
+ * project (Production-Deployment.md, dev setup), and then a host. A hash, not the host itself:
+ * repository variables are printed unmasked in the public job log, and the hash doesn't show the
+ * host. A refusal never names the database it was given.
  */
 export function describeDatabase(env: Record<string, string | undefined>): Database | string {
   const underCi = Boolean(env.CI || env.GITHUB_ACTIONS);
@@ -201,30 +264,27 @@ export function describeDatabase(env: Record<string, string | undefined>): Datab
 
   const url = env.DATABASE_URL?.trim();
   if (!url) return "DATABASE_URL is not set. Give it explicitly for this command; no .env file is read.";
-  let host: string;
-  let name: string;
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== "postgresql:" && parsed.protocol !== "postgres:") throw new Error("protocol");
-    name = decodeURIComponent(parsed.pathname.replace(/^\//, ""));
-    host = parsed.hostname;
-    if (!host || !name) throw new Error("incomplete");
-  } catch {
-    return "DATABASE_URL is not a postgresql:// URL with a host and a database name.";
+  if (!devWorkflow) {
+    const target = resolveTarget(url);
+    return typeof target === "string" ? target : { host: target.host, name: target.name, devWorkflow };
   }
-  if (!devWorkflow) return { host, name, devWorkflow };
 
   const expected = env.REVIEW_DEV_DATABASE_SHA256?.trim().toLowerCase();
   if (!expected || !/^[0-9a-f]{64}$/.test(expected)) {
-    return "REVIEW_TARGET=dev needs REVIEW_DEV_DATABASE_SHA256, the SHA-256 of the dev database's <host>/<name> (repository variable DEV_DATABASE_SHA256).";
+    return "REVIEW_TARGET=dev needs REVIEW_DEV_DATABASE_SHA256, the dev database's fingerprint (repository variable DEV_DATABASE_SHA256).";
   }
-  if (databaseFingerprint(host, name) !== expected) {
-    return "Refusing: REVIEW_TARGET=dev, but DATABASE_URL is not the dev database (its <host>/<name> doesn't match REVIEW_DEV_DATABASE_SHA256).";
+  const dev = devFingerprint(url);
+  if (typeof dev === "string") return dev;
+  if (dev.fingerprint !== expected) {
+    return "Refusing: REVIEW_TARGET=dev, but DATABASE_URL is not the dev database (its fingerprint doesn't match REVIEW_DEV_DATABASE_SHA256).";
   }
-  return { host, name, devWorkflow };
+  return { host: dev.host, name: dev.name, devWorkflow };
 }
 
-/** QM-132: the SHA-256 (hex) of `<host>/<name>`, which the dev workflow's variable holds. */
+/**
+ * QM-132: the dev fingerprint, which the dev workflow's variable holds: the SHA-256 (hex) of the host
+ * lowercased, "/", and the database name, both as pg resolves them from the URL.
+ */
 export function databaseFingerprint(host: string, name: string): string {
   return createHash("sha256").update(`${host.toLowerCase()}/${name}`).digest("hex");
 }
@@ -235,7 +295,7 @@ export function databaseFingerprint(host: string, name: string): string {
  * refused there. Returns the reason, or null when the flags are right.
  */
 function checkConfirmation(args: ParsedArgs, database: Database): string | null {
-  if (args.command === "list") return null;
+  if (args.command === "list" || args.command === "fingerprint") return null;
   if (!database.devWorkflow) {
     return args.confirm === null ? null : "--confirm is only for the dev review workflow; type the clinic's id or name back instead.";
   }
@@ -254,6 +314,18 @@ export async function main(argv: string[], io: ScriptIo): Promise<number> {
     io.err(USAGE);
     return 2;
   }
+  // QM-132: the owner computes DEV_DATABASE_SHA256 from their DEV_DATABASE_URL. Prints only the hash;
+  // never connects.
+  if (args.command === "fingerprint") {
+    const url = io.env.DATABASE_URL?.trim();
+    const dev = url ? devFingerprint(url) : "DATABASE_URL is not set.";
+    if (typeof dev === "string") {
+      io.err(dev);
+      return 2;
+    }
+    io.out(dev.fingerprint);
+    return 0;
+  }
   const database = describeDatabase(io.env);
   if (typeof database === "string") {
     io.err(database);
@@ -264,10 +336,16 @@ export async function main(argv: string[], io: ScriptIo): Promise<number> {
     io.err(confirmation);
     return 2;
   }
-  // The dev workflow's log is public: GitHub masks the host from here on (the command isn't shown).
-  if (database.devWorkflow) io.out(`::add-mask::${database.host}`);
-  io.out(`Database: host=${database.host} name=${database.name}${database.devWorkflow ? " (dev workflow)" : ""}`);
+  // The dev workflow's log is public: neither host nor name is printed there, and GitHub masks the
+  // host from here on in case anything else would (the ::add-mask:: command itself isn't shown).
+  if (database.devWorkflow) {
+    io.out(`::add-mask::${database.host}`);
+    io.out("Database: the dev database (fingerprint matched)");
+  } else {
+    io.out(`Database: host=${database.host} name=${database.name}`);
+  }
 
+  // The same string describeDatabase resolved: pg parses it with the same parser.
   const db = (io.connect ?? defaultConnect)(io.env.DATABASE_URL!.trim());
   try {
     if (args.command !== "list") return await decide(db, args, database, io);

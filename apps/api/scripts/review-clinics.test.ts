@@ -98,9 +98,51 @@ describe("review-clinics in the dev workflow (QM-132)", () => {
     // What the owner gets from: printf '%s' 'ep-dev-123.ap-southeast-1.aws.neon.tech/qm_dev' | shasum -a 256
     expect(DEV_SHA).toBe("0e8bd7a034bfe29bc3aabddc2ac8cd9c2f9014d30668caf733862e7480ed1142");
     expect(describeDatabase(devEnv())).toEqual({ host: "ep-dev-123.ap-southeast-1.aws.neon.tech", name: "qm_dev", devWorkflow: true });
-    // Host names are case-insensitive (the URL parser lowercases them); the hash may be upper case.
+    // Node keeps a postgresql: URL's host case as typed; databaseFingerprint lowercases the host, so
+    // an upper-case host still matches. The variable's hash may be upper case too.
     expect(describeDatabase(devEnv({ DATABASE_URL: DEV_URL.replace("ep-dev-123", "EP-DEV-123") }))).toMatchObject({ devWorkflow: true });
     expect(describeDatabase(devEnv({ REVIEW_DEV_DATABASE_SHA256: ` ${DEV_SHA.toUpperCase()}\n` }))).toMatchObject({ devWorkflow: true });
+    // TLS and other parameters that can't move the connection are allowed.
+    expect(describeDatabase(devEnv({ DATABASE_URL: `${DEV_URL}&channel_binding=require&connect_timeout=10&schema=public` }))).toMatchObject({
+      devWorkflow: true,
+    });
+  });
+
+  // Security review of QM-132 (L1): pg lets query parameters override the URL's host and database.
+  it("refuses a dev URL whose query could move the connection, even though its host and path are dev's", () => {
+    for (const query of [
+      "host=ep-prod-999.ap-southeast-1.aws.neon.tech",
+      "hostaddr=10.0.0.9",
+      "database=qm_prod",
+      "dbname=qm_prod",
+      "port=6543",
+      "user=founder",
+      "service=prod",
+      "options=-csearch_path%3Dother",
+      "sslrootcert=%2Fetc%2Fother",
+    ]) {
+      const result = describeDatabase(devEnv({ DATABASE_URL: `${DEV_URL}&${query}` }));
+      expect(result).toMatch(/may carry only these query parameters/);
+      expect(String(result)).not.toContain("s3cr3t");
+      expect(String(result)).not.toContain("ep-prod-999");
+    }
+  });
+
+  it("hashes the host and database pg would really connect to", () => {
+    // Outside the dev workflow such a query isn't refused, and the script reports where pg goes.
+    const moved = describeDatabase({ DATABASE_URL: `${DEV_URL}&host=ep-prod-999.example` });
+    expect(moved).toEqual({ host: "ep-prod-999.example", name: "qm_dev", devWorkflow: false });
+  });
+
+  it("prints only the dev fingerprint of DATABASE_URL for the owner, and never connects", async () => {
+    const run = io({ DATABASE_URL: DEV_URL });
+    expect(await main(["fingerprint"], run.io)).toBe(0);
+    expect(run.lines).toEqual([DEV_SHA]);
+    expect(run.connect).not.toHaveBeenCalled();
+    const refused = io({ DATABASE_URL: `${DEV_URL}&host=elsewhere` });
+    expect(await main(["fingerprint"], refused.io)).toBe(2);
+    expect(refused.lines.join("\n")).not.toContain("s3cr3t");
+    expect(parseArgs(["fingerprint", "x"])).toMatch(/no arguments/);
   });
 
   it("still refuses under CI for anything else, without naming the database it was given", () => {
@@ -155,14 +197,12 @@ describe("review-clinics in the dev workflow (QM-132)", () => {
     }
   });
 
-  it("prints the database's host and name, never the URL or its password", async () => {
+  it("prints neither the database's host nor its name, nor the URL", async () => {
     const run = io(devEnv());
     // The test's connect throws once the checks pass: the line before it is what the log shows.
     await expect(main(["list"], run.io)).rejects.toThrow("must not connect");
-    // GitHub masks the host before it is printed; the ::add-mask:: line itself isn't shown.
-    expect(run.lines).toEqual([
-      "::add-mask::ep-dev-123.ap-southeast-1.aws.neon.tech",
-      "Database: host=ep-dev-123.ap-southeast-1.aws.neon.tech name=qm_dev (dev workflow)",
-    ]);
+    // GitHub masks the host from here on, in case anything else prints it; the ::add-mask:: line
+    // itself isn't shown.
+    expect(run.lines).toEqual(["::add-mask::ep-dev-123.ap-southeast-1.aws.neon.tech", "Database: the dev database (fingerprint matched)"]);
   });
 });
