@@ -24,7 +24,7 @@ Use **Trunk-Based Development (TBD)** with short-lived feature branches:
 ## 2. Sprint Cadence (1–2 Week Sprints)
 
 - **Sprint Length**: 1–2 weeks, around a single Sprint Goal.
-- **WIP Limit**: Keep **4 issues in active implementation** (`In Progress`), never more, until the sprint has no startable work, each on its own branch and git worktree, taken only from the active sprint, never the backlog. Issues that are only waiting go to `On Hold` and don't count. An issue that can't merge yet (it must ship in a later release) is still built now; its PR waits and the issue goes to `On Hold`. Merge each other PR as soon as it is approved and green, one at a time.
+- **WIP Limit**: Keep **4 issues in active implementation** (`In Progress`), never more, until the sprint has no startable work, each on its own branch and git worktree, taken only from the active sprint, never the backlog. Issues that are only waiting go to `On Hold` and don't count. An issue that can't merge yet (for example, it must ship in a later release) is still built now; its branch waits without a PR and the issue goes to `On Hold`. PRs are raised one at a time: only one PR is open, it opens up to date with `main`, and it merges as soon as it is green (AGENTS.md §3.10).
 - **Jira Lifecycle**: `To Do` → **`In Progress` before any branch, code or agent work starts** → (`On Hold` while only waiting, with a comment saying what for, then back to `In Progress`) → `Done` only after merge and verification (see DoD). Defects found during the sprint become their own Bugs under `QM-59` in the active sprint, before their fix starts.
 - **Weekly Ritual (30 mins)**:
   1. Review `QM` Sprint Board (`To Do` → `In Progress` → `Done`, with `On Hold` for waiting issues).
