@@ -95,6 +95,7 @@ describe("deleteAccountData", () => {
         age: null,
         notes: null,
         smsConsent: false,
+        idempotencyKey: null,
         anonymizedAt: now,
       },
     });

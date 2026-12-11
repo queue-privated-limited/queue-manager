@@ -408,6 +408,11 @@ describe("USER Queue API routes", () => {
     expect(allocate.mock.calls[0]?.[1]).toMatchObject({ phoneNumber: "+917878898989" });
   });
 
+  it("scopes the idempotency key to the account (QM-152)", async () => {
+    const { allocate } = await joinWithStoredPhone("+919876543210");
+    expect(allocate.mock.calls[0]?.[1]).toMatchObject({ idempotencyKey: "join:u_1:idem-legacy-1" });
+  });
+
   it("asks the user to update an invalid stored phone instead of using it (QM-33)", async () => {
     const { res, allocate } = await joinWithStoredPhone("abc-defg");
     expect(res.status).toBe(400);

@@ -18,6 +18,7 @@
    - **Notification failure text (QM-151)**: `NotificationLog.errorMessage` holds a fixed code (`NotificationErrorCodeSchema`), never a provider's or an error's text. When a send throws, its message text goes nowhere: the Render server log and Sentry get only the log row's id, channel, kind, the code, the error's class name and a system error code such as `ECONNREFUSED`, none of them personal data. Accepted residual risk: rows written before QM-151 may still hold raw text at rest (and in backups, for their retention period). The API maps them on read, account deletion clears them for the account's entries, and a one-off cleanup of the remaining rows (walk-ins included) is a follow-up.
    - **Provider message id (QM-161)**: `NotificationLog.providerMessageId` (a Twilio message SID or push id) stays on the server. No API response returns it, neither to the visitor nor to staff, and account deletion clears it for the account's entries.
 5. **Database-maintained columns**: `QueueEntry.visitStartedAt` (QM-89) is written only by the trigger `QueueEntry_track_visit_start` (migration `20261211090000_add_visit_started_at`) on every status change, so no code path can skip it. The Prisma schema can't show the trigger; never set the column from the app. Rules and rationale: [ADR-006](ADR-006-Stored-Visit-Start.md).
+6. **Idempotency keys are scoped in the stored value (QM-152)**: `QueueEntry.idempotencyKey` stays one globally unique column, and each route writes a scoped value: a visitor's join `join:<userId>:<key>`, a walk-in `walkin:<staffId>:<key>`. Another account's key is then an unused key, so the join never answers a `409` that reveals it exists. A composite unique on `(userId, idempotencyKey)` was rejected: walk-ins and the entries of deleted accounts have a null `userId`, and PostgreSQL treats nulls as distinct, so walk-in keys would lose their uniqueness (`NULLS NOT DISTINCT` can't be written in the Prisma schema, and would make deletions collide). No migration: keys stored raw before QM-152 stay as written and no new scoped key can equal one an account didn't write itself; a join retried across the deploy can't replay its raw key, and the duplicate guard (`ALREADY_IN_QUEUE`) answers it instead. Account deletion sets the key to null, since it holds the account id.
 
 ---
 
@@ -214,7 +215,7 @@ model QueueEntry {
   age              Int?
   phoneNumber      String
   smsConsent       Boolean           @default(false)
-  idempotencyKey   String?           @unique
+  idempotencyKey   String?           @unique // QM-152: stored scoped, "join:<userId>:<key>" or "walkin:<staffId>:<key>"; cleared on account deletion
 
   tokenNumber      Int
   queueDate        DateTime          @db.Date

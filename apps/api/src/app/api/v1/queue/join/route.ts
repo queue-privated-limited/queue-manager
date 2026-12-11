@@ -56,7 +56,10 @@ export async function POST(request: Request) {
     phoneNumber,
     smsConsent: body.data.smsConsent,
     entryType: "ONLINE",
-    idempotencyKey: body.data.idempotencyKey,
+    // QM-152: scoped to the account, like walk-in keys are to the staff member. The column is
+    // unique across all entries, so a raw key would answer 409 to anyone sending a key another
+    // account already used, revealing that it exists.
+    idempotencyKey: `join:${user.id}:${body.data.idempotencyKey}`,
     actorId: user.id,
     // QM-81: only approved clinics can be joined by visitors.
     visitorJoin: true,

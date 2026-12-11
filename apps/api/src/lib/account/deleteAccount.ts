@@ -56,6 +56,8 @@ export async function deleteAccountData(
       age: null,
       notes: null,
       smsConsent: false,
+      // QM-152: a join's key is "join:<userId>:<key>", so it would keep the deleted account's id.
+      idempotencyKey: null,
       anonymizedAt: now,
     },
   });

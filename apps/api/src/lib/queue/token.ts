@@ -131,6 +131,8 @@ export async function allocateQueueEntry(
         where: { idempotencyKey: input.idempotencyKey },
       });
       if (existingByKey) {
+        // Routes scope keys to the caller (QM-152: "join:<userId>:", "walkin:<staffId>:"), so the
+        // userId check is defense in depth, not how another account's key is told apart.
         // Walk-ins (QM-65): the key must also be for the same patient, or it's a different request.
         const differentWalkIn =
           input.entryType === "WALK_IN" &&
