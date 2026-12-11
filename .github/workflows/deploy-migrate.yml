@@ -22,21 +22,25 @@ name: Migrate & Deploy (dev on merge, production on tag)
 # contract) across a whole release: the previous version keeps serving until the deploy finishes.
 #
 # QM-134: every secret here is an environment secret, read only by jobs that name its environment.
-#   dev                  DEV_DATABASE_URL, DEV_SEED_DEMO_PASSWORD, RENDER_DEV_DEPLOY_HOOK_URL
-#                        (main only, no reviewer: dev deploys stay unattended)
-#   production-release   DATABASE_URL, SEED_DEMO_PASSWORD, RENDER_DEPLOY_HOOK_URL,
-#                        RENDER_WEB_DEPLOY_HOOK_URL (tags v[0-9]* only, no reviewer)
+#   dev                  DEV_DATABASE_URL, DIRECT_DATABASE_URL, DEV_SEED_DEMO_PASSWORD,
+#                        RENDER_DEV_DEPLOY_HOOK_URL (main only, no reviewer: dev deploys stay
+#                        unattended)
+#   production-release   DATABASE_URL, DIRECT_DATABASE_URL, SEED_DEMO_PASSWORD,
+#                        RENDER_DEPLOY_HOOK_URL, RENDER_WEB_DEPLOY_HOOK_URL (tags v[0-9]* only,
+#                        no reviewer)
+# QM-174: DIRECT_DATABASE_URL is the environment's database over Neon's direct (unpooled) host, for
+# `prisma migrate deploy` only; DEV_DATABASE_URL and DATABASE_URL are the pooled URLs, for seeding.
 #   production           PRODUCTION_BRANCH_DEPLOY_KEY (version tags only, required reviewer)
 # production-release has no reviewer of its own. In this workflow the database is first touched by
 # production-migrate, which needs production-branch-check, so for this (honest) workflow the owner's
 # approval still comes before any migration, and a release still asks for approval twice (check
 # and move), as before. Putting these secrets in `production` instead would ask three more times
 # per release and put the deploy key on the runner that runs npm ci.
-# Residual risk: anyone able to create a v* tag can read DATABASE_URL, SEED_DEMO_PASSWORD and the
-# deploy hooks without approval, by tagging a commit whose workflow names production-release. The
-# control is the admin-only tag ruleset ("Tags: admin only", id 29036201: all tags, creation,
-# update and deletion restricted, bypass the admin role only); the owner account, also used by
-# agents, is the only admin. A test checks the mapping
+# Residual risk: anyone able to create a v* tag can read DATABASE_URL, DIRECT_DATABASE_URL,
+# SEED_DEMO_PASSWORD and the deploy hooks without approval, by tagging a commit whose workflow
+# names production-release. The control is the admin-only tag ruleset ("Tags: admin only", id
+# 29036201: all tags, creation, update and deletion restricted, bypass the admin role only); the
+# owner account, also used by agents, is the only admin. A test checks the mapping
 # (apps/api/src/test/workflowSecrets.test.ts); the owner's setup is in Production-Deployment.md.
 on:
   push:
@@ -134,7 +138,22 @@ jobs:
         if: steps.preflight.outputs.skip == 'false'
         run: npm ci
 
-      - name: Migrate and seed the dev database
+      # QM-174: Prisma Migrate takes a session advisory lock, which Neon's transaction-mode pooler can
+      # leak, so the migration alone runs over the direct (unpooled) URL. The seed is ordinary queries
+      # and keeps the pooled URL, as the app does.
+      - name: Check that the dev migration URL is direct, not pooled
+        if: steps.preflight.outputs.skip == 'false'
+        env:
+          DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+        run: bash .github/scripts/check-direct-database-url.sh
+
+      - name: Migrate the dev database
+        if: steps.preflight.outputs.skip == 'false'
+        env:
+          DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+        run: npm run db:deploy --workspace=@qm/api
+
+      - name: Seed the dev database
         if: steps.preflight.outputs.skip == 'false'
         env:
           DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
@@ -142,7 +161,6 @@ jobs:
           # Opt-in for the dev-only clinic data (QM-85). Never set this in the production job.
           SEED_DEV_DATA: "true"
         run: |
-          npm run db:deploy --workspace=@qm/api
           # Dev holds only the Goregaon East clinics, their demo staff and one demo visitor
           # (QM-85). Safe to repeat on any day; it does not run the production demo seed.
           npm run db:seed:dev --workspace=@qm/api
@@ -267,6 +285,12 @@ jobs:
           fi
           echo "Production reports: ${LIVE:-unknown}. Releasing ${GITHUB_REF_NAME} (${GITHUB_SHA})."
 
+      # QM-174: refuse a missing or pooled migration URL before the owner is asked to approve.
+      - name: Check that the production migration URL is direct, not pooled
+        env:
+          DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+        run: bash .github/scripts/check-direct-database-url.sh
+
       - name: Wait until this commit has passed CI
         env:
           GH_TOKEN: ${{ github.token }}
@@ -389,16 +413,23 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # QM-174: the migration alone runs over the direct (unpooled) URL; see the dev job.
+      - name: Check that the production migration URL is direct, not pooled
+        env:
+          DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+        run: bash .github/scripts/check-direct-database-url.sh
+
       - name: Run Prisma migrations against Neon PostgreSQL
+        env:
+          DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+        run: npm run db:deploy --workspace=@qm/api
+
+      - name: Seed the production database (only when asked)
+        if: inputs.seed == true
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           SEED_DEMO_PASSWORD: ${{ secrets.SEED_DEMO_PASSWORD }}
-          SEED: ${{ inputs.seed }}
-        run: |
-          npm run db:deploy --workspace=@qm/api
-          if [ "${SEED}" = "true" ]; then
-            npm run db:seed --workspace=@qm/api
-          fi
+        run: npm run db:seed --workspace=@qm/api
 
   production-branch-move:
     # QM-106: only after the migration, so the head of `production` is always code this database

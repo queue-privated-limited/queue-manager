@@ -16,7 +16,7 @@ import { describe, expect, it } from "vitest";
  * before review. A tripwire, not a proof: GitHub enforces the environments, and review still reads
  * every workflow change.
  */
-const SECRET_ENVIRONMENT: Record<string, string> = {
+const SECRET_ENVIRONMENT: Record<string, string | readonly string[]> = {
   // Tag runs of deploy-migrate.yml: preflight, migrate, deploy. Version tags only, no reviewer.
   DATABASE_URL: "production-release",
   SEED_DEMO_PASSWORD: "production-release",
@@ -39,7 +39,16 @@ const SECRET_ENVIRONMENT: Record<string, string> = {
   // only. The dev one (Developer) builds dev and publishes to dev, from main only.
   EXPO_PRODUCTION_TOKEN: "production-release",
   EXPO_DEV_TOKEN: "dev",
+  // QM-174: each environment's own database over Neon's direct (unpooled) host, for `prisma migrate
+  // deploy` only. The same name in both: GitHub gives a job the copy of the environment it names.
+  DIRECT_DATABASE_URL: ["dev", "production-release"],
 };
+
+/** The environments a secret may be named in. */
+function environmentsOf(secret: string): readonly string[] {
+  const environments = SECRET_ENVIRONMENT[secret];
+  return environments === undefined ? [] : typeof environments === "string" ? [environments] : environments;
+}
 
 /** Secrets that stay repository secrets, and why. */
 const REPOSITORY_SECRETS = new Set([
@@ -138,8 +147,8 @@ describe("workflow secrets are scoped to their environments (QM-134)", () => {
   });
 
   it("names each environment secret only in a job that declares its environment", () => {
-    const misplaced = USES.filter((use) => use.secret in SECRET_ENVIRONMENT && use.environment !== SECRET_ENVIRONMENT[use.secret]).map(
-      (use) => `${use.workflow} job ${use.job ?? "-"} (environment: ${use.environment ?? "none"}) names ${use.secret}, which belongs to ${SECRET_ENVIRONMENT[use.secret]}`,
+    const misplaced = USES.filter((use) => use.secret in SECRET_ENVIRONMENT && !environmentsOf(use.secret).includes(use.environment ?? "")).map(
+      (use) => `${use.workflow} job ${use.job ?? "-"} (environment: ${use.environment ?? "none"}) names ${use.secret}, which belongs to ${environmentsOf(use.secret).join(" or ")}`,
     );
     expect(misplaced).toEqual([]);
   });
@@ -249,6 +258,22 @@ describe("workflow secrets are scoped to their environments (QM-134)", () => {
         expect(line, name).toMatch(/^ {10}DATABASE_URL: \$\{\{ secrets\.DATABASE_URL \}\}$/);
       }
     }
+  });
+
+  it("passes DIRECT_DATABASE_URL only as a step's env, and only to deploy-migrate.yml's migrate jobs (QM-174)", () => {
+    for (const { name, text } of WORKFLOWS) {
+      for (const line of text.split("\n").filter((l) => l.includes("secrets.DIRECT_DATABASE_URL"))) {
+        expect(line, name).toMatch(/^ {10}(?:DIRECT_)?DATABASE_URL: \$\{\{ secrets\.DIRECT_DATABASE_URL \}\}$/);
+      }
+    }
+    const direct = USES.filter((use) => use.secret === "DIRECT_DATABASE_URL");
+    expect(new Set(direct.map((use) => `${use.workflow} ${use.job} ${use.environment}`))).toEqual(
+      new Set([
+        "deploy-migrate.yml dev dev",
+        "deploy-migrate.yml production-preflight production-release",
+        "deploy-migrate.yml production-migrate production-release",
+      ]),
+    );
   });
 
   it("reaches secrets only as secrets.NAME, never every secret at once", () => {
