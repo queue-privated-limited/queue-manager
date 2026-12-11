@@ -191,7 +191,7 @@ function redactSecretValues(text: string): string {
     let valueStart = -1;
     if (isSecretName(word)) {
       let j = i;
-      if (text.charAt(j) === "\\") j++;
+      while (text.charAt(j) === "\\") j++;
       if (j < text.length && QUOTES.includes(text.charAt(j))) j++;
       j = skipSpace(text, j);
       if (text.charAt(j) === ":" || text.charAt(j) === "=") {
@@ -230,10 +230,19 @@ function quotedEnd(text: string, start: number): number {
  */
 function secretValue(text: string, start: number, toEndOfLine: boolean): { end: number; replacement: string } {
   const first = text.charAt(start);
-  if (first === "\\" && start + 1 < text.length && QUOTES.includes(text.charAt(start + 1))) {
-    const close = text.indexOf(first + text.charAt(start + 1), start + 2);
-    if (close === -1) return { end: text.length, replacement: `${text.slice(start, start + 2)}[secret]` };
-    return { end: close + 2, replacement: `${text.slice(start, start + 2)}[secret]${text.slice(start, start + 2)}` };
+  // JSON inside a string, once or more: the value closes at a quote behind the same run of backslashes.
+  let escapes = 0;
+  while (text.charAt(start + escapes) === "\\") escapes++;
+  if (escapes > 0 && start + escapes < text.length && QUOTES.includes(text.charAt(start + escapes))) {
+    const quote = text.charAt(start + escapes);
+    const open = text.slice(start, start + escapes + 1);
+    let run = 0;
+    for (let j = start + escapes + 1; j < text.length; j++) {
+      const c = text.charAt(j);
+      if (c === quote && run === escapes) return { end: j + 1, replacement: `${open}[secret]${open}` };
+      run = c === "\\" ? run + 1 : 0;
+    }
+    return { end: text.length, replacement: `${open}[secret]` };
   }
   if (QUOTES.includes(first)) {
     const end = quotedEnd(text, start);

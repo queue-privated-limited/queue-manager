@@ -122,6 +122,8 @@ describe("redact secrets", () => {
   it("removes values in escaped JSON, other schemes, objects, lists and => maps", () => {
     for (const [text, secrets] of [
       ['{\\"password\\":\\"correct horse\\"}', ["correct horse"]],
+      ['{\\"password\\":\\"ab\\\\\\"cdefgh\\"} tail', ["cdefgh"]], // a quote inside, encoded twice
+      ['{\\\\\\"password\\\\\\":\\\\\\"hunter2\\\\\\"}', ["hunter2"]], // encoded three times
       ["Authorization: ApiKey k3y_shortval1", ["k3y_shortval1"]],
       ["secrets: { db: 'hunter2', nested: { b: 'xq9zz' } } after", ["hunter2", "xq9zz"]],
       ["apiKeys: ['k1short', 'k2short']", ["k1short", "k2short"]],
