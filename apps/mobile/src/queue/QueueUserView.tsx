@@ -391,13 +391,15 @@ export function QueueUserView() {
           />
           {/* Live region on the visible count, so position changes are announced on web too. One item for
               screen readers, "3 people ahead of you", not the bare "3" then the words; the ring above
-              leaves the count out, so it is read once (QM-141). */}
+              leaves the count out, so it is read once (QM-141). Atomic, so on web a change is announced as
+              "2 people ahead of you", not just the changed "2". */}
           <View
             style={styles.aheadRow}
             accessible
             accessibilityLabel={aheadCountLabel(entry.positionAhead)}
             accessibilityLiveRegion="polite"
             aria-live="polite"
+            accessibilityAtomic
           >
             <Numeral size={type.display.s}>{entry.positionAhead}</Numeral>
             <Text style={styles.aheadLabel}>{aheadOfYouText(entry.positionAhead)}</Text>
