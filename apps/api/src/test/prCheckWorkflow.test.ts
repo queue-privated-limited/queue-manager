@@ -34,7 +34,7 @@ function runScript(): string {
 /** Runs the title script as the workflow would, with only these env values. */
 function check(author: string, title: string): number | null {
   return spawnSync("bash", ["-e", "-c", runScript()], {
-    env: { PATH: process.env.PATH ?? "", PR_AUTHOR: author, PR_TITLE: title },
+    env: { NODE_ENV: "test", PATH: process.env.PATH ?? "", PR_AUTHOR: author, PR_TITLE: title },
     encoding: "utf8",
   }).status;
 }
