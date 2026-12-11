@@ -22,6 +22,7 @@ The **Agentic Development Lifecycle (ADLC)** operationalizes our OPC SDLC so a s
    │                         Branch: <type>/QM-<id>-<slug>, own git worktree (max 4 in active implementation)
    │                         Bugs: failing test first; vertical slice + story tests
    │                         Full gate (audit, lint, typecheck, test, build, web build)
+   │                         Changelog entry in changes/QM-<id>.md, never CHANGELOG.md (QM-177)
    │                         superpowers: using-git-worktrees, test-driven-development,
    │                         systematic-debugging, verification-before-completion
    ▼
@@ -43,6 +44,7 @@ The **Agentic Development Lifecycle (ADLC)** operationalizes our OPC SDLC so a s
    ▼
 [7. Release]             ──▶ [ sdlc-devops-release ] (owner says "tag": vX.Y.Z tag -> Migrate & Deploy
                               with production approval, Jira version released, /health commit checked)
+                              The release PR runs scripts/collect-changes.mjs to build CHANGELOG.md
 ```
 
 ---
