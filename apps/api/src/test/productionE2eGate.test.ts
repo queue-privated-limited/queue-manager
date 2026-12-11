@@ -68,54 +68,53 @@ function run(id: number, runStatus: string, conclusion: string | null, headSha =
   return { id, status: runStatus, conclusion, head_sha: headSha, html_url: `https://github.com/o/r/actions/runs/${id}` };
 }
 
+/**
+ * `gh api [-X POST] <path> [-q <jq>] [-f k=v ...]`: logs the call, then answers with the route's
+ * next response (the last one repeats) through real jq. Bash, not node: the wait test makes ~150 calls.
+ */
+const GH_STUB = String.raw`#!/bin/bash
+dir="%{GH_STUB_DIR}"
+echo "$*" >> "%{dir}/calls"
+[ "$1" = api ] || exit 2
+shift
+path="" filter=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -q|--jq) filter="$2"; shift 2 ;;
+    -X|-f|-F) shift 2 ;;
+    *) [ -n "%{path}" ] || path="$1"; shift ;;
+  esac
+done
+re_status='^repos/o/r/commits/([0-9a-f]{40})/statuses([?].*)?$'
+re_compare='^repos/o/r/compare/[0-9a-f]{40}[.][.][.]([^?]+)$'
+if [[ "%{path}" =~ %{re_status} ]]; then key="statuses_%{BASH_REMATCH[1]}"
+elif [[ "%{path}" =~ %{re_compare} ]]; then key="compare_%{BASH_REMATCH[1]}"
+elif [[ "%{path}" == "repos/o/r/actions/workflows/e2e-dev.yml/runs?"* ]]; then key=runs
+elif [ "%{path}" = "repos/o/r/actions/workflows/e2e-dev.yml/dispatches" ]; then key=dispatch
+else echo "unexpected gh call: %{path}" >&2; exit 3; fi
+file="%{dir}/%{key}.json"
+[ -f "%{file}" ] || { echo "no route for %{key}" >&2; exit 1; }
+n=$(cat "%{file}.n" 2>/dev/null || echo 0); n=$((n + 1)); echo "%{n}" > "%{file}.n"
+total=$(wc -l < "%{file}"); [ "%{n}" -le "%{total}" ] || n=%{total}
+body=$(sed -n "%{n}p" "%{file}")
+[ "%{body}" != '"fail"' ] || exit 1
+if [ -z "%{filter}" ]; then echo "%{body}"; else jq -r "%{filter}" <<< "%{body}"; fi
+`.replaceAll("%{", "${");
+
 /** Runs the gate's step script with the stubs; returns its exit, output and every gh call. */
 function gate(routes: Routes): { status: number | null; stdout: string; calls: string[] } {
   const dir = mkdtempSync(join(SCRATCH, "gate-"));
   const bin = join(dir, "bin");
   mkdirSync(bin);
-  writeFileSync(join(dir, "routes.json"), JSON.stringify(routes));
-  // gh api [-X POST] <path> [-q <jq>] [-f k=v ...]: answers from routes.json through real jq.
-  writeFileSync(
-    join(bin, "gh"),
-    `#!/usr/bin/env node
-const { readFileSync, writeFileSync, appendFileSync, existsSync } = require("node:fs");
-const { spawnSync } = require("node:child_process");
-const dir = ${JSON.stringify(dir)};
-const args = process.argv.slice(2);
-appendFileSync(dir + "/calls", args.join(" ") + "\\n");
-if (args[0] !== "api") process.exit(2);
-let path = "", filter = null;
-for (let i = 1; i < args.length; i++) {
-  if (args[i] === "-q" || args[i] === "--jq") filter = args[++i];
-  else if (args[i] === "-X" || args[i] === "-f" || args[i] === "-F") i++;
-  else if (!path) path = args[i];
-}
-let key;
-let m;
-if ((m = /^repos\\/o\\/r\\/commits\\/([0-9a-f]{40})\\/statuses(\\?.*)?$/.exec(path))) key = "statuses:" + m[1];
-else if ((m = /^repos\\/o\\/r\\/compare\\/${TAG}\\.\\.\\.([^?]+)$/.exec(path))) key = "compare:" + m[1];
-else if (/^repos\\/o\\/r\\/actions\\/workflows\\/e2e-dev\\.yml\\/runs\\?/.test(path)) key = "runs";
-else if (path === "repos/o/r/actions/workflows/e2e-dev.yml/dispatches") key = "dispatch";
-else { process.stderr.write("unexpected gh call: " + path + "\\n"); process.exit(3); }
-const routes = JSON.parse(readFileSync(dir + "/routes.json", "utf8"));
-const list = routes[key] || [];
-const countFile = dir + "/" + key.replace(/[^a-z0-9]/gi, "_") + ".n";
-const n = existsSync(countFile) ? Number(readFileSync(countFile, "utf8")) : 0;
-writeFileSync(countFile, String(n + 1));
-if (list.length === 0) { process.stderr.write("no route for " + key + "\\n"); process.exit(1); }
-const body = list[Math.min(n, list.length - 1)];
-if (body === "fail") process.exit(1);
-if (filter === null) { process.stdout.write(JSON.stringify(body) + "\\n"); process.exit(0); }
-const jq = spawnSync("jq", ["-r", filter], { input: JSON.stringify(body), encoding: "utf8" });
-process.stdout.write(jq.stdout);
-process.exit(jq.status ?? 1);
-`,
-    { mode: 0o755 },
-  );
+  // Each route's responses, one JSON document per line, in <dir>/<route with : as _>.json.
+  for (const [route, bodies] of Object.entries(routes)) {
+    writeFileSync(join(dir, `${route.replace(":", "_")}.json`), bodies.map((body) => JSON.stringify(body)).join("\n") + "\n");
+  }
+  writeFileSync(join(bin, "gh"), GH_STUB, { mode: 0o755 });
   // A sleep that only advances bash's SECONDS, so the deadline is reached without waiting.
   const script = `sleep() { SECONDS=$((SECONDS + \${1%s})); }\n${stepScript(STEP)}`;
   const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
-    env: { NODE_ENV: "test", PATH: `${bin}:${process.env.PATH ?? ""}`, GH_TOKEN: "x", REPO, GITHUB_SHA: TAG, GITHUB_REF_NAME: "v1.2.3" },
+    env: { NODE_ENV: "test", PATH: `${bin}:${process.env.PATH ?? ""}`, GH_TOKEN: "x", GH_STUB_DIR: dir, REPO, GITHUB_SHA: TAG, GITHUB_REF_NAME: "v1.2.3" },
     encoding: "utf8",
     timeout: 30_000,
   });
@@ -225,14 +224,14 @@ describe("production e2e gate (QM-180)", () => {
       dispatch: ["fail", {}],
     });
     expect(result.status).toBe(1);
-    expect(result.stdout).toMatch(/::error::No green E2E \(dev\) for v1\.2\.3 \(a{40}\) within 45 minutes; production was not touched\. .*re-run/);
+    expect(result.stdout).toMatch(/::error::No green E2E \(dev\) for v1\.2\.3 \(a{40}\) within 45 minutes; production was not touched\. Re-run the failed jobs/);
     // A failed dispatch is tried again; a successful one is never repeated.
     expect(dispatches(result.calls)).toHaveLength(2);
     // Polls once a minute: about 45 status reads, not thousands.
     const reads = result.calls.filter((call) => call.includes(`/commits/${TAG}/statuses`)).length;
     expect(reads).toBeGreaterThan(40);
     expect(reads).toBeLessThan(50);
-  });
+  }, 30_000); // ~150 stubbed gh calls
 
   it("runs in production-preflight after the dev check, before the approval, with no secret", () => {
     const preflight = job("production-preflight");

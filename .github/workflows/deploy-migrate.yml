@@ -208,7 +208,8 @@ jobs:
   # QM-87: production deploys only from a version tag (a push of vX.Y.Z, or a manual run started
   # from that tag). Merges to main never reach these jobs: each one needs the one before it.
   #
-  #   production-preflight      checks, no secrets used beyond testing that they are set
+  #   production-preflight      checks (CI, dev, E2E (dev)), no secrets used beyond testing that
+  #                             they are set
   #   production-branch-check   the deploy key works and the branch can move forward (key job)
   #   production-migrate        installs dependencies and migrates the database (no key)
   #   production-branch-move    fast-forwards `production` to this commit (key job)
@@ -216,11 +217,12 @@ jobs:
   production-preflight:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 120
     environment: production-release
     permissions:
       contents: read
-      actions: read # QM-110: read CI and Release runs to confirm this commit passed the tests
+      actions: write # QM-110: read CI and Release runs; QM-180: dispatch e2e-dev.yml and read its runs
+      statuses: read # QM-180: read the E2E (dev) commit status
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -370,6 +372,87 @@ jobs:
           done
           echo "::error::Dev was not healthy on ${GITHUB_SHA} within 30 minutes; production was not touched. Check the dev run for this commit, then re-run the failed jobs."
           exit 1
+
+      # QM-180: the release must have passed the dev e2e suite before the owner is asked to approve.
+      # Accepted, in order: the "E2E (dev)" commit status on the tagged commit itself (red there
+      # fails at once: a newer green commit may hold the fix the tag lacks); else a green one on a
+      # newer main commit that contains it (dev often tests only the newest of several merges); else
+      # this step dispatches e2e-dev.yml once and waits for that run. A dispatch can only run from
+      # main and tests what dev serves (main's head contains the tag: checked above), and posts no
+      # status, so its own run's result and commit are read instead. API errors are retried.
+      - name: Require a green E2E (dev) on this release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # "<state> <target url>" of the newest E2E (dev) status on commit $1, or nothing.
+          e2e_status() {
+            gh api "repos/${REPO}/commits/$1/statuses?per_page=100" \
+              -q '[.[] | select(.context == "E2E (dev)")][0] // empty | "\(.state) \(.target_url // "")"' 2>/dev/null || true
+          }
+          # True when commit $1 is the tagged commit or a newer one that contains it.
+          contains_release() {
+            local how
+            how="$(gh api "repos/${REPO}/compare/${GITHUB_SHA}...$1" -q .status 2>/dev/null || true)"
+            [ "${how}" = "ahead" ] || [ "${how}" = "identical" ]
+          }
+          RUNS="repos/${REPO}/actions/workflows/e2e-dev.yml/runs?event=workflow_dispatch&branch=main&per_page=20"
+          FIX="Re-run the failed jobs of this workflow once a green E2E (dev) is on ${GITHUB_SHA} or a newer main commit (Actions > E2E (dev) > Run workflow from main), or fix main and tag the fixed commit."
+          DEADLINE=$((SECONDS + 2700))
+          FIRST=yes
+          DISPATCHED=no
+          LAST=""
+          while :; do
+            OWN="$(e2e_status "${GITHUB_SHA}")"
+            case "${OWN%% *}" in
+              success) echo "E2E (dev) passed on ${GITHUB_SHA}: ${OWN#* }"; exit 0 ;;
+              failure|error)
+                echo "::error::E2E (dev) is ${OWN%% *} on ${GITHUB_SHA} (${OWN#* }); production was not touched. Re-run that e2e run if it failed for a flaky reason, then re-run the failed jobs of this workflow; otherwise fix main and tag the fixed commit."
+                exit 1 ;;
+            esac
+            if [ "${FIRST}" = "yes" ]; then
+              FIRST=no
+              # Newest first, at most 10: the newer commits on main, each of which contains the tag.
+              for SHA in $(gh api "repos/${REPO}/compare/${GITHUB_SHA}...main" -q '.commits | reverse | .[:10][] | .sha' 2>/dev/null || true); do
+                [[ "${SHA}" =~ ^[0-9a-f]{40}$ ]] || continue
+                NEWER="$(e2e_status "${SHA}")"
+                if [ "${NEWER%% *}" = "success" ]; then
+                  echo "::notice::E2E (dev) passed on ${SHA}, a newer commit on main that contains ${GITHUB_SHA}: ${NEWER#* }"
+                  exit 0
+                fi
+              done
+            fi
+            if [ "${DISPATCHED}" = "no" ]; then
+              # Runs created after this id are ours (ids only grow); a failed read is tried next poll.
+              LAST="$(gh api "${RUNS}" -q '.workflow_runs[0].id // 0' 2>/dev/null || true)"
+              if [[ "${LAST}" =~ ^[0-9]+$ ]] && gh api -X POST "repos/${REPO}/actions/workflows/e2e-dev.yml/dispatches" -f ref=main > /dev/null 2>&1; then
+                DISPATCHED=yes
+                echo "No green E2E (dev) on ${GITHUB_SHA} yet: dispatched e2e-dev.yml from main."
+              fi
+            fi
+            if [ "${DISPATCHED}" = "yes" ]; then
+              RUN="$(gh api "${RUNS}" -q "[.workflow_runs[] | select(.id > ${LAST})] | min_by(.id) // empty | \"\(.status) \(.conclusion // \"none\") \(.head_sha) \(.html_url)\"" 2>/dev/null || true)"
+              read -r RUN_STATUS RUN_CONCLUSION RUN_SHA RUN_URL <<< "${RUN:-}" || true
+              if [ "${RUN_STATUS:-}" = "completed" ]; then
+                if [ "${RUN_CONCLUSION}" != "success" ]; then
+                  echo "::error::The e2e run dispatched for ${GITHUB_REF_NAME} (${RUN_URL}) ended ${RUN_CONCLUSION}; production was not touched. ${FIX}"
+                  exit 1
+                fi
+                if ! [[ "${RUN_SHA}" =~ ^[0-9a-f]{40}$ ]] || ! contains_release "${RUN_SHA}"; then
+                  echo "::error::The e2e run dispatched for ${GITHUB_REF_NAME} tested ${RUN_SHA}, which doesn't contain ${GITHUB_SHA} (${RUN_URL}); production was not touched. ${FIX}"
+                  exit 1
+                fi
+                echo "The dispatched e2e run passed on ${RUN_SHA}, which contains ${GITHUB_SHA}: ${RUN_URL}"
+                exit 0
+              fi
+              echo "Waiting for the dispatched e2e run (${RUN_URL:-not started yet}: ${RUN_STATUS:-unknown}) [${SECONDS}s]"
+            fi
+            if [ "${SECONDS}" -ge "${DEADLINE}" ]; then
+              echo "::error::No green E2E (dev) for ${GITHUB_REF_NAME} (${GITHUB_SHA}) within 45 minutes; production was not touched. ${FIX}"
+              exit 1
+            fi
+            sleep 60
+          done
 
   production-branch-check:
     # Still before the database is touched: a missing branch or key stops the release here.
