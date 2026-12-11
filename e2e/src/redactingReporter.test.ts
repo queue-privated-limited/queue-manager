@@ -148,4 +148,26 @@ describe("redacting reporter keeps database URLs out of the report (QM-181)", ()
     reporter.onEnd({} as never);
     expect(scanned(config)).toEqual([]);
   });
+
+  it("redacts errors outside a test and annotation descriptions (QM-181 review)", () => {
+    const error = { message: `worker crashed: ${OTHER_URL}`, cause: { stack: `at ${encodeURIComponent(OTHER_URL)}` } };
+    const reporter = new RedactingReporter();
+    reporter.onError(error as never);
+    expect(scanned(error)).toEqual([]);
+    const result = { steps: [], errors: [], attachments: [], annotations: [{ type: "issue", description: `see ${OTHER_URL}` }] };
+    reporter.onTestEnd({} as never, result as never);
+    expect(scanned(result)).toEqual([]);
+  });
+
+  it("still redacts a URL when a run secret is part of its scheme (QM-181 review)", () => {
+    process.env.E2E_DEV_DATABASE_URL = "postgresql://postgres:Db-p4ss%2Fword@ep-dev-181.example.neon.tech/qm_dev";
+    // Replacing the user first would turn the scheme into "[redacted]ql://", which neither rule matches.
+    expect(redact(`x ${OTHER_URL}`, new RedactingReporter()["secrets"]())).not.toContain("hunter22");
+  });
+
+  it("leaves nothing the scan would match once serialized, across escaped control characters (QM-181 review)", () => {
+    for (const text of ["postgresql://localhost/qm\nadmin@example.com", "postgresql://localhost/qm\tx@y", "postgres://h/d a@b"]) {
+      expect(scanned({ text: redact(text, []) }), JSON.stringify(text)).toEqual([]);
+    }
+  });
 });

@@ -130,6 +130,12 @@ describe("artifact scan (QM-142, QM-143)", () => {
     expect(scanBuffer("a.txt", Buffer.from(`ab ${PASSWORD}`), SECRETS)[0]?.where).toBe("byte 3");
   });
 
+  it("never names a key in a path when the key is any secret (QM-181 review)", () => {
+    const secrets = [...SECRETS, { label: "the dev database user", value: "qm_owner_key" }];
+    const findings = scanBuffer("r.json", Buffer.from(JSON.stringify({ qm_owner_key: { title: `fill ${PASSWORD}` } })), secrets);
+    expect(JSON.stringify(findings)).not.toContain("qm_owner_key");
+  });
+
   it("finds a URL-encoded credentialed database URL (QM-181)", () => {
     expect(labels("a.txt", `?next=${encodeURIComponent("postgresql://user:pw@ep-x.neon.tech/db")}`)).toEqual(["a URL-encoded database URL"]);
   });
