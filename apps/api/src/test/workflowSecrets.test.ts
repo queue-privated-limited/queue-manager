@@ -183,6 +183,16 @@ describe("workflow secrets are scoped to their environments (QM-134)", () => {
     );
   });
 
+  it("publishes a preview or production update only after an approval in the same run attempt (QM-139)", () => {
+    // production-release has no reviewer: re-running only the publish job would reuse an old approval.
+    const text = WORKFLOWS.find((workflow) => workflow.name === "mobile-eas-update.yml")!.text;
+    expect(text).toMatch(/^ {2}approve:\n(?: {4}.*\n)*? {4}environment: production\n/m);
+    expect(text).toMatch(/^ {6}attempt: \$\{\{ steps\.approved\.outputs\.attempt \}\}$/m);
+    expect(text).toMatch(
+      /^ {2}publish-release:\n {4}needs: approve\n {4}if: inputs\.channel != 'dev' && needs\.approve\.outputs\.attempt == format\('\{0\}', github\.run_attempt\)\n/m,
+    );
+  });
+
   it("names no secret in a local action, which can only take one as an input", () => {
     const actionsDir = fileURLToPath(new URL("../../../../.github/actions/", import.meta.url));
     const actions = existsSync(actionsDir)

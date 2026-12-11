@@ -42,16 +42,24 @@ jobs:
     if: inputs.channel != 'dev'
     runs-on: ubuntu-latest
     environment: production
+    outputs:
+      attempt: ${{ steps.approved.outputs.attempt }}
     steps:
       - name: Approved
+        id: approved
         env:
           CHANNEL: ${{ inputs.channel }}
-        run: echo "Approved to publish to ${CHANNEL} from ${GITHUB_REF_NAME}."
+        run: |
+          echo "Approved to publish to ${CHANNEL} from ${GITHUB_REF_NAME}, attempt ${GITHUB_RUN_ATTEMPT}."
+          echo "attempt=${GITHUB_RUN_ATTEMPT}" >> "${GITHUB_OUTPUT}"
 
   # The production Expo token lives in production-release, which admits version tags only (QM-139).
+  # It has no reviewer, so a re-run of this job alone would reuse an earlier attempt's approval and
+  # publish again unapproved. It runs only when approve ran in this same attempt: "Re-run all jobs"
+  # asks for approval again; re-running only this job (or only failed jobs) skips it.
   publish-release:
     needs: approve
-    if: inputs.channel != 'dev'
+    if: inputs.channel != 'dev' && needs.approve.outputs.attempt == format('{0}', github.run_attempt)
     runs-on: ubuntu-latest
     environment: production-release
     steps:
