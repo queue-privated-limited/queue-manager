@@ -352,6 +352,8 @@ describe("what a failed send stores", () => {
       new TypeError("fetch failed", { cause }),
       Object.assign(new Error("x"), { name: `Bearer ${SECRET}`, code: `${SECRET}-not-a-code` }),
       `${SECRET} thrown as a string`,
+      // A thrown value whose every inspection throws must still be logged and reported.
+      new Proxy({}, { getPrototypeOf: () => { throw new Error(SECRET); }, has: () => { throw new Error(SECRET); } }),
     ];
     const captureMessage = vi.mocked(Sentry.captureMessage);
     captureMessage.mockClear();

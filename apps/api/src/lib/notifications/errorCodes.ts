@@ -5,10 +5,10 @@ export function httpErrorCode(status: number): NotificationErrorCode {
   return status >= 400 && status < 500 ? "PROVIDER_REJECTED" : "PROVIDER_UNAVAILABLE";
 }
 
-/** A send that threw: only its kind is kept, never its text (QM-151). */
+/** A send that threw: only its kind is kept, never its text (QM-151). Never throws. */
 export function thrownErrorCode(err: unknown): NotificationErrorCode {
-  const name = err instanceof Error ? err.name : "";
-  return name === "TimeoutError" || name === "AbortError" ? "PROVIDER_TIMEOUT" : "SEND_FAILED";
+  const { errorName } = thrownErrorFacts(err);
+  return errorName === "TimeoutError" || errorName === "AbortError" ? "PROVIDER_TIMEOUT" : "SEND_FAILED";
 }
 
 /** Before QM-151 a provider's HTTP failure was stored as `TWILIO_HTTP_<status>` or `PUSH_HTTP_<status>`. */
