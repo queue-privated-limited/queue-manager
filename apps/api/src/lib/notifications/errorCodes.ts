@@ -26,3 +26,34 @@ export function toNotificationErrorCode(value: string | null | undefined): Notif
   const http = typeof value === "string" ? LEGACY_HTTP.exec(value) : null;
   return http ? httpErrorCode(Number(http[1])) : "SEND_FAILED";
 }
+
+/** What may be reported about a thrown send: fixed-shape facts only, never message text (QM-151). */
+export interface ThrownErrorFacts {
+  /** The error's class name (`TypeError`, `TimeoutError`), or `Unknown` if it isn't a plain word. */
+  errorName: string;
+  /** A system error code (`ECONNREFUSED`, `UND_ERR_CONNECT_TIMEOUT`) from the error or its cause. */
+  systemCode: string | null;
+}
+
+const ERROR_NAME = /^[A-Za-z]{1,40}$/;
+const SYSTEM_CODE = /^[A-Z][A-Z0-9_]{1,39}$/;
+
+/**
+ * The facts the server log and Sentry get about a send that threw. Messages are never read: free
+ * text can quote URLs, credentials or a message body, and no pattern list scrubs it reliably. Only
+ * values of a fixed shape are kept. Never throws, whatever was thrown.
+ */
+export function thrownErrorFacts(err: unknown): ThrownErrorFacts {
+  try {
+    const name = err instanceof Error ? err.name : "";
+    const codeOf = (e: unknown) =>
+      typeof e === "object" && e !== null && "code" in e ? (e as { code: unknown }).code : undefined;
+    const code = codeOf(err) ?? (err instanceof Error ? codeOf(err.cause) : undefined);
+    return {
+      errorName: typeof name === "string" && ERROR_NAME.test(name) ? name : "Unknown",
+      systemCode: typeof code === "string" && SYSTEM_CODE.test(code) ? code : null,
+    };
+  } catch {
+    return { errorName: "Unknown", systemCode: null };
+  }
+}

@@ -1,6 +1,9 @@
+import * as Sentry from "@sentry/nextjs";
 import { describe, expect, it, vi } from "vitest";
 import { dispatchCalledNotification, dispatchTurnApproachingNotifications } from "./dispatcher";
 import type { NotificationProviders } from "./providers";
+
+vi.mock("@sentry/nextjs", () => ({ captureMessage: vi.fn(), captureException: vi.fn() }));
 
 describe("dispatchTurnApproachingNotifications", () => {
   const queueDate = new Date("2026-12-04T00:00:00.000Z");
@@ -328,6 +331,81 @@ describe("what a failed send stores", () => {
     expect(logged).toContainEqual(["SMS", "FAILED", "SEND_FAILED"]);
     expect(logged).toContainEqual(["WHATSAPP", "FAILED", "PROVIDER_TIMEOUT"]);
     expect(JSON.stringify(logCreate.mock.calls)).not.toMatch(/hunter2|example\.net|qmfake|ECONNREFUSED/);
+  });
+
+  // The server log and Sentry get fixed-shape facts only, never an error's text, so no scrubbing
+  // rule can miss a credential: quoted, short, lowercase, at any length or any cut.
+  it("reports a thrown send to the log and Sentry without any of the error's text", async () => {
+    const SECRET = "Zq9Xv7Wp3Lm8";
+    const cause = Object.assign(new Error(`connect ECONNREFUSED 10.0.0.7:443 ${SECRET}`), { code: "ECONNREFUSED" });
+    const messages = [
+      `Authorization: Bearer "${SECRET}"`,
+      `Authorization: Basic '${SECRET}'`,
+      `authorization= token "${SECRET}"`,
+      `Token abcdefghijklmn ${SECRET}`,
+      `${"x ".repeat(2045)}api_key=${SECRET}`,
+      `${"a".repeat(100_000)}${SECRET}`,
+      `call +91 98765 43210 ${SECRET}`,
+    ];
+    const thrown: unknown[] = [
+      ...messages.map((m) => new Error(m)),
+      new TypeError("fetch failed", { cause }),
+      Object.assign(new Error("x"), { name: `Bearer ${SECRET}`, code: `${SECRET}-not-a-code` }),
+      `${SECRET} thrown as a string`,
+    ];
+    const captureMessage = vi.mocked(Sentry.captureMessage);
+    captureMessage.mockClear();
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const logCreate = vi.fn().mockResolvedValue({ id: "log_1" });
+    const prisma = {
+      serviceLocation: {
+        findFirst: vi.fn().mockResolvedValue({ id: "loc_1", name: "OPD Counter 1", notifyThreshold: thrown.length }),
+      },
+      queueEntry: {
+        findMany: vi.fn().mockResolvedValue(
+          thrown.map((_, i) => ({ ...waiting(`qe_${i}`, i + 1), smsConsent: false })),
+        ),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      notificationLog: { create: logCreate },
+      auditLog: { create: vi.fn().mockResolvedValue({ id: "aud_1" }) },
+    } as never;
+    let next = 0;
+    const providers = {
+      sendPush: vi.fn().mockImplementation(() => Promise.reject(thrown[next++])),
+      sendSms: vi.fn(),
+      sendWhatsApp: vi.fn(),
+    } as unknown as NotificationProviders;
+
+    const started = performance.now();
+    let logLines: unknown[][];
+    try {
+      await dispatchTurnApproachingNotifications(prisma, "loc_1", queueDate, providers);
+    } finally {
+      logLines = [...consoleError.mock.calls];
+      consoleError.mockRestore();
+    }
+    expect(performance.now() - started).toBeLessThan(500);
+
+    expect(logLines).toHaveLength(thrown.length);
+    expect(captureMessage).toHaveBeenCalledTimes(thrown.length);
+    const reported = JSON.stringify([logLines, captureMessage.mock.calls, logCreate.mock.calls]);
+    for (const fragment of [SECRET, "Zq9X", "abcdefghijklmn", "98765", "10.0.0.7", "Bearer", "api_key"]) {
+      expect(reported).not.toContain(fragment);
+    }
+    // What is reported: the row, channel, code, error class and the system code from the cause.
+    expect(captureMessage).toHaveBeenCalledWith("Notification send failed", {
+      level: "error",
+      tags: {
+        notification_log_id: "log_1",
+        channel: "PUSH",
+        kind: "APPROACHING",
+        code: "SEND_FAILED",
+        error_name: "TypeError",
+        system_code: "ECONNREFUSED",
+      },
+      fingerprint: ["notification-send", "PUSH", "TypeError"],
+    });
   });
 });
 

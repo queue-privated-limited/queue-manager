@@ -2,9 +2,8 @@ import * as Sentry from "@sentry/nextjs";
 import type { NotificationChannel, PrismaClient } from "../../../generated/prisma/client";
 import { isOrganizationVisibleToVisitors, VISITOR_VISIBLE_LOCATION } from "@/lib/locations/visibility";
 import { publishQueueUpdate } from "@/lib/queue/events";
-import { redact } from "@/lib/observability/sentry";
 import { ACTIVE_QUEUE_STATUSES } from "@/lib/queue/token";
-import { thrownErrorCode, toNotificationErrorCode } from "./errorCodes";
+import { thrownErrorCode, thrownErrorFacts, toNotificationErrorCode, type ThrownErrorFacts } from "./errorCodes";
 import {
   defaultNotificationProviders,
   type NotificationKind,
@@ -248,8 +247,8 @@ function alertChannels(
 /**
  * Sends one channel and records the outcome. A provider that throws is logged as FAILED.
  * The row holds a fixed code only (QM-151): the visitor and staff read it, and an error's text can
- * name hosts, accounts or tokens. That text goes to the server log, redacted, and to Sentry, whose
- * `beforeSend` redacts it the same way.
+ * name hosts, accounts or tokens. A send that threw is reported to the server log and Sentry as
+ * structured facts only (see `reportThrownSend`); its message text goes nowhere.
  */
 async function sendAndLog(
   prisma: PrismaClient,
@@ -258,43 +257,54 @@ async function sendAndLog(
   item: Channel,
 ): Promise<void> {
   let result: ProviderDeliveryResult;
+  let thrown: ThrownErrorFacts | null = null;
   try {
     result = await item.send();
   } catch (err) {
-    console.error(`[notifications] ${item.channel} send failed: ${redact(describeError(err))}`);
-    // One Sentry issue per channel and error kind, so an outage shows as one issue, not hundreds.
-    // Each event still counts against the quota; Sentry's spike protection caps a burst.
-    Sentry.captureException(err, {
-      tags: { channel: item.channel },
-      fingerprint: ["notification-send", item.channel, err instanceof Error ? err.name : typeof err],
-    });
+    thrown = thrownErrorFacts(err);
     result = { ok: false, errorCode: thrownErrorCode(err) };
   }
 
-  await prisma.notificationLog.create({
+  const errorCode = result.ok ? null : toNotificationErrorCode(result.errorCode);
+  const row = await prisma.notificationLog.create({
     data: {
       queueEntryId,
       kind,
       channel: item.channel,
       status: result.ok ? "SENT" : "FAILED",
       providerMessageId: result.providerMessageId ?? null,
-      errorMessage: result.ok ? null : toNotificationErrorCode(result.errorCode),
+      errorMessage: errorCode,
     },
   });
+  if (thrown && errorCode) {
+    reportThrownSend({ notificationLogId: row.id, channel: item.channel, kind, code: errorCode, ...thrown });
+  }
 }
 
 /**
- * An error's name and message, with its `cause`: Node's fetch throws "TypeError: fetch failed" and
- * keeps the reason (ECONNREFUSED, the host) there. Never throws, whatever was thrown.
+ * A send that threw, as fixed-shape fields only: the log row's id, channel, kind, our code, the
+ * error's class name and a system error code. Grouped in Sentry by channel and error class, so an
+ * outage shows as one issue; spike protection caps a burst.
  */
-function describeError(err: unknown): string {
-  try {
-    const one = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
-    const cause = err instanceof Error && err.cause !== undefined ? ` (cause: ${one(err.cause)})` : "";
-    return one(err) + cause;
-  } catch {
-    return "unprintable error";
-  }
+function reportThrownSend(facts: {
+  notificationLogId: string;
+  channel: NotificationChannel;
+  kind: NotificationKind;
+  code: string;
+} & ThrownErrorFacts): void {
+  console.error(`[notifications] send failed ${JSON.stringify(facts)}`);
+  Sentry.captureMessage("Notification send failed", {
+    level: "error",
+    tags: {
+      notification_log_id: facts.notificationLogId,
+      channel: facts.channel,
+      kind: facts.kind,
+      code: facts.code,
+      error_name: facts.errorName,
+      ...(facts.systemCode ? { system_code: facts.systemCode } : {}),
+    },
+    fingerprint: ["notification-send", facts.channel, facts.errorName],
+  });
 }
 
 /** Waits for every task, so one failure can't cut the others short, then rethrows the first. */
