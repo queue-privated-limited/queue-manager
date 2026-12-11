@@ -51,7 +51,7 @@ Before moving a Jira Story to **Done**:
 - [ ] Independent code review completed (`sdlc-code-reviewer`).
 - [ ] Relevant `docs/` updated (API/Schema/PRD) if behavior changed.
 - [ ] Verified on dev after the merge (web via Playwright, Android on a real phone where the change touches the app), with an evidence comment and screenshots attached to the Jira issue; then the issue transitioned to `Done`.
-- [ ] CHANGELOG `[Unreleased]` entry added, and the issue's fix version set to the upcoming release.
+- [ ] Changelog entry added as `changes/QM-<id>.md` (not in `CHANGELOG.md`), and the issue's fix version set to the upcoming release.
 
 ---
 
@@ -65,4 +65,4 @@ Before moving a Jira Story to **Done**:
    - Smoke test of core flows (`register-flow`, `login-flow`, `user`, `operator`, `service-provider`).
    - Git tag created on the owner's "tag": `git tag -a vX.Y.Z -m "Release vX.Y.Z: <summary>"`. The tag run migrates and deploys production after the owner approves the `production` environment (`docs/03-devops/Production-Deployment.md` §3).
    - Jira version `vX.Y.Z` marked released.
-3. **Changelog**: `CHANGELOG.md` (Keep a Changelog), written by hand in each PR under `[Unreleased]` and moved under the version at release.
+3. **Changelog**: `CHANGELOG.md` (Keep a Changelog). Each PR adds its entry as a fragment, `changes/QM-<id>.md` (a section line, a blank line, the entry; `changes/README.md`), so parallel PRs don't conflict (QM-177). The release PR, titled `chore(QM-<id>): prepare release vX.Y.Z ...`, runs `node scripts/collect-changes.mjs vX.Y.Z <YYYY-MM-DD>`, which moves `[Unreleased]` and every fragment under the new version and deletes the fragments. The PR Hygiene `changelog` job fails any other PR that changes `CHANGELOG.md`.
