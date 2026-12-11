@@ -14,7 +14,8 @@ vi.mock("@/lib/queue/events", () => ({ publishQueueUpdate: vi.fn() }));
 /**
  * QM-151 against a real Postgres: a send that throws, or a provider answer with text of its own,
  * is stored as a fixed code, and `GET /queue/:id/notifications` answers only fixed codes to the
- * visitor and to staff, even for a row written before the fix with raw text in it.
+ * visitor and to staff, even for a row written before the fix with raw text in it. QM-161: neither
+ * gets the provider's message id.
  * Runs only when TEST_DATABASE_URL names a migrated test database; CI sets it.
  */
 const url = testDatabaseUrl();
@@ -129,6 +130,8 @@ describe.skipIf(!url)("failed sends answer fixed error codes (QM-151)", () => {
         ]),
       );
       expect(text).not.toMatch(/TWILIO|_HTTP_/);
+      // QM-161: the sent WhatsApp row stores the provider's message id; neither caller gets it.
+      expect(text).not.toMatch(/wa_1|providerMessageId/);
     }
   });
 });
