@@ -16,6 +16,8 @@ import { loadClinicProfile } from "../clinic/clinicProfile";
 import type { ReviewStatus } from "../clinic/reviewBanner";
 import { Button, Numeral, StatusPill, TextField, useRevealInScreen } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
+import { statusPill } from "../ui/statusPill";
+import { tokenRowLabel } from "./ticketLabels";
 import {
   accessLostBannerVisible,
   accessLostMessage,
@@ -784,7 +786,16 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
               // QM-95: the Undo bar sits as a keyed sibling just above the row at its slot.
               ...(undoAt === i ? [undoBar] : []),
               <View key={entry.id} style={[styles.row, i > 0 && styles.rowDivider]}>
-                <View style={styles.rowTop}>
+                {/* One screen-reader item, not the bare token number then each Text (QM-141). */}
+                <View
+                  style={styles.rowTop}
+                  accessible
+                  accessibilityLabel={tokenRowLabel(entry.tokenNumber, [
+                    entry.patientName,
+                    details,
+                    statusPill(entry.status).label,
+                  ])}
+                >
                   <Numeral size={36} style={styles.rowToken}>
                     {entry.tokenNumber}
                   </Numeral>
@@ -879,19 +890,20 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
             {missed.map((m, i) => {
               const placement = bringBackPlacement(m.missedAt);
               const label = placement === "original" ? "Bring back" : "Add to end of line";
+              const note =
+                placement === "original"
+                  ? "Returns to their original place"
+                  : "Missed over 30 minutes ago: gets a new token at the end";
               return (
                 <View key={m.id} style={[styles.row, i > 0 && styles.rowDivider]}>
-                  <View style={styles.rowTop}>
+                  {/* One screen-reader item, not the bare token number then each Text (QM-141). */}
+                  <View style={styles.rowTop} accessible accessibilityLabel={tokenRowLabel(m.tokenNumber, [m.patientName, note])}>
                     <Numeral size={28} style={styles.rowToken}>
                       {m.tokenNumber}
                     </Numeral>
                     <View style={styles.rowText}>
                       <Text style={styles.rowName}>{m.patientName}</Text>
-                      <Text style={styles.rowMeta}>
-                        {placement === "original"
-                          ? "Returns to their original place"
-                          : "Missed over 30 minutes ago: gets a new token at the end"}
-                      </Text>
+                      <Text style={styles.rowMeta}>{note}</Text>
                     </View>
                   </View>
                   {/* Below the name, like the queue rows' actions, so the name keeps the full row width. */}

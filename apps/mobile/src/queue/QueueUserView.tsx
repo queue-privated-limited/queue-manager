@@ -28,7 +28,7 @@ import { createLatestRequestGuard } from "./latestRequest";
 import { eventTouchesClinicList, watchedLocationIds } from "./watchedLocations";
 import { useCalledSignal } from "./useCalledSignal";
 import { BrowserAlertsControl } from "./BrowserAlertsControl";
-import { joinAlertsLabel, leaveQueueLabel, stayInQueueLabel } from "./ticketLabels";
+import { aheadCountLabel, aheadOfYouText, joinAlertsLabel, leaveQueueLabel, stayInQueueLabel } from "./ticketLabels";
 
 const ACTIVE = ["WAITING", "NOTIFIED", "IN_PROGRESS"];
 
@@ -389,12 +389,18 @@ export function QueueUserView() {
               status: entry.status,
             })}
           />
-          {/* Live region on the visible count, so position changes are announced on web too. */}
-          <View style={styles.aheadRow} accessibilityLiveRegion="polite" aria-live="polite">
+          {/* Live region on the visible count, so position changes are announced on web too. One item for
+              screen readers, "3 people ahead of you", not the bare "3" then the words; the ring above
+              leaves the count out, so it is read once (QM-141). */}
+          <View
+            style={styles.aheadRow}
+            accessible
+            accessibilityLabel={aheadCountLabel(entry.positionAhead)}
+            accessibilityLiveRegion="polite"
+            aria-live="polite"
+          >
             <Numeral size={type.display.s}>{entry.positionAhead}</Numeral>
-            <Text style={styles.aheadLabel}>
-              {entry.positionAhead === 1 ? "person ahead of you" : "people ahead of you"}
-            </Text>
+            <Text style={styles.aheadLabel}>{aheadOfYouText(entry.positionAhead)}</Text>
           </View>
           <StatusPill status={entry.status} style={styles.centered} />
           <Text style={styles.muted}>{alertNote(entry.smsConsent)}</Text>

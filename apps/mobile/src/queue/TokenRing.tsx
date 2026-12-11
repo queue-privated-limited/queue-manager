@@ -3,6 +3,7 @@ import { AccessibilityInfo, Animated, Easing, StyleSheet, Text, View } from "rea
 import Svg, { Circle } from "react-native-svg";
 import { Numeral } from "../ui/components";
 import { colors, fonts, type } from "../ui/theme";
+import { tokenRingLabel } from "./ticketLabels";
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
@@ -55,10 +56,8 @@ export function TokenRing({
 
   const dashOffset = animated.interpolate({ inputRange: [0, 1], outputRange: [circumference, 0] });
   const percent = Math.round(progress * 100);
-  const spoken =
-    aheadNow === 0
-      ? `Token ${tokenNumber}. It's your turn or almost your turn.`
-      : `Token ${tokenNumber}. ${aheadNow} ${aheadNow === 1 ? "person" : "people"} ahead of you. ${percent}% of the wait done.`;
+  // Without the count of people ahead: the row below reads it (QM-141).
+  const spoken = tokenRingLabel({ tokenNumber, aheadNow, percent });
 
   return (
     <View
