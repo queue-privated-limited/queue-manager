@@ -15,8 +15,10 @@ name: Review a dev clinic
 #   DEV_DATABASE_SHA256, which the owner sets apart from the secret. A production URL pasted into
 #   DEV_DATABASE_URL by mistake is refused. A hash rather than the host: variables are shown
 #   unmasked in the job log, and the hash doesn't show the host.
-# - Runs only from main (the job's `if`; a dispatch on another branch runs that branch's copy of
-#   this file, so this holds against mistakes, not against someone who can push), one at a time.
+# - Runs only from main, one at a time. The job's `if` alone would hold only against mistakes (a
+#   dispatch on another branch runs that branch's copy of this file); the `dev` environment allows
+#   only main, so once the repository copy of DEV_DATABASE_URL is deleted (QM-134) GitHub gives a
+#   run from any other branch no database URL at all.
 #   Inputs reach the shell only through env and are checked against fixed lists before anything is
 #   installed (no ${{ }} inside run: scripts).
 # - Dry run unless `apply` is ticked. The dispatch is the confirmation: the script gets the clinic id

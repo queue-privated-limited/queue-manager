@@ -60,7 +60,14 @@ interface SecretUse {
   secret: string;
 }
 
-/** Every `secrets.NAME` in a workflow, with the job it is in and that job's environment. */
+/** Lines directly under `jobs:` (two spaces in) that are not a job id: the parser can't place them. */
+const UNRECOGNISED: string[] = [];
+
+/**
+ * Every `secrets.NAME` in a workflow, with the job it is in and that job's environment. Comments
+ * count too: GitHub replaces `${{ secrets.X }}` in a run script before the shell starts, even on a
+ * `#` line. Anything the parser can't read fails closed: the job is unknown or has no environment.
+ */
 function secretUses(workflow: string, text: string): SecretUse[] {
   const uses: SecretUse[] = [];
   const lines = text.split("\n");
@@ -74,8 +81,9 @@ function secretUses(workflow: string, text: string): SecretUse[] {
       const line = lines[i]!;
       if (line.startsWith("#")) continue;
       if (/^\S/.test(line)) break;
-      const header = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(line);
-      if (header) job = header[1]!;
+      const header = /^ {2}(["']?)([A-Za-z0-9_-]+)\1:\s*(#.*)?$/.exec(line);
+      if (header) job = header[2]!;
+      else if (/^ {2}[^\s#]/.test(line) || /^ ?\S/.test(line)) UNRECOGNISED.push(`${workflow}:${i + 1}: ${line}`);
       jobAt[i] = job;
       if (!job) continue;
       const short = /^ {4}environment:\s*(\S.*?)\s*$/.exec(line);
@@ -87,7 +95,6 @@ function secretUses(workflow: string, text: string): SecretUse[] {
     }
   }
   lines.forEach((line, i) => {
-    if (/^\s*#/.test(line)) return;
     for (const match of line.matchAll(/secrets\.([A-Za-z_][A-Za-z0-9_]*)/g)) {
       const job = jobAt[i] ?? null;
       uses.push({ workflow, job, environment: job ? (environments.get(job) ?? null) : null, secret: match[1]! });
@@ -122,9 +129,26 @@ describe("workflow secrets are scoped to their environments (QM-134)", () => {
     expect(misplaced).toEqual([]);
   });
 
-  it("never hands a job every secret at once", () => {
+  it("can place every line under jobs: in a job", () => {
+    expect(UNRECOGNISED).toEqual([]);
+  });
+
+  it("reaches secrets only as secrets.NAME, never every secret at once", () => {
     for (const { name, text } of WORKFLOWS) {
-      expect(text, name).not.toMatch(/secrets:\s*inherit|toJSON\(\s*secrets\s*\)|secrets\[/);
+      expect(text, name).not.toMatch(/secrets:\s*inherit/i);
+      // Expression names are case-insensitive: toJson(secrets), join(secrets.*, ','),
+      // SECRETS.X and secrets['X'] all reach secrets this scan would not see.
+      for (const [, expression] of text.matchAll(/\$\{\{([\s\S]*?)\}\}/g)) {
+        const odd = expression!.replace(/\bsecrets\.[A-Za-z_][A-Za-z0-9_]*\b(?![.[*])/g, "").match(/secrets/i);
+        expect(odd, `${name}: \${{${expression}}}`).toBeNull();
+      }
+    }
+  });
+
+  it("uses no YAML anchors, aliases or merge keys, which could carry a secret into another job", () => {
+    for (const { name, text } of WORKFLOWS) {
+      expect(text, name).not.toMatch(/^\s*<<\s*:/m);
+      expect(text, name).not.toMatch(/(?::|^\s*-)\s+[&*][A-Za-z0-9_-]+(?:\s|$)/m);
     }
   });
 
