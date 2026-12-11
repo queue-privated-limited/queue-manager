@@ -8,15 +8,19 @@
 -- - anything else that isn't NULL or a fixed code becomes SEND_FAILED.
 -- [0-9], not \d, so only ASCII digits match, as \d does in the API's JavaScript pattern.
 --
--- Data only, no schema change, forward-only. Safe to run before the deploy: the running API
--- already writes and reads only codes. Idempotent: rows already holding a code, and NULLs (sent
--- messages), are skipped, so a second run updates nothing.
+-- Data only, no schema change, forward-only. Complete only once the API serving when it runs
+-- already writes codes, that is once QM-151 is in production: an API from before QM-151 still
+-- stores raw text, and a row it writes after this ran keeps that text (mapped on read by QM-151's
+-- code, but at rest). If QM-151 and this ship in the same release, rows written between this
+-- migration and the deploy need a second, identical run. Idempotent: rows already holding a code,
+-- and NULLs (sent messages), are skipped, so running it again updates only rows written since.
 -- (apps/api/src/lib/notifications/errorCodesMigration.db.test.ts runs this file.)
 --
 -- The update takes row locks on "NotificationLog". If a long transaction holds one, fail the
 -- deploy job (it can be re-run) instead of queueing notification writes behind the wait.
--- `prisma migrate deploy` sends this file as one query, which Postgres runs as one transaction,
--- so the setting ends with it.
+-- Prisma currently sends a migration file as one query, which Postgres runs as one implicit
+-- transaction, so the setting ends with it. Were that to change, Postgres would warn and apply
+-- no timeout: slower to fail, nothing else.
 SET LOCAL lock_timeout = '5s';
 
 UPDATE "NotificationLog"
