@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { buildLocationRequest, closeDayMessage, queueDayStatus, reopenedMessage, type LocationForm } from "./clinicForms";
+import {
+  buildLocationRequest,
+  closeDayMessage,
+  queueDayLine,
+  queueDayStatus,
+  reopenedMessage,
+  type LocationForm,
+} from "./clinicForms";
 
 const form = (over: Partial<LocationForm> = {}): LocationForm => ({
   name: " Andheri West OPD ",
@@ -120,6 +127,54 @@ describe("reopenedMessage", () => {
         "Reopened, but not accepting new patients until Accepting patients is turned on.",
       );
     }
+  });
+});
+
+// QM-144: the outcome line is worded from the current location and review status at render time,
+// so a status re-read after Reopen (Refresh, pull-to-refresh) rewords it without a reload.
+describe("queueDayLine", () => {
+  const open = { isQueueOpen: true, closedForToday: false };
+  const reopened = { action: "reopen", state: "open" } as const;
+
+  it("shows the status line when no action has finished here", () => {
+    expect(queueDayLine(open, "APPROVED", null)).toBe("Open. Visitors can join the queue.");
+  });
+
+  it("rewords the Reopen outcome when the review status changes after Reopen", () => {
+    expect(queueDayLine(open, "APPROVED", reopened)).toBe("Reopened. Visitors can join again.");
+    expect(queueDayLine(open, "SUSPENDED", reopened)).toBe(
+      "Reopened, but visitors can't see your clinic, so they can't join.",
+    );
+    expect(queueDayLine(open, "PENDING", reopened)).toBe("Reopened. Visitors can join once your clinic is approved.");
+    expect(queueDayLine(open, "APPROVED", reopened)).toBe("Reopened. Visitors can join again.");
+  });
+
+  it("keeps the switch-first wording after a Reopen while Accepting patients is off (QM-137)", () => {
+    const off = { isQueueOpen: false, closedForToday: false };
+    const reopenedOff = { action: "reopen", state: "notAccepting" } as const;
+    for (const status of ["APPROVED", "SUSPENDED"] as const) {
+      expect(queueDayLine(off, status, reopenedOff)).toBe(
+        "Reopened, but not accepting new patients until Accepting patients is turned on.",
+      );
+    }
+  });
+
+  it("drops the outcome once the location leaves the state the action led to", () => {
+    // The switch was turned on after a Reopen with it off: the plain status line follows the status.
+    expect(queueDayLine(open, "SUSPENDED", { action: "reopen", state: "notAccepting" })).toBe(
+      "Open, but visitors can't see your clinic, so they can't join.",
+    );
+    // Another desk closed the day after this one reopened it.
+    expect(queueDayLine({ isQueueOpen: true, closedForToday: true }, "APPROVED", reopened)).toBe(
+      "Closed for today. Opens again tomorrow.",
+    );
+  });
+
+  it("keeps the Close day outcome while the day stays closed", () => {
+    const closed = { isQueueOpen: true, closedForToday: true };
+    expect(queueDayLine(closed, "SUSPENDED", { action: "close-day", state: "closedForToday", expired: 2 })).toBe(
+      "Closed for today. 2 waiting tickets were expired.",
+    );
   });
 });
 
