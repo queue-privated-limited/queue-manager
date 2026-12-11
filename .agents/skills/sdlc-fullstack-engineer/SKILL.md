@@ -43,4 +43,5 @@ When completing an implementation task, report:
 - Never ship unverified code or claim tests pass without running them after the final edit.
 - If a permission check, branch protection or hook refuses an action (e.g., a force-push), stop and report it; don't route around it.
 - Never bypass RBAC, validation, or migration checks to "move faster."
+- Prisma `startsWith`, `endsWith` and `contains` don't escape LIKE's `%`, `_` or `\`: pass any user-supplied or id input through `escapeLike()` (`apps/api/src/lib/escapeLike.ts`).
 - Hand off undecided schema/API/RBAC design to `sdlc-architect`, missing UI state specs to `sdlc-ux-designer`, and E2E/cross-role regression verification to `sdlc-qa-engineer`.
