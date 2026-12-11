@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -34,17 +34,29 @@ const SECRET_ENVIRONMENT: Record<string, string> = {
   DEV_DATABASE_URL: "dev",
   DEV_SEED_DEMO_PASSWORD: "dev",
   RENDER_DEV_DEPLOY_HOOK_URL: "dev",
+  // QM-139: the Expo robot tokens. The production one (Release Manager) builds the preview and
+  // production profiles and publishes to the preview and production channels, from version tags
+  // only. The dev one (Developer) builds dev and publishes to dev, from main only.
+  EXPO_PRODUCTION_TOKEN: "production-release",
+  EXPO_DEV_TOKEN: "dev",
 };
 
 /** Secrets that stay repository secrets, and why. */
 const REPOSITORY_SECRETS = new Set([
   // The workflow's own token, issued per run; not a stored secret.
   "GITHUB_TOKEN",
-  // Used by dev, preview and production Android builds and updates. It is NOT gated today: as a
-  // repository secret it can publish a production over-the-air update from any branch. Tracked as
-  // its own Bug, QM-139; move it to an environment there and update this list.
-  "EXPO_TOKEN",
 ]);
+
+/**
+ * Repository secrets kept only as the fallback of an environment secret while the owner moves the
+ * value (expand/contract). Each may appear only as `${{ secrets.<primary> || secrets.<fallback> }}`,
+ * so it is read only in a job that names the primary's environment. Once the repository copy is
+ * deleted, remove the entry here and the fallbacks in the workflows.
+ */
+const REPOSITORY_FALLBACKS: Record<string, string[]> = {
+  // QM-139: the single Expo token every EAS job used before the two robot tokens.
+  EXPO_TOKEN: ["EXPO_PRODUCTION_TOKEN", "EXPO_DEV_TOKEN"],
+};
 
 const WORKFLOWS_DIR = fileURLToPath(new URL("../../../../.github/workflows/", import.meta.url));
 const WORKFLOWS = readdirSync(WORKFLOWS_DIR)
@@ -130,7 +142,9 @@ describe("workflow secrets are scoped to their environments (QM-134)", () => {
   });
 
   it("knows every secret a workflow names: environment or repository, decided on purpose", () => {
-    const unknown = USES.filter((use) => !(use.secret in SECRET_ENVIRONMENT) && !REPOSITORY_SECRETS.has(use.secret));
+    const unknown = USES.filter(
+      (use) => !(use.secret in SECRET_ENVIRONMENT) && !REPOSITORY_SECRETS.has(use.secret) && !(use.secret in REPOSITORY_FALLBACKS),
+    );
     expect(unknown).toEqual([]);
   });
 
@@ -139,6 +153,44 @@ describe("workflow secrets are scoped to their environments (QM-134)", () => {
       (use) => `${use.workflow} job ${use.job ?? "-"} (environment: ${use.environment ?? "none"}) names ${use.secret}, which belongs to ${SECRET_ENVIRONMENT[use.secret]}`,
     );
     expect(misplaced).toEqual([]);
+  });
+
+  it("names a repository fallback only right after its environment secret", () => {
+    const misused: string[] = [];
+    for (const { name, text } of WORKFLOWS) {
+      text.split("\n").forEach((line, i) => {
+        for (const [fallback, primaries] of Object.entries(REPOSITORY_FALLBACKS)) {
+          if (!new RegExp(`secrets\\.${fallback}\\b`).test(line)) continue;
+          const allowed = primaries.some((primary) =>
+            new RegExp(`^ +[A-Za-z_-]+: \\$\\{\\{ secrets\\.${primary} \\|\\| secrets\\.${fallback} \\}\\}$`).test(line),
+          );
+          if (!allowed) misused.push(`${name}:${i + 1}: ${line.trim()}`);
+        }
+      });
+    }
+    expect(misused).toEqual([]);
+  });
+
+  it("gives each Expo token only to its own environment's jobs (QM-139)", () => {
+    const expo = USES.filter((use) => use.secret.startsWith("EXPO_") && !(use.secret in REPOSITORY_FALLBACKS));
+    expect(new Set(expo.map((use) => `${use.workflow} ${use.secret} ${use.environment}`))).toEqual(
+      new Set([
+        "mobile-eas.yml EXPO_DEV_TOKEN dev",
+        "mobile-eas.yml EXPO_PRODUCTION_TOKEN production-release",
+        "mobile-eas-update.yml EXPO_DEV_TOKEN dev",
+        "mobile-eas-update.yml EXPO_PRODUCTION_TOKEN production-release",
+      ]),
+    );
+  });
+
+  it("names no secret in a local action, which can only take one as an input", () => {
+    const actionsDir = fileURLToPath(new URL("../../../../.github/actions/", import.meta.url));
+    const actions = existsSync(actionsDir)
+      ? readdirSync(actionsDir, { recursive: true, encoding: "utf8" }).filter((file) => /\.ya?ml$/.test(file))
+      : [];
+    for (const file of actions) {
+      expect(readFileSync(`${actionsDir}${file}`, "utf8"), file).not.toMatch(/secrets\s*[.[]/i);
+    }
   });
 
   it("can place every line under jobs: in a job", () => {
