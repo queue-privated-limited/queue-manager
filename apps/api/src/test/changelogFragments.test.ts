@@ -114,13 +114,13 @@ ${OLD_RELEASE}`);
   });
 
   it("moves [Unreleased] alone when there are no fragments", () => {
-    setup("\n### Added\n- **Only (`QM-5`)**: x.\n", {});
+    setup("\n### Added\n- **Only (`QM-5`)**: x.\n", { ".DS_Store": "binary junk" });
     const result = collect("0.2.0", "2026-12-12");
     expect(result.status).toBe(0);
     expect(changelog()).toBe(
       `${HEADER}## [Unreleased]\n\n## [0.2.0] - 2026-12-12\n\n### Added\n- **Only (\`QM-5\`)**: x.\n\n${OLD_RELEASE}`,
     );
-    expect(remaining()).toEqual(["README.md"]);
+    expect(remaining()).toEqual([".DS_Store", "README.md"]);
   });
 
   it("refuses, changing nothing, when there is nothing to release", () => {

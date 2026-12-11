@@ -50,7 +50,7 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
           files=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)')
-          if ! grep -qx 'CHANGELOG.md' <<<"$files"; then
+          if ! grep -qFx 'CHANGELOG.md' <<<"$files"; then
             echo "CHANGELOG.md unchanged."
             exit 0
           fi

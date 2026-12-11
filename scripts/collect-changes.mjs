@@ -55,7 +55,8 @@ function readFragments(root) {
   const dir = join(root, "changes");
   const fragments = [];
   for (const name of readdirSync(dir)) {
-    if (name === "README.md") continue;
+    // Dotfiles (such as macOS's .DS_Store) are never fragments.
+    if (name === "README.md" || name.startsWith(".")) continue;
     const match = FRAGMENT_NAME.exec(name);
     if (!match) throw new Refusal(`changes/${name}: a fragment is named QM-<number>.md`);
     const lines = readFileSync(join(dir, name), "utf8").replace(/\r\n/g, "\n").split("\n");
