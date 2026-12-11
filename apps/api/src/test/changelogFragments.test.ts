@@ -150,6 +150,10 @@ ${OLD_RELEASE}`);
       ["QM-7.md", "### Fixed\n\n- **Fix (`QM-7`)**: x.\n"],
       ["QM-7.md", "Fixed\n- **Fix (`QM-7`)**: x.\n"],
       ["QM-7.md", "Fixed\n\n"],
+      ["QM-7.md", "Fixed\n\n- no bold title with the key\n"],
+      ["QM-7.md", "Fixed\n\n- **Fix (`QM-7`)**: x.\n## [9.9.9] - 2000-01-01\n"],
+      ["QM-7.md", "Fixed\n\n- **Fix (`QM-7`)**: x.\n\n### Security\n- **Sneaky (`QM-7`)**: y.\n"],
+      ["QM-7.md", "Fixed\n\n- **Fix (`QM-7`)**: x.\nunindented text\n"],
     ] as const) {
       setup("\n### Added\n- **Only (`QM-5`)**: x.\n", { [name]: text });
       const before = changelog();

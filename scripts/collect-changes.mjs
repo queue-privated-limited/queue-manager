@@ -64,7 +64,14 @@ function readFragments(root) {
     }
     if (lines[1] !== "") throw new Refusal(`changes/${name}: the second line must be blank`);
     const entry = trimBlank(lines.slice(2));
-    if (!entry[0]?.startsWith("- ")) throw new Refusal(`changes/${name}: the entry must start with a "- " bullet`);
+    if (!/^- \*\*.+\(`QM-[0-9]+`/.test(entry[0] ?? "")) {
+      throw new Refusal(`changes/${name}: the entry must start with a bullet like "- **Title (\`QM-<id>\`)**: ..."`);
+    }
+    // Only bullets and their indented continuation lines, so a fragment can't add a heading.
+    const stray = entry.find((line) => line.trim() !== "" && !line.startsWith("- ") && !/^\s/.test(line));
+    if (stray !== undefined) {
+      throw new Refusal(`changes/${name}: every line must be a "- " bullet or indented under one: ${stray}`);
+    }
     fragments.push({ name, key: Number(match[1]), section: lines[0], entry });
   }
   return fragments.sort((a, b) => a.key - b.key);

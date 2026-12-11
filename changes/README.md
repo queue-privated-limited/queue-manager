@@ -4,7 +4,7 @@ A PR doesn't edit `CHANGELOG.md`. It adds one file here for its Jira issue, so p
 
 **Name:** `changes/QM-<id>.md`, the issue's key, for example `changes/QM-177.md`. One file per issue; a later PR for the same issue edits that file.
 
-**Content:** the first line is exactly one section name: `Added`, `Changed`, `Removed`, `Fixed` or `Security`. Then a blank line. Then the entry, in `CHANGELOG.md`'s style. Several bullets are fine.
+**Content:** the first line is exactly one section name: `Added`, `Changed`, `Removed`, `Fixed` or `Security`. Then a blank line. Then the entry, in `CHANGELOG.md`'s style: it starts with `- **Title (`QM-<id>`)**: ...`, and every line is a `- ` bullet or indented under one (no headings). Several bullets are fine.
 
 ```markdown
 Fixed
