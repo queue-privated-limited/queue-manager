@@ -177,7 +177,8 @@ describe.skipIf(!url)("listLocations against Postgres (QM-86)", () => {
     expect(open).toEqual(expect.arrayContaining(["open_ist_closed_6th", "open_ny_closed_5th", "open_old_close"].map(id)));
     // QM-179: two queries a page here, and the previous test already pages at size 1. Size 2 puts a
     // boundary at every other row, so some pages end just before left-out rows and must still be
-    // full; 9 leaves a short last page; 100 is more than all.
+    // full, and the 27 open rows leave it a one-row last page; 9 fills exactly three pages with
+    // nothing after; 100 is more than all.
     for (const limit of [2, 9, 100]) {
       const { ids, sizes } = await walk({ ...base, openOnly: true, limit });
       expect(ids, `limit ${limit}`).toEqual(open);
