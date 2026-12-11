@@ -73,7 +73,7 @@ const TRUNCATED = "[truncated]";
  * Each pass is a linear scan, or a pattern whose repeats are all bounded, over text capped at
  * MAX_TEXT_LENGTH, so no input can make it slow:
  * 1. cap the text, dropping a word the cap cuts, since half a secret is still a secret;
- * 2. a URL with credentials keeps only its origin, marked `scheme://[redacted]@host:port`;
+ * 2. a URL holding an @ keeps only what follows its last @, as `scheme://[redacted]@host:port`;
  * 3. the value of a secret-named field (`password=`, `"api_key":"…"`, `Authorization: …`) and the
  *    word after an auth scheme (Bearer, Basic, Token) become [secret];
  * 4. per word: emails become [email], long token-like runs become [secret];
@@ -83,8 +83,8 @@ const TRUNCATED = "[truncated]";
  * `password=two words` keeps `words`; an unlabelled secret under 20 characters, or one with no
  * separator (`password is x`), stays; credentials without `://` (`admin:pw@host`) are left to the
  * email check; a URL whose userinfo holds an unescaped quote, space or angle bracket ends before
- * its @; a URL password of digits then `?` (`admin:12?ab@db`, which reads as a port and a query)
- * is kept, as is a credentialed URL inside another URL's query (`?target=postgres://u:pw@db`); a token-like run starting with `/` is judged per path segment; non-ASCII digits and email
+ * its @; a URL with any @ (an email in its query too) shows the host after its last @, marked
+ * as inferred; a token-like run starting with `/` is judged per path segment; non-ASCII digits and email
  * addresses with non-ASCII characters aren't recognised. Prisma errors keep only their first and
  * last line (prismaSummary) only when thrown as Prisma errors: code that wraps one in a new Error
  * must not copy its message.
@@ -131,19 +131,10 @@ function stripUrlCredentials(text: string): string {
     let end = at + 3;
     while (end < text.length && !URL_END.includes(text.charAt(end)) && !isSpace(text.charAt(end))) end++;
     const rest = text.slice(at + 3, end);
-    // Fail closed: the userinfo ends at the last @ before the query, even past a / or #, since a
-    // password can hold either unescaped. Only a query (`?email=a@b.com`) holds an @ that isn't
-    // userinfo. A path with an @ (`/users/@me`) can cost part of the host, so the host is marked
-    // as inferred: `scheme://[redacted]@host`.
-    const queryStart = rest.indexOf("?");
-    const searchEnd = queryStart === -1 ? rest.length : queryStart;
-    let userinfoEnd = searchEnd > 0 ? rest.lastIndexOf("@", searchEnd - 1) : -1;
-    // A ? in the password: the authority (up to the first / ? or #) reads `user:Pa`, a colon not
-    // followed by a port's digits, so the userinfo runs to the next @ anywhere after it.
-    const authority = rest.slice(0, authorityEnd(rest, 0));
-    if (userinfoEnd === -1 && !authority.startsWith("[") && /:\d*\D/.test(authority)) {
-      userinfoEnd = rest.indexOf("@", authority.length);
-    }
+    // Fail closed: everything up to the last @ in the URL goes, since a password can hold any of
+    // @ / ? # unescaped. An @ that wasn't userinfo (`?email=a@b.com`, `/@scope`) costs the real host,
+    // so the host shown is marked as inferred: `scheme://[redacted]@host`.
+    const userinfoEnd = rest.lastIndexOf("@");
     if (userinfoEnd === -1) {
       out += text.slice(from, end);
     } else {

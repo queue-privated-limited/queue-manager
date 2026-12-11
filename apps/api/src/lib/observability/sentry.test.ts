@@ -173,6 +173,14 @@ describe("redact secrets", () => {
       ["postgres://admin:Pa?ss#word@db.internal:5432/qm", "Pa?ss#word"],
       ["postgres://admin:hunt/er?2@db.example.com/qm", "hunt/er?2"],
       ["postgres://admin:p#ss?word@db", "p#ss?word"],
+      // Second security review of the authority rule: any mix of @ / ? # in a password.
+      ["postgres://admin:/Secretpass?x@db", "/Secretpass?x"],
+      ["postgres://admin:#Secret?x@db", "#Secret?x"],
+      ["postgres://admin:2024/Secret?x@db.example.com/qm", "2024/Secret?x"],
+      ["postgres://admin:12#hunter2?x@db", "12#hunter2?x"],
+      ["postgres://u:p@ssword123?x@db", "p@ssword123?x"],
+      ["postgres://u:p?a@ssword@db", "p?a@ssword"],
+      ["https://proxy.example/x?t=postgres://u:pwQ7zz@db/q", "pwQ7zz"],
     ] as const) {
       expectNoFragment(redact(text), password);
     }
@@ -180,10 +188,11 @@ describe("redact secrets", () => {
     expect(redact("see https://api.example.com/v1/docs#intro now")).toBe("see https://api.example.com/v1/docs#intro now");
   });
 
-  it("leaves a URL with an @ only in its query to the email check", () => {
-    expect(redact("GET https://api.example.com/v1/users?email=rohit@example.com failed")).toBe(
-      "GET https://api.example.com/v1/users?email=[email] failed",
-    );
+  it("fails closed on a URL with an @ in its query, showing an inferred host", () => {
+    const out = redact("GET https://api.example.com/v1/users?email=rohit@example.com failed");
+    expect(out).toBe("GET https://[redacted]@example.com failed");
+    expectNoFragment(out, "rohit");
+    expect(redact("see https://api.example.com/v1/docs?page=2 now")).toBe("see https://api.example.com/v1/docs?page=2 now");
   });
 
   it("removes long token-like runs but keeps identifiers, paths and messages readable", () => {
