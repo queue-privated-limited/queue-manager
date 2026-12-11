@@ -262,7 +262,8 @@ async function sendAndLog(
     result = await item.send();
   } catch (err) {
     console.error(`[notifications] ${item.channel} send failed: ${redact(describeError(err))}`);
-    // One Sentry issue per channel and error kind, so a provider outage doesn't use up the quota.
+    // One Sentry issue per channel and error kind, so an outage shows as one issue, not hundreds.
+    // Each event still counts against the quota; Sentry's spike protection caps a burst.
     Sentry.captureException(err, {
       tags: { channel: item.channel },
       fingerprint: ["notification-send", item.channel, err instanceof Error ? err.name : typeof err],

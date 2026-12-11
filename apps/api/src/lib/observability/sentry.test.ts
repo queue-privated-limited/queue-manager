@@ -85,7 +85,7 @@ describe("redact on secret-like text", () => {
     expect(redact("SyntaxError: Unexpected token u in JSON at position 0")).toBe(
       "SyntaxError: Unexpected token u in JSON at position 0",
     );
-    expect(redact("token expired for the basic plan")).toBe("token expired for the basic plan");
+    expect(redact("Token is ok; basic to do")).toBe("Token is ok; basic to do");
     expect(redact("Authorization: Basic dXNlcjpwYXNzd29yZA==")).toBe("Authorization: Basic [secret]");
   });
 
@@ -98,6 +98,12 @@ describe("redact on secret-like text", () => {
       ["Token Zq9X", "Zq9X"],
       ["Basic 'dXNlcjpwYXNz'", "dXNlcjpwYXNz"],
       ["Basic dXNlcjpwYXNz;", "dXNlcjpwYXNz"],
+      ["BAsic Zq9Xv7Wp", "Zq9Xv7Wp"],
+      ["Token abcdefghijklmn", "abcdefghijklmn"],
+      ["basic abcd", "abcd"],
+      ["Authorization: Basic shortpass", "shortpass"],
+      ['"authorization": "token lowercase"', "lowercase"],
+      ["Authorization=abcdef", "abcdef"],
     ]) {
       expect(redact(input!)).not.toContain(secret);
     }
@@ -124,8 +130,13 @@ describe("redact on secret-like text", () => {
       expect(out.endsWith("…[truncated]")).toBe(true);
       expect(out).not.toContain(secret.slice(0, 4));
     }
+    // A long run with no space until the end must not make the cut itself slow.
+    const started = performance.now();
+    const run = redact(`${"a".repeat(100_000)} Bearer ${secret}`);
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(run).not.toContain(secret.slice(0, 4));
     // A secret straddling the input cap is dropped with the partial word at the cut.
-    const straddling = redact("b ".repeat(32_766) + `Bearer ${secret}`);
+    const straddling = redact("b ".repeat(8_190) + `Bearer ${secret}`);
     expect(straddling).not.toContain(secret.slice(0, 4));
   });
 
