@@ -296,7 +296,8 @@ describe.skipIf(!url)("QueueEntry.visitStartedAt against Postgres (QM-89)", () =
     });
 
     // QM-170: a suite seeding thousands of rows ran past the 5 s interactive transaction limit on a
-    // busy machine. A 1 ms limit makes that expiry certain here, without needing a slow machine.
+    // busy machine. A client whose default limit is 1 ms makes that expiry certain here, without a
+    // slow machine, unless the helper sets its own limit instead of relying on the client's default.
     it("does not depend on finishing within the interactive transaction time limit (QM-170)", async () => {
       const hurried = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }), transactionOptions: { timeout: 1 } });
       try {
