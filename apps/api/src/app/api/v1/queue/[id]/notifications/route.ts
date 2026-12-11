@@ -62,7 +62,8 @@ export async function GET(request: Request, context: RouteContext) {
       channel: true,
       kind: true,
       status: true,
-      providerMessageId: true,
+      // QM-161: never `providerMessageId` (a Twilio SID or push id). No screen reads it, so
+      // neither the visitor nor staff get it (System-Architecture.md section 3).
       errorMessage: true,
       createdAt: true,
     },
@@ -78,7 +79,6 @@ export async function GET(request: Request, context: RouteContext) {
         channel: l.channel,
         kind: l.kind,
         status: l.status,
-        providerMessageId: l.providerMessageId,
         // QM-151: only a fixed code, also for older rows that may hold an error's raw text.
         errorMessage: l.errorMessage === null ? null : toNotificationErrorCode(l.errorMessage),
         createdAt: l.createdAt.toISOString(),

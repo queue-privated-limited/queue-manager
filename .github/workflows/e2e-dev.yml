@@ -7,8 +7,23 @@ name: E2E (dev)
 # - Triggers: a "Migrate & Deploy" run that succeeded for a push to main (tag runs and failed
 #   deploys don't count), or a dispatch from main (`gh workflow run e2e-dev.yml --ref main`). The
 #   `dev` environment gives its secrets to main only, so a dispatch from any other branch gets none
-#   and the job's `if` skips it. Merges that change only the web app don't run "Migrate & Deploy"
-#   (its path filter), so they don't start this either: dispatch it after such a change.
+#   and the job's `if` skips it.
+# - QM-154: "Migrate & Deploy" runs only for the API's paths, so a merge that changes only the web
+#   app (apps/mobile, which Render deploys to dev by itself) or only the suite (e2e/) also starts
+#   this workflow on `push`. Every merge that can change what the suite tests, or the suite, then
+#   runs it once against dev, after dev serves that commit:
+#   * The `changes` job (no secrets, no environment) stops the push run when the push also changed
+#     one of deploy-migrate.yml's push paths: that push runs "Migrate & Deploy", whose success
+#     starts this workflow again (`workflow_run`) once the API serves the commit, so the push run
+#     would be a second run of the same commit. A failed deploy then runs no suite, as before.
+#     `concurrency` alone wouldn't do: it queues both, and a newer queued run cancels a waiting one.
+#   * `concurrency` is on the `e2e` job, not the workflow: a run whose `changes` job stops it, or is
+#     still waiting for the web app, never joins the group, so it can't displace a waiting suite.
+#   * Otherwise it waits (at most 15 minutes, then fails) until the dev web app's /version.json
+#     reports the pushed commit, or a newer one that contains it. render.dev.yaml's web service
+#     builds every commit to main (autoDeployTrigger: commit, no buildFilter), e2e-only ones too,
+#     so the wait applies to every push run; a guard test fails if a buildFilter is added.
+#   * The suite then checks out the pushed commit (`github.sha`), and `report` marks it.
 # - Secrets (QM-134, environment `dev`, named only in this job, each only in the steps that need
 #   it): DEV_SEED_DEMO_PASSWORD signs in to the seeded demo accounts; DEV_DATABASE_URL lets the
 #   clinic sign-up spec confirm its own sign-up (apps/api/scripts/e2e-signup-link.ts) and approve,
@@ -23,32 +38,128 @@ name: E2E (dev)
 #   scan-artifacts finds no password, token or database detail in them. They hold the suite's `E2E`
 #   data and demo data, but a failure screenshot taken at the demo clinic's desk or visitor list may
 #   also show entries other dev users made there (accepted risk; dev holds no real visitors).
-# - The `report` job marks the deployed commit with the status "E2E (dev)". It runs no repository
+# - The `report` job marks the tested commit (deployed or pushed) with the status "E2E (dev)". It runs no repository
 #   code, names no secret and may only write commit statuses.
 on:
   workflow_run:
     workflows: ["Migrate & Deploy (dev on merge, production on tag)"]
     types: [completed]
     branches: [main]
+  # QM-154: merges that change the web app or the suite but not the API (see `changes`).
+  push:
+    branches: [main]
+    paths:
+      - "apps/mobile/**"
+      - "e2e/**"
+      - ".github/workflows/e2e-dev.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# One run at a time against dev; a queued run waits rather than cancelling one mid-way.
-concurrency:
-  group: e2e-dev
-  cancel-in-progress: false
-
 jobs:
+  # QM-154: push runs only. Names no secret and no environment.
+  changes:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      run: ${{ steps.paths.outputs.run }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Skip when the API deploy will run the suite
+        id: paths
+        env:
+          BEFORE: ${{ github.event.before }}
+          PUSHED_SHA: ${{ github.sha }}
+        run: |
+          # Must match the push paths of deploy-migrate.yml (a guard test checks it). A push that
+          # changes any of them runs "Migrate & Deploy", whose success runs this workflow again.
+          DEPLOY_PATHS="apps/api/** packages/shared/** package.json package-lock.json tsconfig.base.json .dockerignore render.yaml render.dev.yaml .github/workflows/deploy-migrate.yml"
+          set -f # the patterns are matched below, never expanded against the checkout
+          if [[ "${BEFORE}" =~ ^[0-9a-f]{40}$ ]] && [[ ! "${BEFORE}" =~ ^0+$ ]] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            CHANGED="$(git diff --name-only "${BEFORE}" "${PUSHED_SHA}")"
+          else
+            # No previous commit to compare with: run the suite (at worst a second run).
+            echo "::warning::Cannot tell what this push changed; running the suite."
+            CHANGED=""
+          fi
+          while IFS= read -r file; do
+            [ -n "${file}" ] || continue
+            for pattern in ${DEPLOY_PATHS}; do
+              # In a case pattern `*` also matches `/`, so `apps/api/**` matches everything below it.
+              # shellcheck disable=SC2254
+              case "${file}" in
+                ${pattern})
+                  echo "${file} is a deploy path: the run after \"Migrate & Deploy\" tests ${PUSHED_SHA}."
+                  echo "run=false" >> "$GITHUB_OUTPUT"
+                  exit 0
+                  ;;
+              esac
+            done
+          done <<< "${CHANGED}"
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for the dev web app to serve the pushed commit
+        if: steps.paths.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSHED_SHA: ${{ github.sha }}
+        run: |
+          # render.dev.yaml's web service builds every commit to main (no buildFilter), so this push
+          # is being built too. Wait at most 15 minutes, then fail.
+          DEADLINE=$((SECONDS + 900))
+          COMPARED=""
+          while :; do
+            WEB="$(curl -fsS --connect-timeout 10 --max-time 30 "https://app.dev.shubham-yadav.in/version.json?t=${SECONDS}" | jq -r '.commit // empty' 2>/dev/null || true)"
+            # The commit comes from the server: keep it only if it is a commit id.
+            [[ "${WEB}" =~ ^[0-9a-f]{40}$ ]] || WEB=""
+            if [ "${WEB}" = "${PUSHED_SHA}" ]; then
+              echo "The dev web app serves ${PUSHED_SHA}."
+              break
+            fi
+            # A newer push may have replaced this build: a commit that contains this one will do.
+            if [ -n "${WEB}" ] && [ "${WEB}" != "${COMPARED}" ]; then
+              STATUS="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${PUSHED_SHA}...${WEB}" --jq .status 2>/dev/null || true)"
+              # A failed call (empty status) is asked again on the next poll.
+              [ -z "${STATUS}" ] || COMPARED="${WEB}"
+              if [ "${STATUS}" = "ahead" ]; then
+                echo "::warning::The dev web app serves ${WEB}, a newer commit that contains ${PUSHED_SHA}. Testing that."
+                break
+              fi
+            fi
+            if [ "${SECONDS}" -ge "${DEADLINE}" ]; then
+              echo "::error::The dev web app did not serve ${PUSHED_SHA} within 15 minutes (it serves ${WEB:-nothing}). Check the queue-manager-web-dev deploy on Render, then re-run."
+              exit 1
+            fi
+            sleep 20
+          done
+
   e2e:
+    needs: changes
+    # `changes` runs for pushes only; !cancelled() lets the other events through its skip.
     if: >-
+      !cancelled() && (
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'push' &&
+       github.ref == 'refs/heads/main' &&
+       needs.changes.result == 'success' &&
+       needs.changes.outputs.run == 'true') ||
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_branch == 'main' &&
-       github.event.workflow_run.head_repository.full_name == github.repository)
+       github.event.workflow_run.head_repository.full_name == github.repository))
+    # One suite at a time against dev; a queued one waits rather than cancelling one mid-way. A
+    # newer queued one cancels a waiting one, whose commit `report` then marks "re-run it".
+    concurrency:
+      group: e2e-dev
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # QM-134: holds DEV_SEED_DEMO_PASSWORD and DEV_DATABASE_URL; main only, no reviewer.
@@ -57,7 +168,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          # The deployed commit for a deploy run; main's head for a dispatch.
+          # The deployed commit for a deploy run; the pushed commit for a push; main's head for a dispatch.
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
 
@@ -78,6 +189,8 @@ jobs:
         env:
           DEPLOYED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
+          # DEPLOYED_SHA is empty for a push and a dispatch: a push run reaches here only once
+          # `changes` saw the web app serve its commit, and it changed no API path.
           # The free dev API may be asleep (30-60 s to wake). The web app deploys on its own, so wait
           # (up to 10 minutes) for both to serve the deployed commit, then test what dev serves.
           DEADLINE=$((SECONDS + 600))
@@ -157,25 +270,37 @@ jobs:
           if-no-files-found: ignore
 
   report:
-    needs: e2e
-    if: always() && github.event_name == 'workflow_run' && needs.e2e.result != 'skipped'
+    needs: [changes, e2e]
+    # Also for a push whose wait for the web app failed or was cancelled (`e2e` then skips).
+    if: >-
+      always() && (github.event_name == 'workflow_run' || github.event_name == 'push') &&
+      (needs.e2e.result != 'skipped' ||
+       (github.event_name == 'push' && (needs.changes.result == 'failure' || needs.changes.result == 'cancelled')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       statuses: write
     steps:
-      - name: Mark the deployed commit
+      - name: Mark the tested commit
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.event.workflow_run.head_sha }}
+          # The deployed commit for a deploy run, the pushed commit for a push.
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           RESULT: ${{ needs.e2e.result }}
+          CHANGES: ${{ needs.changes.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if ! [[ "${SHA}" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::No deployed commit to mark."
             exit 1
           fi
+          if [ "${RESULT}" = "skipped" ] && [ "${CHANGES}" = "failure" ]; then
+            RESULT=web-wait
+          elif [ "${RESULT}" = "skipped" ]; then
+            RESULT=cancelled
+          fi
           case "${RESULT}" in
+            web-wait) STATE=failure; DESCRIPTION="Dev's web app didn't serve this commit in 15 minutes, or the run failed before the suite" ;;
             success) STATE=success; DESCRIPTION="The web e2e suite passed on dev" ;;
             cancelled) STATE=error; DESCRIPTION="The web e2e run was cancelled; re-run it" ;;
             *) STATE=failure; DESCRIPTION="The web e2e suite failed on dev; open the run" ;;
