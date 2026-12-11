@@ -80,8 +80,16 @@ async function countLiveActiveTickets(tx: Prisma.TransactionClient, userId: stri
  * account, so that account's joins run one at a time whichever clinics they are for, and the
  * active-ticket cap (QM-74) is counted only after any other join of theirs has committed or rolled
  * back. Under READ COMMITTED each statement sees everything committed before it started, so the
- * count taken after the lock is current. The account lock is always taken before the clinic's row
- * lock and nothing else takes it, so the two can't deadlock.
+ * count taken after the lock is current.
+ *
+ * A request with an idempotency key then takes a transaction-scoped advisory lock on that key
+ * (QM-173), so requests with one key run one at a time even when they are for different clinics
+ * and so lock different clinic rows. The second one's key lookup then sees the first one's entry
+ * and replays it or answers IDEMPOTENCY_KEY_CONFLICT, instead of both missing and the second
+ * insert failing on the key's unique index.
+ *
+ * Lock order is always account, then key, then the clinic's row, and nothing else takes the two
+ * advisory locks, so they can't deadlock.
  */
 export async function allocateQueueEntry(
   prisma: PrismaClient,
@@ -90,6 +98,9 @@ export async function allocateQueueEntry(
   return prisma.$transaction(async (tx) => {
     if (input.userId) {
       await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${`active-tickets:${input.userId}`}))`;
+    }
+    if (input.idempotencyKey) {
+      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${`idem:${input.idempotencyKey}`}))`;
     }
 
     // Lock the location row to serialize concurrent tokenNumber allocations. QM-81: the clinic's
