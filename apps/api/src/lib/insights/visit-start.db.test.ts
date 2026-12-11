@@ -294,6 +294,25 @@ describe.skipIf(!url)("QueueEntry.visitStartedAt against Postgres (QM-89)", () =
         });
       }
     });
+
+    // QM-170: a suite seeding thousands of rows ran past the 5 s interactive transaction limit on a
+    // busy machine. A 1 ms limit makes that expiry certain here, without needing a slow machine.
+    it("does not depend on finishing within the interactive transaction time limit (QM-170)", async () => {
+      const hurried = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }), transactionOptions: { timeout: 1 } });
+      try {
+        await addEntry("slow", "COMPLETED", { completedAt: at(25) });
+        await db.auditLog.create({
+          data: { action: "QUEUE_CALLED_NEXT", entityType: "QueueEntry", entityId: id("slow"), metadata: { from: "WAITING", to: "IN_PROGRESS" }, createdAt: at(10) },
+        });
+
+        await backfillVisitStarts(hurried, id("slow"));
+
+        const row = await db.queueEntry.findUniqueOrThrow({ where: { id: id("slow") }, select: { visitStartedAt: true } });
+        expect(row.visitStartedAt).toEqual(at(10));
+      } finally {
+        await hurried.$disconnect();
+      }
+    });
   });
 });
 
