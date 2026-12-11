@@ -105,6 +105,9 @@ function pathStep(files: string[], before?: string): { status: number | null; ou
   return { status: run.status, output: readFileSync(output, "utf8"), stdout: run.stdout };
 }
 
+/** A wait that reaches its cap polls about 40 times, each a few stubbed processes: allow for a loaded runner. */
+const WAIT_TIMEOUT = 60_000;
+
 interface Stubs {
   /** What the dev API's /health reports, one commit per poll; the last repeats. "" = no answer. */
   api?: string[];
@@ -266,7 +269,7 @@ describe("dev e2e workflow (QM-154)", () => {
     expect(WORKFLOW).toMatch(/^ {2}changes:\n {4}if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'\n {4}runs-on: ubuntu-latest\n {4}timeout-minutes: 20\n/m);
   });
 
-  it("accepts the pushed commit, or a newer one containing it, and asks again after a failed compare", () => {
+  it("accepts the pushed commit, or a newer one containing it, and asks again after a failed compare", { timeout: WAIT_TIMEOUT }, () => {
     const pushed = "1".repeat(40);
     const newer = "2".repeat(40);
     expect(waitStep(pushed, [pushed], {}).stdout).toContain(`The dev web app serves ${pushed}.`);
@@ -445,7 +448,7 @@ describe("dev e2e workflow after a superseded or overtaken deploy (QM-171)", () 
     expect(retried.output).toContain("covered=true\n");
   });
 
-  it("keeps waiting, up to its cap, while dev serves an older or unrelated commit, then tests what it serves", () => {
+  it("keeps waiting, up to its cap, while dev serves an older or unrelated commit, then tests what it serves", { timeout: WAIT_TIMEOUT }, () => {
     for (const [served, status] of [
       [OLDER, "behind"],
       [UNRELATED, "diverged"],
@@ -458,7 +461,7 @@ describe("dev e2e workflow after a superseded or overtaken deploy (QM-171)", () 
     }
   });
 
-  it("fails when dev doesn't answer within 10 minutes", () => {
+  it("fails when dev doesn't answer within 10 minutes", { timeout: WAIT_TIMEOUT }, () => {
     const run = waitForDev(DEPLOYED, { api: [""], web: [DEPLOYED] });
     expect(run.status).toBe(1);
     expect(run.apiPolls).toBeGreaterThanOrEqual(40);
