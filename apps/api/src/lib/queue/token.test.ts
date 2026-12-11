@@ -360,17 +360,18 @@ describe("active ticket cap across clinics (QM-74)", () => {
     const locks = (calls: unknown[][]) =>
       calls.map(([sql, param]) => {
         const text = (sql as TemplateStringsArray).join("?");
-        if (text.includes("pg_advisory_xact_lock")) return param;
+        if (text.includes("pg_advisory_xact_lock(hashtext(")) return param;
+        if (text.includes("pg_advisory_xact_lock(173, hashtext(")) return `key ${String(param)}`;
         return text.includes('FROM "ServiceLocation"') && text.includes("FOR UPDATE") ? "clinic row" : text;
       });
 
     const join = createMockPrisma({ lockedLocations: openClinic });
     await onlineJoin(join.prisma, { idempotencyKey: "join:user-1:k" });
-    expect(locks(join.tx.$queryRaw.mock.calls)).toEqual(["active-tickets:user-1", "idem:join:user-1:k", "clinic row"]);
+    expect(locks(join.tx.$queryRaw.mock.calls)).toEqual(["active-tickets:user-1", "key join:user-1:k", "clinic row"]);
 
     const walkIn = createMockPrisma({ lockedLocations: openClinic });
     await onlineJoin(walkIn.prisma, { userId: null, entryType: "WALK_IN", idempotencyKey: "walkin:staff-1:k" });
-    expect(locks(walkIn.tx.$queryRaw.mock.calls)).toEqual(["idem:walkin:staff-1:k", "clinic row"]);
+    expect(locks(walkIn.tx.$queryRaw.mock.calls)).toEqual(["key walkin:staff-1:k", "clinic row"]);
   });
 
   it("leaves desk walk-ins alone: no account, no lock, no cap", async () => {

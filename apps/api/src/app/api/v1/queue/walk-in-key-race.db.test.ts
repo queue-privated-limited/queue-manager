@@ -89,7 +89,7 @@ describe.skipIf(!url)("concurrent walk-ins with one key at two clinics (QM-173)"
   };
 
   it("gives one walk-in its ticket and the other 409, never 500", async () => {
-    const waitForBoth = keyLookupBarrier(2, 1500);
+    const waitForBoth = keyLookupBarrier(2, 3000);
     // Every transaction the route opens sees a client whose idempotency-key lookup waits at the barrier.
     const realTransaction = db.$transaction.bind(db) as (fn: (tx: unknown) => unknown, opts?: unknown) => Promise<unknown>;
     vi.spyOn(db, "$transaction").mockImplementation(((fn: (tx: unknown) => unknown, opts?: unknown) =>

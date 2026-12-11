@@ -88,8 +88,14 @@ async function countLiveActiveTickets(tx: Prisma.TransactionClient, userId: stri
  * and replays it or answers IDEMPOTENCY_KEY_CONFLICT, instead of both missing and the second
  * insert failing on the key's unique index.
  *
- * Lock order is always account, then key, then the clinic's row, and nothing else takes the two
- * advisory locks, so they can't deadlock.
+ * The key lock uses the two-key form, `pg_advisory_xact_lock(173, hashtext(key))`: Postgres keeps
+ * two-key locks apart from the one-key locks (`active-tickets:`, `pending-signup:`), so no key,
+ * however it is chosen, can hash onto an account's or a sign-up's lock. It is taken for joins too,
+ * where the account lock already orders one account's keys, so every caller gets the same guard.
+ *
+ * Lock order is always account, then key, then the clinic's row. A transaction takes at most one
+ * of each, and nothing else takes these advisory locks, so they can't deadlock. Two different keys
+ * with one 32-bit hash only wait for each other.
  */
 export async function allocateQueueEntry(
   prisma: PrismaClient,
@@ -100,7 +106,7 @@ export async function allocateQueueEntry(
       await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${`active-tickets:${input.userId}`}))`;
     }
     if (input.idempotencyKey) {
-      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${`idem:${input.idempotencyKey}`}))`;
+      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(173, hashtext(${input.idempotencyKey}))`;
     }
 
     // Lock the location row to serialize concurrent tokenNumber allocations. QM-81: the clinic's
