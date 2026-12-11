@@ -161,7 +161,7 @@ describe("deskRefusalMessage", () => {
   it("shows nothing of its own once the check confirms the location is gone", async () => {
     // The check itself puts up the access-lost line, the one the stream shows.
     expect(await deskRefusalMessage(404, notFound, () => "stop")).toBeNull();
-    expect(await deskRefusalMessage(403, { code: "FORBIDDEN", message: "Forbidden" }, async () => "stop")).toBeNull();
+    expect(await deskRefusalMessage(403, { code: "FORBIDDEN", message: "Forbidden" }, async () => "stop" as const)).toBeNull();
   });
 
   // QM-130: the status route answers an entry at a location the caller can't manage like an unknown entry.

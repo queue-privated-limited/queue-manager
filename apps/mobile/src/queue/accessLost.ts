@@ -77,6 +77,22 @@ export function accessLostCheck(
   return screenChecks ? () => current()?.() ?? "retry" : undefined;
 }
 
+/**
+ * What a desk action (Call next, a walk-in, a status change, Close day, Reopen) shows when the API
+ * refuses it (QM-149). Since QM-130 a location the operator lost answers like an unknown one, and
+ * the status route answers its entries as `404 ENTRY_NOT_FOUND`. Such a refusal runs the same check
+ * as the live stream: once that confirms the loss, it puts up the access-lost line and the action
+ * shows nothing of its own (null). Otherwise, or for any other refusal, the API's message.
+ */
+export async function deskRefusalMessage(
+  status: number,
+  error: { code: string | null; message: string },
+  check: (() => AccessLostOutcome | Promise<AccessLostOutcome>) | undefined,
+): Promise<string | null> {
+  const mayBeLost = isRevocation(status, error.code) || (status === 404 && error.code === "ENTRY_NOT_FOUND");
+  return mayBeLost && (await askAccessLost(check)) === "stop" ? null : error.message;
+}
+
 export function accessLostMessage(locationName: string | undefined): string {
   return `You no longer have access to ${locationName ?? "this location"}. Ask your provider if this is a mistake.`;
 }

@@ -173,7 +173,7 @@ Invite pending. They have not set a password yet.
 - A row whose invite is pending offers **Send new link**, which makes the earlier link stop working. A row with no working link (expired, or the email could not be sent) reads "No working invite link. Send a new one."; an unsent email is also reported in amber when it happens.
 - An email that belongs to a visitor, a clinic owner or another clinic's operator is refused with a message that says to use a different address.
 - **Remove** asks first: "Remove Meera from Rao Clinic OPD? They are signed out on every device and can no longer see or run this queue. You can invite them again later." Inviting them again restores access with the password they already have. Removing someone who never set a password deletes the unused account.
-- A removed operator with the desk open sees "You no longer have access to Rao Clinic OPD. Ask your provider if this is a mistake." and the desk stops reconnecting.
+- A removed operator with the desk open sees "You no longer have access to Rao Clinic OPD. Ask your provider if this is a mistake." and the desk stops reconnecting. The same line shows if they tap Call next, Issue token, a status button, Close day or Reopen before the stream notices (QM-149), instead of "Service location not found".
 
 ## 7. Finding a Clinic (`QM-86`)
 
