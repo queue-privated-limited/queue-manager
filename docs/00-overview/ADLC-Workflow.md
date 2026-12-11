@@ -36,6 +36,7 @@ The **Agentic Development Lifecycle (ADLC)** operationalizes our OPC SDLC so a s
    │                         and marks the deployed commit "E2E (dev)"; red = a regression to fix
    │                         first. Checks by hand cover what it doesn't (e2e/README.md)
    │                         Defects found -> new Bug under QM-59 (In Progress before its fix)
+   │                         Waiting only (job, event, owner) -> On Hold, outside the limit of 4
    ▼
 [6. Sync & Close]        ──▶ Evidence comment + screenshots on QM-XX, then -> Done; docs/ synced
    ▼
