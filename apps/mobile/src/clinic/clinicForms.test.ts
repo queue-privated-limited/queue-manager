@@ -102,13 +102,23 @@ describe("queueDayStatus", () => {
 });
 
 describe("reopenedMessage", () => {
+  const accepting = { isQueueOpen: true };
+
   it("says visitors can join again only when they can see the clinic (QM-135)", () => {
     for (const status of ["APPROVED", null, undefined] as const) {
-      expect(reopenedMessage(status)).toBe("Reopened. Visitors can join again.");
+      expect(reopenedMessage(accepting, status)).toBe("Reopened. Visitors can join again.");
     }
-    expect(reopenedMessage("PENDING")).toBe("Reopened. Visitors can join once your clinic is approved.");
+    expect(reopenedMessage(accepting, "PENDING")).toBe("Reopened. Visitors can join once your clinic is approved.");
     for (const status of ["REJECTED", "SUSPENDED"] as const) {
-      expect(reopenedMessage(status)).toBe("Reopened, but visitors can't see your clinic, so they can't join.");
+      expect(reopenedMessage(accepting, status)).toBe("Reopened, but visitors can't see your clinic, so they can't join.");
+    }
+  });
+
+  it("says no one can join while the Accepting patients switch is off, whatever the review status (QM-137)", () => {
+    for (const status of ["APPROVED", "PENDING", "REJECTED", "SUSPENDED", null, undefined] as const) {
+      expect(reopenedMessage({ isQueueOpen: false }, status)).toBe(
+        "Reopened, but not accepting new patients until Accepting patients is turned on.",
+      );
     }
   });
 });
