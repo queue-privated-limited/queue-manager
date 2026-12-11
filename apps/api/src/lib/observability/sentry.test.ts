@@ -69,7 +69,107 @@ describe("redact", () => {
   });
 });
 
+/** No four-character piece of the secret may survive (a partial secret still narrows a guess). */
+function expectNoFragment(out: string, secret: string) {
+  for (let i = 0; i + 4 <= secret.length; i++) expect(out).not.toContain(secret.slice(i, i + 4));
+}
+
+// QM-160: credentials quoted in error text, and inputs crafted to make the patterns slow.
+describe("redact secrets", () => {
+  it("removes an Authorization value, quoted or not, with its scheme", () => {
+    for (const [text, secret] of [
+      ['Authorization: "Bearer Xk29fPq7Lm"', "Xk29fPq7Lm"],
+      ["authorization: 'Basic dXNlcjpwYXNz'", "dXNlcjpwYXNz"],
+      ["Authorization: Bearer Rv81tQw4Zs", "Rv81tQw4Zs"],
+      ['{"authorization":["Bearer Hj47kLm2Np"]}', "Hj47kLm2Np"],
+      ["Authorization=Token Wq38zXc6Bv", "Wq38zXc6Bv"],
+    ]) {
+      const out = redact(text);
+      expectNoFragment(out, secret);
+      expect(out).toContain("[secret]");
+    }
+  });
+
+  it("removes Bearer, Basic and Token values wherever they appear", () => {
+    for (const [text, secret] of [
+      ["sent Bearer eyJhbGci.eyJzdWIi.c2lnbmF0 upstream", "eyJhbGci.eyJzdWIi.c2lnbmF0"],
+      ["got basic YWxhZGRpbjpvcGVu back", "YWxhZGRpbjpvcGVu"],
+      ["header Token tokq77val rejected", "tokq77val"],
+    ]) {
+      const out = redact(text);
+      expectNoFragment(out, secret);
+      expect(out).toMatch(/^\w+ \w+ \[secret\] \w+$/);
+    }
+  });
+
+  it("removes short lowercase values of secret-named fields", () => {
+    const out = redact("bad request token=abc123 for queue");
+    expectNoFragment(out, "abc123");
+    expect(out).toBe("bad request token=[secret] for queue");
+  });
+
+  it("removes password=, api_key:, secret and their JSON forms, keeping the key names", () => {
+    expect(redact("login failed password=hunter2xyz")).toBe("login failed password=[secret]");
+    expect(redact("x-api-key: kq8wz7rnd")).toBe("x-api-key: [secret]");
+    expect(redact("clientSecret = abcdefgh")).toBe("clientSecret = [secret]");
+    const json = '{"user":"ravi","password":"hunter2 with spaces","api_key":"ak\\"q93j"}';
+    const out = redact(json);
+    for (const s of ["hunter2", "with spaces", 'ak\\"q93j', "q93j"]) expectNoFragment(out, s);
+    expect(out).toBe('{"user":"ravi","password":"[secret]","api_key":"[secret]"}');
+  });
+
+  it("keeps a URL's origin and drops its credentials", () => {
+    const out = redact("connect postgresql://qm_user:Sup3rS3cretPw@db.internal:5432/qm?sslmode=require failed");
+    expectNoFragment(out, "qm_user");
+    expectNoFragment(out, "Sup3rS3cretPw");
+    expect(out).toBe("connect postgresql://db.internal:5432 failed");
+    const odd = redact('url="https://bob:p@ss/w0rd@api.example.com/v1"');
+    expectNoFragment(odd, "p@ss/w0rd");
+    expect(odd).toContain("https://api.example.com");
+  });
+
+  it("removes long token-like runs but keeps identifiers, paths and messages readable", () => {
+    const out = redact("upstream said sk_live_51HabcDEF0123456789xyz is invalid");
+    expectNoFragment(out, "sk_live_51HabcDEF0123456789xyz");
+    expect(out).toBe("upstream said [secret] is invalid");
+    const readable = "PrismaClientValidationError at /api/v1/queue/walk-in: `prisma.queueEntry.create()` failed";
+    expect(redact(readable)).toBe(readable);
+  });
+
+  it("caps long text and drops a secret cut by the cap", () => {
+    const secret = "Zx81Qw4Lp0Mn7Bv3Cr6Ty";
+    const filler = "word ".repeat(818); // 4090 characters
+    for (const text of [
+      `${filler}xx ${secret} tail`, // a bare token across the cap
+      `${filler}Bearer ${secret}`, // a scheme value across the cap
+      `${filler}password: "aa ${secret} bb"`, // a quoted value whose closing quote is past the cap
+    ]) {
+      const out = redact(text);
+      expectNoFragment(out, secret);
+      expect(out.length).toBeLessThanOrEqual(4096 + 20);
+      expect(out).toMatch(/\[truncated\]$/);
+    }
+  });
+
+  it("finishes quickly on very long input without spaces", () => {
+    for (const text of ["a".repeat(100_000), "(".repeat(100_000), "1.".repeat(50_000), "a@".repeat(50_000)]) {
+      const started = performance.now();
+      const out = redact(text);
+      expect(performance.now() - started).toBeLessThan(1000);
+      expect(out.length).toBeLessThanOrEqual(4096 + 20);
+    }
+  });
+});
+
 describe("scrubEvent on error text", () => {
+  it("redacts log entry parameters", () => {
+    const out = scrubEvent({
+      type: undefined,
+      logentry: { message: "lookup %s with %s", params: ["rohit@example.com", "password=hunter2xyz", 3] },
+    } as unknown as ErrorEvent);
+    expect(out.logentry?.params).toEqual(["[email]", "password=[secret]", 3]);
+  });
+
   it("strips the query string Next.js puts in contexts, and drops extra", () => {
     const out = scrubEvent({
       type: undefined,
