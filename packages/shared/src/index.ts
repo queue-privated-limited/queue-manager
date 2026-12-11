@@ -534,8 +534,9 @@ export type NotificationKindDto = z.infer<typeof NotificationKindSchema>;
  * Why a notification failed (QM-151): a fixed set, never a provider's or an error's own text, since
  * the visitor and staff read it. The text goes to the server log and Sentry only, scrubbed.
  * `<CHANNEL>_PROVIDER_NOT_CONFIGURED`: production has no credentials for that channel.
- * `PROVIDER_REJECTED`: the provider answered 4xx. `PROVIDER_UNAVAILABLE`: it answered 5xx or another
- * failure. `PROVIDER_TIMEOUT`: no answer within the 5s timeout. `SEND_FAILED`: anything else.
+ * `PROVIDER_REJECTED`: the provider answered 4xx. `PROVIDER_UNAVAILABLE`: it answered 5xx or any
+ * other non-2xx. `PROVIDER_TIMEOUT`: no answer within the 5s timeout. `SEND_FAILED`: anything else,
+ * including a network failure (the send threw).
  */
 export const NotificationErrorCodeSchema = z.enum([
   "PUSH_PROVIDER_NOT_CONFIGURED",

@@ -54,9 +54,12 @@ describe.skipIf(!url)("failed sends answer fixed error codes (QM-151)", () => {
         calledAt,
       },
     });
-    // A row written before the fix, holding a thrown error's raw text.
-    await db.notificationLog.create({
-      data: { queueEntryId: id("entry"), kind: "APPROACHING", channel: "PUSH", status: "FAILED", errorMessage: LEAK },
+    // Rows written before the fix: a thrown error's raw text, and a provider's HTTP status code.
+    await db.notificationLog.createMany({
+      data: [
+        { queueEntryId: id("entry"), kind: "APPROACHING", channel: "PUSH", status: "FAILED", errorMessage: LEAK },
+        { queueEntryId: id("entry"), kind: "APPROACHING", channel: "SMS", status: "FAILED", errorMessage: "TWILIO_HTTP_429" },
+      ],
     });
   });
 
@@ -117,8 +120,15 @@ describe.skipIf(!url)("failed sends answer fixed error codes (QM-151)", () => {
     for (const text of [await read("rohit", "USER"), await read("owner", "SERVICE_PROVIDER")]) {
       expect(text).not.toMatch(LEAKED);
       const body = JSON.parse(text) as { notifications: Array<{ kind: string; channel: string; errorMessage: string | null }> };
-      expect(body.notifications).toHaveLength(4);
-      expect(body.notifications.find((n) => n.kind === "APPROACHING")?.errorMessage).toBe("SEND_FAILED");
+      expect(body.notifications).toHaveLength(5);
+      const older = body.notifications.filter((n) => n.kind === "APPROACHING");
+      expect(older.map((n) => [n.channel, n.errorMessage])).toEqual(
+        expect.arrayContaining([
+          ["PUSH", "SEND_FAILED"],
+          ["SMS", "PROVIDER_REJECTED"],
+        ]),
+      );
+      expect(text).not.toMatch(/TWILIO|_HTTP_/);
     }
   });
 });

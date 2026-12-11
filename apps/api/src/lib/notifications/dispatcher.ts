@@ -261,9 +261,12 @@ async function sendAndLog(
   try {
     result = await item.send();
   } catch (err) {
-    const text = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-    console.error(`[notifications] ${item.channel} send failed: ${redact(text)}`);
-    Sentry.captureException(err, { tags: { channel: item.channel } });
+    console.error(`[notifications] ${item.channel} send failed: ${redact(describeError(err))}`);
+    // One Sentry issue per channel and error kind, so a provider outage doesn't use up the quota.
+    Sentry.captureException(err, {
+      tags: { channel: item.channel },
+      fingerprint: ["notification-send", item.channel, err instanceof Error ? err.name : typeof err],
+    });
     result = { ok: false, errorCode: thrownErrorCode(err) };
   }
 
@@ -277,6 +280,20 @@ async function sendAndLog(
       errorMessage: result.ok ? null : toNotificationErrorCode(result.errorCode),
     },
   });
+}
+
+/**
+ * An error's name and message, with its `cause`: Node's fetch throws "TypeError: fetch failed" and
+ * keeps the reason (ECONNREFUSED, the host) there. Never throws, whatever was thrown.
+ */
+function describeError(err: unknown): string {
+  try {
+    const one = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
+    const cause = err instanceof Error && err.cause !== undefined ? ` (cause: ${one(err.cause)})` : "";
+    return one(err) + cause;
+  } catch {
+    return "unprintable error";
+  }
 }
 
 /** Waits for every task, so one failure can't cut the others short, then rethrows the first. */

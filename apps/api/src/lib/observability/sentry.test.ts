@@ -81,6 +81,22 @@ describe("redact on secret-like text", () => {
     expect(out).toContain("ECONNREFUSED");
   });
 
+  it("keeps prose that only mentions a token or basic", () => {
+    expect(redact("SyntaxError: Unexpected token u in JSON at position 0")).toBe(
+      "SyntaxError: Unexpected token u in JSON at position 0",
+    );
+    expect(redact("token expired for the basic plan")).toBe("token expired for the basic plan");
+    expect(redact("Authorization: Basic dXNlcjpwYXNzd29yZA==")).toBe("Authorization: Basic [secret]");
+  });
+
+  it("cuts very long text, so a huge error can't stall the process", () => {
+    const started = performance.now();
+    const out = redact("a-".repeat(50_000));
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(out.endsWith("…[truncated]")).toBe(true);
+    expect(out.length).toBe(4096 + "…[truncated]".length);
+  });
+
   it("removes long token-like runs but keeps ordinary identifiers", () => {
     expect(redact("sid QX0123456789abcdef0123456789abcdef failed")).toBe("sid [secret] failed");
     expect(redact("entry cmabc123def456ghi789jkl0m not found")).toBe("entry cmabc123def456ghi789jkl0m not found");
