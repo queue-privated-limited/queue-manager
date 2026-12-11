@@ -40,6 +40,7 @@ describe.skipIf(!url)("another visitor's entry answers like an unknown one (QM-1
   const othersEntry = id("entry_other_visitor");
 
   beforeAll(async () => {
+    // Counts every query the routes make: `getPrisma` is spied to return this client (beforeEach).
     const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }), log: [{ emit: "event", level: "query" }] });
     client.$on("query", () => {
       queries += 1;
@@ -113,6 +114,8 @@ describe.skipIf(!url)("another visitor's entry answers like an unknown one (QM-1
     resetRateLimiterForTests();
     const forUnknown = await answer(() => call(UNKNOWN_ENTRY));
     expect(forUnknown.status).toBe(404);
+    // Pins the documented single query, and shows the counter actually counts.
+    expect(forUnknown.queries).toBe(1);
     expect(forUnknown.body).toMatchObject({ error: { code: "ENTRY_NOT_FOUND" } });
     expect(forOthers).toEqual(forUnknown);
   });
