@@ -2,7 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import type { ServiceLocationDto } from "@qm/shared";
 import { useAuth } from "../auth/AuthContext";
-import { closeDayMessage, queueDayStatus, reopenedMessage, type QueueDayState } from "../clinic/clinicForms";
+import {
+  closeDayMessage,
+  queueDayLine,
+  queueDayStatus,
+  reopenedMessage,
+  type QueueDayOutcome,
+} from "../clinic/clinicForms";
 import type { ReviewStatus } from "../clinic/reviewBanner";
 import { readApiErrorMessage } from "../ui/apiError";
 import { Button } from "../ui/components";
@@ -31,8 +37,9 @@ export function QueueDayControls({
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The outcome of the last action here, shown while the location is still in the state it led to.
-  const [result, setResult] = useState<{ state: QueueDayState; text: string } | null>(null);
+  // The last action here, shown while the location is still in the state it led to. Its sentence is
+  // worded at render time, so a later review status re-read rewords it (QM-144).
+  const [result, setResult] = useState<QueueDayOutcome | null>(null);
   const { announce, region } = useAnnouncer("polite");
   // A double tap must not send two requests.
   const inFlight = useRef(false);
@@ -67,9 +74,11 @@ export function QueueDayControls({
         return;
       }
       const data = (await res.json()) as { location: ServiceLocationDto; expired?: number };
-      const message = action === "close-day" ? closeDayMessage(data.expired ?? 0) : reopenedMessage(data.location, reviewStatus);
+      const state = queueDayStatus(data.location).state;
+      const expired = data.expired ?? 0;
+      const message = action === "close-day" ? closeDayMessage(expired) : reopenedMessage(data.location, reviewStatus);
       setConfirming(false);
-      setResult({ state: queueDayStatus(data.location).state, text: message });
+      setResult(action === "close-day" ? { action, state, expired } : { action, state });
       announce(message);
       onChanged(data.location);
     } catch {
@@ -89,7 +98,7 @@ export function QueueDayControls({
     <View style={styles.box}>
       {region}
       <View style={styles.row}>
-        <Text style={[styles.status, status.state !== "open" && styles.statusClosed]}>{result?.state === status.state ? result.text : status.text}</Text>
+        <Text style={[styles.status, status.state !== "open" && styles.statusClosed]}>{queueDayLine(location, reviewStatus, result)}</Text>
         {/* Offered even while the provider's switch is off, so the tickets still waiting can be closed out. */}
         {!location.closedForToday && !confirming ? (
           <Button label="Close day" variant="secondary" onPress={() => setConfirming(true)} />
