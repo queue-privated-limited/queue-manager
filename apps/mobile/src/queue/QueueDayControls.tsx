@@ -67,7 +67,7 @@ export function QueueDayControls({
         return;
       }
       const data = (await res.json()) as { location: ServiceLocationDto; expired?: number };
-      const message = action === "close-day" ? closeDayMessage(data.expired ?? 0) : reopenedMessage(reviewStatus);
+      const message = action === "close-day" ? closeDayMessage(data.expired ?? 0) : reopenedMessage(data.location, reviewStatus);
       setConfirming(false);
       setResult({ state: queueDayStatus(data.location).state, text: message });
       announce(message);

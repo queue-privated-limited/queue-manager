@@ -94,8 +94,15 @@ export function queueDayStatus(
   return { state: "open", text };
 }
 
-/** Said after the day is reopened (QM-135: only promising visitors who can see the clinic). */
-export function reopenedMessage(reviewStatus?: ReviewStatus): string {
+/**
+ * Said after the day is reopened. Reopen leaves the provider's switch alone, so while it is off
+ * no one can join (QM-137); otherwise only visitors who can see the clinic can (QM-135).
+ */
+export function reopenedMessage(
+  location: Pick<ServiceLocationDto, "isQueueOpen">,
+  reviewStatus?: ReviewStatus,
+): string {
+  if (!location.isQueueOpen) return "Reopened, but not accepting new patients until Accepting patients is turned on.";
   return {
     visible: "Reopened. Visitors can join again.",
     pending: "Reopened. Visitors can join once your clinic is approved.",
