@@ -53,7 +53,9 @@ Full procedure: `docs/03-devops/Production-Deployment.md` §3. Production builds
 4. Rollback target recorded: the previous `vX.Y.Z` and its commit.
 5. Annotated tag pushed: `git tag -a vX.Y.Z -m "Release vX.Y.Z: <summary>"`. `Migrate & Deploy` then runs preflight, dev check, migrate, moves `production`, and deploys the API and the web app, once the owner approves the environment.
 6. Production verified: `/api/v1/health` `commit` equals the tagged commit, `/health/ready` is 200, and the web app's `/version.json` or a new string in its live bundle confirms the release.
-7. Jira: the version `vX.Y.Z` is marked released with today's date, and every shipped issue carries it as its fix version. The next version is created for ongoing sprint work.
+7. Jira, on tag day:
+   - The version `vX.Y.Z` is marked released with today's date, and every shipped issue carries it as its fix version. The next version is created for ongoing sprint work.
+   - The sprint closes with its release (`QM-157`). Create the next sprint (`twg jira sprint create --board-id 3 ...`), move every open issue to it (`twg jira workitem update --id QM-N --sprint <new id>`; `sprint complete --incomplete-issues-destination-id` answers HTTP 400), complete the old sprint, then start the new one. Two sprints are never active at once, and work filed after the tag goes into the new sprint.
 8. Android over-the-air update for the release, if any: `mobile-eas-update.yml` from the tag to `preview`/`production` (§3b).
 
 ## Output Format
