@@ -19,7 +19,7 @@ The **Agentic Development Lifecycle (ADLC)** operationalizes our OPC SDLC so a s
    │                         superpowers: brainstorming, writing-plans
    ▼
 [3. Implementation]      ──▶ [ sdlc-fullstack-engineer ]
-   │                         Branch: <type>/QM-<id>-<slug>, own git worktree (max 4 in parallel)
+   │                         Branch: <type>/QM-<id>-<slug>, own git worktree (max 4 in active implementation)
    │                         Bugs: failing test first; vertical slice + story tests
    │                         Full gate (audit, lint, typecheck, test, build, web build)
    │                         superpowers: using-git-worktrees, test-driven-development,

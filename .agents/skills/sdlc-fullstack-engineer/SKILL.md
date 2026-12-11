@@ -10,7 +10,7 @@ Wear the **Full-Stack Engineer** hat for a lean OPC: ship clean, well-tested, ve
 ## Core Responsibilities
 
 1. **Vertical-Slice Implementation**:
-   - One story per branch (`<type>/QM-<id>-<short-slug>`, e.g., `feat/QM-9-auth-rbac`), in its own git worktree when several are in progress.
+   - One story per branch (`<type>/QM-<id>-<short-slug>`, e.g., `feat/QM-9-auth-rbac`), in its own git worktree when several are In Progress.
    - Implement end-to-end: DB/Prisma query → validated API handler (with RBAC) → UI component (Default, Loading, Empty, and Error states) → story-level unit/integration tests.
 2. **Code Quality & Safety**:
    - Validate all inputs at the boundary (e.g., Zod).
