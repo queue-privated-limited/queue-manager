@@ -90,7 +90,7 @@ describe.skipIf(!url)("join idempotency keys are per account (QM-152)", () => {
     expect(asha.status).toBe(201);
     const ashaTicket = await entryId(asha);
 
-    // Same clinic and a different one: neither may reveal that Asha used the key.
+    // Ravi joins the same clinic with Asha's key: a ticket of his own, no sign she used it.
     const ravi = await join("ravi", "loc1", key);
     expect(ravi.status).toBe(201);
     const raviTicket = await entryId(ravi);
@@ -108,11 +108,17 @@ describe.skipIf(!url)("join idempotency keys are per account (QM-152)", () => {
     expect(owners.map((e) => e.userId).sort()).toEqual([id("asha"), id("ravi")]);
   });
 
-  it("still refuses an account's own key reused for a different clinic", async () => {
-    const key = `${run}-own-key`;
+  it("never matches another account's stored key, even when the key is written like one", async () => {
+    // Asha's stored key is "join:<asha id>:<key>"; Ravi's key is stored under his own id.
+    const key = `${run}-crafted`;
     expect((await join("asha", "loc2", key)).status).toBe(201);
+    const crafted = await join("ravi", "loc2", `join:${id("asha")}:${key}`);
+    expect(crafted.status).toBe(201);
+  });
 
-    const reused = await join("asha", "loc1", key);
+  it("still refuses an account's own key reused for a different clinic", async () => {
+    // Asha used this key at loc2 in the test above.
+    const reused = await join("asha", "loc1", `${run}-crafted`);
     expect(reused.status).toBe(409);
     expect(((await reused.json()) as { error: { code: string } }).error.code).toBe("IDEMPOTENCY_KEY_CONFLICT");
   });
