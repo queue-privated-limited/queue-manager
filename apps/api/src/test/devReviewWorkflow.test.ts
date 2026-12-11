@@ -36,9 +36,9 @@ describe("dev review workflow (QM-132)", () => {
     expect(WORKFLOW).toMatch(/^concurrency:\n {2}group: dev-review-clinics\n {2}cancel-in-progress: false$/m);
   });
 
-  it("reads DEV_DATABASE_URL and no other secret, in no environment", () => {
+  it("reads DEV_DATABASE_URL and no other secret, in the dev environment only (QM-134)", () => {
     expect(WORKFLOW.match(/secrets\.[A-Za-z_]+/g)).toEqual(["secrets.DEV_DATABASE_URL"]);
-    expect(WORKFLOW).not.toMatch(/^\s+environment:/m);
+    expect(WORKFLOW.match(/^\s+environment:.*$/gm)).toEqual(["    environment: dev"]);
     expect(WORKFLOW).not.toMatch(/secrets: inherit|toJSON\(secrets\)/);
     expect(WORKFLOW).toMatch(/^ {10}REVIEW_TARGET: dev$/m);
   });

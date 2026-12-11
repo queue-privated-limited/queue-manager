@@ -22,13 +22,80 @@ The `dev` and `preview` APKs share the app id `com.queuemanager.app`, so install
 
 ### One-time setup (owner)
 0. **Render:** create a second workspace for dev (free). In it, create a Blueprint from this repo with the path `render.dev.yaml`.
-1. **Neon:** create a database for dev, either a new database in the same project or a new project. Don't branch from production, because a branch copies its data. Paste its pooled connection string into Render as `queue-manager-api-dev` → `DATABASE_URL`, and into GitHub as the Actions secret `DEV_DATABASE_URL`.
-2. **GitHub secrets:**
-   - `RENDER_DEV_DEPLOY_HOOK_URL`: from `queue-manager-api-dev` → Settings → Deploy Hook.
-   - `DEV_SEED_DEMO_PASSWORD`: the demo accounts' password in dev.
-   - `RENDER_WEB_DEPLOY_HOOK_URL` (production, QM-87): from `queue-manager-web` → Settings → Deploy Hook. Tag releases fail their preflight until it is set.
+1. **Neon:** create a database for dev, either a new database in the same project or a new project. Don't branch from production, because a branch copies its data. Paste its pooled connection string into Render as `queue-manager-api-dev` → `DATABASE_URL`, and into GitHub as the secret `DEV_DATABASE_URL` of the `dev` environment (see "GitHub secrets: where each one lives" below).
+2. **GitHub secrets**, each in the environment that section names:
+   - `RENDER_DEV_DEPLOY_HOOK_URL` (`dev`): from `queue-manager-api-dev` → Settings → Deploy Hook.
+   - `DEV_SEED_DEMO_PASSWORD` (`dev`): the demo accounts' password in dev.
+   - `RENDER_WEB_DEPLOY_HOOK_URL` (`production-release`, QM-87): from `queue-manager-web` → Settings → Deploy Hook. Tag releases fail their preflight until it is set.
    - The repository **variable** (not secret) `DEV_DATABASE_SHA256` (QM-132): the fingerprint of the dev database, which the dev clinic review workflow checks (section 3d).
 3. **DNS:** CNAMEs at GoDaddy for `api.dev` and `app.dev` → the Render hostnames of the two dev services. Render then issues TLS certificates.
+
+### GitHub secrets: where each one lives (`QM-134`)
+
+A **repository** secret goes to any job of any workflow, on any branch, that names it: a workflow file pushed on a branch could print the production `DATABASE_URL`. An **environment** secret goes only to a job that names its environment, and only when the run's branch or tag is one the environment allows. So every secret that reaches a database or a deploy lives in an environment, and each job that reads one names that environment. A test (`apps/api/src/test/workflowSecrets.test.ts`) fails if a workflow names a secret outside a job with the matching `environment:`, or names a secret the test doesn't know.
+
+| Environment | Who can use it | Reviewer | Secrets | Jobs |
+| --- | --- | --- | --- | --- |
+| `production-release` | tags `v*` only | none | `DATABASE_URL`, `SEED_DEMO_PASSWORD`, `RENDER_DEPLOY_HOOK_URL`, `RENDER_WEB_DEPLOY_HOOK_URL` | `deploy-migrate.yml`: `production-preflight`, `production-migrate`, `production-deploy` |
+| `production` | tags `v*` only | the owner | `PRODUCTION_BRANCH_DEPLOY_KEY` | `deploy-migrate.yml`: `production-branch-check`, `production-branch-move` (section 3, QM-106); `mobile-eas-update.yml` for `preview`/`production` (approval only, section 3b) |
+| `production-backup` | `main` only | none | `BACKUP_DATABASE_URL`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`, `BACKUP_AGE_RECIPIENT`, `BACKUP_HEARTBEAT_URL` | `db-backup.yml` (section "Database backups") |
+| `dev` | `main` only | none | `DEV_DATABASE_URL`, `DEV_SEED_DEMO_PASSWORD`, `RENDER_DEV_DEPLOY_HOOK_URL` | `deploy-migrate.yml`: `dev`; `dev-review-clinics.yml`: `review` |
+| (repository) | every workflow | none | `EXPO_TOKEN` | the EAS build and update workflows, for dev builds as well as production ones (section 3b) |
+
+Variables (not secrets) stay where they are: `DEV_DATABASE_SHA256` is a repository variable; `BACKUP_S3_ENDPOINT` and `BACKUP_S3_BUCKET` are `production-backup` variables.
+
+**Why `production-release` and not `production`.** A release runs five jobs one after another, and each job that names an environment with a required reviewer waits for its own approval. In `production`, the three release jobs would add three approvals to the two a release already asks for, and `production-migrate` (which runs `npm ci` and Prisma) would run on a machine that holds the deploy key, which section 3 rules out. `production-release` has no reviewer and needs none: the database is first touched by `production-migrate`, which runs only after `production-branch-check`, so the owner's first approval still comes before any migration, and a release still asks for approval twice, as before. Only version tags can use it, and only an admin can create a tag (the tag ruleset in section 3). Preflight reads the secrets before that approval, but only to check that they are set.
+
+**`dev` adds no approval.** It has no reviewer and no wait timer, so dev deploys and the dev clinic review stay unattended. Allowing only `main` makes GitHub enforce what the jobs' `if: github.ref == 'refs/heads/main'` only asked for.
+
+**Moving the secrets into environments (owner, once).** Agents never handle these values; the owner runs every step. `gh secret set` without `--body` asks for the value, so it stays out of shell history and off the command line. GitHub never shows a stored secret again, so take each value from where it was made (Neon, Render → Settings → Deploy Hook, your password manager). An environment secret overrides a repository secret of the same name, and until it exists the jobs read the repository copy, so this order never breaks a release or a dev deploy:
+
+1. **Create the two environments**, before or after the QM-134 merge. If the merge comes first, the first run that names a missing environment creates it with no rules and uses the repository secrets; set the rules below then. The `PUT` works on an existing environment too and leaves its secrets alone:
+   ```bash
+   # from a clone of this repository
+   gh api -X PUT repos/queue-privated-limited/queue-manager/environments/production-release \
+     -F 'deployment_branch_policy[protected_branches]=false' \
+     -F 'deployment_branch_policy[custom_branch_policies]=true'
+   gh api -X POST repos/queue-privated-limited/queue-manager/environments/production-release/deployment-branch-policies \
+     -f name='v*' -f type=tag
+   gh api -X PUT repos/queue-privated-limited/queue-manager/environments/dev \
+     -F 'deployment_branch_policy[protected_branches]=false' \
+     -F 'deployment_branch_policy[custom_branch_policies]=true'
+   gh api -X POST repos/queue-privated-limited/queue-manager/environments/dev/deployment-branch-policies \
+     -f name=main -f type=branch
+   ```
+   Check in Settings → Environments: `production-release` shows "Selected branches and tags" with the tag rule `v*` and no required reviewers; `dev` shows the branch rule `main` and no required reviewers or wait timer. `production` and `production-backup` stay as they are.
+2. **Set the environment secrets** (each command asks for the value):
+   ```bash
+   gh secret set DATABASE_URL --env production-release                 # the production Neon pooled string
+   gh secret set RENDER_DEPLOY_HOOK_URL --env production-release       # queue-manager-api → Settings → Deploy Hook
+   gh secret set RENDER_WEB_DEPLOY_HOOK_URL --env production-release   # queue-manager-web → Settings → Deploy Hook
+   gh secret set SEED_DEMO_PASSWORD --env production-release           # only needed to seed production; never DemoPass123!
+   gh secret set DEV_DATABASE_URL --env dev
+   gh secret set DEV_SEED_DEMO_PASSWORD --env dev
+   gh secret set RENDER_DEV_DEPLOY_HOOK_URL --env dev
+   gh secret list --env production-release      # names and dates only
+   gh secret list --env dev
+   ```
+3. **Merge the QM-134 change**, if it isn't merged yet. Its merge runs the dev deploy, which now reads the `dev` environment.
+4. **Delete the repository copies**, only after steps 1 to 3:
+   ```bash
+   gh secret delete DATABASE_URL
+   gh secret delete SEED_DEMO_PASSWORD
+   gh secret delete RENDER_DEPLOY_HOOK_URL
+   gh secret delete RENDER_WEB_DEPLOY_HOOK_URL
+   gh secret delete DEV_DATABASE_URL
+   gh secret delete DEV_SEED_DEMO_PASSWORD
+   gh secret delete RENDER_DEV_DEPLOY_HOOK_URL
+   gh secret list    # expect EXPO_TOKEN only
+   ```
+5. **Verify**, now that only the environment copies exist:
+   - Dev: `gh workflow run deploy-migrate.yml --ref main`, then `gh run watch`. The `dev` job's preflight fails at once if a `dev` secret is missing; the run must end with "Dev is serving ... and its database is reachable." Then `gh workflow run dev-review-clinics.yml --ref main -f action=list` must list the dev clinics.
+   - Production: the next version tag. `production-preflight` fails before anything is touched if `DATABASE_URL` is empty or a hook is not a Render deploy hook URL; a wrong `DATABASE_URL` fails `production-migrate`, before the `production` branch moves or anything deploys. The run must end green with the API and the web app on the tag's commit (section 4).
+   - Backup: unchanged (it has always used `production-backup`). The next nightly **Database backup** run must still end with `Uploaded s3://...`; to check sooner, `gh workflow run db-backup.yml --ref main`.
+   - Settings → Environments shows deployments to `dev` and `production-release` from these runs.
+
+If a value may have leaked, rotate it at its source (Neon password reset, Render → regenerate the deploy hook), then `gh secret set` the new value in its environment.
 
 ## 1. Provision Neon PostgreSQL (Free)
 1. Create a free project at [neon.tech](https://neon.tech) (no credit card required) in **AWS Asia Pacific (Singapore)** (`aws-ap-southeast-1`), matching `region: singapore` in [render.yaml](../../render.yaml).
@@ -92,7 +159,7 @@ Nothing auto-deploys to production (`autoDeployTrigger: "off"` for both the API 
 - **A merge to `main`** that can change the API image or schema (`apps/api`, `packages/shared`, `package.json`, `package-lock.json`, `tsconfig.base.json`, `.dockerignore`, `render.yaml`, `render.dev.yaml`, or the workflow itself) migrates, seeds and deploys **dev**, then waits until dev serves the commit with its database ready. Production is not touched.
 - **A version tag** (`vX.Y.Z`) releases that commit to **production**, in five jobs that run one after another (six things):
 
-1. **Preflight.** Checks the `DATABASE_URL`, `RENDER_DEPLOY_HOOK_URL` and `RENDER_WEB_DEPLOY_HOOK_URL` secrets *before* touching the database. The tag must be a `vX.Y.Z` tag on a commit on `main`, and it must not be older than what production already runs (no rollback by tag). If production cannot report its version, the release stops; when production is down, start the workflow manually from the tag with `production_down` ticked. Preflight then waits up to 30 minutes until the tagged commit has passed the tests (QM-110). Either CI's run on the push to `main` or the Release workflow's `verify` job for this tag counts. A failed or missing test run stops the release before the database is touched. After the dev check, a separate job (`production-branch-check`) confirms that the `production` branch exists, that the release only moves it forward, and that the deploy key can write (`.github/scripts/production-branch.sh check`).
+1. **Preflight.** Checks the `DATABASE_URL`, `RENDER_DEPLOY_HOOK_URL` and `RENDER_WEB_DEPLOY_HOOK_URL` secrets (of the `production-release` environment, QM-134) *before* touching the database. The tag must be a `vX.Y.Z` tag on a commit on `main`, and it must not be older than what production already runs (no rollback by tag). If production cannot report its version, the release stops; when production is down, start the workflow manually from the tag with `production_down` ticked. Preflight then waits up to 30 minutes until the tagged commit has passed the tests (QM-110). Either CI's run on the push to `main` or the Release workflow's `verify` job for this tag counts. A failed or missing test run stops the release before the database is touched. After the dev check, a separate job (`production-branch-check`) confirms that the `production` branch exists, that the release only moves it forward, and that the deploy key can write (`.github/scripts/production-branch.sh check`).
 2. **Dev check.** Waits up to 30 minutes until dev is healthy on a commit that covers the release: the tagged commit itself, a later one, or an earlier one when nothing since then changed the API. A release whose API changes were never deployed to dev does not reach production. The check covers the dev API; the dev web app deploys on its own on every commit.
 3. **Migrate.** Runs `prisma migrate deploy` against Neon.
 4. **Move the `production` branch.** Fast-forwards it to the tagged commit (`production-branch.sh move`, job `production-branch-move`). This comes after the migration, so the head of `production` is always code the production database has the schema for.
@@ -169,7 +236,7 @@ Naming the commit means the result does not depend on where a branch points. The
 
    Why a key at all: the workflow's own token would need no stored secret, but GitHub refuses a push from it when the commits being added change a file under `.github/workflows` (`refusing to allow a GitHub App to create or update workflow ... without workflows permission`), and that permission cannot be given to it. A release often contains such a change. The token also cannot be put on a ruleset's bypass list, so `production` could not be locked.
 
-   How the key is kept apart inside the workflow: only the jobs `production-branch-check` and `production-branch-move` name the `production` environment. Each checks out the repository and runs `.github/scripts/production-branch.sh`, nothing else. `npm ci` and the migration run in a different job, on a different runner, so no dependency code is ever on a machine that holds the key. Keep it that way: never add a step to those two jobs.
+   How the key is kept apart inside the workflow: only the jobs `production-branch-check` and `production-branch-move` name the `production` environment. Each checks out the repository and runs `.github/scripts/production-branch.sh`, nothing else. `npm ci` and the migration run in a different job, on a different runner, so no dependency code is ever on a machine that holds the key. Keep it that way: never add a step to those two jobs. The database URL and the deploy hooks are in the separate `production-release` environment (QM-134, "GitHub secrets: where each one lives"), so the key jobs never see them and the migrate and deploy jobs never see the key.
 4. In the Render dashboard, set **Settings → Build & Deploy → Branch** to `production` on `queue-manager-api` and on `queue-manager-web`. If Render starts a deploy, it must be of the commit from step 1.
 5. Merge the change that sets `branch: production` in `render.yaml`. The Blueprint sync then finds the services already on that branch.
 6. Confirm in the dashboard that both services show Branch `production` and Auto-Deploy **Off**, and that `/api/v1/health` and `/version.json` still report the commit from step 1.
@@ -329,7 +396,7 @@ Or from the Actions tab: **Review a dev clinic** → **Run workflow** on `main`.
 - **One at a time:** runs queue behind each other and are never cancelled midway. GitHub keeps only the newest waiting run, so dispatching a third while one runs and one waits cancels the waiting one; check each run's result.
 - **Demo clinics:** each dev deploy runs the dev seed, which sets the seeded demo clinics back to `APPROVED`. A suspension of a demo clinic lasts until the next deploy; test suspensions on a clinic you signed up.
 
-**How it stays on dev.** The script refuses under CI except with `REVIEW_TARGET=dev`, which only this workflow sets, under GitHub Actions, and only when the URL's fingerprint equals the repository variable `DEV_DATABASE_SHA256`. The fingerprint is the SHA-256 (hex) of the host lowercased, `/`, and the database name, both **as pg resolves them** from the URL (with `pg-connection-string`, the parser pg itself uses), and the script connects with that same URL. pg lets query parameters override the URL (`?host=` connects elsewhere), so in this workflow the URL may carry only `sslmode`, `channel_binding`, `sslnegotiation`, `connect_timeout`, `application_name` and `schema`; any other (`host`, `hostaddr`, `port`, `database`, `dbname`, `user`, `service`, `options`, ...) is refused before it is parsed. Dev and production may share a Neon project (and so a host), which is why the name counts too. A production URL pasted into `DEV_DATABASE_URL` by mistake is refused before the script connects. It is a hash rather than the host because GitHub prints variables unmasked in the public log; the hash doesn't show the host. The workflow names no other secret and no environment (a test checks the file). That is what keeps the production `DATABASE_URL` out: it is a repository secret, readable by any workflow that names it, not an environment secret. "Only from `main`" is the job's `if`: a dispatch on another branch runs that branch's copy of the file, so it guards against mistakes, not against someone who can push a branch.
+**How it stays on dev.** The script refuses under CI except with `REVIEW_TARGET=dev`, which only this workflow sets, under GitHub Actions, and only when the URL's fingerprint equals the repository variable `DEV_DATABASE_SHA256`. The fingerprint is the SHA-256 (hex) of the host lowercased, `/`, and the database name, both **as pg resolves them** from the URL (with `pg-connection-string`, the parser pg itself uses), and the script connects with that same URL. pg lets query parameters override the URL (`?host=` connects elsewhere), so in this workflow the URL may carry only `sslmode`, `channel_binding`, `sslnegotiation`, `connect_timeout`, `application_name` and `schema`; any other (`host`, `hostaddr`, `port`, `database`, `dbname`, `user`, `service`, `options`, ...) is refused before it is parsed. Dev and production may share a Neon project (and so a host), which is why the name counts too. A production URL pasted into `DEV_DATABASE_URL` by mistake is refused before the script connects. It is a hash rather than the host because GitHub prints variables unmasked in the public log; the hash doesn't show the host. The workflow names no other secret, and only the `dev` environment (a test checks the file). The production `DATABASE_URL` is a secret of the `production-release` environment, which only version tags can use (QM-134), so once its repository copy is deleted GitHub would not give it to this job even if the file named it. "Only from `main`" is the job's `if`: a dispatch on another branch runs that branch's copy of the file, so it guards against mistakes, not against someone who can push a branch.
 
 **One-time setup (owner):** compute the fingerprint from the dev URL with the script's own parser, so it is exactly what the workflow checks. It prints only the 64-character hash, never the URL, and doesn't connect. From a checkout after `npm install`, with the dev URL from your password manager (the leading space keeps it out of shell history with `HISTCONTROL=ignorespace`):
 

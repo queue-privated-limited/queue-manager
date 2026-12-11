@@ -5,9 +5,10 @@ name: Review a dev clinic
 # Production clinics are reviewed only by the founder, from their own machine (ADR-007,
 # Production-Deployment.md section 3d). What keeps it off production:
 #
-# - It names one secret, DEV_DATABASE_URL, only in the step that runs the script, and no
-#   environment (a test checks). Note that the production DATABASE_URL is a repository secret, so
-#   it is kept out by this file never naming it, not by GitHub.
+# - It names one secret, DEV_DATABASE_URL, only in the step that runs the script, and one
+#   environment, `dev` (a test checks). Since QM-134 the production DATABASE_URL is a secret of the
+#   `production-release` environment, which only version tags can use, so once its repository copy is
+#   deleted (Production-Deployment.md) GitHub keeps it out of this job even if the file named it.
 # - The script refuses under CI unless REVIEW_TARGET=dev, the URL carries no query parameter that
 #   could move the connection (?host=, ?port=, ...), and the fingerprint of the host and database pg
 #   resolves (SHA-256 of "<host lowercased>/<database>") equals the repository variable
@@ -63,6 +64,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # QM-134: holds DEV_DATABASE_URL; main only, no reviewer.
+    environment: dev
     steps:
       - name: Check the inputs
         env:
