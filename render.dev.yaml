@@ -44,6 +44,9 @@ services:
         sync: false
       - key: EMAIL_FROM
         sync: false
+      # Clinic review (QM-81): the founder's address for "a clinic is waiting for review". Unset: none sent.
+      - key: FOUNDER_REVIEW_EMAIL
+        sync: false
       - key: SENTRY_DSN
         sync: false
       - key: SENTRY_TEST_TOKEN # optional: turns on POST /health/error-test, which throws to prove errors reach Sentry
@@ -55,7 +58,7 @@ services:
       # Organization, project and host are defaults in apps/api/Dockerfile.
       - key: SENTRY_ENVIRONMENT
         value: development
-      # No Twilio, push or Resend keys: dev never texts, pushes or emails real people.
+      # No Twilio or push keys: dev never texts or pushes to real people (renderBlueprints.test.ts, QM-146).
 
   - type: web
     name: queue-manager-web-dev
