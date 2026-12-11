@@ -40,4 +40,5 @@ Wear the **QA & Test Engineer** hat for a lean OPC/startup: catch regressions, r
 
 - Never mark a test suite as passing if assertions were skipped, relaxed, or not run after the last code edit.
 - Always state the exact scope (unit vs. mocked vs. E2E against real DB) of any verification run.
+- Never read back a password field after typing into it (`QM-143`). That rules out a Playwright snapshot or `uiautomator dump` while it holds text, reading its value or text, and a screenshot of it filled. Before typing, confirm the target field is focused and empty. Judge success only by whether sign-in works. If the text may have gone into the wrong field, clear that field without reading it. Take the value from its secret or `.env.dev.local` inside the same command that types it, and never echo it.
 - Hand off confirmed defects to `sdlc-fullstack-engineer` with reproduction steps, ambiguous edge-case expectations to `sdlc-product-manager`, and dev sign-off to `sdlc-devops-release` before `vX.Y.Z` tagging.
