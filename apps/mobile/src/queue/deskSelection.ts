@@ -36,6 +36,10 @@ export function createDeskSelection() {
     notPickedSince(ticket: DeskTicket): boolean {
       return ticket.pick === picks;
     },
+    /** The location selected now, including a pick whose render hasn't happened yet. */
+    selectedId(): string | null {
+      return selected;
+    },
     /** Whether `locationId` is the one selected now. */
     isSelected(locationId: string): boolean {
       return locationId === selected;
