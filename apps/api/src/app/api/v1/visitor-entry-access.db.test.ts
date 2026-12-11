@@ -40,10 +40,11 @@ describe.skipIf(!url)("another visitor's entry answers like an unknown one (QM-1
   const othersEntry = id("entry_other_visitor");
 
   beforeAll(async () => {
-    db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }), log: [{ emit: "event", level: "query" }] });
-    db.$on("query", () => {
+    const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }), log: [{ emit: "event", level: "query" }] });
+    client.$on("query", () => {
       queries += 1;
     });
+    db = client;
     await db.organization.create({ data: { id: org, name: "QM-150 Clinic", slug: org, reviewStatus: "APPROVED" } });
     await db.user.createMany({
       data: ["visitor", "other_visitor"].map((who) => ({
