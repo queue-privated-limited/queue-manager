@@ -44,7 +44,7 @@ import {
   UNDO_SECONDS,
   type UndoAnchor,
 } from "./deskUndo";
-import { buildWalkInRequest, createWalkInKey, issuedElsewhereNote } from "./walkIn";
+import { buildWalkInRequest, createWalkInKey, walkInConfirmation } from "./walkIn";
 import { useAnnouncer } from "../ui/useAnnouncer";
 import type { LiveRefresh } from "./liveSync";
 import { chimeQuiet, createArrivalWatch, type ArrivalReadCause } from "./arrivals";
@@ -174,13 +174,13 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     setDuplicatePhone(null);
     setIntakeError(null);
   }, [patientName, phoneNumber, ageText, gender, smsConsent, selectedLocationId]);
+  useEffect(() => setIssued(null), [selectedLocationId]);
   // QM-156: a token issued after the operator switched location, confirmed on the new one by a note
-  // naming where it was issued. It lasts until dismissed, the next submission or another switch.
-  const [issuedElsewhere, setIssuedElsewhere] = useState<string | null>(null);
-  useEffect(() => {
-    setIssued(null);
-    setIssuedElsewhere(null);
-  }, [selectedLocationId]);
+  // naming where it was issued. It shows only at the location selected when it was issued, and
+  // lasts until dismissed, the next submission or the operator's next pick.
+  const [issuedElsewhere, setIssuedElsewhere] = useState<{ text: string; shownAt: string } | null>(null);
+  const issuedElsewhereText =
+    issuedElsewhere && issuedElsewhere.shownAt === selectedLocationId ? issuedElsewhere.text : null;
 
   // QM-138: read on every location load and on pull-to-refresh, so an approval or suspension
   // shows without reopening the desk.
@@ -345,6 +345,9 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   /** The operator picks a location: what is still in flight, and the error shown, were for the last one. */
   function pickLocation(id: string) {
     if (id !== selectedLocationId) setError(null);
+    // Cleared before the pick, so a walk-in answered between this pick and its render keeps its note
+    // (QM-156).
+    setIssuedElsewhere(null);
     selection.pick(id);
     setSelectedLocationId(id);
   }
@@ -422,17 +425,18 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       setAgeText("");
       setGender(null);
       setSmsConsent(false);
-      if (!current) {
-        const note = issuedElsewhereNote(
-          { tokenNumber: entry.tokenNumber, patientName: request.body.patientName },
-          at.locationId,
-          locations,
-        );
-        announce(note);
-        setIssuedElsewhere(note);
+      const confirmation = walkInConfirmation(
+        { tokenNumber: entry.tokenNumber, patientName: request.body.patientName },
+        at.locationId,
+        current,
+        locations,
+      );
+      announce(confirmation.announcement);
+      if (confirmation.note !== null) {
+        const shownAt = selection.selectedId();
+        if (shownAt) setIssuedElsewhere({ text: confirmation.note, shownAt });
         return;
       }
-      announce(`Token ${entry.tokenNumber} issued to ${request.body.patientName}.`);
       arrivalWatch.addOwn(entry.id);
       setIssued({ tokenNumber: entry.tokenNumber, patientName: entry.patientName ?? request.body.patientName, positionAhead: entry.positionAhead });
       await loadLiveQueue(selectedLocationId);
@@ -993,20 +997,6 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           </Text>
         </View>
       ) : null}
-      {issuedElsewhere ? (
-        // Announced once when it appears (see handleWalkInSubmit), so not a live region as well.
-        <View style={[styles.confirmBox, styles.issuedElsewhere]}>
-          <Text style={styles.confirmText}>{issuedElsewhere}</Text>
-          <View style={styles.actions}>
-            <Button
-              label="Dismiss"
-              accessibilityLabel={`Dismiss: ${issuedElsewhere}`}
-              variant="secondary"
-              onPress={() => setIssuedElsewhere(null)}
-            />
-          </View>
-        </View>
-      ) : null}
       <TextField ref={nameField} label="Name" value={patientName} onChangeText={setPatientName} autoComplete="off" />
       <TextField
         label="Phone number (optional)"
@@ -1119,6 +1109,25 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
               </Pressable>
             );
           })}
+        </View>
+      ) : null}
+      {issuedElsewhereText ? (
+        // Under the location picker the operator just used, so it is on screen on a phone too, where
+        // the walk-in form is below the queue. Announced once when it appears (see
+        // handleWalkInSubmit), so not a live region as well.
+        <View style={[styles.confirmBox, styles.issuedElsewhere]}>
+          <Text style={styles.confirmText}>{issuedElsewhereText}</Text>
+          <View style={styles.actions}>
+            <Button
+              label="Dismiss"
+              accessibilityLabel={`Dismiss: ${issuedElsewhereText}`}
+              variant="secondary"
+              onPress={() => {
+                setIssuedElsewhere(null);
+                nameField.current?.focus();
+              }}
+            />
+          </View>
         </View>
       ) : null}
 

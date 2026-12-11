@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildWalkInRequest, createWalkInKey, issuedElsewhereNote, type WalkInForm } from "./walkIn";
+import { buildWalkInRequest, createWalkInKey, issuedElsewhereNote, walkInConfirmation, type WalkInForm } from "./walkIn";
 
 const form = (over: Partial<WalkInForm> = {}): WalkInForm => ({
   patientName: " Meera ",
@@ -69,5 +69,28 @@ describe("issuedElsewhereNote", () => {
     expect(issuedElsewhereNote({ tokenNumber: 3, patientName: "Ravi" }, "loc_gone", locations)).toBe(
       "Token 3 issued to Ravi at the previous location.",
     );
+  });
+});
+
+// QM-156: which confirmation an issued walk-in gets, depending on whether its location is still current.
+describe("walkInConfirmation", () => {
+  const locations = [
+    { id: "loc_1", name: "Front Desk" },
+    { id: "loc_2", name: "Eye OPD" },
+  ];
+  const issued = { tokenNumber: 7, patientName: "Asha" };
+
+  it("shows no note at the location it was issued at: the card confirms it there", () => {
+    expect(walkInConfirmation(issued, "loc_1", true, locations)).toEqual({
+      announcement: "Token 7 issued to Asha.",
+      note: null,
+    });
+  });
+
+  it("after a switch, shows a note naming the issuing location and announces the same words", () => {
+    expect(walkInConfirmation(issued, "loc_1", false, locations)).toEqual({
+      announcement: "Token 7 issued to Asha at Front Desk.",
+      note: "Token 7 issued to Asha at Front Desk.",
+    });
   });
 });

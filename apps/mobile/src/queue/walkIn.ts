@@ -71,3 +71,21 @@ export function issuedElsewhereNote(
   const where = locations.find((l) => l.id === locationId)?.name ?? "the previous location";
   return `Token ${issued.tokenNumber} issued to ${issued.patientName} at ${where}.`;
 }
+
+/**
+ * How the desk confirms an issued walk-in token. At the location it was issued at, the issued-token
+ * card shows it (`note` is null). After a switch, the new location shows `note` instead (QM-156).
+ * Either way screen readers hear `announcement` once, and the note is that same text.
+ */
+export function walkInConfirmation(
+  issued: { tokenNumber: number; patientName: string },
+  issuedAtLocationId: string,
+  stillCurrent: boolean,
+  locations: readonly { id: string; name: string }[],
+): { announcement: string; note: string | null } {
+  if (stillCurrent) {
+    return { announcement: `Token ${issued.tokenNumber} issued to ${issued.patientName}.`, note: null };
+  }
+  const note = issuedElsewhereNote(issued, issuedAtLocationId, locations);
+  return { announcement: note, note };
+}

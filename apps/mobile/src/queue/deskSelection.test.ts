@@ -88,6 +88,16 @@ describe("createDeskSelection", () => {
     expect(selection.isSelected("b")).toBe(true);
   });
 
+  // QM-156: the note for a walk-in answered just after a pick belongs to the picked location.
+  it("gives the selected location at once after a pick or a follow, and none before", () => {
+    const selection = createDeskSelection();
+    expect(selection.selectedId()).toBeNull();
+    selection.pick("a");
+    expect(selection.selectedId()).toBe("a");
+    selection.follow("c");
+    expect(selection.selectedId()).toBe("c");
+  });
+
   it("treats a result started for another location than the selected one as stale", () => {
     const selection = createDeskSelection();
     selection.pick("b");
