@@ -19,7 +19,7 @@ From CLI:
 cd apps/mobile
 npx --yes eas-cli@latest build --platform android --profile preview
 ```
-Or from GitHub Actions: add `EXPO_TOKEN` to repository secrets and trigger **Actions → Mobile EAS Build** (profiles `dev`, `preview`, `production`). The workflow queues the build with `--no-wait` and finishes in about a minute. The Expo build link is printed in the job log and the run summary. Free-tier builds can wait in Expo's queue for a long time, so follow progress on expo.dev.
+Or from GitHub Actions: trigger **Actions → Mobile EAS Build** (profiles `dev`, `preview`, `production`): `dev` from `main`, `preview` and `production` from a release tag `vX.Y.Z` ("Use workflow from"). Each reads its Expo robot token from its GitHub environment, `EXPO_DEV_TOKEN` in `dev` or `EXPO_PRODUCTION_TOKEN` in `production-release` (QM-139, Production-Deployment.md section 3b, "Expo tokens"). The workflow queues the build with `--no-wait` and finishes in about a minute. The Expo build link is printed in the job log and the run summary. Free-tier builds can wait in Expo's queue for a long time, so follow progress on expo.dev.
 
 
 ## Google Play Submission (`QM-46`)

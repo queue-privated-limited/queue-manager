@@ -1,0 +1,118 @@
+name: Publish an EAS update
+description: >
+  Tests the app, bundles Android with the channel's API URL and publishes it to one EAS Update
+  channel (QM-71). Used by mobile-eas-update.yml's publish jobs, each in the GitHub environment
+  that holds its Expo token (QM-139). The token comes in as an input, never from this file.
+
+inputs:
+  channel:
+    description: "EAS channel: dev, preview or production"
+    required: true
+  message:
+    description: "What the update fixes"
+    required: true
+  expo-token:
+    description: "The Expo robot token for this channel"
+    required: true
+  expo-token-name:
+    description: "The GitHub secret the token comes from, for the error message"
+    required: true
+  eas-cli-version:
+    description: "Pinned eas-cli version"
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Check the ref
+      shell: bash
+      env:
+        CHANNEL: ${{ inputs.channel }}
+      run: |
+        if [ "${CHANNEL}" != "dev" ] && ! [[ "${GITHUB_REF}" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::error::The ${CHANNEL} channel only takes updates from a release tag (vX.Y.Z); this run is on ${GITHUB_REF}. Choose the tag under 'Use workflow from'."
+          exit 1
+        fi
+        if [ "${CHANNEL}" = "dev" ] && [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+          echo "::error::The dev channel only takes updates from main; this run is on ${GITHUB_REF}."
+          exit 1
+        fi
+
+    - name: Setup Node.js
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version-file: ".nvmrc"
+        cache: "npm"
+
+    - name: Install dependencies
+      shell: bash
+      run: npm ci
+
+    - name: Build shared workspace
+      shell: bash
+      run: npm run build --workspace=@qm/shared
+
+    - name: Typecheck and test the app
+      shell: bash
+      run: |
+        npm run typecheck --workspace=@qm/mobile
+        npm test --workspace=@qm/mobile
+
+    # `eas update` ignores eas.json build-profile env, so the API URL comes from the profile
+    # that owns this channel. Without it the bundle would call localhost.
+    - name: Resolve update target
+      id: target
+      shell: bash
+      working-directory: apps/mobile
+      env:
+        CHANNEL: ${{ inputs.channel }}
+      run: |
+        node scripts/updateTarget.mts "${CHANNEL}" >> "${GITHUB_OUTPUT}"
+        echo "app_version=$(node -p 'require("./app.json").expo.version')" >> "${GITHUB_OUTPUT}"
+
+    - name: Export the Android bundle
+      shell: bash
+      working-directory: apps/mobile
+      env:
+        EXPO_PUBLIC_API_URL: ${{ steps.target.outputs.api_url }}
+      run: |
+        npx expo export --platform android --output-dir dist-update
+        if ! grep -rqaF "${EXPO_PUBLIC_API_URL}" dist-update/_expo/static/js/android; then
+          echo "::error::The exported bundle does not contain ${EXPO_PUBLIC_API_URL}; refusing to publish."
+          exit 1
+        fi
+
+    - name: Publish the update
+      shell: bash
+      working-directory: apps/mobile
+      env:
+        EXPO_TOKEN: ${{ inputs.expo-token }}
+        EXPO_TOKEN_NAME: ${{ inputs.expo-token-name }}
+        EAS_CLI_VERSION: ${{ inputs.eas-cli-version }}
+        CHANNEL: ${{ inputs.channel }}
+        MESSAGE: ${{ inputs.message }}
+        EAS_ENVIRONMENT: ${{ steps.target.outputs.environment }}
+        APP_VERSION: ${{ steps.target.outputs.app_version }}
+      run: |
+        if [ -z "${EXPO_TOKEN}" ]; then
+          echo "::error::No Expo token. Set ${EXPO_TOKEN_NAME} in this job's GitHub environment (Production-Deployment.md, section 3b)."
+          exit 1
+        fi
+        npx --yes "eas-cli@${EAS_CLI_VERSION}" update \
+          --channel "${CHANNEL}" \
+          --platform android \
+          --environment "${EAS_ENVIRONMENT}" \
+          --skip-bundler \
+          --input-dir dist-update \
+          --message "${MESSAGE} (${GITHUB_REF_NAME} ${GITHUB_SHA::7})" \
+          --non-interactive \
+          --json > eas-update.json
+        node -e '
+          const updates = JSON.parse(require("fs").readFileSync("eas-update.json", "utf8"));
+          const lines = updates.map((u) => `- ${u.platform} runtime ${u.runtimeVersion}, group ${u.group}: ${u.message}`);
+          console.log(lines.join("\n"));
+          require("fs").appendFileSync(
+            process.env.GITHUB_STEP_SUMMARY,
+            `### EAS update published to \`${process.env.CHANNEL}\` (code of app version ${process.env.APP_VERSION})\n` + lines.join("\n") + "\n",
+          );
+        '

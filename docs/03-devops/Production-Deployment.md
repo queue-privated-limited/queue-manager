@@ -36,11 +36,11 @@ A **repository** secret goes to any job of any workflow, on any branch, that nam
 
 | Environment | Who can use it | Reviewer | Secrets | Jobs |
 | --- | --- | --- | --- | --- |
-| `production-release` | tags `v[0-9]*` only | none | `DATABASE_URL`, `SEED_DEMO_PASSWORD`, `RENDER_DEPLOY_HOOK_URL`, `RENDER_WEB_DEPLOY_HOOK_URL` | `deploy-migrate.yml`: `production-preflight`, `production-migrate`, `production-deploy` |
-| `production` | tags `v*` only | the owner | `PRODUCTION_BRANCH_DEPLOY_KEY` | `deploy-migrate.yml`: `production-branch-check`, `production-branch-move` (section 3, QM-106); `mobile-eas-update.yml` for `preview`/`production` (approval only, section 3b) |
+| `production-release` | tags `v[0-9]*` only | none | `DATABASE_URL`, `SEED_DEMO_PASSWORD`, `RENDER_DEPLOY_HOOK_URL`, `RENDER_WEB_DEPLOY_HOOK_URL`, `EXPO_PRODUCTION_TOKEN` | `deploy-migrate.yml`: `production-preflight`, `production-migrate`, `production-deploy`; `mobile-eas.yml`: `build-release` (`preview`/`production` builds); `mobile-eas-update.yml`: `publish-release` (`preview`/`production` updates, after `approve`) (section 3b, QM-139) |
+| `production` | tags `v*` only | the owner | `PRODUCTION_BRANCH_DEPLOY_KEY` | `deploy-migrate.yml`: `production-branch-check`, `production-branch-move` (section 3, QM-106); `mobile-eas-update.yml`: `approve`, which holds a `preview`/`production` update for approval and names no secret (section 3b) |
 | `production-backup` | `main` only | none | `BACKUP_DATABASE_URL`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`, `BACKUP_AGE_RECIPIENT`, `BACKUP_HEARTBEAT_URL` | `db-backup.yml` (section "Database backups") |
-| `dev` | `main` only | none | `DEV_DATABASE_URL`, `DEV_SEED_DEMO_PASSWORD`, `RENDER_DEV_DEPLOY_HOOK_URL` | `deploy-migrate.yml`: `dev`; `dev-review-clinics.yml`: `review` |
-| (repository) | every workflow | none | `EXPO_TOKEN` | the EAS build and update workflows, for dev builds as well as production ones (section 3b). Not gated: it can publish a production over-the-air update from any branch; tracked as QM-139 |
+| `dev` | `main` only | none | `DEV_DATABASE_URL`, `DEV_SEED_DEMO_PASSWORD`, `RENDER_DEV_DEPLOY_HOOK_URL`, `EXPO_DEV_TOKEN` | `deploy-migrate.yml`: `dev`; `dev-review-clinics.yml`: `review`; `mobile-eas.yml`: `build-dev`; `mobile-eas-update.yml`: `publish-dev` (section 3b, QM-139) |
+| (repository) | every workflow | none | `EXPO_TOKEN`, until the owner deletes it | nothing of its own: only the fallback after `EXPO_PRODUCTION_TOKEN` / `EXPO_DEV_TOKEN` (`${{ secrets.EXPO_PRODUCTION_TOKEN \|\| secrets.EXPO_TOKEN }}`) while those are being set. While it exists, any workflow on any branch can still read it; delete it with section 3b, "Expo tokens" (QM-139) |
 
 Variables (not secrets) stay where they are: `DEV_DATABASE_SHA256` is a repository variable; `BACKUP_S3_ENDPOINT` and `BACKUP_S3_BUCKET` are `production-backup` variables.
 
@@ -107,7 +107,7 @@ Variables (not secrets) stay where they are: `DEV_DATABASE_SHA256` is a reposito
    gh secret delete DEV_DATABASE_URL
    gh secret delete DEV_SEED_DEMO_PASSWORD
    gh secret delete RENDER_DEV_DEPLOY_HOOK_URL
-   gh secret list    # of the secrets the workflows use, only EXPO_TOKEN; look into any other entry
+   gh secret list    # of the secrets the workflows use, only EXPO_TOKEN (until section 3b, "Expo tokens", step 6); look into any other entry
    ```
 5. **Verify**, now that only the environment copies exist:
    - Dev: run the two checks from step 3 again. The `dev` job's preflight fails at once if a `dev` secret is missing.
@@ -312,10 +312,10 @@ The runtime version is a fingerprint of the native code (ADR-004; `package.json`
 **Publishing an update.** Only through **Actions → Mobile EAS Update**, never `eas update` from a laptop:
 
 1. Pick the ref under **Use workflow from**:
-   - **dev:** `main`. Dev APKs are built from `main`.
+   - **dev:** `main`; the workflow and the `dev` environment refuse anything else. Dev APKs are built from `main`.
    - **preview / production:** a release tag `vX.Y.Z`; the workflow refuses anything else. An urgent fix is released the usual way first (merge to `main`, confirm on dev, push a patch tag, section 3), which also releases the API it talks to. Then run the workflow from that tag.
 2. Choose the channel and write a message naming the ticket (`QM-123: …`). The workflow adds the ref and short sha.
-3. **preview** and **production** wait for approval in the `production` environment, like a release (preview APKs use the production API). **dev** runs without approval.
+3. **preview** and **production** wait for approval in the `production` environment (the `approve` job), like a release (preview APKs use the production API); then `publish-release` publishes with the production Expo token from `production-release`. **dev** runs without approval, as `publish-dev` in the `dev` environment.
 4. The workflow typechecks and tests the app, bundles Android with the channel's API URL from `eas.json`, refuses to publish if the bundle doesn't contain it, then publishes. The run summary shows the runtime version and the update group id. Keep the group id for a rollback.
 5. Check it on a phone on that channel: close the app fully, open it, and the fix should be there (on a slow connection, close and open once more). If nothing arrives, compare the summary's runtime version with the build's on expo.dev: a different one means the phone's build has other native code and needs a new build.
 
@@ -330,7 +330,67 @@ npx eas-cli@28.2.0 update:roll-back-to-embedded --channel <channel> --platform a
 
 Phones move to the rollback on their next launch, like any update. Then fix forward on `main` as usual.
 
-**Who can publish.** Without update code signing (a paid EAS plan feature, see ADR-004), anyone with an Expo token for this project can publish. That is the `EXPO_TOKEN` secret and the owner's Expo account (2FA on): treat both like the production deploy secrets. `EXPO_TOKEN` is a repository secret today, so the token itself is not gated: a workflow on any branch that names it can publish a production over-the-air update, whatever `mobile-eas-update.yml`'s `production` environment asks for. That is tracked as its own Bug, QM-139.
+**Who can publish.** Without update code signing (a paid EAS plan feature, see ADR-004), anyone with an Expo token for this project can publish. Those are the two robot tokens below and the owner's Expo account (2FA on): treat all three like the production deploy secrets.
+
+### Expo tokens (`QM-139`)
+
+Two Expo robot users, each with its own token in its own GitHub environment, so no workflow on another branch can publish a build or an update:
+
+| Token (GitHub secret) | Expo robot and role | Environment: who can use it | Jobs | Publishes |
+| --- | --- | --- | --- | --- |
+| `EXPO_PRODUCTION_TOKEN` | `github-actions-production`, **Release Manager** | `production-release`: tags `v[0-9]*` only, no reviewer | `mobile-eas.yml` `build-release`; `mobile-eas-update.yml` `publish-release`, after `approve` | `preview` and `production` builds (and the Play submission); updates to the `preview` and `production` channels |
+| `EXPO_DEV_TOKEN` | `github-actions-dev`, **Developer** | `dev`: `main` only, no reviewer | `mobile-eas.yml` `build-dev`; `mobile-eas-update.yml` `publish-dev` | `dev` builds; updates to the `dev` channel |
+
+Approvals stay as they were: a `preview` or `production` update waits once for the owner in the `production` environment (the `approve` job, which names no secret and installs nothing), and builds and `dev` updates ask for none. Each job also checks its ref and stops with a clear message: `dev` from `main`, `preview` and `production` from a `vX.Y.Z` tag. The guard test (`workflowSecrets.test.ts`) fails if a workflow names either token outside its environment's jobs, or names `EXPO_TOKEN` other than as their fallback.
+
+**What Expo can and can't restrict** (Expo docs, checked 2026-12-11):
+- **A robot token can't be limited to a project, a channel, a build profile or an EAS environment.** "Tokens for robot users cannot be limited. To limit what a robot user can do, assign a role to the robot user" ([Programmatic access](https://docs.expo.dev/accounts/programmatic-access/)). A role applies to every project of the account (`q-private-limited`). Separating by project would need a second Expo account.
+- **Roles.** A Developer "can create new projects, make new builds, release updates, and manage credentials"; a Release Manager "can manage protected resources, including publishing updates to protected channels"; a Viewer can't change anything ([Account types, manage access](https://docs.expo.dev/accounts/account-types/#manage-access)).
+- **Protected channels are the one channel-level control.** On a protected channel only Release Managers, Admins and Owners can publish, republish or roll back; "Developers can publish to branches that no protected channel points to" ([Protected resources](https://docs.expo.dev/eas/protected-resources/)). With `production` and `preview` protected (step 5 below), the dev token can't publish an update that reaches phones on the production API, even from `main`.
+- **Builds aren't channel publishes.** A Developer token can still start a `preview` or `production` build, and, with the Play service-account key stored in EAS, a draft release on Play's internal track. Expo's **Protect credentials** setting would stop that, but it would also stop `dev` builds, which use the same Android app and signing credentials. eas.json's `build.<profile>.permissions.account.role` ([eas.json](https://docs.expo.dev/eas/json/)) is read from the branch being built, so it only limits honest builds; it isn't used. So for builds the control is GitHub's: the dev token reaches only `main`, where every change is a reviewed pull request, and a draft Play release still needs the owner to roll it out.
+- **No expiry.** The docs give no expiry for robot tokens and don't say whether a token is shown again; treat it as shown once. Revoking is deleting the token on the account's Access tokens page. Audit logs of token use are an Enterprise feature ([Audit logs](https://docs.expo.dev/accounts/audit-logs/)), so the trail is each update's and build's "by" on expo.dev and the GitHub run that published it.
+- **Residual risk: whoever can create a `v*` tag can publish to `production` without approval**, by tagging a commit whose workflow names `production-release`, the same as the production database (section "GitHub secrets: where each one lives"). The admin-only tag ruleset is the control.
+
+**Setting up the tokens (owner, once).** Agents never handle these values. `gh secret set` without `--body` asks for the value, so it stays out of shell history. Until a token is set in its environment, its jobs fall back to the repository `EXPO_TOKEN`, so merging the QM-139 change breaks nothing, and this order never stops publishing:
+
+1. **Create the robots** in Expo, at expo.dev → the `q-private-limited` account → Settings → **Access tokens** (`https://expo.dev/accounts/q-private-limited/settings/access-tokens`), signed in as the owner:
+   - Robot `github-actions-dev`, role **Developer**. Create a token for it named `github-dev`; copy it.
+   - Robot `github-actions-production`, role **Release Manager**. Create a token for it named `github-production`; copy it.
+   If **Release Manager** isn't offered on this plan, give the production robot **Developer**, skip step 5, and tell QM-139 that the Expo-side separation is missing: the dev token could then publish a production update from `main`.
+2. **Set the GitHub secrets** (each command asks for the value; paste the matching token):
+   ```bash
+   gh secret set EXPO_DEV_TOKEN --env dev
+   gh secret set EXPO_PRODUCTION_TOKEN --env production-release
+   gh secret list --env dev                  # names and dates only
+   gh secret list --env production-release
+   ```
+3. **Merge the QM-139 change**, if it isn't merged yet.
+4. **Check both tokens** while the repository copy still exists (the environment copies already take precedence):
+   ```bash
+   gh workflow run mobile-eas-update.yml --ref main -f channel=dev -f message="QM-139: check the dev token"
+   gh run watch          # no approval asked; ends with "EAS update published to `dev`"
+   gh workflow run mobile-eas.yml --ref <latest vX.Y.Z tag> -f profile=preview -f platform=android
+   gh run watch          # no approval asked; the summary links the queued build
+   ```
+   On expo.dev, the new `dev` update must show `github-actions-dev` as its publisher and the build `github-actions-production` as its starter; if either shows something else, that token wasn't picked up: set it again with step 2. The `preview` build ships nothing to phones by itself; cancel it on expo.dev if it isn't wanted.
+5. **Protect the channels that reach the production API**, from a clone, signed in to eas-cli as the owner:
+   ```bash
+   cd apps/mobile
+   npx eas-cli@28.2.0 channel:protect production
+   npx eas-cli@28.2.0 channel:protect preview
+   ```
+   From now on only the production robot and the owner can publish, republish or roll back on them (the rollback commands above still work for the owner).
+6. **Delete the repository copy, then revoke its token in Expo.** Deleting it from GitHub doesn't revoke it, and any branch could read it until now:
+   ```bash
+   gh secret delete EXPO_TOKEN
+   gh secret list    # none of the secrets the workflows use is left; look into any other entry
+   ```
+   Then, on the same Access tokens page (or at `https://expo.dev/settings/access-tokens` if it was a personal token), delete the token that `EXPO_TOKEN` held. Ask for the contract change (QM-139 follow-up): remove the `|| secrets.EXPO_TOKEN` fallbacks from the two workflows and the `EXPO_TOKEN` entry of `REPOSITORY_FALLBACKS` in the guard test.
+7. **Verify**, now that only the environment tokens exist:
+   - Dev: run the `dev` update from step 4 again; it must publish without approval.
+   - Production: the next release's over-the-air update (`mobile-eas-update.yml` from its tag to `production`, approved once), or the build from step 4 again. A run that fails with "No Expo token. Set EXPO_PRODUCTION_TOKEN …" means step 2 was missed.
+
+If a token may have leaked, delete it in Expo, create a new one for the same robot, and `gh secret set` it in its environment.
 
 ## 3c. Minimum app version: "Update required" (`QM-116`)
 
