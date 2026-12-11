@@ -214,6 +214,10 @@ describe("migrations run over the direct, unpooled connection (QM-174)", () => {
       ["another endpoint (production's URL pasted into dev)", "postgresql://qm_owner:s3cret@ep-loud-cat-z9y8x7.ap-southeast-1.aws.neon.tech/qm_dev?sslmode=require"],
       ["the same endpoint, another database", "postgresql://qm_owner:s3cret@ep-quiet-bird-a1b2c3.ap-southeast-1.aws.neon.tech/qm_prod?sslmode=require"],
       ["the same endpoint, another user", "postgresql://qm_other:s3cret@ep-quiet-bird-a1b2c3.ap-southeast-1.aws.neon.tech/qm_dev?sslmode=require"],
+      ["another schema than the pooled URL's (public)", `${DIRECT_URL}&schema=qm_other`],
+      ["the schema named twice", `${DIRECT_URL}&schema=public&schema=qm_other`],
+      ["a trailing newline, which migrate deploy would get", `${DIRECT_URL}\n`],
+      ["a leading space", ` ${DIRECT_URL}`],
     ])("fails on %s", (_label, value) => {
       const result = guard(value);
       expect(result.status).not.toBe(0);
@@ -253,6 +257,33 @@ describe("migrations run over the direct, unpooled connection (QM-174)", () => {
       expect(guard(DIRECT_URL).masks).toEqual(
         expect.arrayContaining(["ep-quiet-bird-a1b2c3.ap-southeast-1.aws.neon.tech", "ep-quiet-bird-a1b2c3-pooler.ap-southeast-1.aws.neon.tech", "qm_owner", "qm_dev"]),
       );
+    });
+
+    it("compares the schema option, defaulting to public on both sides", () => {
+      // Absent in both: public = public.
+      expect(guard(DIRECT_URL).status).toBe(0);
+      // Explicit public against absent.
+      expect(guard(`${DIRECT_URL}&schema=public`).status).toBe(0);
+      // The same named schema on both.
+      expect(guard(`${DIRECT_URL}&schema=qm`, `${POOLED}&schema=qm`).status).toBe(0);
+      // The pooled URL names one, the direct URL another or none.
+      for (const direct of [DIRECT_URL, `${DIRECT_URL}&schema=qm_other`]) {
+        const result = guard(direct, `${POOLED}&schema=qm`);
+        expect(result.status).not.toBe(0);
+        for (const part of SECRET_PARTS) expect(result.printed).not.toContain(part);
+      }
+    });
+
+    it("passes Neon's current host shape (a c-N cell label in the host)", () => {
+      const result = guard(
+        "postgresql://neondb_owner:s3cret@ep-xxx-yyy-123456.c-5.ap-southeast-1.aws.neon.tech/qm_dev?sslmode=require&channel_binding=require",
+        "postgresql://neondb_owner:s3cret@ep-xxx-yyy-123456-pooler.c-5.ap-southeast-1.aws.neon.tech/qm_dev?sslmode=require&channel_binding=require",
+      );
+      expect(result.status).toBe(0);
+    });
+
+    it("tolerates surrounding whitespace in the pooled URL, which is only compared", () => {
+      expect(guard(DIRECT_URL, `${POOLED}\n`).status).toBe(0);
     });
 
     it("checks the host, not the password", () => {
