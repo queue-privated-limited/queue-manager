@@ -22,7 +22,8 @@ name: Review a dev clinic
 #   Inputs reach the shell only through env and are checked against fixed lists before anything is
 #   installed (no ${{ }} inside run: scripts).
 # - Dry run unless `apply` is ticked. The dispatch is the confirmation: the script gets the clinic id
-#   again as --confirm, which it accepts only in this workflow.
+#   again as --confirm, which it accepts only in this workflow and, for the clinic its own run
+#   signed up, in the web e2e suite (e2e-dev.yml, QM-142), each from main (GITHUB_WORKFLOW_REF).
 # - This repository is public, and so are its Actions logs: there the script prints no owner-typed
 #   text (no clinic, location or owner names, addresses, categories or emails), only ids, statuses,
 #   reason codes, counts, times and time zones. It prints neither the database host nor its name

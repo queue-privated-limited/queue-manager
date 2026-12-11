@@ -1,0 +1,103 @@
+# Web e2e suite (`QM-142`)
+
+Playwright tests of the web app's main journeys, run against **dev** after every dev deploy by
+`.github/workflows/e2e-dev.yml`, and locally on demand. `npm test` (and the gate) runs only this
+workspace's offline unit tests (`src/**/*.test.ts`); nothing here reaches dev unless you run
+`npm run e2e`.
+
+## What it covers
+
+| Spec | Journey | Accounts |
+| --- | --- | --- |
+| `visitor.spec.ts` | A visitor searches for a clinic, joins, sees their ticket (token, people ahead) and leaves | demo visitor |
+| `staff.spec.ts` | The desk issues three walk-ins, then Call next and Complete, Start and Complete, and No-show; the API agrees | demo owner of Aarey Hospital |
+| `owner.spec.ts` | The owner adds a location in the Clinic tab, edits it, and turns Accepting patients off and on (it leaves and rejoins the public list) | demo owner |
+| `rbac.spec.ts` | A visitor sees only the Queue and Profile tabs; every staff API refuses a visitor's token (403) and no token (401) | demo visitor |
+| `clinic-signup.spec.ts` | A clinic signed up in the web form (Resend test address) is confirmed, adds a location, stays hidden (not listed; joining answers 404) until approved, then is listed; then it is suspended again | a new owner per run. **CI only** |
+
+Each run works on its own data, named `E2E <run id> ...`: two locations the global setup adds to
+the demo clinic Aarey Hospital (a fresh queue each, so no spec depends on the seed's walk-ins or
+what a tester left), the location `owner.spec.ts` adds, and in CI the new clinic. The global
+teardown deletes the `E2E` locations, and the next run's setup deletes any a failed run left. The
+CI clinic is suspended at the end of its spec; its owner account stays (owners can't delete their
+own account), hidden and at a `@resend.dev` address. The demo visitor and owner are only signed in
+to; the dev seed resets their passwords and roles on every deploy.
+
+Each CI run also sends dev's founder-review email about three times (a new clinic, and locations
+added to an approved clinic), within its rate budgets (Production-Deployment.md section 3d).
+
+**Still checked by hand or by an agent:** everything on the phone (the Android build and over-the-air
+updates, TalkBack, large text, notifications and vibration; QA skill, "Phone tools"), the emails
+themselves (the suite confirms sign-ups without reading mail), SMS and WhatsApp alerts, Insights,
+operator invites, password reset, account deletion, and the web app's layout at phone widths.
+
+## Run it locally
+
+```bash
+npm install
+cd e2e && npx playwright install chromium
+# The demo password comes from your .env.dev.local, inside the command, never echoed:
+E2E_DEMO_PASSWORD="$(grep -E '^DEV_SEED_DEMO_PASSWORD=' ../.env.dev.local | cut -d= -f2-)" \
+E2E_BASE_URL=https://app.dev.shubham-yadav.in \
+E2E_API_URL=https://api.dev.shubham-yadav.in/api/v1 \
+npm run e2e
+```
+
+`npm run e2e` runs Playwright, then `scan-artifacts`. Only dev or `localhost` URLs are accepted. The
+clinic sign-up spec is skipped locally: it needs the dev database, which only the workflow holds,
+and people and agents never use it. The script uses POSIX shell syntax: run it on macOS or Linux
+(or WSL), not from Windows `cmd`.
+
+Don't run it locally while an **E2E (dev)** workflow run is going on: each run's setup deletes
+every `E2E ` location the demo owner has, the other run's included (a run's teardown deletes only
+its own).
+
+## Passwords and artifacts (`QM-143`)
+
+- Passwords come only from `E2E_DEMO_PASSWORD` (the `dev` secret `DEV_SEED_DEMO_PASSWORD`). The
+  CI sign-up's password is derived from it and the run id. They are typed with `fill()` into an
+  empty password field (`src/ui.ts`) and never read back.
+- Playwright titles a fill step `Fill "<value>"`, and a failed locator assertion attaches a page
+  snapshot (`error-context.md`) that reads back every field, a typed password included. So
+  `src/redactingReporter.ts`, listed before the HTML reporter, replaces the suite's secrets in step
+  titles, errors and text attachments, and the config turns off the extra snapshot Playwright takes
+  when a test fails (`PLAYWRIGHT_NO_COPY_PROMPT`).
+- Traces and videos are off: a trace records every typed value and the network's tokens.
+  Screenshots are taken only on failure; password fields show dots.
+- `scan-artifacts` (`src/scanArtifacts.ts`) then reads every file under `playwright-report/` and
+  `test-results/`, inside zips and the report's embedded zip too, and fails on the demo password,
+  the run's own passwords and link tokens, any sign-in token (JWT, `Bearer ...`), link token or
+  database URL, and the dev database's host, user and password. CI uploads the artifacts only when
+  it passes. If it fails locally, delete both folders and don't share them.
+
+## Reading a failure
+
+1. A failed run marks the deployed commit on `main` with a red **E2E (dev)** status; its link opens the run.
+2. The run's summary says which API and web commits dev served.
+3. The log lists each test and the failing step with its code frame.
+4. Download the `e2e-dev-report-<run>-<attempt>` artifact (kept 7 days), unzip it and open
+   `playwright-report/index.html`: each failed test has its error, steps and a screenshot.
+5. If **Check the artifacts hold no secret** failed, nothing was uploaded: treat it as a leak in the
+   suite and fix the suite before anything else.
+
+Failures that aren't the product:
+
+- **"You can hold up to N tickets at once"** in the visitor spec: the shared demo visitor holds the
+  most active tickets allowed, at clinics other than the suite's (setup cancels only tickets at
+  `E2E ` locations). Leave those queues as the demo visitor, then re-run.
+- **Dev did not answer within 10 minutes**: the free dev API or web app didn't come up; check
+  Render, then re-run.
+
+A failure that is a product defect gets its own Jira Bug under `QM-59` (AGENTS.md section 3.3).
+
+## Re-running
+
+- **Re-run failed jobs** on the run's page (the commit's status updates when it finishes), or
+- `gh workflow run e2e-dev.yml --ref main`, then `gh run watch`. A dispatch tests what dev serves
+  and doesn't change any commit's status.
+
+Runs queue one at a time and GitHub keeps only the newest waiting run, so a deploy whose run was
+replaced while it waited gets no **E2E (dev)** status; the next one tests what dev serves then.
+
+Only `main` can run it: the `dev` environment gives its secrets to `main` only. A merge that
+changes only the web app doesn't run "Migrate & Deploy", so it doesn't start the suite: dispatch it.

@@ -32,6 +32,9 @@ The **Agentic Development Lifecycle (ADLC)** operationalizes our OPC SDLC so a s
 [5. QA on dev]           ──▶ [ sdlc-qa-engineer ]     (merge deploys to dev: web via Playwright,
    │                                                   Android on a real phone via mobile-mcp,
    │                                                   Maestro and adb; evidence)
+   │                         The web e2e suite (QM-142, e2e-dev.yml) runs after each dev deploy
+   │                         and marks the deployed commit "E2E (dev)"; red = a regression to fix
+   │                         first. Checks by hand cover what it doesn't (e2e/README.md)
    │                         Defects found -> new Bug under QM-59 (In Progress before its fix)
    ▼
 [6. Sync & Close]        ──▶ Evidence comment + screenshots on QM-XX, then -> Done; docs/ synced
@@ -58,6 +61,7 @@ The solo founder acts as **Product Owner & Release Approver** at 3 lightweight g
 | **Jira Issues, Sprints, Boards** | `twg jira` / Atlassian Remote MCP | Keep titles clean (no `[S1.x]` prefixes); use native Epics & Sprints; comments use explicit `<a href>` links |
 | **Confluence Docs** | `twg confluence` / Atlassian Remote MCP (`live_doc`) | `docs/` in Git is source of truth; sync milestones to `QM` space |
 | **Git & PRs** | `git` + `gh` CLI | PR template enforces DoD & `QM-XX` traceability |
+| **Web e2e on dev** | `e2e/` Playwright suite, `.github/workflows/e2e-dev.yml` (`QM-142`) | Runs after each dev deploy and on `gh workflow run e2e-dev.yml --ref main`; locally `npm run e2e` (see `e2e/README.md`). Not part of the gate, which stays offline |
 | **Skill Discovery** | `.agents/skills/sdlc-*/SKILL.md` | Routed via `AGENTS.md` / `GEMINI.md`; Claude Code via the `.claude/skills/` symlinks (`AGENTS.md` §5) |
 | **Separate-context agents** | `qm-builder`, `qm-code-reviewer`, `qm-security-reviewer`, `qm-verifier` | Defined per tool (`.claude/agents/`, `.codex/agents/`, `.gemini/agents/`, `.github/agents/`); roles and rules in `AGENTS.md` §4 |
 

@@ -1,0 +1,21 @@
+{
+  "name": "@qm/e2e",
+  "version": "0.10.0",
+  "private": true,
+  "type": "module",
+  "description": "Playwright end-to-end suite for the web app on dev (QM-142). `npm test` runs only its offline unit tests; `npm run e2e` reaches the URLs in E2E_BASE_URL and E2E_API_URL.",
+  "scripts": {
+    "lint": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "playwright test; status=$?; tsx src/scanArtifactsCli.ts || exit 1; exit $status",
+    "scan-artifacts": "tsx src/scanArtifactsCli.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/node": "^22.13.10",
+    "tsx": "^4.19.3",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

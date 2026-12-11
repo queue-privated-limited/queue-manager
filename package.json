@@ -5,13 +5,15 @@
   "description": "Queue Manager (QM) \u2014 Multi-role digital queue & appointment platform",
   "workspaces": [
     "apps/*",
-    "packages/*"
+    "packages/*",
+    "e2e"
   ],
   "scripts": {
     "lint": "npm run lint --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
-    "build": "npm run build --workspaces --if-present"
+    "build": "npm run build --workspaces --if-present",
+    "e2e": "npm run e2e --workspace=@qm/e2e"
   },
   "devDependencies": {
     "typescript": "~6.0.3",

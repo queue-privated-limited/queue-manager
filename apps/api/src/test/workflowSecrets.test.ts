@@ -30,7 +30,7 @@ const SECRET_ENVIRONMENT: Record<string, string> = {
   BACKUP_S3_SECRET_ACCESS_KEY: "production-backup",
   BACKUP_AGE_RECIPIENT: "production-backup",
   BACKUP_HEARTBEAT_URL: "production-backup",
-  // deploy-migrate.yml's dev job and dev-review-clinics.yml. main only, no reviewer.
+  // deploy-migrate.yml's dev job, dev-review-clinics.yml and e2e-dev.yml (QM-142). main only, no reviewer.
   DEV_DATABASE_URL: "dev",
   DEV_SEED_DEMO_PASSWORD: "dev",
   RENDER_DEV_DEPLOY_HOOK_URL: "dev",
@@ -180,6 +180,31 @@ describe("workflow secrets are scoped to their environments (QM-134)", () => {
     expect(text).toMatch(
       /^ {2}publish-release:\n {4}needs: approve\n {4}if: inputs\.channel != 'dev' && needs\.approve\.outputs\.attempt == format\('\{0\}', github\.run_attempt\)\n/m,
     );
+  });
+
+  it("gives the e2e suite only the dev secrets it needs, in its one job (QM-142)", () => {
+    const e2e = USES.filter((use) => use.workflow === "e2e-dev.yml");
+    expect(new Set(e2e.map((use) => `${use.job} ${use.environment} ${use.secret}`))).toEqual(
+      new Set(["e2e dev DEV_DATABASE_URL", "e2e dev DEV_SEED_DEMO_PASSWORD"]),
+    );
+  });
+
+  it("lets the e2e workflow write nothing but the deployed commit's status, from a job with no secret (QM-142)", () => {
+    const text = WORKFLOWS.find((workflow) => workflow.name === "e2e-dev.yml")!.text;
+    // Workflow-wide: read only. The e2e job, which runs Playwright and holds the secrets, adds nothing.
+    expect(text).toMatch(/^permissions:\n {2}contents: read\n/m);
+    const job = () => /^ {2}([A-Za-z0-9_-]+):\n((?: {4}.*\n|\s*\n)*)/gm;
+    const jobs = new Map([...text.slice(text.indexOf("\njobs:\n")).matchAll(job())].map((match) => [match[1]!, match[2]!]));
+    expect([...jobs.keys()]).toEqual(["e2e", "report"]);
+    expect(jobs.get("e2e")).not.toMatch(/^ {4}permissions:/m);
+    expect(jobs.get("report")).toMatch(/^ {4}permissions:\n {6}statuses: write\n {4}steps:/m);
+    expect(jobs.get("report")).not.toMatch(/environment:|secrets\.|\buses:|actions\/checkout|npm |npx /);
+    // Only from a push to main in this repository; never a pull request.
+    expect(text).not.toMatch(/pull_request/);
+    expect(text).toMatch(/github\.event\.workflow_run\.conclusion == 'success'/);
+    expect(text).toMatch(/github\.event\.workflow_run\.event == 'push'/);
+    expect(text).toMatch(/github\.event\.workflow_run\.head_branch == 'main'/);
+    expect(text).toMatch(/github\.event\.workflow_run\.head_repository\.full_name == github\.repository/);
   });
 
   it("names no secret in a local action, which can only take one as an input", () => {
