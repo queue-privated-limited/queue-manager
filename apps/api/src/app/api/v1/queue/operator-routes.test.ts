@@ -96,7 +96,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
     expect(body.locations[0].name).toBe("OPD Counter 1");
   });
 
-  it("rejects walk-in intake for unassigned OPERATOR with 403", async () => {
+  it("rejects walk-in intake for unassigned OPERATOR with 404, like an unknown location (QM-130)", async () => {
     const { token } = await signAccessToken({
       sub: "op_unassigned",
       email: "op2@clinic.example",
@@ -137,7 +137,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
         }),
       }),
     );
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
   });
 
   it("creates WALK_IN entry with gender and age for assigned OPERATOR", async () => {
@@ -160,7 +160,11 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
         }),
       },
       locationOperator: {
-        findFirst: vi.fn().mockResolvedValue({ id: "assign_1", isActive: true }),
+        findFirst: vi.fn().mockResolvedValue({
+          id: "assign_1",
+          isActive: true,
+          location: { id: "loc_1", organizationId: "org_1", name: "OPD Counter 1", timezone: "Asia/Kolkata", isQueueOpen: true, closedOn: null, deletedAt: null },
+        }),
       },
     } as unknown as ReturnType<typeof prismaModule.getPrisma>);
 
@@ -397,14 +401,14 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
         }),
       }),
     );
-    expect(idorWalkIn.status).toBe(403);
+    expect(idorWalkIn.status).toBe(404); // QM-130: like an unknown location
 
     const idorLive = await liveGet(
       new Request("http://localhost/api/v1/queue/live?locationId=loc_1", {
         headers: { Authorization: `Bearer ${otherSpToken}` },
       }),
     );
-    expect(idorLive.status).toBe(403);
+    expect(idorLive.status).toBe(404);
 
     const { token: unassignedOpToken } = await signAccessToken({
       sub: "op_other",
@@ -416,7 +420,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
         headers: { Authorization: `Bearer ${unassignedOpToken}` },
       }),
     );
-    expect(unassignedLive.status).toBe(403);
+    expect(unassignedLive.status).toBe(404);
   });
 
   it("returns 400 validation error, 404 location not found, and 429 rate limited on walk-in", async () => {

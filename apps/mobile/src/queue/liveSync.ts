@@ -355,7 +355,10 @@ export function createLiveSync(options: LiveSyncOptions): LiveSync {
       });
       if (!current()) return;
 
-      if (res.status === 403 && isRevocation(res.status, await readErrorCode(res))) {
+      // QM-130: the desk hears of a location it lost as an unknown one (404), so a screen that can
+      // check (`onAccessLost`) is asked about that too. Without one, a 404 stays "nothing to listen to".
+      const mayBeLost = res.status === 403 || (res.status === 404 && onAccessLost !== undefined);
+      if (mayBeLost && isRevocation(res.status, await readErrorCode(res))) {
         await handleLostAccess(own);
         return;
       }

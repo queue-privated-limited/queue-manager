@@ -13,15 +13,17 @@ import {
 import { type Gender, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
 import { useAuth } from "../auth/AuthContext";
 import { loadClinicProfile } from "../clinic/clinicProfile";
-import type { ReviewStatus } from "../clinic/reviewBanner";
+import { walkInAlertsNote, type ReviewStatus } from "../clinic/reviewBanner";
+import { readApiError, readApiErrorMessage } from "../ui/apiError";
 import { Button, Numeral, StatusPill, TextField, useRevealInScreen } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { statusPill } from "../ui/statusPill";
-import { tokenRowLabel } from "./ticketLabels";
+import { tokenRowLabel, WALK_IN_ALERTS_SWITCH_TEXT, walkInAlertsLabel } from "./ticketLabels";
 import {
   accessLostBannerVisible,
   accessLostMessage,
   accessLostOutcome,
+  deskRefusalMessage,
   nextSelectedLocationId,
   type AccessLostBanner,
 } from "./accessLost";
@@ -54,19 +56,6 @@ type MissedEntry = { id: string; tokenNumber: number; patientName: string; entry
 type DeskTarget = "WAITING" | "IN_PROGRESS" | "COMPLETED" | "NO_SHOW" | "CANCELLED";
 
 const GENDERS: Gender[] = ["MALE", "FEMALE", "OTHER"];
-
-async function readApiError(res: Response, fallback: string): Promise<{ code: string | null; message: string }> {
-  try {
-    const body = (await res.json()) as { error?: { code?: string; message?: string } };
-    return { code: body?.error?.code ?? null, message: body?.error?.message || fallback };
-  } catch {
-    return { code: null, message: fallback };
-  }
-}
-
-async function readApiErrorMessage(res: Response, fallback: string): Promise<string> {
-  return (await readApiError(res, fallback)).message;
-}
 
 /** Staff desk (QM-54): Now serving board, live queue rows, walk-in intake (two columns ≥900px). */
 export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => void }) {
@@ -390,7 +379,16 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           setDuplicatePhone({ tokenNumber: body.error.details.tokenNumber });
           return;
         }
-        setIntakeError(body?.error?.message ?? "Could not add walk-in patient.");
+        setIntakeError(
+          await deskRefusalMessage(
+            res.status,
+            {
+              code: typeof body?.error?.code === "string" ? body.error.code : null,
+              message: body?.error?.message ?? "Could not add walk-in patient.",
+            },
+            handleAccessLost,
+          ),
+        );
         return;
       }
       const { entry } = (await res.json()) as { entry: QueueEntryDto };
@@ -426,7 +424,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         body: JSON.stringify({ locationId: selectedLocationId }),
       });
       if (!res.ok) {
-        setError(await readApiErrorMessage(res, "Could not call next token."));
+        setError(await deskRefusalMessage(res.status, await readApiError(res, "Could not call next token."), handleAccessLost));
         return;
       }
       await loadLiveQueue(selectedLocationId);
@@ -497,7 +495,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         setError(
           err.code === "STATUS_CHANGED"
             ? `Token ${entry.tokenNumber} changed at another desk${options.isUndo ? "; nothing was undone" : ""}. The queue has been refreshed.`
-            : err.message,
+            : await deskRefusalMessage(res.status, err, handleAccessLost),
         );
         if (err.code === "STATUS_CHANGED" || err.code === "BRING_BACK_WINDOW_PASSED") {
           await loadLiveQueue(selectedLocationId);
@@ -931,6 +929,8 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     </View>
   );
 
+  // QM-133: alerts don't go out until the clinic is approved, so the consent switch says so.
+  const alertsNote = walkInAlertsNote(reviewStatus);
   const intake = (
     <View style={[styles.column, wide && styles.columnWide, styles.panel]}>
       <Text style={styles.sectionTitle} accessibilityRole="header">
@@ -978,11 +978,24 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         </View>
       </View>
       <View style={styles.switchRow}>
-        <Text style={styles.switchLabel}>Visitor agrees to SMS and WhatsApp turn alerts</Text>
+        <View style={styles.switchText}>
+          <Text style={styles.switchLabel}>{WALK_IN_ALERTS_SWITCH_TEXT}</Text>
+          {alertsNote ? (
+            // Read with the switch (its label ends with the note), so screen readers skip it here.
+            <Text
+              style={styles.switchNote}
+              importantForAccessibility="no-hide-descendants"
+              accessibilityElementsHidden
+              aria-hidden
+            >
+              {alertsNote}
+            </Text>
+          ) : null}
+        </View>
         <Switch
           value={smsConsent}
           onValueChange={setSmsConsent}
-          accessibilityLabel="Visitor agrees to SMS and WhatsApp turn alerts"
+          accessibilityLabel={walkInAlertsLabel(alertsNote)}
           trackColor={{ true: colors.ink, false: colors.controlBorder }}
         />
       </View>
@@ -1056,6 +1069,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           location={selectedLocation}
           waitingCount={waitingCount}
           reviewStatus={reviewStatus}
+          onAccessLost={handleAccessLost}
           onChanged={(updated) => {
             setLocations((list) => list.map((l) => (l.id === updated.id ? updated : l)));
             void refreshSelectedQueue();
@@ -1162,7 +1176,9 @@ const styles = StyleSheet.create({
   choiceLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink },
   choiceLabelSelected: { color: colors.onInk },
   switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.m, minHeight: 44 },
-  switchLabel: { fontFamily: fonts.body, fontSize: type.small, color: colors.ink, flex: 1 },
+  switchText: { flex: 1, gap: space.xs },
+  switchLabel: { fontFamily: fonts.body, fontSize: type.small, color: colors.ink },
+  switchNote: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
   muted: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted, textAlign: "center" },
   error: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose },
 });

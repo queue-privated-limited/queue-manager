@@ -33,7 +33,7 @@ describe("GET /api/v1/queue/[id]/notifications", () => {
     expect(missing.status).toBe(404);
   });
 
-  it("blocks cross-user IDOR (403) and returns NotificationLogDto[] for owner USER", async () => {
+  it("answers another user's entry like an unknown one (QM-150) and returns NotificationLogDto[] for owner USER", async () => {
     const { token } = await signAccessToken({
       sub: "u_1",
       email: "user@example.com",
@@ -68,7 +68,8 @@ describe("GET /api/v1/queue/[id]/notifications", () => {
       }),
       { params: Promise.resolve({ id: "qe_other" }) },
     );
-    expect(idor.status).toBe(403);
+    expect(idor.status).toBe(404);
+    expect(await idor.json()).toMatchObject({ error: { code: "ENTRY_NOT_FOUND" } });
 
     const ok = await notificationsGet(
       new Request("http://localhost/api/v1/queue/qe_1/notifications", {
@@ -122,6 +123,7 @@ describe("GET /api/v1/queue/[id]/notifications", () => {
       }),
       { params: Promise.resolve({ id: "qe_1" }) },
     );
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404); // QM-130: like an unknown entry
+    expect((await res.json()).error.code).toBe("ENTRY_NOT_FOUND");
   });
 });

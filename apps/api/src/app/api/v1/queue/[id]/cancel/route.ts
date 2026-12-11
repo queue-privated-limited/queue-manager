@@ -28,12 +28,10 @@ export async function POST(request: Request, context: RouteContext) {
     where: { id },
   });
 
-  if (!existing) {
+  // QM-150: another visitor's entry answers exactly like an unknown one, after the same single
+  // query, so a visitor can't tell which entry ids exist.
+  if (!existing || existing.userId !== auth.user.sub) {
     return apiError(404, "ENTRY_NOT_FOUND", "Queue entry not found");
-  }
-
-  if (existing.userId !== auth.user.sub) {
-    return apiError(403, "FORBIDDEN", "You can only cancel your own entry");
   }
 
   if (!ACTIVE_QUEUE_STATUSES.includes(existing.status)) {

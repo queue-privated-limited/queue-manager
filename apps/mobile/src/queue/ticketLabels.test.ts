@@ -7,6 +7,7 @@ import {
   stayInQueueLabel,
   tokenRingLabel,
   tokenRowLabel,
+  walkInAlertsLabel,
 } from "./ticketLabels";
 
 // QM-77: a visitor can hold several tickets, so each ticket control names its clinic and token.
@@ -104,5 +105,18 @@ describe("desk row label", () => {
 
   it("skips empty parts", () => {
     expect(tokenRowLabel(5, ["Asha", "", null, undefined, "  ", "Called"])).toBe("Token 5, Asha, Called");
+  });
+});
+
+// QM-133: the note beside the walk-in consent switch is read with the switch.
+describe("walk-in alerts switch label", () => {
+  it("starts with the switch's visible text, then reads the note", () => {
+    expect(walkInAlertsLabel("Text alerts start once your clinic is approved.")).toBe(
+      "Visitor agrees to SMS and WhatsApp turn alerts. Text alerts start once your clinic is approved.",
+    );
+  });
+
+  it("is the visible text alone without a note", () => {
+    expect(walkInAlertsLabel(null)).toBe("Visitor agrees to SMS and WhatsApp turn alerts");
   });
 });

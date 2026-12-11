@@ -10,7 +10,8 @@ import {
   type QueueDayOutcome,
 } from "../clinic/clinicForms";
 import type { ReviewStatus } from "../clinic/reviewBanner";
-import { readApiErrorMessage } from "../ui/apiError";
+import { readApiError } from "../ui/apiError";
+import { deskRefusalMessage, type AccessLostOutcome } from "./accessLost";
 import { Button } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { useAnnouncer } from "../ui/useAnnouncer";
@@ -24,6 +25,7 @@ export function QueueDayControls({
   location,
   waitingCount,
   reviewStatus,
+  onAccessLost,
   onChanged,
 }: {
   location: ServiceLocationDto;
@@ -31,6 +33,11 @@ export function QueueDayControls({
   waitingCount?: number;
   /** The clinic's review status from /auth/me (the Clinic tab, QM-135; the desk, QM-138). */
   reviewStatus?: ReviewStatus;
+  /**
+   * The desk's access check (QM-149): a refusal that may mean the operator lost this location asks
+   * it, and once it confirms the loss its access-lost line shows instead of this control's error.
+   */
+  onAccessLost?: () => AccessLostOutcome | Promise<AccessLostOutcome>;
   onChanged: (location: ServiceLocationDto) => void;
 }) {
   const { user, authFetch } = useAuth();
@@ -65,12 +72,11 @@ export function QueueDayControls({
         body: JSON.stringify({ locationId: location.id }),
       });
       if (!res.ok) {
-        setError(
-          await readApiErrorMessage(
-            res,
-            action === "close-day" ? "Couldn't close the day. Try again." : "Couldn't reopen the queue. Try again.",
-          ),
+        const refusal = await readApiError(
+          res,
+          action === "close-day" ? "Couldn't close the day. Try again." : "Couldn't reopen the queue. Try again.",
         );
+        setError(await deskRefusalMessage(res.status, refusal, onAccessLost));
         return;
       }
       const data = (await res.json()) as { location: ServiceLocationDto; expired?: number };

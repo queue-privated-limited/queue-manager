@@ -261,7 +261,7 @@ describe("USER Queue API routes", () => {
     expect(expireMod.expireStaleEntries).toHaveBeenCalledWith(expect.anything(), { id: "loc_1", timezone: "Asia/Kolkata" });
   });
 
-  it("blocks cross-user cancel (IDOR) and allows owner cancel with AuditLog", async () => {
+  it("answers another user's cancel like an unknown entry (IDOR, QM-150) and allows owner cancel with AuditLog", async () => {
     const { token } = await signAccessToken({
       sub: "u_1",
       email: "rohit@example.com",
@@ -312,7 +312,8 @@ describe("USER Queue API routes", () => {
       }),
       { params: Promise.resolve({ id: "qe_other" }) },
     );
-    expect(idor.status).toBe(403);
+    expect(idor.status).toBe(404);
+    expect(await idor.json()).toMatchObject({ error: { code: "ENTRY_NOT_FOUND" } });
 
     const ok = await cancelPost(
       new Request("http://localhost/api/v1/queue/qe_1/cancel", {

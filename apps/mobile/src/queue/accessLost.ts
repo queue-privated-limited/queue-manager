@@ -10,11 +10,13 @@ export type AccessLostOutcome = "retry" | "stop";
 export type AccessLostBanner = { lostId: string; shownFor: string | null };
 
 /**
- * Only the API's own refusal means the assignment is gone. Any other 403 (a proxy, a firewall)
- * says nothing about it and is retried like every other failure.
+ * Only the API's own refusal can mean the assignment is gone: `404 LOCATION_NOT_FOUND`, which
+ * since QM-130 is also its answer for a location the user may no longer manage, or `403
+ * FORBIDDEN` from an API older than that. Any other 403 or 404 (a proxy, a firewall) says
+ * nothing about it.
  */
 export function isRevocation(status: number, errorCode: string | null | undefined): boolean {
-  return status === 403 && errorCode === "FORBIDDEN";
+  return (status === 403 && errorCode === "FORBIDDEN") || (status === 404 && errorCode === "LOCATION_NOT_FOUND");
 }
 
 /**
@@ -61,6 +63,34 @@ export async function askAccessLost(
   } catch {
     return "retry";
   }
+}
+
+/**
+ * The `onAccessLost` the live sync gets: the screen's own check, read through `current` so the
+ * latest one is used, or none at all when the screen has none (a visitor's). With none, a stream
+ * refused with `404 LOCATION_NOT_FOUND` stays "nothing to listen to" rather than an outage (QM-130).
+ */
+export function accessLostCheck(
+  screenChecks: boolean,
+  current: () => (() => AccessLostOutcome | Promise<AccessLostOutcome>) | undefined,
+): (() => AccessLostOutcome | Promise<AccessLostOutcome>) | undefined {
+  return screenChecks ? () => current()?.() ?? "retry" : undefined;
+}
+
+/**
+ * What a desk action (Call next, a walk-in, a status change, Close day, Reopen) shows when the API
+ * refuses it (QM-149). Since QM-130 a location the operator lost answers like an unknown one, and
+ * the status route answers its entries as `404 ENTRY_NOT_FOUND`. Such a refusal runs the same check
+ * as the live stream: once that confirms the loss, it puts up the access-lost line and the action
+ * shows nothing of its own (null). Otherwise, or for any other refusal, the API's message.
+ */
+export async function deskRefusalMessage(
+  status: number,
+  error: { code: string | null; message: string },
+  check: (() => AccessLostOutcome | Promise<AccessLostOutcome>) | undefined,
+): Promise<string | null> {
+  const mayBeLost = isRevocation(status, error.code) || (status === 404 && error.code === "ENTRY_NOT_FOUND");
+  return mayBeLost && (await askAccessLost(check)) === "stop" ? null : error.message;
 }
 
 export function accessLostMessage(locationName: string | undefined): string {

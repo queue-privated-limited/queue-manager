@@ -33,12 +33,10 @@ export async function GET(request: Request, context: RouteContext) {
   }
 
   if (auth.user.role === "USER") {
+    // QM-150: another visitor's entry answers exactly like an unknown one, after the same single
+    // query, so a visitor can't tell which entry ids exist.
     if (entry.userId !== auth.user.sub) {
-      return apiError(
-        403,
-        "FORBIDDEN",
-        "You can only view notifications for your own queue entry",
-      );
+      return apiError(404, "ENTRY_NOT_FOUND", "Queue entry not found");
     }
   } else {
     const access = await verifyLocationStaffAccess(
@@ -46,7 +44,13 @@ export async function GET(request: Request, context: RouteContext) {
       auth.user,
       entry.locationId,
     );
-    if (!access.ok) return access.response;
+    // QM-130: an entry at a location the caller can't manage answers like an unknown entry.
+    // Accepted residual risk: an unknown entry takes one query fewer. Entry ids are unguessable
+    // cuids, so the timing difference isn't worth closing. Unlike the status route, this route
+    // has no rate limit of its own.
+    if (!access.ok) {
+      return apiError(404, "ENTRY_NOT_FOUND", "Queue entry not found");
+    }
   }
 
   const logs = await prisma.notificationLog.findMany({

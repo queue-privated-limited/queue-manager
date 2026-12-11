@@ -31,7 +31,7 @@ describe("GET /api/v1/queue/stream (SSE)", () => {
     expect(missing.status).toBe(400);
   });
 
-  it("enforces staff RBAC / IDOR on stream (403 for unassigned OPERATOR / cross-org SP)", async () => {
+  it("enforces staff RBAC / IDOR on stream (404, like an unknown location, for unassigned OPERATOR / cross-org SP: QM-130)", async () => {
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
       serviceLocation: {
         findFirst: vi.fn().mockResolvedValue({
@@ -55,7 +55,7 @@ describe("GET /api/v1/queue/stream (SSE)", () => {
         headers: { Authorization: `Bearer ${opToken}` },
       }),
     );
-    expect(opRes.status).toBe(403);
+    expect(opRes.status).toBe(404);
 
     const { token: spToken } = await signAccessToken({
       sub: "sp_other",
@@ -68,7 +68,7 @@ describe("GET /api/v1/queue/stream (SSE)", () => {
         headers: { Authorization: `Bearer ${spToken}` },
       }),
     );
-    expect(spRes.status).toBe(403);
+    expect(spRes.status).toBe(404);
   });
 
   it("returns 404 when location does not exist for USER", async () => {
@@ -151,7 +151,9 @@ describe("GET /api/v1/queue/stream (SSE)", () => {
           findFirst: vi.fn().mockResolvedValue({ id: "loc_1", organizationId: "org_1", deletedAt: null }),
         },
         locationOperator: {
-          findFirst: vi.fn(async () => (assigned ? { id: "lo_1" } : null)),
+          findFirst: vi.fn(async () =>
+            assigned ? { id: "lo_1", location: { id: "loc_1", organizationId: "org_1", deletedAt: null } } : null,
+          ),
         },
       } as unknown as ReturnType<typeof prismaModule.getPrisma>);
 
@@ -358,7 +360,7 @@ describe("GET /api/v1/queue/stream (SSE)", () => {
       // An unassigned operator can't get in by naming a second location either.
       const { token: operator } = await signAccessToken({ sub: "op_other", email: "op@clinic.example", role: "OPERATOR" });
       expect((await open("locationId=loc_1&locationId=loc_2", operator)).status).toBe(400);
-      expect((await open("locationId=loc_1", operator)).status).toBe(403);
+      expect((await open("locationId=loc_1", operator)).status).toBe(404);
     });
   });
 });
