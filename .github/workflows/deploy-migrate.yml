@@ -374,16 +374,21 @@ jobs:
           exit 1
 
       # QM-180: the release must have passed the dev e2e suite before the owner is asked to approve.
-      # Accepted, in order: the "E2E (dev)" commit status on the tagged commit itself (red there
-      # fails at once: a newer green commit may hold the fix the tag lacks); else a green one on a
-      # newer main commit that contains it (dev often tests only the newest of several merges); else
-      # this step dispatches e2e-dev.yml once and waits for that run. A dispatch can only run from
-      # main and tests what dev serves (main's head contains the tag: checked above), and posts no
-      # status, so its own run's result and commit are read instead. API errors are retried.
+      # Accepted: a green "E2E (dev)" commit status on the tagged commit itself, or on one of the 10
+      # newest main commits after it (they all contain it; dev often tests only the newest of several
+      # merges). A newer green commit may hold a fix the tag lacks: accepted risk. A `failure` on the
+      # tagged commit fails at once; `error` means e2e-dev.yml's run was cancelled (a newer queued run
+      # displaced it), which says nothing about the code, so it counts as no result.
+      # With no result, once the dev web app serves the tag or a newer commit, this step dispatches
+      # e2e-dev.yml from main (the only ref it accepts a dispatch from) and waits for that run. A
+      # dispatch tests what dev serves and posts no status, so the run's own conclusion is read; a
+      # cancelled one is dispatched again once. Newer commits are checked again every 5 polls, and
+      # API errors are retried until the 45-minute cap.
       - name: Require a green E2E (dev) on this release
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          DEV_WEB_VERSION_URL: https://app.dev.shubham-yadav.in/version.json
         run: |
           # "<state> <target url>" of the newest E2E (dev) status on commit $1, or nothing.
           e2e_status() {
@@ -397,21 +402,24 @@ jobs:
             [ "${how}" = "ahead" ] || [ "${how}" = "identical" ]
           }
           RUNS="repos/${REPO}/actions/workflows/e2e-dev.yml/runs?event=workflow_dispatch&branch=main&per_page=20"
-          FIX="Re-run the failed jobs of this workflow once a green E2E (dev) is on ${GITHUB_SHA} or a newer main commit (Actions > E2E (dev) > Run workflow from main), or fix main and tag the fixed commit."
+          FIX="Re-run the failed jobs of this workflow once a green E2E (dev) is on ${GITHUB_SHA} or a newer main commit (Actions > E2E (dev) > Run workflow from main; a suite queued behind another can take up to an hour), or fix main and tag the fixed commit."
           DEADLINE=$((SECONDS + 2700))
-          FIRST=yes
+          POLL=0
+          WEB_OK=no
           DISPATCHED=no
+          DISPATCHES=0
+          DISPATCH_FAILURES=0
           LAST=""
           while :; do
+            POLL=$((POLL + 1))
             OWN="$(e2e_status "${GITHUB_SHA}")"
             case "${OWN%% *}" in
               success) echo "E2E (dev) passed on ${GITHUB_SHA}: ${OWN#* }"; exit 0 ;;
-              failure|error)
-                echo "::error::E2E (dev) is ${OWN%% *} on ${GITHUB_SHA} (${OWN#* }); production was not touched. Re-run that e2e run if it failed for a flaky reason, then re-run the failed jobs of this workflow; otherwise fix main and tag the fixed commit."
+              failure)
+                echo "::error::E2E (dev) is failure on ${GITHUB_SHA} (${OWN#* }); production was not touched. Re-run that e2e run if it failed for a flaky reason, then re-run the failed jobs of this workflow; otherwise fix main and tag the fixed commit."
                 exit 1 ;;
             esac
-            if [ "${FIRST}" = "yes" ]; then
-              FIRST=no
+            if [ $(((POLL - 1) % 5)) -eq 0 ]; then
               # Newest first, at most 10: the newer commits on main, each of which contains the tag.
               for SHA in $(gh api "repos/${REPO}/compare/${GITHUB_SHA}...main" -q '.commits | reverse | .[:10][] | .sha' 2>/dev/null || true); do
                 [[ "${SHA}" =~ ^[0-9a-f]{40}$ ]] || continue
@@ -422,30 +430,55 @@ jobs:
                 fi
               done
             fi
-            if [ "${DISPATCHED}" = "no" ]; then
+            if [ "${WEB_OK}" = "no" ]; then
+              # A dispatch tests what dev serves: wait until the dev web app has the release.
+              WEB="$(curl -fsS --connect-timeout 10 --max-time 30 "${DEV_WEB_VERSION_URL}?t=${SECONDS}" | jq -r '.commit // empty' 2>/dev/null || true)"
+              if [[ "${WEB}" =~ ^[0-9a-f]{40}$ ]] && contains_release "${WEB}"; then
+                WEB_OK=yes
+              else
+                echo "Waiting for the dev web app to serve ${GITHUB_SHA} or a newer commit (it serves ${WEB:-unknown}) [${SECONDS}s]"
+              fi
+            fi
+            if [ "${WEB_OK}" = "yes" ] && [ "${DISPATCHED}" = "no" ]; then
               # Runs created after this id are ours (ids only grow); a failed read is tried next poll.
               LAST="$(gh api "${RUNS}" -q '.workflow_runs[0].id // 0' 2>/dev/null || true)"
-              if [[ "${LAST}" =~ ^[0-9]+$ ]] && gh api -X POST "repos/${REPO}/actions/workflows/e2e-dev.yml/dispatches" -f ref=main > /dev/null 2>&1; then
-                DISPATCHED=yes
-                echo "No green E2E (dev) on ${GITHUB_SHA} yet: dispatched e2e-dev.yml from main."
+              if [[ "${LAST}" =~ ^[0-9]+$ ]]; then
+                if ERR="$(gh api -X POST "repos/${REPO}/actions/workflows/e2e-dev.yml/dispatches" -f ref=main 2>&1 > /dev/null)"; then
+                  DISPATCHED=yes
+                  DISPATCHES=$((DISPATCHES + 1))
+                  DISPATCH_FAILURES=0
+                  echo "No green E2E (dev) on ${GITHUB_SHA} yet: dispatched e2e-dev.yml from main."
+                else
+                  DISPATCH_FAILURES=$((DISPATCH_FAILURES + 1))
+                  echo "::warning::Could not dispatch e2e-dev.yml (attempt ${DISPATCH_FAILURES}): ${ERR}"
+                  if [ "${DISPATCH_FAILURES}" -ge 3 ]; then
+                    echo "::error::Could not dispatch e2e-dev.yml three times in a row; production was not touched. Check that the workflow is enabled and this job has actions: write, then ${FIX}"
+                    exit 1
+                  fi
+                fi
               fi
             fi
             if [ "${DISPATCHED}" = "yes" ]; then
               RUN="$(gh api "${RUNS}" -q "[.workflow_runs[] | select(.id > ${LAST})] | min_by(.id) // empty | \"\(.status) \(.conclusion // \"none\") \(.head_sha) \(.html_url)\"" 2>/dev/null || true)"
               read -r RUN_STATUS RUN_CONCLUSION RUN_SHA RUN_URL <<< "${RUN:-}" || true
               if [ "${RUN_STATUS:-}" = "completed" ]; then
-                if [ "${RUN_CONCLUSION}" != "success" ]; then
+                if [ "${RUN_CONCLUSION}" = "cancelled" ] && [ "${DISPATCHES}" -lt 2 ]; then
+                  # A newer queued e2e run displaced it (e2e-dev.yml's concurrency): try once more.
+                  echo "::warning::The dispatched e2e run (${RUN_URL}) was cancelled; dispatching it again."
+                  DISPATCHED=no
+                elif [ "${RUN_CONCLUSION}" != "success" ]; then
                   echo "::error::The e2e run dispatched for ${GITHUB_REF_NAME} (${RUN_URL}) ended ${RUN_CONCLUSION}; production was not touched. ${FIX}"
                   exit 1
-                fi
-                if ! [[ "${RUN_SHA}" =~ ^[0-9a-f]{40}$ ]] || ! contains_release "${RUN_SHA}"; then
+                elif ! [[ "${RUN_SHA}" =~ ^[0-9a-f]{40}$ ]] || ! contains_release "${RUN_SHA}"; then
                   echo "::error::The e2e run dispatched for ${GITHUB_REF_NAME} tested ${RUN_SHA}, which doesn't contain ${GITHUB_SHA} (${RUN_URL}); production was not touched. ${FIX}"
                   exit 1
+                else
+                  echo "The dispatched e2e run passed against dev serving ${GITHUB_SHA} or newer: ${RUN_URL}"
+                  exit 0
                 fi
-                echo "The dispatched e2e run passed on ${RUN_SHA}, which contains ${GITHUB_SHA}: ${RUN_URL}"
-                exit 0
+              else
+                echo "Waiting for the dispatched e2e run (${RUN_URL:-not started yet}: ${RUN_STATUS:-unknown}) [${SECONDS}s]"
               fi
-              echo "Waiting for the dispatched e2e run (${RUN_URL:-not started yet}: ${RUN_STATUS:-unknown}) [${SECONDS}s]"
             fi
             if [ "${SECONDS}" -ge "${DEADLINE}" ]; then
               echo "::error::No green E2E (dev) for ${GITHUB_REF_NAME} (${GITHUB_SHA}) within 45 minutes; production was not touched. ${FIX}"

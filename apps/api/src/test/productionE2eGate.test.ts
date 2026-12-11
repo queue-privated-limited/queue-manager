@@ -101,8 +101,23 @@ body=$(sed -n "%{n}p" "%{file}")
 if [ -z "%{filter}" ]; then echo "%{body}"; else jq -r "%{filter}" <<< "%{body}"; fi
 `.replaceAll("%{", "${");
 
-/** Runs the gate's step script with the stubs; returns its exit, output and every gh call. */
-function gate(routes: Routes): { status: number | null; stdout: string; calls: string[] } {
+/** `curl <dev web /version.json>`: the `web` route's next response; "fail" exits 22. */
+const CURL_STUB = String.raw`#!/bin/bash
+file="%{GH_STUB_DIR}/web.json"
+echo "curl $*" >> "%{GH_STUB_DIR}/calls"
+n=$(cat "%{file}.n" 2>/dev/null || echo 0); n=$((n + 1)); echo "%{n}" > "%{file}.n"
+total=$(wc -l < "%{file}"); [ "%{n}" -le "%{total}" ] || n=%{total}
+body=$(sed -n "%{n}p" "%{file}")
+[ "%{body}" != '"fail"' ] || exit 22
+echo "%{body}"
+`.replaceAll("%{", "${");
+
+/**
+ * Runs the gate's step script with the stubs; returns its exit, output and every gh/curl call.
+ * By default the dev web app serves MAIN, a commit ahead of the tag.
+ */
+function gate(given: Routes): { status: number | null; stdout: string; calls: string[] } {
+  const routes: Routes = { web: [{ commit: MAIN }], [`compare:${MAIN}`]: [{ status: "ahead" }], ...given };
   const dir = mkdtempSync(join(SCRATCH, "gate-"));
   const bin = join(dir, "bin");
   mkdirSync(bin);
@@ -111,10 +126,20 @@ function gate(routes: Routes): { status: number | null; stdout: string; calls: s
     writeFileSync(join(dir, `${route.replace(":", "_")}.json`), bodies.map((body) => JSON.stringify(body)).join("\n") + "\n");
   }
   writeFileSync(join(bin, "gh"), GH_STUB, { mode: 0o755 });
+  writeFileSync(join(bin, "curl"), CURL_STUB, { mode: 0o755 });
   // A sleep that only advances bash's SECONDS, so the deadline is reached without waiting.
   const script = `sleep() { SECONDS=$((SECONDS + \${1%s})); }\n${stepScript(STEP)}`;
   const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
-    env: { NODE_ENV: "test", PATH: `${bin}:${process.env.PATH ?? ""}`, GH_TOKEN: "x", GH_STUB_DIR: dir, REPO, GITHUB_SHA: TAG, GITHUB_REF_NAME: "v1.2.3" },
+    env: {
+      NODE_ENV: "test",
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      GH_TOKEN: "x",
+      GH_STUB_DIR: dir,
+      REPO,
+      GITHUB_SHA: TAG,
+      GITHUB_REF_NAME: "v1.2.3",
+      DEV_WEB_VERSION_URL: "https://app.dev.example/version.json",
+    },
     encoding: "utf8",
     timeout: 30_000,
   });
@@ -138,15 +163,24 @@ describe("production e2e gate (QM-180)", () => {
     expect(dispatches(result.calls)).toEqual([]);
   });
 
-  it("fails at once on a red or errored status on the tagged commit, without dispatching", () => {
-    for (const state of ["failure", "error"]) {
-      // The newest E2E (dev) status counts; older ones and other contexts don't.
-      const result = gate({ [`statuses:${TAG}`]: [[{ context: "CI", state: "success" }, status(state), status("success")]] });
-      expect(result.status, state).toBe(1);
-      expect(result.stdout, state).toMatch(/::error::E2E \(dev\) is (failure|error) on a{40}/);
-      expect(result.stdout, state).toContain("Re-run that e2e run");
-      expect(dispatches(result.calls), state).toEqual([]);
-    }
+  it("fails at once on a red status on the tagged commit, without dispatching", () => {
+    // The newest E2E (dev) status counts; older ones and other contexts don't.
+    const result = gate({ [`statuses:${TAG}`]: [[{ context: "CI", state: "success" }, status("failure"), status("success")]] });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toMatch(/::error::E2E \(dev\) is failure on a{40}/);
+    expect(result.stdout).toContain("Re-run that e2e run");
+    expect(dispatches(result.calls)).toEqual([]);
+  });
+
+  it("treats an errored (cancelled) status on the tagged commit as no result, and dispatches", () => {
+    const result = gate({
+      [`statuses:${TAG}`]: [[status("error")]],
+      ...NO_NEWER,
+      runs: [{ workflow_runs: [] }, { workflow_runs: [run(5, "completed", "success")] }],
+      dispatch: [{}],
+    });
+    expect(result.status).toBe(0);
+    expect(dispatches(result.calls)).toHaveLength(1);
   });
 
   it("accepts a green status on a newer main commit that contains the tagged one", () => {
@@ -161,7 +195,21 @@ describe("production e2e gate (QM-180)", () => {
     expect(dispatches(result.calls)).toEqual([]);
   });
 
-  it("dispatches the suite once when no status is there, and passes when that run passes on a commit containing the release", () => {
+  it("checks the newer commits again every 5 polls while it waits", () => {
+    const result = gate({
+      [`statuses:${TAG}`]: [[]],
+      "compare:main": [{ status: "identical", commits: [] }, { status: "ahead", commits: [{ sha: NEWER }] }],
+      [`statuses:${NEWER}`]: [[status("success")]],
+      runs: [{ workflow_runs: [] }, { workflow_runs: [run(9, "in_progress", null)] }],
+      dispatch: [{}],
+    });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`${NEWER}, a newer commit on main that contains ${TAG}`);
+    expect(result.calls.filter((call) => call.includes(`/compare/${TAG}...main`))).toHaveLength(2);
+    expect(result.calls.filter((call) => call.includes(`/commits/${TAG}/statuses`))).toHaveLength(6);
+  });
+
+  it("dispatches the suite once when no status is there, and passes when that run passes", () => {
     const result = gate({
       [`statuses:${TAG}`]: [[]],
       ...NO_NEWER,
@@ -172,12 +220,30 @@ describe("production e2e gate (QM-180)", () => {
         { workflow_runs: [run(41, "completed", "success"), run(40, "completed", "success")] },
       ],
       dispatch: [{}],
-      [`compare:${MAIN}`]: [{ status: "ahead" }],
     });
     expect(result.status).toBe(0);
     expect(dispatches(result.calls)).toEqual(["api -X POST repos/o/r/actions/workflows/e2e-dev.yml/dispatches -f ref=main"]);
+    expect(result.stdout).toContain("passed against dev serving");
     expect(result.stdout).toContain("https://github.com/o/r/actions/runs/41");
-    expect(result.stdout).toContain(`passed on ${MAIN}, which contains ${TAG}`);
+  });
+
+  it("dispatches only once the dev web app serves the tag or a newer commit", () => {
+    const OLD = "d".repeat(40);
+    const result = gate({
+      [`statuses:${TAG}`]: [[]],
+      ...NO_NEWER,
+      web: ["fail", { commit: "not-a-sha" }, { commit: OLD }, { commit: TAG }],
+      [`compare:${OLD}`]: [{ status: "behind" }],
+      [`compare:${TAG}`]: [{ status: "identical" }],
+      runs: [{ workflow_runs: [] }, { workflow_runs: [run(2, "completed", "success", TAG)] }],
+      dispatch: [{}],
+    });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`Waiting for the dev web app to serve ${TAG} or a newer commit (it serves ${OLD})`);
+    // Three polls waited on the web app before the one dispatch.
+    const firstDispatch = result.calls.findIndex((call) => call.includes("/dispatches"));
+    expect(result.calls.slice(0, firstDispatch).filter((call) => call.startsWith("curl "))).toHaveLength(4);
+    expect(dispatches(result.calls)).toHaveLength(1);
   });
 
   it("passes when the tagged commit's own run turns green while the dispatched one waits", () => {
@@ -191,35 +257,64 @@ describe("production e2e gate (QM-180)", () => {
     expect(result.stdout).toContain(`E2E (dev) passed on ${TAG}`);
   });
 
-  it("fails when the dispatched run fails or is cancelled", () => {
-    for (const conclusion of ["failure", "cancelled"]) {
-      const result = gate({
-        [`statuses:${TAG}`]: [[]],
-        ...NO_NEWER,
-        runs: [{ workflow_runs: [] }, { workflow_runs: [run(3, "completed", conclusion)] }],
-        dispatch: [{}],
-      });
-      expect(result.status, conclusion).toBe(1);
-      expect(result.stdout, conclusion).toContain(`::error::The e2e run dispatched for v1.2.3 (https://github.com/o/r/actions/runs/3) ended ${conclusion}`);
-    }
+  it("fails when the dispatched run fails", () => {
+    const result = gate({
+      [`statuses:${TAG}`]: [[]],
+      ...NO_NEWER,
+      runs: [{ workflow_runs: [] }, { workflow_runs: [run(3, "completed", "failure")] }],
+      dispatch: [{}],
+    });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("::error::The e2e run dispatched for v1.2.3 (https://github.com/o/r/actions/runs/3) ended failure");
+    expect(dispatches(result.calls)).toHaveLength(1);
+  });
+
+  it("dispatches again once when the dispatched run is cancelled, then fails on a second cancel", () => {
+    const result = gate({
+      [`statuses:${TAG}`]: [[]],
+      ...NO_NEWER,
+      runs: [
+        { workflow_runs: [] },
+        { workflow_runs: [run(3, "completed", "cancelled")] },
+        { workflow_runs: [run(3, "completed", "cancelled")] },
+        { workflow_runs: [run(4, "completed", "cancelled"), run(3, "completed", "cancelled")] },
+      ],
+      dispatch: [{}],
+    });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("was cancelled; dispatching it again");
+    expect(result.stdout).toContain("(https://github.com/o/r/actions/runs/4) ended cancelled");
+    expect(dispatches(result.calls)).toHaveLength(2);
   });
 
   it("refuses a dispatched run whose commit doesn't contain the release", () => {
     const result = gate({
       [`statuses:${TAG}`]: [[]],
       ...NO_NEWER,
-      runs: [{ workflow_runs: [] }, { workflow_runs: [run(3, "completed", "success")] }],
+      runs: [{ workflow_runs: [] }, { workflow_runs: [run(3, "completed", "success", NEWER)] }],
       dispatch: [{}],
-      [`compare:${MAIN}`]: [{ status: "behind" }],
+      [`compare:${NEWER}`]: [{ status: "behind" }],
     });
     expect(result.status).toBe(1);
-    expect(result.stdout).toContain(`::error::The e2e run dispatched for v1.2.3 tested ${MAIN}, which doesn't contain ${TAG}`);
+    expect(result.stdout).toContain(`::error::The e2e run dispatched for v1.2.3 tested ${NEWER}, which doesn't contain ${TAG}`);
+  });
+
+  it("warns on each failed dispatch and stops after three in a row", () => {
+    const result = gate({
+      [`statuses:${TAG}`]: [[]],
+      ...NO_NEWER,
+      runs: [{ workflow_runs: [] }],
+      dispatch: ["fail"],
+    });
+    expect(result.status).toBe(1);
+    expect(result.stdout.match(/::warning::Could not dispatch e2e-dev\.yml/g)).toHaveLength(3);
+    expect(result.stdout).toContain("::error::Could not dispatch e2e-dev.yml three times in a row");
   });
 
   it("gives up after 45 minutes with an error that says what to do, retrying failed API calls", () => {
     const result = gate({
       [`statuses:${TAG}`]: ["fail", []],
-      "compare:main": ["fail"],
+      "compare:main": ["fail", { status: "identical", commits: [] }],
       runs: ["fail", { workflow_runs: [] }],
       dispatch: ["fail", {}],
     });
@@ -241,7 +336,9 @@ describe("production e2e gate (QM-180)", () => {
     // statuses: read to read E2E (dev), actions: write to dispatch e2e-dev.yml and read its runs.
     expect(preflight).toMatch(/^ {4}permissions:\n {6}contents: read\n {6}actions: write[^\n]*\n {6}statuses: read[^\n]*\n/m);
     const step = preflight.slice(preflight.indexOf(`- name: ${STEP}`));
-    expect(step).toMatch(/^ {8}env:\n {10}GH_TOKEN: \$\{\{ github\.token \}\}\n {10}REPO: \$\{\{ github\.repository \}\}\n {8}run: \|\n/m);
+    expect(step).toMatch(
+      /^ {8}env:\n {10}GH_TOKEN: \$\{\{ github\.token \}\}\n {10}REPO: \$\{\{ github\.repository \}\}\n {10}DEV_WEB_VERSION_URL: https:\/\/app\.dev\.shubham-yadav\.in\/version\.json\n {8}run: \|\n/m,
+    );
     expect(step).not.toMatch(/secrets\./);
     expect(stepScript(STEP)).not.toContain("${{");
     // The job's own limit leaves room for every wait: 5 + 30 + 30 + 45 minutes.
@@ -251,6 +348,6 @@ describe("production e2e gate (QM-180)", () => {
   it("dispatches e2e-dev.yml the way it accepts a dispatch: from main", () => {
     expect(E2E_DEV).toMatch(/^ {2}workflow_dispatch:$/m);
     expect(E2E_DEV).toContain("(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')");
-    expect(stepScript(STEP)).toContain('-f ref=main');
+    expect(stepScript(STEP)).toContain("-f ref=main");
   });
 });
