@@ -70,7 +70,9 @@ describe("artifact scan (QM-142, QM-143)", () => {
     expect(labels("trace.zip", trace)).toEqual(["the demo password"]);
     const report = zip({ "report.json": JSON.stringify({ steps: [{ title: `fill ${PASSWORD}` }] }) });
     const html = `<html><script>window.playwrightReportBase64 = "data:application/zip;base64,${report.toString("base64")}";</script></html>`;
-    expect(scanBuffer("index.html", Buffer.from(html), SECRETS)).toEqual([{ file: "index.html!embedded-zip!report.json", label: "the demo password" }]);
+    expect(scanBuffer("index.html", Buffer.from(html), SECRETS)).toEqual([
+      { file: "index.html!embedded-zip!report.json", label: "the demo password", where: "steps[0].title, byte 25" },
+    ]);
     // A zip inside a zip, as an attachment in the report.
     expect(labels("outer.zip", zip({ "data/inner.zip": zip({ "x.txt": PASSWORD }) }))).toEqual(["the demo password"]);
   });

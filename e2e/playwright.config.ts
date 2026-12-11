@@ -25,6 +25,10 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   timeout: 120_000,
   expect: { timeout: 20_000 },
+  // QM-181: on CI Playwright would put the checked-out commit's message (and a pull request's
+  // diff) into the report's metadata; a commit message quoting a credentialed postgres URL failed
+  // the artifact scan. The run's commit is in the workflow log instead.
+  captureGitInfo: { commit: false, diff: false },
   globalSetup: "./src/globalSetup.ts",
   globalTeardown: "./src/globalTeardown.ts",
   // The redacting reporter must come before the HTML reporter (src/redactingReporter.ts).

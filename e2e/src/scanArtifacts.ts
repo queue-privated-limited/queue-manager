@@ -6,16 +6,26 @@ import { isZip, unzip } from "./zip";
  * QM-142 / QM-143: the artifacts CI uploads (the HTML report, failure screenshots) are public for 7
  * days, and GitHub masks secrets in logs only. This scan fails if any artifact holds a secret, so
  * they are uploaded only when it passes. It looks inside zip archives, including the base64 zip the
- * HTML report embeds, and reports where a secret was found by its label, never its value.
+ * HTML report embeds, and reports a secret by its label and where it was found (QM-181), never its
+ * value.
  */
 export type Secret = { label: string; value: string };
 
-/** Secret-shaped text no artifact may hold whatever its value: sign-in tokens and link tokens. */
+/**
+ * A postgres URL with credentials (anything before an `@`), raw or URL-encoded, whatever its value.
+ * The redacting reporter removes the text these match (QM-181), so the scan and it share them.
+ */
+export const DATABASE_URL_PATTERNS: { label: string; pattern: RegExp }[] = [
+  { label: "a database URL", pattern: /postgres(?:ql)?:\/\/[^\s"'<>]+@/ },
+  { label: "a URL-encoded database URL", pattern: /postgres(?:ql)?%3A%2F%2F[^\s"'<>]+%40/i },
+];
+
+/** Secret-shaped text no artifact may hold whatever its value: sign-in tokens, link tokens, database URLs. */
 const PATTERNS: { label: string; pattern: RegExp }[] = [
   { label: "a JWT (sign-in token)", pattern: /eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\./ },
   { label: "a bearer token", pattern: /Bearer\s+[A-Za-z0-9._~+/-]{20,}/ },
   { label: "a confirmation or reset link token", pattern: /(?:verify-email|reset-password)\?token=[A-Za-z0-9_-]{16,}/ },
-  { label: "a database URL", pattern: /postgres(?:ql)?:\/\/[^\s"'<>]+@/ },
+  ...DATABASE_URL_PATTERNS,
 ];
 
 /** Every form a value may take in a report: raw, JSON-escaped, URL-encoded and base64 (any alignment). */
@@ -33,13 +43,71 @@ export function encodings(value: string): string[] {
   return [...forms].filter((form) => form.length >= 6);
 }
 
-export type Finding = { file: string; label: string };
+/**
+ * A finding names the file, the secret's or rule's label and (QM-181) `where`: the JSON path of the
+ * first string holding the match when the file is JSON, and the match's byte offset. Never the text.
+ */
+export type Finding = { file: string; label: string; where?: string };
 
-function scanText(text: string, secrets: { label: string; forms: string[] }[]): string[] {
-  const labels: string[] = [];
-  for (const secret of secrets) if (secret.forms.some((form) => text.includes(form))) labels.push(secret.label);
-  for (const { label, pattern } of PATTERNS) if (pattern.test(text)) labels.push(label);
-  return labels;
+/** A secret or a rule, with the index of its first match in a text (-1 if none). */
+type Rule = { label: string; find: (text: string) => number };
+
+function rules(secrets: { label: string; forms: string[] }[]): Rule[] {
+  const first = (indexes: number[]) => indexes.filter((i) => i >= 0).reduce((a, b) => Math.min(a, b), Infinity);
+  const orNone = (index: number) => (index === Infinity ? -1 : index);
+  return [
+    ...secrets.map(({ label, forms }) => ({ label, find: (text: string) => orNone(first(forms.map((form) => text.indexOf(form)))) })),
+    ...PATTERNS.map(({ label, pattern }) => ({ label, find: (text: string) => pattern.exec(text)?.index ?? -1 })),
+  ];
+}
+
+/**
+ * The path (`a.b[0].c`) of the first string in `value` that `matches`. Keys that aren't plain names,
+ * or that match themselves, show as `[?]`, so no part of the path can be the secret.
+ */
+function jsonPath(value: unknown, matches: (text: string) => boolean, path = ""): string | undefined {
+  if (typeof value === "string") return matches(value) ? path || "(the root)" : undefined;
+  if (Array.isArray(value)) {
+    for (const [i, item] of value.entries()) {
+      const found = jsonPath(item, matches, `${path}[${i}]`);
+      if (found) return found;
+    }
+  } else if (value !== null && typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) {
+      if (matches(key)) return `${path}[?] (a key)`;
+      const found = jsonPath(item, matches, /^[A-Za-z_$][\w$]*$/.test(key) ? `${path}${path ? "." : ""}${key}` : `${path}[?]`);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+function scanText(data: Buffer, secrets: { label: string; forms: string[] }[]): { label: string; where: string }[] {
+  // latin1 keeps one character per byte, so its indexes are byte offsets; UTF-8 finds non-ASCII forms.
+  const latin1 = data.toString("latin1");
+  const utf8 = data.toString("utf8");
+  let parsed: unknown;
+  let isJson = false;
+  if (/^\s*[[{]/.test(utf8)) {
+    try {
+      parsed = JSON.parse(utf8);
+      isJson = true;
+    } catch {
+      // Not JSON: the offset alone says where.
+    }
+  }
+  const found: { label: string; where: string }[] = [];
+  for (const rule of rules(secrets)) {
+    let offset = rule.find(latin1);
+    if (offset < 0) {
+      const index = rule.find(utf8);
+      if (index < 0) continue;
+      offset = Buffer.byteLength(utf8.slice(0, index), "utf8");
+    }
+    const path = isJson ? jsonPath(parsed, (text) => rule.find(text) >= 0) : undefined;
+    found.push({ label: rule.label, where: path ? `${path}, byte ${offset}` : `byte ${offset}` });
+  }
+  return found;
 }
 
 /** Scans one file's bytes, opening zips and embedded base64 zips, to `depth` levels. */
@@ -49,8 +117,7 @@ export function scanBuffer(name: string, data: Buffer, secrets: Secret[], depth 
   if (isZip(data)) {
     return unzip(data).flatMap((entry) => scanBuffer(`${name}!${entry.name}`, entry.data, secrets, depth + 1));
   }
-  const text = data.toString("latin1") + "\n" + data.toString("utf8");
-  const findings = scanText(text, prepared).map((label) => ({ file: name, label }));
+  const findings: Finding[] = scanText(data, prepared).map((found) => ({ file: name, ...found }));
   for (const match of data.toString("latin1").matchAll(/data:application\/zip;base64,([A-Za-z0-9+/=]+)/g)) {
     findings.push(...scanBuffer(`${name}!embedded-zip`, Buffer.from(match[1]!, "base64"), secrets, depth + 1));
   }
