@@ -5,6 +5,7 @@ import { apiError } from "@/lib/http";
 import { INSIGHTS_RANGE_DAYS, summarizeInsights } from "@/lib/insights/compute";
 import { fetchInsightTotals } from "@/lib/insights/query";
 import { getPrisma } from "@/lib/prisma";
+import { verifyLocationOwner } from "@/lib/queue/access";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export async function GET(request: Request) {
@@ -36,16 +37,9 @@ export async function GET(request: Request) {
   const prisma = getPrisma();
 
   if (locationId) {
-    const loc = await prisma.serviceLocation.findFirst({
-      where: { id: locationId, deletedAt: null },
-      select: { id: true, organizationId: true },
-    });
-    if (!loc) {
-      return apiError(404, "LOCATION_NOT_FOUND", "Service location not found");
-    }
-    if (loc.organizationId !== auth.user.organizationId) {
-      return apiError(403, "FORBIDDEN", "You do not own this service location");
-    }
+    // QM-130: another clinic's location answers like an unknown one.
+    const access = await verifyLocationOwner(prisma, auth.user, locationId);
+    if (!access.ok) return access.response;
   }
 
   const totals = await fetchInsightTotals(prisma, {

@@ -57,7 +57,12 @@ export async function PATCH(request: Request, context: RouteContext) {
     auth.user,
     existing.locationId,
   );
-  if (!access.ok) return access.response;
+  // QM-130: an entry at a location the caller can't manage answers like an unknown entry.
+  // Accepted residual risk: an unknown entry takes one query fewer. Entry ids are unguessable
+  // cuids and this route is rate-limited (above), so the timing difference isn't worth closing.
+  if (!access.ok) {
+    return apiError(404, "ENTRY_NOT_FOUND", "Queue entry not found");
+  }
 
   // A stale undo (another desk already moved this entry) must not overwrite the newer change.
   if (body.data.expectedStatus && body.data.expectedStatus !== existing.status) {

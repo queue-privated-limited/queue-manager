@@ -89,7 +89,8 @@ describe("SERVICE_PROVIDER / OPERATOR desk & fallback routes", () => {
       }),
       { params: Promise.resolve({ id: "qe_1" }) },
     );
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404); // QM-130: like an unknown entry
+    expect((await res.json()).error.code).toBe("ENTRY_NOT_FOUND");
   });
 
   it("rejects invalid state transition (WAITING -> COMPLETED) with 409", async () => {
@@ -302,7 +303,11 @@ describe("SERVICE_PROVIDER / OPERATOR desk & fallback routes", () => {
         }),
       },
       locationOperator: {
-        findFirst: vi.fn().mockResolvedValue({ id: "assign_1", isActive: true }),
+        findFirst: vi.fn().mockResolvedValue({
+          id: "assign_1",
+          isActive: true,
+          location: { id: "loc_1", organizationId: "org_1", name: "OPD Counter 1", timezone: "Asia/Kolkata", deletedAt: null },
+        }),
       },
       $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
         fn({
@@ -358,7 +363,7 @@ describe("SERVICE_PROVIDER / OPERATOR desk & fallback routes", () => {
         body: JSON.stringify({ locationId: "loc_1" }),
       }),
     );
-    expect(idorRes.status).toBe(403);
+    expect(idorRes.status).toBe(404); // QM-130: like an unknown location
 
     const { token: unassignedOpToken } = await signAccessToken({
       sub: "op_other",
@@ -375,7 +380,7 @@ describe("SERVICE_PROVIDER / OPERATOR desk & fallback routes", () => {
         body: JSON.stringify({ locationId: "loc_1" }),
       }),
     );
-    expect(opRes.status).toBe(403);
+    expect(opRes.status).toBe(404);
   });
 
   it("returns 409 on concurrent updateMany conflict in PATCH /status and POST /call-next", async () => {

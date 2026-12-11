@@ -200,7 +200,11 @@ export function createOperatorsDb() {
     },
     notificationLog: { updateMany: async () => ({ count: 0 }) },
     locationOperator: {
-      findFirst: async ({ where }: { where: LinkWhere }) => links.find((l) => matchLink(l, where)) ?? null,
+      findFirst: async ({ where, include }: { where: LinkWhere; include?: { location?: boolean } }) => {
+        const link = links.find((l) => matchLink(l, where));
+        if (!link) return null;
+        return include?.location ? { ...link, location: locationOf(link.locationId) } : link;
+      },
       findMany: async ({ where, select, orderBy }: FindManyArgs) =>
         links
           .filter((l) => matchLink(l, where))

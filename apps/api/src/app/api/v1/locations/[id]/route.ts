@@ -8,6 +8,7 @@ import { apiError, parseJsonBody } from "@/lib/http";
 import { LOCATION_CHANGE_ACTIONS, monitoredChanges } from "@/lib/locations/monitoredChanges";
 import { VISITOR_VISIBLE_LOCATION } from "@/lib/locations/visibility";
 import { getPrisma } from "@/lib/prisma";
+import { verifyLocationOwner } from "@/lib/queue/access";
 import { LOCATION_SELECT, toLocationDto } from "@/lib/queue/dayClose";
 
 interface RouteContext {
@@ -43,24 +44,10 @@ export async function PATCH(request: Request, context: RouteContext) {
   if (!body.ok) return body.response;
 
   const prisma = getPrisma();
-  const existing = await prisma.serviceLocation.findFirst({
-    where: { id, deletedAt: null },
-  });
-
-  if (!existing) {
-    return apiError(404, "LOCATION_NOT_FOUND", "Service location not found");
-  }
-
-  if (
-    !auth.user.organizationId ||
-    existing.organizationId !== auth.user.organizationId
-  ) {
-    return apiError(
-      403,
-      "FORBIDDEN",
-      "You do not own this service location",
-    );
-  }
+  // QM-130: another clinic's location answers like an unknown one.
+  const access = await verifyLocationOwner(prisma, auth.user, id);
+  if (!access.ok) return access.response;
+  const existing = access.location;
 
   const changes = monitoredChanges(existing, body.data);
   const location = await prisma.$transaction(async (tx) => {
@@ -125,24 +112,9 @@ export async function DELETE(request: Request, context: RouteContext) {
   const { id } = await context.params;
   const prisma = getPrisma();
 
-  const existing = await prisma.serviceLocation.findFirst({
-    where: { id, deletedAt: null },
-  });
-
-  if (!existing) {
-    return apiError(404, "LOCATION_NOT_FOUND", "Service location not found");
-  }
-
-  if (
-    !auth.user.organizationId ||
-    existing.organizationId !== auth.user.organizationId
-  ) {
-    return apiError(
-      403,
-      "FORBIDDEN",
-      "You do not own this service location",
-    );
-  }
+  // QM-130: another clinic's location answers like an unknown one.
+  const access = await verifyLocationOwner(prisma, auth.user, id);
+  if (!access.ok) return access.response;
 
   const { expired } = await prisma.$transaction(async (tx) => {
     await tx.serviceLocation.update({

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AppState, Platform, type AppStateStatus } from "react-native";
 import type { ApiRequestInit } from "../api/apiFetch";
-import type { AccessLostOutcome } from "./accessLost";
+import { accessLostCheck, type AccessLostOutcome } from "./accessLost";
 import { locationSetKey, runLiveSync, type LiveRefresh, type QueueLiveSyncStatus } from "./liveSync";
 import { onNetworkBack } from "./networkBack";
 
@@ -43,6 +43,8 @@ export function useQueueLiveSync({
   onRefreshRef.current = onRefresh;
   const onAccessLostRef = useRef(onAccessLost);
   onAccessLostRef.current = onAccessLost;
+  // Only a screen that can check (the desk) is asked about a refusal; a visitor's has no check.
+  const screenChecksAccess = onAccessLost !== undefined;
   const locationIdsRef = useRef(locationIds);
   locationIdsRef.current = locationIds;
   const [status, setStatus] = useState<QueueLiveSyncStatus>("idle");
@@ -60,7 +62,7 @@ export function useQueueLiveSync({
         authFetch,
         locationIds: [...locationIdsRef.current],
         onRefresh: (refresh) => onRefreshRef.current(refresh),
-        onAccessLost: () => onAccessLostRef.current?.() ?? "retry",
+        onAccessLost: accessLostCheck(screenChecksAccess, () => onAccessLostRef.current),
         onStatus: setStatus,
         // Browsers stream. Native does too with Expo's fetch, the global one in SDK 58, which
         // answers on the response headers. The first response confirms it; a runtime that never
@@ -78,7 +80,7 @@ export function useQueueLiveSync({
         onNetworkBack,
       },
     );
-  }, [enabled, authFetch, locationKey, pollIntervalMs]);
+  }, [enabled, authFetch, locationKey, pollIntervalMs, screenChecksAccess]);
 
   return status;
 }
