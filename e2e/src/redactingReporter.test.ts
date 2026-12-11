@@ -1,0 +1,44 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import RedactingReporter, { REDACTED, redact } from "./redactingReporter";
+
+const PASSWORD = 'Demo"Pass-123';
+
+describe("redacting reporter (QM-142, QM-143)", () => {
+  let dir: string;
+  const saved = process.env.E2E_DEMO_PASSWORD;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "qm-e2e-redact-"));
+    process.env.E2E_DEMO_PASSWORD = PASSWORD;
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+    process.env.E2E_DEMO_PASSWORD = saved;
+  });
+
+  it("replaces every secret, longest first, and leaves short values alone", () => {
+    expect(redact(`Fill "${PASSWORD}"`, [PASSWORD])).toBe(`Fill "${REDACTED}"`);
+    expect(redact("abc abc", ["abc"])).toBe("abc abc");
+  });
+
+  it("redacts fill step titles, errors, page snapshots and the error-context file", () => {
+    const file = join(dir, "error-context.md");
+    writeFileSync(file, `- textbox "Password": ${PASSWORD}\n`);
+    const fill = { title: `Fill "${JSON.stringify(PASSWORD).slice(1, -1)}"`, steps: [], error: undefined };
+    const result = {
+      steps: [{ title: "Sign in", steps: [fill], error: undefined }],
+      errors: [{ message: `got ${PASSWORD}`, errorContext: `textbox: ${PASSWORD}` }],
+      error: undefined,
+      attachments: [
+        { name: "error-context", contentType: "text/markdown", path: file },
+        { name: "screenshot", contentType: "image/png", path: join(dir, "missing.png") },
+      ],
+    };
+    new RedactingReporter().onTestEnd({} as never, result as never);
+    expect(JSON.stringify(result)).not.toContain("Pass-123");
+    expect(fill.title).toBe(`Fill "${REDACTED}"`);
+    expect(readFileSync(file, "utf8")).toBe(`- textbox "Password": ${REDACTED}\n`);
+  });
+});
