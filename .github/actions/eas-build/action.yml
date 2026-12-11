@@ -1,0 +1,93 @@
+name: Queue an EAS build
+description: >
+  Queues an EAS build of one profile (and, for production, an optional Play submission). Used by
+  mobile-eas.yml's build jobs, each in the GitHub environment that holds its Expo token (QM-139).
+  The token comes in as an input, never from this file.
+
+inputs:
+  profile:
+    description: "EAS build profile: dev, preview or production"
+    required: true
+  platform:
+    description: "android, ios or all"
+    required: true
+  submit:
+    description: "'true' to also submit to Google Play (production only)"
+    required: true
+  expo-token:
+    description: "The Expo robot token for this profile"
+    required: true
+  expo-token-name:
+    description: "The GitHub secret the token comes from, for the error message"
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Check the ref
+      shell: bash
+      env:
+        PROFILE: ${{ inputs.profile }}
+      run: |
+        if [ "${PROFILE}" != "dev" ] && ! [[ "${GITHUB_REF}" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::error::The ${PROFILE} profile is built only from a release tag (vX.Y.Z); this run is on ${GITHUB_REF}. Choose the tag under 'Use workflow from'."
+          exit 1
+        fi
+        if [ "${PROFILE}" = "dev" ] && [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+          echo "::error::The dev profile is built only from main; this run is on ${GITHUB_REF}."
+          exit 1
+        fi
+
+    - name: Setup Node.js
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version-file: ".nvmrc"
+        cache: "npm"
+
+    - name: Install dependencies
+      shell: bash
+      run: npm ci
+
+    - name: Build shared workspace
+      shell: bash
+      run: npm run build --workspace=@qm/shared
+
+    - name: Trigger EAS Build
+      shell: bash
+      working-directory: apps/mobile
+      env:
+        EXPO_TOKEN: ${{ inputs.expo-token }}
+        EXPO_TOKEN_NAME: ${{ inputs.expo-token-name }}
+        PROFILE: ${{ inputs.profile }}
+        PLATFORM: ${{ inputs.platform }}
+        SUBMIT: ${{ inputs.submit }}
+      run: |
+        if [ -z "${EXPO_TOKEN}" ]; then
+          echo "::error::No Expo token. Set ${EXPO_TOKEN_NAME} in this job's GitHub environment (Production-Deployment.md, section 3b)."
+          exit 1
+        fi
+        # --no-wait: EAS free-tier queues can take hours; don't hold a runner.
+        # The build continues on Expo; its link is in the log and the job summary.
+        SUBMIT_FLAG=""
+        if [ "${SUBMIT}" = "true" ]; then
+          if [ "${PROFILE}" != "production" ]; then
+            echo "::error::Store submission is only allowed for the production profile."
+            exit 1
+          fi
+          # Uses eas.json submit.production (Play internal track, draft release) and the
+          # Google service-account key stored in EAS credentials (see Play-Store-Listing.md).
+          SUBMIT_FLAG="--auto-submit"
+        fi
+        npx --yes eas-cli@28.2.0 build \
+          --platform "${PLATFORM}" \
+          --profile "${PROFILE}" \
+          --non-interactive \
+          --no-wait \
+          ${SUBMIT_FLAG} \
+          --json > eas-build.json
+        node -e '
+          const builds = JSON.parse(require("fs").readFileSync("eas-build.json", "utf8"));
+          const lines = builds.map((b) => `- ${b.platform} (${b.buildProfile}): https://expo.dev/accounts/${b.app.ownerAccount.name}/projects/${b.app.slug}/builds/${b.id}`);
+          console.log(lines.join("\n"));
+          require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, "### EAS builds queued\n" + lines.join("\n") + "\n");
+        '
