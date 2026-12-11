@@ -85,11 +85,64 @@ describe("GET /api/v1/queue/[id]/notifications", () => {
         queueEntryId: "qe_1",
         channel: "SMS",
         status: "SENT",
-        providerMessageId: "SM123",
         errorMessage: null,
         createdAt: "2026-12-04T12:00:00.000Z",
       },
     ]);
+    // QM-161: the provider's message id (a Twilio SID or push id) is never returned.
+    expect(body.notifications[0]).not.toHaveProperty("providerMessageId");
+  });
+
+  // QM-161: no app screen reads the provider's message id, so staff don't get it either.
+  it("returns no provider message id to staff of the entry's location", async () => {
+    const { token } = await signAccessToken({
+      sub: "sp_1",
+      email: "owner@clinic.example",
+      role: "SERVICE_PROVIDER",
+      organizationId: "org_1",
+    });
+    const findMany = vi.fn().mockResolvedValue([
+      {
+        id: "nl_1",
+        queueEntryId: "qe_1",
+        channel: "SMS",
+        kind: "CALLED",
+        status: "SENT",
+        providerMessageId: "SM123",
+        errorMessage: null,
+        createdAt: new Date("2026-12-04T12:00:00.000Z"),
+      },
+    ]);
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+      queueEntry: { findUnique: vi.fn().mockResolvedValue({ id: "qe_1", userId: "u_1", locationId: "loc_1" }) },
+      serviceLocation: {
+        findFirst: vi.fn().mockResolvedValue({ id: "loc_1", organizationId: "org_1", deletedAt: null }),
+      },
+      notificationLog: { findMany },
+    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+
+    const res = await notificationsGet(
+      new Request("http://localhost/api/v1/queue/qe_1/notifications", {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      { params: Promise.resolve({ id: "qe_1" }) },
+    );
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).not.toMatch(/SM123|providerMessageId/);
+    expect(JSON.parse(text).notifications).toEqual([
+      {
+        id: "nl_1",
+        queueEntryId: "qe_1",
+        channel: "SMS",
+        kind: "CALLED",
+        status: "SENT",
+        errorMessage: null,
+        createdAt: "2026-12-04T12:00:00.000Z",
+      },
+    ]);
+    // The column isn't read at all.
+    expect(findMany.mock.calls[0][0].select).not.toHaveProperty("providerMessageId");
   });
 
   // QM-151: rows written before the fix may hold a provider's or an error's raw text.
