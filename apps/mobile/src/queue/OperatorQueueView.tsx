@@ -31,6 +31,7 @@ import { useQueueLiveSync } from "./useQueueLiveSync";
 import { LiveSyncBanner } from "./LiveSyncBanner";
 import { QueueDayControls } from "./QueueDayControls";
 import { createLatestRequestGuard } from "./latestRequest";
+import { createDeskSelection } from "./deskSelection";
 import { liveQueueState } from "./liveQueueState";
 import { boardEntry } from "./boardEntry";
 import { boardNameProps, boardNameStyle } from "./boardName";
@@ -74,6 +75,10 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   // Only the newest live-queue request may update state (polls, refreshes and location
   // switches overlap); older responses are dropped.
   const queueRequests = useRef(createLatestRequestGuard()).current;
+  // QM-153: a desk action's result, or the access check's line, shows only at the location it was
+  // started at. The operator's picks reach it at once (pickLocation); other moves follow the state.
+  const [selection] = useState(createDeskSelection);
+  useEffect(() => selection.follow(selectedLocationId), [selectedLocationId, selection]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -298,18 +303,20 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   const handleAccessLost = useCallback(async () => {
     const lostId = selectedLocationId;
     if (!lostId) return "retry";
+    const check = selection.start(lostId);
     const lostName = locations.find((l) => l.id === lostId)?.name;
     const reloaded = await loadLocations();
     const assignedIds = reloaded?.map((l) => l.id) ?? null;
     const outcome = accessLostOutcome(lostId, assignedIds);
-    if (outcome === "stop") {
+    // If the operator picked another location meanwhile, the line would land on that one.
+    if (outcome === "stop" && selection.notPickedSince(check)) {
       setAccessLost({
         banner: { lostId, shownFor: nextSelectedLocationId(lostId, assignedIds ?? []) },
         message: accessLostMessage(lostName),
       });
     }
     return outcome;
-  }, [locations, selectedLocationId, loadLocations]);
+  }, [locations, selectedLocationId, loadLocations, selection]);
 
   // The line goes once the operator picks another location or the lost one is theirs again.
   const accessLostNote =
@@ -328,6 +335,13 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     onRefresh: refreshSelectedQueue,
     onAccessLost: handleAccessLost,
   });
+
+  /** The operator picks a location: what is still in flight, and the error shown, were for the last one. */
+  function pickLocation(id: string) {
+    if (id !== selectedLocationId) setError(null);
+    selection.pick(id);
+    setSelectedLocationId(id);
+  }
 
   async function handleRefresh() {
     setRefreshing(true);
@@ -359,6 +373,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       return;
     }
 
+    const at = selection.start(selectedLocationId);
     setIntakeError(null);
     setDuplicatePhone(null);
     setSubmitting(true);
@@ -376,34 +391,41 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           error?: { code?: string; message?: string; details?: { tokenNumber?: number } };
         } | null;
         if (body?.error?.code === "DUPLICATE_PHONE" && typeof body.error.details?.tokenNumber === "number") {
-          setDuplicatePhone({ tokenNumber: body.error.details.tokenNumber });
+          if (selection.isCurrent(at)) setDuplicatePhone({ tokenNumber: body.error.details.tokenNumber });
           return;
         }
-        setIntakeError(
-          await deskRefusalMessage(
-            res.status,
-            {
-              code: typeof body?.error?.code === "string" ? body.error.code : null,
-              message: body?.error?.message ?? "Could not add walk-in patient.",
-            },
-            handleAccessLost,
-          ),
+        const message = await deskRefusalMessage(
+          res.status,
+          {
+            code: typeof body?.error?.code === "string" ? body.error.code : null,
+            message: body?.error?.message ?? "Could not add walk-in patient.",
+          },
+          selection.checkWhileCurrent(at, handleAccessLost),
         );
+        if (selection.isCurrent(at)) setIntakeError(message);
         return;
       }
       const { entry } = (await res.json()) as { entry: QueueEntryDto };
-      arrivalWatch.addOwn(entry.id);
-      setIssued({ tokenNumber: entry.tokenNumber, patientName: entry.patientName ?? request.body.patientName, positionAhead: entry.positionAhead });
-      announce(`Token ${entry.tokenNumber} issued to ${request.body.patientName}.`);
+      // The patient has a token either way, so the form is cleared and the token announced. The
+      // card and the queue reload belong to the location it was issued at (QM-153).
+      const current = selection.isCurrent(at);
+      const issuedAt = current ? "" : ` at ${locations.find((l) => l.id === at.locationId)?.name ?? "the previous location"}`;
+      announce(`Token ${entry.tokenNumber} issued to ${request.body.patientName}${issuedAt}.`);
       setPatientName("");
       setPhoneNumber("");
       setAgeText("");
       setGender(null);
       setSmsConsent(false);
+      if (!current) return;
+      arrivalWatch.addOwn(entry.id);
+      setIssued({ tokenNumber: entry.tokenNumber, patientName: entry.patientName ?? request.body.patientName, positionAhead: entry.positionAhead });
       await loadLiveQueue(selectedLocationId);
     } catch {
       // The key is kept, so pressing Issue token again returns this same token if it was created.
-      setIntakeError("Network error while adding walk-in. Press Issue token again without changing the form: if the token was created, you'll get the same one.");
+      // At another location the key is a new one, so that advice would be wrong there.
+      if (selection.isCurrent(at)) {
+        setIntakeError("Network error while adding walk-in. Press Issue token again without changing the form: if the token was created, you'll get the same one.");
+      }
     } finally {
       endDeskRequest();
       setSubmitting(false);
@@ -412,6 +434,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
 
   async function handleCallNext() {
     if (!signedIn || !selectedLocationId) return;
+    const at = selection.start(selectedLocationId);
     setError(null);
     setCallingNext(true);
     const endDeskRequest = beginDeskRequest();
@@ -424,12 +447,13 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         body: JSON.stringify({ locationId: selectedLocationId }),
       });
       if (!res.ok) {
-        setError(await deskRefusalMessage(res.status, await readApiError(res, "Could not call next token."), handleAccessLost));
+        const message = await deskRefusalMessage(res.status, await readApiError(res, "Could not call next token."), selection.checkWhileCurrent(at, handleAccessLost));
+        if (selection.isCurrent(at)) setError(message);
         return;
       }
-      await loadLiveQueue(selectedLocationId);
+      if (selection.isCurrent(at)) await loadLiveQueue(selectedLocationId);
     } catch {
-      setError("Network error while calling next token.");
+      if (selection.isCurrent(at)) setError("Network error while calling next token.");
     } finally {
       endDeskRequest();
       setCallingNext(false);
@@ -471,6 +495,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     if (!signedIn || !selectedLocationId) return;
     const entryId = entry.id;
     const anchor = undoAnchor(entries.map((e) => e.id), entryId);
+    const at = selection.start(selectedLocationId);
     setError(null);
     setUpdatingEntryId(entryId);
     const endDeskRequest = beginDeskRequest();
@@ -492,11 +517,12 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       });
       if (!res.ok) {
         const err = await readApiError(res, "Could not update token status.");
-        setError(
+        const message =
           err.code === "STATUS_CHANGED"
             ? `Token ${entry.tokenNumber} changed at another desk${options.isUndo ? "; nothing was undone" : ""}. The queue has been refreshed.`
-            : await deskRefusalMessage(res.status, err, handleAccessLost),
-        );
+            : await deskRefusalMessage(res.status, err, selection.checkWhileCurrent(at, handleAccessLost));
+        if (!selection.isCurrent(at)) return;
+        setError(message);
         if (err.code === "STATUS_CHANGED" || err.code === "BRING_BACK_WINDOW_PASSED") {
           await loadLiveQueue(selectedLocationId);
         }
@@ -507,6 +533,8 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         delete next[entryId];
         return next;
       });
+      // The Undo offer and the queue belong to the location the change was made at.
+      if (!selection.isCurrent(at)) return;
       setConfirmRemoveId(null);
       const offer = options.isUndo ? null : undoFor(entry.status, status, entry.tokenNumber);
       // The entry is now in `status`; Undo moves it from there to offer.target.
@@ -516,7 +544,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       else dropUndoFor(entryId);
       await loadLiveQueue(selectedLocationId);
     } catch {
-      setError("Network error while updating token status.");
+      if (selection.isCurrent(at)) setError("Network error while updating token status.");
     } finally {
       endDeskRequest();
       setUpdatingEntryId(null);
@@ -1053,7 +1081,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
               <Pressable
                 key={loc.id}
                 style={[styles.choice, selected && styles.choiceSelected]}
-                onPress={() => setSelectedLocationId(loc.id)}
+                onPress={() => pickLocation(loc.id)}
                 accessibilityRole="radio"
                 aria-checked={selected}
               >
@@ -1072,7 +1100,9 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           onAccessLost={handleAccessLost}
           onChanged={(updated) => {
             setLocations((list) => list.map((l) => (l.id === updated.id ? updated : l)));
-            void refreshSelectedQueue();
+            // A Close day or Reopen that lands after a switch reloads nothing: the reload is for the
+            // location selected now, and only its own queue may show (QM-153).
+            if (selection.isSelected(updated.id)) void loadLiveQueue(updated.id);
           }}
         />
       ) : null}
