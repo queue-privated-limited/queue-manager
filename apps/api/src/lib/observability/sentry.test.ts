@@ -69,6 +69,24 @@ describe("redact", () => {
   });
 });
 
+// QM-151: a provider error sent to Sentry or the server log can quote a URL with credentials, a
+// bearer token or an API key.
+describe("redact on secret-like text", () => {
+  it("keeps a URL's origin only, and removes credentials, tokens and keys", () => {
+    const out = redact(
+      "connect ECONNREFUSED https://acct:hunter2@push-internal.example.net/v1/send?key=abc Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.e30.sig api_key=qmfake_9QxH7gLmN0pQrStUvWxYz0123456789abc",
+    );
+    expect(out).not.toMatch(/hunter2|acct|v1\/send|key=abc|eyJ|qmfake/);
+    expect(out).toContain("https://push-internal.example.net");
+    expect(out).toContain("ECONNREFUSED");
+  });
+
+  it("removes long token-like runs but keeps ordinary identifiers", () => {
+    expect(redact("sid QX0123456789abcdef0123456789abcdef failed")).toBe("sid [secret] failed");
+    expect(redact("entry cmabc123def456ghi789jkl0m not found")).toBe("entry cmabc123def456ghi789jkl0m not found");
+  });
+});
+
 describe("scrubEvent on error text", () => {
   it("strips the query string Next.js puts in contexts, and drops extra", () => {
     const out = scrubEvent({

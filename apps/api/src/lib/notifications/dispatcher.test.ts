@@ -276,6 +276,60 @@ describe("dispatchTurnApproachingNotifications channel fan-out", () => {
   });
 });
 
+// QM-151: a provider's or a thrown error's own text can name hosts, accounts or tokens, and the
+// log row is shown to the visitor and to staff. Only a fixed code is ever stored.
+describe("what a failed send stores", () => {
+  const queueDate = new Date("2026-12-04T00:00:00.000Z");
+  const waiting = (id: string, tokenNumber: number) => ({
+    id,
+    userId: `user_${id}`,
+    patientName: id,
+    phoneNumber: "+919811111111",
+    smsConsent: true,
+    tokenNumber,
+    status: "WAITING",
+    notifiedAt: null,
+  });
+  const LEAK =
+    "connect ECONNREFUSED https://acct:hunter2@push-internal.example.net/v1/send?key=qmfake_9QxH7gLmN0pQrStUvWxYz0123456789abc";
+
+  it("stores a fixed code, never the text of a thrown error or of a provider's answer", async () => {
+    const logCreate = vi.fn().mockResolvedValue({ id: "log_1" });
+    const prisma = {
+      serviceLocation: {
+        findFirst: vi.fn().mockResolvedValue({ id: "loc_1", name: "OPD Counter 1", notifyThreshold: 0 }),
+      },
+      queueEntry: {
+        findMany: vi.fn().mockResolvedValue([waiting("qe_1", 1)]),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      notificationLog: { create: logCreate },
+      auditLog: { create: vi.fn().mockResolvedValue({ id: "aud_1" }) },
+    } as never;
+    const timeout = new Error("The operation was aborted due to timeout");
+    timeout.name = "TimeoutError";
+    const providers = {
+      sendPush: vi.fn().mockRejectedValue(new Error(LEAK)),
+      sendSms: vi.fn().mockResolvedValue({ ok: false, errorMessage: LEAK }),
+      sendWhatsApp: vi.fn().mockRejectedValue(timeout),
+    } as unknown as NotificationProviders;
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      await dispatchTurnApproachingNotifications(prisma, "loc_1", queueDate, providers);
+    } finally {
+      consoleError.mockRestore();
+    }
+
+    const logged = logCreate.mock.calls.map(([arg]) => [arg.data.channel, arg.data.status, arg.data.errorMessage]);
+    expect(logged).toHaveLength(3);
+    expect(logged).toContainEqual(["PUSH", "FAILED", "SEND_FAILED"]);
+    expect(logged).toContainEqual(["SMS", "FAILED", "SEND_FAILED"]);
+    expect(logged).toContainEqual(["WHATSAPP", "FAILED", "PROVIDER_TIMEOUT"]);
+    expect(JSON.stringify(logCreate.mock.calls)).not.toMatch(/hunter2|example\.net|qmfake|ECONNREFUSED/);
+  });
+});
+
 // QM-70: entries are claimed first and sent together, so a claim that fails must not strand the
 // entries already marked NOTIFIED without their alerts.
 describe("dispatchTurnApproachingNotifications when a claim fails part-way", () => {
