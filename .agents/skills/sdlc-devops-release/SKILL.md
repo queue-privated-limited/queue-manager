@@ -49,7 +49,7 @@ Full procedure: `docs/03-devops/Production-Deployment.md` §3. Production builds
 
 1. The owner has said "tag". Agents never tag, and never approve the `production` environment deployment, on their own.
 2. CI (`verify`) is green on `main`. Dev is healthy on the release commit, and `sdlc-qa-engineer` has signed off on dev (web and phone).
-3. No open Dependabot PR is older than a week (`QM-158`): `gh pr list --author app/dependabot --state open --json number,title,createdAt`. Each one is merged (CI green, changelog read) or closed with a comment saying why. Expo-pinned packages move only with `npx expo install --fix` in `apps/mobile` (see `.github/dependabot.yml`); a security update for one is never left open.
+3. No open Dependabot PR is older than a week (`QM-158`): `gh pr list --author app/dependabot --state open --json number,title,createdAt`. Each one is merged (CI green, changelog read) or closed with a comment saying why. Expo-pinned packages move only with `npx expo install --fix` in `apps/mobile` (see `.github/dependabot.yml`); a security update for one is never left open. A security PR for `react` or `react-dom` fails `npm ci`, because the root `package.json` `overrides` pin both: fix it by hand, updating the root `overrides` and running `npx expo install --fix`.
 4. Version bumped in every `package.json` and `apps/mobile/app.json`; the CHANGELOG `[Unreleased]` section moved under the new version with today's date.
 5. Rollback target recorded: the previous `vX.Y.Z` and its commit.
 6. Annotated tag pushed: `git tag -a vX.Y.Z -m "Release vX.Y.Z: <summary>"`. `Migrate & Deploy` then runs preflight, dev check, migrate, moves `production`, and deploys the API and the web app, once the owner approves the environment.

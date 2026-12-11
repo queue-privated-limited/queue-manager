@@ -40,6 +40,21 @@ function ignoreRules(): { name: string; body: string }[] {
 const matches = (pattern: string, name: string) =>
   new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\/]/g, "\\$&").replace(/\*/g, ".*")}$`).test(name);
 
+/** Typings that follow react rather than the SDK list. */
+const REACT_TYPES = ["@types/react", "@types/react-dom"];
+
+/** The dependencies an ignore rule matches that are neither `expo`, SDK-pinned nor react's typings. */
+function ignoredButNotPinned(deps: string[]): string[] {
+  const rules = ignoreRules();
+  return deps.filter(
+    (dep) =>
+      rules.some((rule) => matches(rule.name, dep)) &&
+      dep !== "expo" &&
+      !(dep in SDK_MODULES) &&
+      !REACT_TYPES.includes(dep),
+  );
+}
+
 describe("Dependabot config (QM-158)", () => {
   it("groups minor and patch version updates into one PR per ecosystem", () => {
     for (const name of ["npm", "github-actions"]) {
@@ -56,6 +71,17 @@ describe("Dependabot config (QM-158)", () => {
     const pinned = deps.filter((dep) => dep === "expo" || dep in SDK_MODULES);
     expect(pinned).toEqual(expect.arrayContaining(["expo", "react", "react-dom", "react-native"]));
     for (const dep of pinned) expect(rules.some((rule) => matches(rule.name, dep)), dep).toBe(true);
+  });
+
+  it("ignores no mobile dependency the Expo SDK doesn't pin", () => {
+    const deps = Object.keys({ ...MOBILE.dependencies, ...MOBILE.devDependencies });
+    expect(ignoredButNotPinned(deps)).toEqual([]);
+    // A library added later under a wildcard (react-native-*, @expo/*) but not pinned by the SDK
+    // would silently lose its updates; the check names it instead.
+    expect(ignoredButNotPinned([...deps, "react-native-not-in-sdk", "@expo/not-in-sdk"])).toEqual([
+      "react-native-not-in-sdk",
+      "@expo/not-in-sdk",
+    ]);
   });
 
   it("ignores only version updates, so security updates for the pinned packages still open", () => {
