@@ -555,7 +555,7 @@ export const NotificationLogDtoSchema = z.object({
   channel: NotificationChannelSchema,
   kind: NotificationKindSchema,
   status: NotificationStatusSchema,
-  providerMessageId: z.string().nullable(),
+  // QM-161: no `providerMessageId`; the provider's message id isn't returned to any caller.
   /** A fixed code (QM-151); the field keeps its older name. Null for a sent message. */
   errorMessage: NotificationErrorCodeSchema.nullable(),
   createdAt: z.string().datetime(),
