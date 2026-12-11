@@ -35,9 +35,36 @@ export function clinicReviewBanner(profile: ReviewFields): ReviewBanner | null {
   };
 }
 
+export type ReviewStatus = OrganizationReviewStatus | null | undefined;
+
+/**
+ * QM-135: whether visitors can see the clinic, in the banner's terms. An older API that doesn't
+ * report review status is treated as approved, as the banner does.
+ */
+export function visitorAccess(status: ReviewStatus): "visible" | "pending" | "hidden" {
+  if (status === "PENDING") return "pending";
+  if (status === "REJECTED" || status === "SUSPENDED") return "hidden";
+  return "visible";
+}
+
+/** Why visitors can't join yet, as a sentence ending "its queue."; null when they can. */
+function cantJoinYet(status: ReviewStatus): string | null {
+  const access = visitorAccess(status);
+  if (access === "pending") return "Visitors can join its queue once your clinic is approved.";
+  if (access === "hidden") return "Visitors can't see your clinic, so they can't join its queue.";
+  return null;
+}
+
 /** Said when a location is added: visitors can join only once the clinic is approved. */
-export function locationAddedNotice(name: string, status: OrganizationReviewStatus | null | undefined): string {
-  return status === undefined || status === null || status === "APPROVED"
-    ? `${name} added. It is open, so visitors can join its queue.`
-    : `${name} added. Visitors can join its queue once your clinic is approved.`;
+export function locationAddedNotice(name: string, status: ReviewStatus): string {
+  return `${name} added. ${cantJoinYet(status) ?? "It is open, so visitors can join its queue."}`;
+}
+
+/** The Clinic tab's lead before the first location is added (QM-135). */
+export function firstLocationLead(status: ReviewStatus): string {
+  const start = "A location is where people queue, such as a clinic or a counter.";
+  const notYet = cantJoinYet(status);
+  return notYet
+    ? `${start} Once it is added, you can run it from the Queue tab. ${notYet}`
+    : `${start} Once it is added, visitors can join its queue and you can run it from the Queue tab.`;
 }

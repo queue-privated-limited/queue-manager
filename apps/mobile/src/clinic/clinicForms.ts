@@ -5,6 +5,7 @@ import {
   type UpdateLocationRequest,
 } from "@qm/shared";
 import { fieldErrors } from "../ui/fieldErrors";
+import { visitorAccess, type ReviewStatus } from "./reviewBanner";
 
 export type LocationForm = { name: string; address: string; notifyThresholdText: string };
 
@@ -73,15 +74,33 @@ export type QueueDayState = "open" | "closedForToday" | "notAccepting";
 
 /**
  * Whether a location is taking new tickets, and why not. The provider's switch comes first:
- * while it is off, reopening the day would not let anyone join.
+ * while it is off, reopening the day would not let anyone join. An open queue says visitors can
+ * join only when they can see the clinic (QM-135); without a review status it says they can.
  */
-export function queueDayStatus(location: Pick<ServiceLocationDto, "isQueueOpen" | "closedForToday">): {
+export function queueDayStatus(
+  location: Pick<ServiceLocationDto, "isQueueOpen" | "closedForToday">,
+  reviewStatus?: ReviewStatus,
+): {
   state: QueueDayState;
   text: string;
 } {
   if (!location.isQueueOpen) return { state: "notAccepting", text: "Not accepting new patients." };
   if (location.closedForToday) return { state: "closedForToday", text: "Closed for today. Opens again tomorrow." };
-  return { state: "open", text: "Open. Visitors can join the queue." };
+  const text = {
+    visible: "Open. Visitors can join the queue.",
+    pending: "Open. Visitors can join once your clinic is approved.",
+    hidden: "Open, but visitors can't see your clinic, so they can't join.",
+  }[visitorAccess(reviewStatus)];
+  return { state: "open", text };
+}
+
+/** Said after the day is reopened (QM-135: only promising visitors who can see the clinic). */
+export function reopenedMessage(reviewStatus?: ReviewStatus): string {
+  return {
+    visible: "Reopened. Visitors can join again.",
+    pending: "Reopened. Visitors can join once your clinic is approved.",
+    hidden: "Reopened, but visitors can't see your clinic, so they can't join.",
+  }[visitorAccess(reviewStatus)];
 }
 
 export function closeDayMessage(expired: number): string {
