@@ -48,8 +48,7 @@ jobs:
           profile: dev
           platform: ${{ inputs.platform }}
           submit: ${{ inputs.submit }}
-          # The repository EXPO_TOKEN is the fallback until the owner sets the environment secret.
-          expo-token: ${{ secrets.EXPO_DEV_TOKEN || secrets.EXPO_TOKEN }}
+          expo-token: ${{ secrets.EXPO_DEV_TOKEN }}
           expo-token-name: EXPO_DEV_TOKEN
 
   build-release:
@@ -68,6 +67,5 @@ jobs:
           profile: ${{ inputs.profile }}
           platform: ${{ inputs.platform }}
           submit: ${{ inputs.submit }}
-          # The repository EXPO_TOKEN is the fallback until the owner sets the environment secret.
-          expo-token: ${{ secrets.EXPO_PRODUCTION_TOKEN || secrets.EXPO_TOKEN }}
+          expo-token: ${{ secrets.EXPO_PRODUCTION_TOKEN }}
           expo-token-name: EXPO_PRODUCTION_TOKEN

@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - **Phone testing tools for QA (`QM-147`)**: the QA skill now says which tool fits which phone check: mobile-mcp for live, exploratory checks on a ticket (accessibility tree, taps, screenshots), Maestro for repeatable flows (`maestro test`, `.maestro/` YAML, the base for `QM-145`), and `adb` only for device settings (read and restored), `logcat` and what neither covers. The `QM-143` password rule now names both tools: no element list, hierarchy dump or screenshot while a password field holds text, and Maestro types it with `inputText: ${PASSWORD}` from `maestro test -e`, never written into a flow. One-time setup with telemetry off: ADLC-Workflow.md section 4. Docs only.
 
+### Security
+- **EAS jobs read only their environment's Expo token (`QM-139`)**: once `EXPO_DEV_TOKEN` (`dev`) had published dev updates and `EXPO_PRODUCTION_TOKEN` (`production-release`) had published the v0.10.0 `preview` update as the `github-actions-production` robot, the repository secret `EXPO_TOKEN`, which any workflow on any branch could read, was deleted. The `|| secrets.EXPO_TOKEN` fallbacks are now gone from `mobile-eas.yml` and `mobile-eas-update.yml`, so a job without its environment token stops with "No Expo token" instead. The guard test (`workflowSecrets.test.ts`) now fails if a workflow names `EXPO_TOKEN`, or names more than one secret in one expression. The owner still revokes the old token on expo.dev (Access tokens): deleting the GitHub secret doesn't. Production-Deployment.md section 3b. Workflows and docs only; no app, API or database change.
+
 ## [0.10.0] - 2026-12-11
 
 ### Added

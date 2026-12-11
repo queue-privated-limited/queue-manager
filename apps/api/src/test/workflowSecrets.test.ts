@@ -47,17 +47,6 @@ const REPOSITORY_SECRETS = new Set([
   "GITHUB_TOKEN",
 ]);
 
-/**
- * Repository secrets kept only as the fallback of an environment secret while the owner moves the
- * value (expand/contract). Each may appear only as `${{ secrets.<primary> || secrets.<fallback> }}`,
- * so it is read only in a job that names the primary's environment. Once the repository copy is
- * deleted, remove the entry here and the fallbacks in the workflows.
- */
-const REPOSITORY_FALLBACKS: Record<string, string[]> = {
-  // QM-139: the single Expo token every EAS job used before the two robot tokens.
-  EXPO_TOKEN: ["EXPO_PRODUCTION_TOKEN", "EXPO_DEV_TOKEN"],
-};
-
 const WORKFLOWS_DIR = fileURLToPath(new URL("../../../../.github/workflows/", import.meta.url));
 const WORKFLOWS = readdirSync(WORKFLOWS_DIR)
   .filter((name) => /\.ya?ml$/.test(name))
@@ -143,7 +132,7 @@ describe("workflow secrets are scoped to their environments (QM-134)", () => {
 
   it("knows every secret a workflow names: environment or repository, decided on purpose", () => {
     const unknown = USES.filter(
-      (use) => !(use.secret in SECRET_ENVIRONMENT) && !REPOSITORY_SECRETS.has(use.secret) && !(use.secret in REPOSITORY_FALLBACKS),
+      (use) => !(use.secret in SECRET_ENVIRONMENT) && !REPOSITORY_SECRETS.has(use.secret),
     );
     expect(unknown).toEqual([]);
   });
@@ -155,24 +144,22 @@ describe("workflow secrets are scoped to their environments (QM-134)", () => {
     expect(misplaced).toEqual([]);
   });
 
-  it("names a repository fallback only right after its environment secret", () => {
-    const misused: string[] = [];
+  it("names no repository EXPO_TOKEN, which any workflow on any branch could read (QM-139)", () => {
+    // The repository copy was deleted once both environment tokens had published (QM-139).
+    expect(USES.filter((use) => use.secret === "EXPO_TOKEN").map((use) => `${use.workflow} job ${use.job ?? "-"}`)).toEqual([]);
+  });
+
+  it("names at most one secret per expression, so no secret falls back to another", () => {
+    // `${{ secrets.A || secrets.B }}` would hand a job B too, wherever B lives.
     for (const { name, text } of WORKFLOWS) {
-      text.split("\n").forEach((line, i) => {
-        for (const [fallback, primaries] of Object.entries(REPOSITORY_FALLBACKS)) {
-          if (!new RegExp(`secrets\\.${fallback}\\b`).test(line)) continue;
-          const allowed = primaries.some((primary) =>
-            new RegExp(`^ +[A-Za-z_-]+: \\$\\{\\{ secrets\\.${primary} \\|\\| secrets\\.${fallback} \\}\\}$`).test(line),
-          );
-          if (!allowed) misused.push(`${name}:${i + 1}: ${line.trim()}`);
-        }
-      });
+      for (const [, expression] of text.matchAll(/\$\{\{([\s\S]*?)\}\}/g)) {
+        expect(expression!.match(/secrets\./gi)?.length ?? 0, `${name}: \${{${expression}}}`).toBeLessThanOrEqual(1);
+      }
     }
-    expect(misused).toEqual([]);
   });
 
   it("gives each Expo token only to its own environment's jobs (QM-139)", () => {
-    const expo = USES.filter((use) => use.secret.startsWith("EXPO_") && !(use.secret in REPOSITORY_FALLBACKS));
+    const expo = USES.filter((use) => use.secret.startsWith("EXPO_"));
     expect(new Set(expo.map((use) => `${use.workflow} ${use.secret} ${use.environment}`))).toEqual(
       new Set([
         "mobile-eas.yml EXPO_DEV_TOKEN dev",

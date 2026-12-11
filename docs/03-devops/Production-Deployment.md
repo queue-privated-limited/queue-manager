@@ -40,7 +40,7 @@ A **repository** secret goes to any job of any workflow, on any branch, that nam
 | `production` | tags `v*` only | the owner | `PRODUCTION_BRANCH_DEPLOY_KEY` | `deploy-migrate.yml`: `production-branch-check`, `production-branch-move` (section 3, QM-106); `mobile-eas-update.yml`: `approve`, which holds a `preview`/`production` update for approval and names no secret (section 3b) |
 | `production-backup` | `main` only | none | `BACKUP_DATABASE_URL`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`, `BACKUP_AGE_RECIPIENT`, `BACKUP_HEARTBEAT_URL` | `db-backup.yml` (section "Database backups") |
 | `dev` | `main` only | none | `DEV_DATABASE_URL`, `DEV_SEED_DEMO_PASSWORD`, `RENDER_DEV_DEPLOY_HOOK_URL`, `EXPO_DEV_TOKEN` | `deploy-migrate.yml`: `dev`; `dev-review-clinics.yml`: `review`; `mobile-eas.yml`: `build-dev`; `mobile-eas-update.yml`: `publish-dev` (section 3b, QM-139) |
-| (repository) | every workflow | none | `EXPO_TOKEN`, until the owner deletes it | nothing of its own: only the fallback after `EXPO_PRODUCTION_TOKEN` / `EXPO_DEV_TOKEN` (`${{ secrets.EXPO_PRODUCTION_TOKEN \|\| secrets.EXPO_TOKEN }}`) while those are being set. While it exists, any workflow on any branch can still read it; delete it with section 3b, "Expo tokens" (QM-139) |
+| (repository) | every workflow | none | none: the last one, `EXPO_TOKEN`, was deleted on 2026-12-11 after the two environment Expo tokens were proven, and the workflows no longer fall back to it (QM-139). The owner still revokes its old token on expo.dev (section 3b, "Expo tokens") | none |
 
 Variables (not secrets) stay where they are: `DEV_DATABASE_SHA256` is a repository variable; `BACKUP_S3_ENDPOINT` and `BACKUP_S3_BUCKET` are `production-backup` variables.
 
@@ -107,7 +107,7 @@ Variables (not secrets) stay where they are: `DEV_DATABASE_SHA256` is a reposito
    gh secret delete DEV_DATABASE_URL
    gh secret delete DEV_SEED_DEMO_PASSWORD
    gh secret delete RENDER_DEV_DEPLOY_HOOK_URL
-   gh secret list    # of the secrets the workflows use, only EXPO_TOKEN (until section 3b, "Expo tokens", step 7); look into any other entry
+   gh secret list    # none of the secrets the workflows use (EXPO_TOKEN went in QM-139); look into any other entry
    ```
 5. **Verify**, now that only the environment copies exist:
    - Dev: run the two checks from step 3 again. The `dev` job's preflight fails at once if a `dev` secret is missing.
@@ -341,7 +341,9 @@ Two Expo robot users, each with its own token in its own GitHub environment, so 
 | `EXPO_PRODUCTION_TOKEN` | `github-actions-production`, **Release Manager** | `production-release`: tags `v[0-9]*` only, no reviewer | `mobile-eas.yml` `build-release`; `mobile-eas-update.yml` `publish-release`, after `approve` | `preview` and `production` builds (and the Play submission); updates to the `preview` and `production` channels |
 | `EXPO_DEV_TOKEN` | `github-actions-dev`, **Developer** | `dev`: `main` only, no reviewer | `mobile-eas.yml` `build-dev`; `mobile-eas-update.yml` `publish-dev` | `dev` builds; updates to the `dev` channel |
 
-Approvals stay as they were: a `preview` or `production` update waits once for the owner in the `production` environment (the `approve` job, which names no secret and installs nothing), and builds and `dev` updates ask for none. Each job also checks its ref and stops with a clear message: `dev` from `main`, `preview` and `production` from a `vX.Y.Z` tag. The guard test (`workflowSecrets.test.ts`) fails if a workflow names either token outside its environment's jobs, or names `EXPO_TOKEN` other than as their fallback.
+Approvals stay as they were: a `preview` or `production` update waits once for the owner in the `production` environment (the `approve` job, which names no secret and installs nothing), and builds and `dev` updates ask for none. Each job also checks its ref and stops with a clear message: `dev` from `main`, `preview` and `production` from a `vX.Y.Z` tag. The guard test (`workflowSecrets.test.ts`) fails if a workflow names either token outside its environment's jobs, names the old repository `EXPO_TOKEN` at all, or names more than one secret in one expression (so no `|| secrets.…` fallback can come back). Each job reads only its environment's token; if that token is missing the job stops with "No Expo token. Set EXPO_… in this job's GitHub environment".
+
+**Status (2026-12-11).** Both environment tokens are set and proven: `EXPO_DEV_TOKEN` published `dev` updates, and `EXPO_PRODUCTION_TOKEN` published the v0.10.0 `preview` update `a726e610` as `github-actions-production` (robot). The repository secret `EXPO_TOKEN` was then deleted from GitHub, and the workflows' `|| secrets.EXPO_TOKEN` fallbacks were removed (QM-139). **Deleting a GitHub secret doesn't revoke the token in Expo:** the owner revokes the old token that `EXPO_TOKEN` held on expo.dev, under the account's (or organization's) Settings → **Access tokens** (`https://expo.dev/accounts/q-private-limited/settings/access-tokens`, or `https://expo.dev/settings/access-tokens` if it was a personal token). Until then it still works for whoever has a copy. The steps below are how the tokens were set up, kept for re-creating one.
 
 **What Expo can and can't restrict** (Expo docs, checked 2026-12-11):
 - **A robot token can't be limited to a project, a channel, a build profile or an EAS environment.** "Tokens for robot users cannot be limited. To limit what a robot user can do, assign a role to the robot user" ([Programmatic access](https://docs.expo.dev/accounts/programmatic-access/)). A role applies to every project of the account (`q-private-limited`). Separating by project would need a second Expo account.
@@ -351,7 +353,7 @@ Approvals stay as they were: a `preview` or `production` update waits once for t
 - **No expiry.** The docs give no expiry for robot tokens and don't say whether a token is shown again; treat it as shown once. Revoking is deleting the token on the account's Access tokens page. Audit logs of token use are an Enterprise feature ([Audit logs](https://docs.expo.dev/accounts/audit-logs/)), so the trail is each update's and build's "by" on expo.dev and the GitHub run that published it.
 - **Residual risk: whoever can create a `v*` tag can publish to `production` without approval**, by tagging a commit whose workflow names `production-release`, the same as the production database (section "GitHub secrets: where each one lives"). The admin-only tag ruleset is the control.
 
-**Setting up the tokens (owner, once).** Agents never handle these values. `gh secret set` without `--body` asks for the value, so it stays out of shell history. Until a token is set in its environment, its jobs fall back to the repository `EXPO_TOKEN`, so merging the QM-139 change breaks nothing, and this order never stops publishing:
+**Setting up the tokens (owner, once).** Agents never handle these values. `gh secret set` without `--body` asks for the value, so it stays out of shell history. This order was followed once, while the jobs still fell back to the repository `EXPO_TOKEN`; that fallback and the repository secret are gone now (status above), so a job whose environment token is missing fails instead of falling back:
 
 1. **Create the robots** in Expo, at expo.dev → the `q-private-limited` account → Settings → **Access tokens** (`https://expo.dev/accounts/q-private-limited/settings/access-tokens`), signed in as the owner:
    - Robot `github-actions-dev`, role **Developer**. Create a token for it named `github-dev`; copy it.
@@ -389,7 +391,7 @@ Approvals stay as they were: a `preview` or `production` update waits once for t
    gh secret delete EXPO_TOKEN
    gh secret list    # none of the secrets the workflows use is left; look into any other entry
    ```
-   Then, on the same Access tokens page (or at `https://expo.dev/settings/access-tokens` if it was a personal token), delete the token that `EXPO_TOKEN` held. Ask for the contract change (QM-139 follow-up): remove the `|| secrets.EXPO_TOKEN` fallbacks from the two workflows and the `EXPO_TOKEN` entry of `REPOSITORY_FALLBACKS` in the guard test. QM-139 is fixed only once this step is done: until then any branch can still read the repository token.
+   Then, on the same Access tokens page (or at `https://expo.dev/settings/access-tokens` if it was a personal token), delete the token that `EXPO_TOKEN` held. The contract change that followed (QM-139) removed the `|| secrets.EXPO_TOKEN` fallbacks from the two workflows, and the guard test now fails if any workflow names `EXPO_TOKEN`.
 8. **Verify**, now that only the environment tokens exist:
    - Dev: run the `dev` update from step 4 again; it must publish without approval.
    - Production: the next release's over-the-air update (`mobile-eas-update.yml` from its tag to `production`, approved once), or the build from step 5 again from that tag. A run that fails with "No Expo token. Set EXPO_PRODUCTION_TOKEN …" means step 2 was missed; a run from a tag older than the merge fails on the old workflow's "EXPO_TOKEN secret is not set" (step 3).
