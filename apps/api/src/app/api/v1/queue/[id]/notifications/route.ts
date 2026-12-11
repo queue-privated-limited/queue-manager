@@ -33,12 +33,10 @@ export async function GET(request: Request, context: RouteContext) {
   }
 
   if (auth.user.role === "USER") {
+    // QM-150: another visitor's entry answers exactly like an unknown one, after the same single
+    // query, so a visitor can't tell which entry ids exist.
     if (entry.userId !== auth.user.sub) {
-      return apiError(
-        403,
-        "FORBIDDEN",
-        "You can only view notifications for your own queue entry",
-      );
+      return apiError(404, "ENTRY_NOT_FOUND", "Queue entry not found");
     }
   } else {
     const access = await verifyLocationStaffAccess(
