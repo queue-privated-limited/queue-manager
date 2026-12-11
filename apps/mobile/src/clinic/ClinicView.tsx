@@ -9,7 +9,7 @@ import { colors, fonts, radius, space, type } from "../ui/theme";
 import { useAnnouncer } from "../ui/useAnnouncer";
 import { LocationForm } from "./LocationForm";
 import { OperatorsSection } from "./OperatorsSection";
-import { clinicReviewBanner, locationAddedNotice } from "./reviewBanner";
+import { clinicReviewBanner, firstLocationLead, locationAddedNotice } from "./reviewBanner";
 
 /**
  * The provider's Clinic tab (QM-67): add and edit locations, switch a queue on or off, close or
@@ -162,10 +162,7 @@ export function ClinicView() {
           <Text style={styles.sectionTitle} accessibilityRole="header">
             Add your first location
           </Text>
-          <Text style={styles.lead}>
-            A location is where people queue, such as a clinic or a counter. Once it is added, visitors can join its
-            queue and you can run it from the Queue tab.
-          </Text>
+          <Text style={styles.lead}>{firstLocationLead(review?.organizationReviewStatus)}</Text>
           <LocationForm onSaved={handleSaved} />
         </View>
       </View>
@@ -232,7 +229,11 @@ export function ClinicView() {
                   </Text>
                 ) : null}
 
-                <QueueDayControls location={location} onChanged={replaceLocation} />
+                <QueueDayControls
+                  location={location}
+                  reviewStatus={review?.organizationReviewStatus}
+                  onChanged={replaceLocation}
+                />
 
                 <OperatorsSection location={location} />
               </>
