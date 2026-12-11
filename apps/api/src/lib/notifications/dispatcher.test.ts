@@ -62,7 +62,7 @@ describe("dispatchTurnApproachingNotifications", () => {
       sendSms: vi.fn().mockResolvedValue({ ok: true, providerMessageId: "sms_1" }),
       sendWhatsApp: vi
         .fn()
-        .mockResolvedValue({ ok: false, errorMessage: "WA_RATE_LIMIT" }),
+        .mockResolvedValue({ ok: false, errorCode: "PROVIDER_REJECTED" }),
     };
 
     const summary = await dispatchTurnApproachingNotifications(
@@ -85,7 +85,7 @@ describe("dispatchTurnApproachingNotifications", () => {
         kind: "APPROACHING",
         channel: "WHATSAPP",
         status: "FAILED",
-        errorMessage: "WA_RATE_LIMIT",
+        errorMessage: "PROVIDER_REJECTED",
       }),
     });
     expect(auditCreate).toHaveBeenCalledWith({
@@ -270,7 +270,7 @@ describe("dispatchTurnApproachingNotifications channel fan-out", () => {
 
     const logged = logCreate.mock.calls.map(([arg]) => [arg.data.channel, arg.data.status, arg.data.errorMessage]);
     expect(logged).toHaveLength(3);
-    expect(logged).toContainEqual(["PUSH", "FAILED", "PUSH_DOWN"]);
+    expect(logged).toContainEqual(["PUSH", "FAILED", "SEND_FAILED"]);
     expect(logged).toContainEqual(["SMS", "SENT", null]);
     expect(logged).toContainEqual(["WHATSAPP", "SENT", null]);
   });
@@ -310,7 +310,8 @@ describe("what a failed send stores", () => {
     timeout.name = "TimeoutError";
     const providers = {
       sendPush: vi.fn().mockRejectedValue(new Error(LEAK)),
-      sendSms: vi.fn().mockResolvedValue({ ok: false, errorMessage: LEAK }),
+      // A provider that returns text of its own, despite the type.
+      sendSms: vi.fn().mockResolvedValue({ ok: false, errorCode: LEAK }),
       sendWhatsApp: vi.fn().mockRejectedValue(timeout),
     } as unknown as NotificationProviders;
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});

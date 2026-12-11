@@ -1,3 +1,6 @@
+import type { NotificationErrorCode } from "@qm/shared";
+import { httpErrorCode } from "./errorCodes";
+
 /** The turn is near ("2 ahead"), or the desk is calling the ticket now (QM-68). */
 export type NotificationKind = "APPROACHING" | "CALLED";
 
@@ -15,7 +18,8 @@ export interface NotificationPayload {
 export interface ProviderDeliveryResult {
   ok: boolean;
   providerMessageId?: string;
-  errorMessage?: string;
+  /** A fixed code (QM-151): the visitor and staff read it in `GET /queue/:id/notifications`. */
+  errorCode?: NotificationErrorCode;
 }
 
 export interface NotificationProviders {
@@ -47,7 +51,7 @@ async function sendViaTwilio(
 
   if (!sid || !token || !from) {
     if (process.env.NODE_ENV === "production") {
-      return { ok: false, errorMessage: `${channel}_PROVIDER_NOT_CONFIGURED` };
+      return { ok: false, errorCode: `${channel}_PROVIDER_NOT_CONFIGURED` };
     }
     return {
       ok: true,
@@ -83,7 +87,8 @@ async function sendViaTwilio(
   );
 
   if (!res.ok) {
-    return { ok: false, errorMessage: `TWILIO_HTTP_${res.status}` };
+    console.warn(`[notifications] ${channel} provider answered HTTP ${res.status}`);
+    return { ok: false, errorCode: httpErrorCode(res.status) };
   }
   const json = (await res.json()) as { sid?: string };
   return { ok: true, providerMessageId: json.sid };
@@ -94,7 +99,7 @@ export const defaultNotificationProviders: NotificationProviders = {
     const webhookUrl = process.env.PUSH_DISPATCH_WEBHOOK_URL;
     if (!webhookUrl) {
       if (process.env.NODE_ENV === "production") {
-        return { ok: false, errorMessage: "PUSH_PROVIDER_NOT_CONFIGURED" };
+        return { ok: false, errorCode: "PUSH_PROVIDER_NOT_CONFIGURED" };
       }
       return {
         ok: true,
@@ -121,7 +126,8 @@ export const defaultNotificationProviders: NotificationProviders = {
     });
 
     if (!res.ok) {
-      return { ok: false, errorMessage: `PUSH_HTTP_${res.status}` };
+      console.warn(`[notifications] PUSH provider answered HTTP ${res.status}`);
+      return { ok: false, errorCode: httpErrorCode(res.status) };
     }
     return { ok: true, providerMessageId: `push-${payload.queueEntryId}` };
   },

@@ -62,9 +62,37 @@ const EMAIL = /[\w.+-]+@[\w-]+(\.[\w-]+)+/g;
 const DIGIT_RUN = /\+?[\d(][\d \t().-]{6,}\d/g;
 const DATE_LIKE = /^\d{4}-\d{2}-\d{2}/;
 
-/** Phone numbers have 9+ digits; dates and short numbers (ports, IPs, counts) are kept for debugging. */
+/** A URL with any scheme (https, postgresql, ...); brackets and quotes end it. */
+const URL_LIKE = /\b[a-z][a-z\d+.-]*:\/\/[^\s"'`<>()]+/gi;
+/** An Authorization header's value. */
+const AUTH_SCHEME = /\b(Bearer|Basic|Token)\s+[^\s"',;]+/gi;
+/** `api_key=...`, `"password": "..."`, `auth_token: ...` and the like. */
+const SECRET_FIELD =
+  /\b([\w-]*(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key|signature))(["']?\s*[:=]\s*["']?)[^\s"'&,;]+/gi;
+/** 32+ letters, digits, `_` and `-` with both a letter and a digit: API keys, account SIDs, UUIDs. */
+const TOKEN_LIKE = /[\w-]{32,}/g;
+
+/** A URL keeps only its scheme and host: credentials, path and query can carry secrets (QM-151). */
+function urlOrigin(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return "[url]";
+  }
+}
+
+/**
+ * Phone numbers have 9+ digits; dates and short numbers (ports, IPs, counts) are kept for debugging.
+ * Secret-like text goes first (QM-151): a URL's credentials, path and query; Authorization values;
+ * fields named like a token, secret, password or key; and long token-like runs.
+ */
 export function redact(text: string): string {
   return text
+    .replace(URL_LIKE, urlOrigin)
+    .replace(AUTH_SCHEME, "$1 [secret]")
+    .replace(SECRET_FIELD, "$1$2[secret]")
+    .replace(TOKEN_LIKE, (run) => (/\d/.test(run) && /[a-z]/i.test(run) ? "[secret]" : run))
     .replace(EMAIL, "[email]")
     .replace(DIGIT_RUN, (run) => {
       // Keep a leading date, but still check what follows it ("2026-12-07 9876543210").

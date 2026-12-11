@@ -241,7 +241,7 @@ model NotificationLog {
   kind              NotificationKind    @default(APPROACHING) // QM-68: APPROACHING ("turn is near") | CALLED ("it's your turn")
   status            NotificationStatus  @default(PENDING)
   providerMessageId String?
-  errorMessage      String?
+  errorMessage      String?             // QM-151: a fixed code (NotificationErrorCodeSchema), never raw error text
   createdAt         DateTime            @default(now())
 
   @@index([queueEntryId])

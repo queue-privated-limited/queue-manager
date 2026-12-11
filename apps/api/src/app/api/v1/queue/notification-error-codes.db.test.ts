@@ -96,7 +96,8 @@ describe.skipIf(!url)("failed sends answer fixed error codes (QM-151)", () => {
   it("stores and answers a fixed code, never the error's text, to the visitor and to staff", async () => {
     const providers = {
       sendPush: vi.fn().mockRejectedValue(new Error(LEAK)),
-      sendSms: vi.fn().mockResolvedValue({ ok: false, errorMessage: LEAK }),
+      // A provider that returns text of its own, despite the type.
+      sendSms: vi.fn().mockResolvedValue({ ok: false, errorCode: LEAK }),
       sendWhatsApp: vi.fn().mockResolvedValue({ ok: true, providerMessageId: "wa_1" }),
     } as unknown as NotificationProviders;
     vi.spyOn(console, "error").mockImplementation(() => {});

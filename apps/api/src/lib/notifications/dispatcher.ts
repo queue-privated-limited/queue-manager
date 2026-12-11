@@ -1,7 +1,10 @@
+import * as Sentry from "@sentry/nextjs";
 import type { NotificationChannel, PrismaClient } from "../../../generated/prisma/client";
 import { isOrganizationVisibleToVisitors, VISITOR_VISIBLE_LOCATION } from "@/lib/locations/visibility";
 import { publishQueueUpdate } from "@/lib/queue/events";
+import { redact } from "@/lib/observability/sentry";
 import { ACTIVE_QUEUE_STATUSES } from "@/lib/queue/token";
+import { thrownErrorCode, toNotificationErrorCode } from "./errorCodes";
 import {
   defaultNotificationProviders,
   type NotificationKind,
@@ -242,7 +245,12 @@ function alertChannels(
   return channels;
 }
 
-/** Sends one channel and records the outcome. A provider that throws is logged as FAILED. */
+/**
+ * Sends one channel and records the outcome. A provider that throws is logged as FAILED.
+ * The row holds a fixed code only (QM-151): the visitor and staff read it, and an error's text can
+ * name hosts, accounts or tokens. That text goes to the server log, redacted, and to Sentry, whose
+ * `beforeSend` redacts it the same way.
+ */
 async function sendAndLog(
   prisma: PrismaClient,
   queueEntryId: string,
@@ -253,10 +261,10 @@ async function sendAndLog(
   try {
     result = await item.send();
   } catch (err) {
-    result = {
-      ok: false,
-      errorMessage: err instanceof Error ? err.message : "DISPATCH_ERROR",
-    };
+    const text = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+    console.error(`[notifications] ${item.channel} send failed: ${redact(text)}`);
+    Sentry.captureException(err, { tags: { channel: item.channel } });
+    result = { ok: false, errorCode: thrownErrorCode(err) };
   }
 
   await prisma.notificationLog.create({
@@ -266,7 +274,7 @@ async function sendAndLog(
       channel: item.channel,
       status: result.ok ? "SENT" : "FAILED",
       providerMessageId: result.providerMessageId ?? null,
-      errorMessage: result.ok ? null : (result.errorMessage ?? "SEND_FAILED"),
+      errorMessage: result.ok ? null : toNotificationErrorCode(result.errorCode),
     },
   });
 }
