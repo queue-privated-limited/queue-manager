@@ -97,22 +97,27 @@ A failure that is a product defect gets its own Jira Bug under `QM-59` (AGENTS.m
 - `gh workflow run e2e-dev.yml --ref main`, then `gh run watch`. A dispatch tests what dev serves
   and doesn't change any commit's status.
 
-Runs queue one at a time and GitHub keeps only the newest waiting run, so a deploy whose run was
-replaced while it waited gets no **E2E (dev)** status; the next one tests what dev serves then.
+Suites queue one at a time (the `e2e` job's concurrency group) and GitHub keeps only the newest
+waiting one. A suite replaced while it waited is cancelled, and its commit is marked **E2E (dev)**
+"cancelled; re-run it"; the next suite tests what dev serves then. A push run that stops in
+`changes`, or is still waiting for the web app, isn't in the group, so it can't replace one.
 
 Only `main` can run it: the `dev` environment gives its secrets to `main` only.
 
 ## When it runs (QM-154)
 
-Every merge to `main` that can change what the suite tests, or the suite itself, runs it once:
+Every merge to `main` that can change what the suite tests, or the suite itself, starts it once
+(a suite replaced while it waits is cancelled, as above):
 
 - A merge that changes the API's paths (those of "Migrate & Deploy") runs it after that deploy
   succeeds, once dev serves the commit (`workflow_run`). A failed deploy runs no suite.
 - A merge that changes only `apps/mobile/**`, `e2e/**` or `e2e-dev.yml` runs it on `push`: the
   workflow waits (at most 15 minutes, then fails) until `https://app.dev.shubham-yadav.in/version.json`
-  reports that commit, or a newer one that contains it, then tests it and marks it. Render rebuilds
-  the dev web app for every commit to `main` (no `buildFilter` in `render.dev.yaml`), so an
-  e2e-only merge waits for that rebuild too.
+  reports that commit, or a newer one that contains it, then tests it and marks it. If the wait
+  fails, the commit is marked **E2E (dev)** failed. Render rebuilds the dev web app for every commit
+  to `main` (no `buildFilter` in `render.dev.yaml`), so an e2e-only merge waits for that rebuild
+  too. A commit whose message has `[skip render]` or `[render skip]` isn't deployed, so its wait
+  fails after 15 minutes.
 - A merge that changes both runs it only after the deploy: the push run sees an API path and stops
   in its secretless `changes` job, so the same commit isn't tested twice.
 - Anything else (docs only, say) doesn't run it; dispatch it if needed.
