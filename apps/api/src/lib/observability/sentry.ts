@@ -39,10 +39,13 @@ export function scrubEvent(event: ErrorEvent): ErrorEvent {
   delete event.breadcrumbs;
   if (event.message) event.message = redact(event.message);
   if (event.logentry?.message) event.logentry.message = redact(event.logentry.message);
-  // Parameters are formatted into the message, so they are error text too.
+  // Parameters are formatted into the message, so they are error text too; an object could hold anything.
   if (event.logentry?.params) {
-    event.logentry.params = event.logentry.params.map((param) => (typeof param === "string" ? redact(param) : param));
+    event.logentry.params = event.logentry.params.map((param) =>
+      typeof param === "string" ? redact(param) : param !== null && typeof param === "object" ? "[value]" : param,
+    );
   }
+  if (event.transaction) event.transaction = event.transaction.split("?")[0];
   for (const ex of event.exception?.values ?? []) {
     if (ex.value) ex.value = redact(ex.type?.startsWith("Prisma") ? prismaSummary(ex.value) : ex.value);
     // Local variables are off by default; clear them anyway, in case an integration adds them.
@@ -75,6 +78,15 @@ const TRUNCATED = "[truncated]";
  *    word after an auth scheme (Bearer, Basic, Token) become [secret];
  * 4. per word: emails become [email], long token-like runs become [secret];
  * 5. phone-length digit runs become [number]; dates and short numbers stay, for debugging.
+ *
+ * Known limits, accepted: a bare (unquoted) value ends at whitespace or `&`, so
+ * `password=two words` keeps `words`; an unlabelled secret under 20 characters, or one with no
+ * separator (`password is x`), stays; credentials without `://` (`admin:pw@host`) are left to the
+ * email check; a URL whose userinfo holds an unescaped quote, space or angle bracket ends before
+ * its @; a token-like run starting with `/` is judged per path segment; non-ASCII digits and email
+ * addresses with non-ASCII characters aren't recognised. Prisma errors keep only their first and
+ * last line (prismaSummary) only when thrown as Prisma errors: code that wraps one in a new Error
+ * must not copy its message.
  */
 export function redact(text: string): string {
   const kept = cap(text);
@@ -125,22 +137,44 @@ function stripUrlCredentials(text: string): string {
   return out + text.slice(from);
 }
 
-/** A field holds a credential if its name (case and `_.-` ignored) contains a part or ends with an ending. */
-const SECRET_NAME_PARTS = ["password", "passwd", "passphrase", "secret", "credential", "apikey", "privatekey", "accesskey", "authorization"];
-const SECRET_NAME_ENDINGS = ["token", "pwd", "pass", "auth", "cookie", "session", "sessionid", "otp", "jwt", "signature", "dsn"];
+/**
+ * A field holds a credential if its name (case and `_.-` ignored, and a plural `s` or a number at
+ * its end) contains a part or ends with an ending.
+ */
+const SECRET_NAME_PARTS = ["password", "passwd", "passphrase", "passcode", "secret", "credential", "apikey", "privatekey", "accesskey", "authorization"];
+const SECRET_NAME_ENDINGS = ["token", "pwd", "pass", "auth", "cookie", "session", "sessionid", "otp", "otpcode", "pin", "jwt", "sig", "signature", "dsn"];
 const AUTH_SCHEMES = new Set(["bearer", "basic", "token"]);
 const QUOTES = "\"'`";
+const OPENERS = "[({";
+const CLOSERS = "])}";
+
+const normalName = (word: string) => word.toLowerCase().replace(/[_.-]/g, "");
 
 function isSecretName(word: string): boolean {
-  const name = word.toLowerCase().replace(/[_.-]/g, "");
-  return SECRET_NAME_PARTS.some((part) => name.includes(part)) || SECRET_NAME_ENDINGS.some((end) => name.endsWith(end));
+  const name = normalName(word);
+  return [name, name.replace(/\d{1,8}$/, ""), name.replace(/s$/, "")].some(
+    (n) => SECRET_NAME_PARTS.some((part) => n.includes(part)) || SECRET_NAME_ENDINGS.some((end) => n.endsWith(end)),
+  );
 }
+
+/** Header-style fields whose whole line is the credential, whatever scheme it names. */
+const isWholeLineName = (word: string) => normalName(word).includes("authorization") || normalName(word).endsWith("cookie");
 
 const isNameChar = (c: string) => /[A-Za-z0-9_.-]/.test(c);
 
+/** After a bare `basic` or `token`, a word only counts as a credential if it doesn't read as prose. */
+const looksLikeCredential = (word: string) => word.length >= 6 && /[0-9A-Z_+/=.-]/.test(word);
+
+function bareEnd(text: string, start: number): number {
+  let j = start;
+  while (j < text.length && !isSpace(text.charAt(j)) && text.charAt(j) !== "&") j++;
+  return j;
+}
+
 /**
- * One left-to-right scan. A secret-named field followed by `:` or `=` (its name optionally quoted,
- * as in JSON) has its value replaced, and so has the word after an auth scheme.
+ * One left-to-right scan. A secret-named field followed by `:`, `=` or `=>` (its name optionally
+ * quoted, as in JSON, or escape-quoted, as in JSON inside a string) has its value replaced, and so
+ * has the word after an auth scheme.
  */
 function redactSecretValues(text: string): string {
   let out = "";
@@ -157,49 +191,86 @@ function redactSecretValues(text: string): string {
     let valueStart = -1;
     if (isSecretName(word)) {
       let j = i;
+      if (text.charAt(j) === "\\") j++;
       if (j < text.length && QUOTES.includes(text.charAt(j))) j++;
       j = skipSpace(text, j);
       if (text.charAt(j) === ":" || text.charAt(j) === "=") {
-        j = skipSpace(text, j + 1);
-        // The value can sit in a list or an object: `"authorization":["Bearer …"]`.
-        while (j < text.length && "[({".includes(text.charAt(j))) j = skipSpace(text, j + 1);
-        valueStart = j;
+        j++;
+        if (text.charAt(j) === ">") j++;
+        valueStart = skipSpace(text, j);
       }
     }
-    if (valueStart === -1 && AUTH_SCHEMES.has(word.toLowerCase()) && isSpace(text.charAt(i))) valueStart = skipSpace(text, i);
+    const scheme = word.toLowerCase();
+    if (valueStart === -1 && AUTH_SCHEMES.has(scheme) && isSpace(text.charAt(i))) {
+      const next = skipSpace(text, i);
+      if (scheme === "bearer" || looksLikeCredential(text.slice(next, bareEnd(text, next)))) valueStart = next;
+    }
     if (valueStart === -1 || valueStart >= text.length) continue;
-    const value = secretValue(text, valueStart, word.toLowerCase().endsWith("cookie"));
+    const value = secretValue(text, valueStart, isWholeLineName(word));
     out += text.slice(i, valueStart) + value.replacement;
     i = value.end;
   }
   return out;
 }
 
+/** The index just past the quoted string opening at `start` (or the end of the text). */
+function quotedEnd(text: string, start: number): number {
+  const quote = text.charAt(start);
+  let j = start + 1;
+  while (j < text.length && text.charAt(j) !== quote) j += text.charAt(j) === "\\" ? 2 : 1;
+  return Math.min(j + 1, text.length);
+}
+
 /**
- * The value starting at `start`: a quoted one runs to its closing quote (or the end of the text),
- * a bare one to the next whitespace or `&`, a cookie header's to the end of its line. A bare auth
- * scheme takes the value after it too.
+ * The value starting at `start`, and what replaces it:
+ * - quoted (`"…"`, or `\"…\"` inside a string): to its closing quote, or the end of the text;
+ * - a list or object (`[…]`, `{…}`, `(…)`): to its matching bracket, quotes respected, or the end;
+ * - an Authorization or cookie header: to the end of its line;
+ * - otherwise: to the next whitespace or `&`; a bare auth scheme takes the value after it too.
  */
 function secretValue(text: string, start: number, toEndOfLine: boolean): { end: number; replacement: string } {
-  const quote = text.charAt(start);
-  if (QUOTES.includes(quote)) {
-    let j = start + 1;
-    while (j < text.length && text.charAt(j) !== quote) j += text.charAt(j) === "\\" ? 2 : 1;
-    if (j >= text.length) return { end: text.length, replacement: `${quote}[secret]` };
-    return { end: j + 1, replacement: `${quote}[secret]${quote}` };
+  const first = text.charAt(start);
+  if (first === "\\" && start + 1 < text.length && QUOTES.includes(text.charAt(start + 1))) {
+    const close = text.indexOf(first + text.charAt(start + 1), start + 2);
+    if (close === -1) return { end: text.length, replacement: `${text.slice(start, start + 2)}[secret]` };
+    return { end: close + 2, replacement: `${text.slice(start, start + 2)}[secret]${text.slice(start, start + 2)}` };
   }
-  let j = start;
-  while (j < text.length && (toEndOfLine ? text.charAt(j) !== "\n" : !isSpace(text.charAt(j)) && text.charAt(j) !== "&")) j++;
-  if (AUTH_SCHEMES.has(text.slice(start, j).toLowerCase()) && isSpace(text.charAt(j))) {
-    const next = skipSpace(text, j);
+  if (QUOTES.includes(first)) {
+    const end = quotedEnd(text, start);
+    const closed = end - 1 > start && text.charAt(end - 1) === first;
+    return { end, replacement: `${first}[secret]${closed ? first : ""}` };
+  }
+  if (OPENERS.includes(first)) {
+    let depth = 0;
+    let j = start;
+    while (j < text.length) {
+      const c = text.charAt(j);
+      if (QUOTES.includes(c)) {
+        j = quotedEnd(text, j);
+        continue;
+      }
+      if (OPENERS.includes(c)) depth++;
+      else if (CLOSERS.includes(c) && --depth === 0) return { end: j + 1, replacement: "[secret]" };
+      j++;
+    }
+    return { end: text.length, replacement: "[secret]" };
+  }
+  if (toEndOfLine) {
+    const newline = text.indexOf("\n", start);
+    return { end: newline === -1 ? text.length : newline, replacement: "[secret]" };
+  }
+  const end = bareEnd(text, start);
+  if (AUTH_SCHEMES.has(text.slice(start, end).toLowerCase()) && isSpace(text.charAt(end))) {
+    const next = skipSpace(text, end);
     if (next < text.length) return { end: secretValue(text, next, false).end, replacement: "[secret]" };
   }
-  return { end: j, replacement: "[secret]" };
+  return { end, replacement: "[secret]" };
 }
 
 /** A word: the text between whitespace (never longer than the capped text). */
 const WORD = /\S{1,8192}/g;
-const EMAIL = /[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}/g;
+/** An email, its @ written out or URL-encoded (`%40`). */
+const EMAIL = /[\w.+-]{1,64}(?:@|%40)[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}/gi;
 /** Characters of API keys, hex, base64 and JWT parts; `.`, `:` and `=` split runs, a leading `/` marks a path. */
 const TOKEN_RUN = /[A-Za-z0-9_+/-]{20,8192}/g;
 
@@ -213,8 +284,11 @@ function redactTokenRun(run: string): string {
  * 20+ characters with both letters and digits, or both cases in short lowercase stretches
  * (random text), not the words of an identifier such as PrismaClientValidationError.
  */
+/** Database ids (`@default(cuid())`) aren't credentials: access is checked by owner (QM-130, QM-150). */
+const CUID = /^c[a-z0-9]{24}$/;
+
 function isTokenLike(run: string): boolean {
-  if (run.length < 20) return false;
+  if (run.length < 20 || CUID.test(run)) return false;
   if (/[A-Za-z]/.test(run) && /\d/.test(run)) return true;
   if (!/[a-z]/.test(run) || !/[A-Z]/.test(run)) return false;
   const lowerStretches = run.match(/[a-z]{1,8192}/g) ?? [];
@@ -222,9 +296,10 @@ function isTokenLike(run: string): boolean {
   return lowerLetters / lowerStretches.length < 3;
 }
 
-/** A run of digits with phone-style separators (space, tab, dash, dot, brackets) on one line. */
-const DIGIT_RUN = /\+?[\d(][\d \t().-]{6,64}\d/g;
-const DATE_LIKE = /^\d{4}-\d{2}-\d{2}/;
+/** A run of digits with phone-style separators (space, tab, dash, en dash, dot, brackets) on one line. */
+const DIGIT_RUN = /\+?[\d(][\d \t().\u2013-]{6,64}\d/g;
+/** A real calendar date, so a phone number written 9876-54-3210 isn't kept as one. */
+const DATE_LIKE = /^(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d)/;
 
 /** Phone numbers have 9+ digits; dates and short numbers (ports, IPs, counts) are kept for debugging. */
 function redactNumbers(text: string): string {

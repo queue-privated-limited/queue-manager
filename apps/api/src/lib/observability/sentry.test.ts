@@ -118,6 +118,39 @@ describe("redact secrets", () => {
     expect(out).toBe('{"user":"ravi","password":"[secret]","api_key":"[secret]"}');
   });
 
+  // Security review: forms the first version let through.
+  it("removes values in escaped JSON, other schemes, objects, lists and => maps", () => {
+    for (const [text, secrets] of [
+      ['{\\"password\\":\\"correct horse\\"}', ["correct horse"]],
+      ["Authorization: ApiKey k3y_shortval1", ["k3y_shortval1"]],
+      ["secrets: { db: 'hunter2', nested: { b: 'xq9zz' } } after", ["hunter2", "xq9zz"]],
+      ["apiKeys: ['k1short', 'k2short']", ["k1short", "k2short"]],
+      ["Map(1) { 'password' => 'hunter2' }", ["hunter2"]],
+      ["otp_code=482913 passcode=7391 token1=tq8812", ["482913", "7391", "tq8812"]],
+    ] as const) {
+      const out = redact(text);
+      for (const secret of secrets) expectNoFragment(out, secret);
+    }
+    expect(redact("secrets: { db: 'hunter2' } after")).toBe("secrets: [secret] after");
+  });
+
+  it("catches a phone number shaped like a date, en dashes and URL-encoded emails", () => {
+    expect(redact("call 9876-54-3210")).toBe("call [number]");
+    expect(redact("call 98765–43210")).toBe("call [number]");
+    expect(redact("to=rohit%40example.com")).toBe("to=[email]");
+  });
+
+  it("keeps database ids and prose about queue tokens readable", () => {
+    for (const text of [
+      "entry cmj4k2x0p0000abcdefghijkl not found",
+      "refresh token expired for user",
+      "token number 12 already called",
+      "basic validation failed",
+    ]) {
+      expect(redact(text)).toBe(text);
+    }
+  });
+
   it("keeps a URL's origin and drops its credentials", () => {
     const out = redact("connect postgresql://qm_user:Sup3rS3cretPw@db.internal:5432/qm?sslmode=require failed");
     expectNoFragment(out, "qm_user");
@@ -164,9 +197,11 @@ describe("scrubEvent on error text", () => {
   it("redacts log entry parameters", () => {
     const out = scrubEvent({
       type: undefined,
-      logentry: { message: "lookup %s with %s", params: ["rohit@example.com", "password=hunter2xyz", 3] },
+      logentry: { message: "lookup %s with %s", params: ["rohit@example.com", "password=hunter2xyz", 3, { phone: "9876543210" }] },
+      transaction: "GET /api/v1/queue?phone=9876543210",
     } as unknown as ErrorEvent);
-    expect(out.logentry?.params).toEqual(["[email]", "password=[secret]", 3]);
+    expect(out.logentry?.params).toEqual(["[email]", "password=[secret]", 3, "[value]"]);
+    expect(out.transaction).toBe("GET /api/v1/queue");
   });
 
   it("strips the query string Next.js puts in contexts, and drops extra", () => {
