@@ -33,7 +33,7 @@ const open = { isQueueOpen: true, closedForToday: false };
 
 // QM-138: the desk reads the review status from /auth/me, so its Queue tab says what the Clinic
 // tab says.
-describe("loadClinicProfile on the desk", () => {
+describe("the review status from /auth/me words the desk's queue line", () => {
   it.each([
     ["PENDING", "Open. Visitors can join once your clinic is approved.", "Reopened. Visitors can join once your clinic is approved."],
     ["REJECTED", "Open, but visitors can't see your clinic, so they can't join.", "Reopened, but visitors can't see your clinic, so they can't join."],

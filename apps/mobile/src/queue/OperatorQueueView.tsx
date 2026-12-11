@@ -179,6 +179,13 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   }, [patientName, phoneNumber, ageText, gender, smsConsent, selectedLocationId]);
   useEffect(() => setIssued(null), [selectedLocationId]);
 
+  // QM-138: read on every location load and on pull-to-refresh, so an approval or suspension
+  // shows without reopening the desk.
+  const loadReviewStatus = useCallback(async () => {
+    const profile = await loadClinicProfile(authFetch);
+    if (profile) setReviewStatus(profile.organizationReviewStatus);
+  }, [authFetch]);
+
   /** Resolves to the reloaded list, or null when it could not be loaded. */
   const loadLocations = useCallback(async (): Promise<ServiceLocationDto[] | null> => {
     if (!signedIn) {
@@ -186,9 +193,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       return null;
     }
     setError(null);
-    void loadClinicProfile(authFetch).then((profile) => {
-      if (profile) setReviewStatus(profile.organizationReviewStatus);
-    });
+    void loadReviewStatus();
     try {
       const locRes = await authFetch(`/queue/locations`);
       if (!locRes.ok) {
@@ -206,7 +211,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     } finally {
       setLoading(false);
     }
-  }, [signedIn]);
+  }, [signedIn, loadReviewStatus]);
 
   const loadLiveQueue = useCallback(
     /** `cause` tells the new-arrival chime why the queue is re-read (QM-73); see ArrivalReadCause. */
@@ -336,6 +341,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     setRefreshing(true);
     try {
       if (selectedLocationId) {
+        void loadReviewStatus();
         await loadLiveQueue(selectedLocationId);
       } else {
         await loadLocations();
