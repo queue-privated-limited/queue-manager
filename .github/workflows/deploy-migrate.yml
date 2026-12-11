@@ -140,11 +140,13 @@ jobs:
 
       # QM-174: Prisma Migrate takes a session advisory lock, which Neon's transaction-mode pooler can
       # leak, so the migration alone runs over the direct (unpooled) URL. The seed is ordinary queries
-      # and keeps the pooled URL, as the app does.
-      - name: Check that the dev migration URL is direct, not pooled
+      # and keeps the pooled URL, as the app does. The guard also checks that the direct URL names the
+      # same database as the pooled one: the secret has the same name in dev and production-release.
+      - name: Check that the dev migration URL is direct and names the dev database
         if: steps.preflight.outputs.skip == 'false'
         env:
           DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+          POOLED_DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
         run: bash .github/scripts/check-direct-database-url.sh
 
       - name: Migrate the dev database
@@ -285,10 +287,12 @@ jobs:
           fi
           echo "Production reports: ${LIVE:-unknown}. Releasing ${GITHUB_REF_NAME} (${GITHUB_SHA})."
 
-      # QM-174: refuse a missing or pooled migration URL before the owner is asked to approve.
-      - name: Check that the production migration URL is direct, not pooled
+      # QM-174: refuse a missing, pooled or wrong-database migration URL before the owner is asked
+      # to approve.
+      - name: Check that the production migration URL is direct and names the production database
         env:
           DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+          POOLED_DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: bash .github/scripts/check-direct-database-url.sh
 
       - name: Wait until this commit has passed CI
@@ -414,9 +418,10 @@ jobs:
         run: npm ci
 
       # QM-174: the migration alone runs over the direct (unpooled) URL; see the dev job.
-      - name: Check that the production migration URL is direct, not pooled
+      - name: Check that the production migration URL is direct and names the production database
         env:
           DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+          POOLED_DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: bash .github/scripts/check-direct-database-url.sh
 
       - name: Run Prisma migrations against Neon PostgreSQL

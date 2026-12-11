@@ -255,7 +255,8 @@ describe("workflow secrets are scoped to their environments (QM-134)", () => {
   it("passes the production DATABASE_URL only as a step's env, never to a whole job", () => {
     for (const { name, text } of WORKFLOWS) {
       for (const line of text.split("\n").filter((l) => l.includes("secrets.DATABASE_URL"))) {
-        expect(line, name).toMatch(/^ {10}DATABASE_URL: \$\{\{ secrets\.DATABASE_URL \}\}$/);
+        // QM-174: the migration guard reads it as POOLED_DATABASE_URL, to compare with the direct URL.
+        expect(line, name).toMatch(/^ {10}(?:POOLED_)?DATABASE_URL: \$\{\{ secrets\.DATABASE_URL \}\}$/);
       }
     }
   });

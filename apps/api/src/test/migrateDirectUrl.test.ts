@@ -102,13 +102,33 @@ const isGuard = (step: Step) => step.run.includes(GUARD);
 const MIGRATES = STEPS.filter(isMigrate);
 const NEON_MIGRATES = MIGRATES.filter((step) => step.env.get("DATABASE_URL") !== LOCAL_SERVICE_URL);
 
-/** Runs the guard script with only this DIRECT_DATABASE_URL (or none) in its environment. */
-function guard(value: string | undefined): { status: number | null; output: string } {
-  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH ?? "" };
-  if (value !== undefined) env.DIRECT_DATABASE_URL = value;
+/** The pooled URL each job's guard compares the direct one with: its own environment's. */
+const POOLED_SECRET: Record<string, string> = {
+  dev: "${{ secrets.DEV_DATABASE_URL }}",
+  "production-preflight": "${{ secrets.DATABASE_URL }}",
+  "production-migrate": "${{ secrets.DATABASE_URL }}",
+};
+
+/**
+ * Runs the guard script with only these URLs (undefined or null: not set) in its environment. `printed` is what the
+ * log shows: the runner consumes `::add-mask::` lines instead of printing them.
+ */
+function guard(direct: string | undefined, pooled: string | null = POOLED): { status: number | null; printed: string; masks: string[] } {
+  const env: NodeJS.ProcessEnv = { NODE_ENV: "test", PATH: process.env.PATH ?? "" };
+  if (direct !== undefined) env.DIRECT_DATABASE_URL = direct;
+  if (pooled !== null) env.POOLED_DATABASE_URL = pooled;
   const run = spawnSync("bash", ["--noprofile", "--norc", join(ROOT, GUARD)], { env, encoding: "utf8" });
-  return { status: run.status, output: `${run.stdout}${run.stderr}` };
+  const lines = `${run.stdout}${run.stderr}`.split("\n");
+  return {
+    status: run.status,
+    printed: lines.filter((line) => !line.startsWith("::add-mask::")).join("\n"),
+    masks: lines.filter((line) => line.startsWith("::add-mask::")).map((line) => line.slice("::add-mask::".length)),
+  };
 }
+
+const POOLED = "postgresql://qm_owner:s3cret@ep-quiet-bird-a1b2c3-pooler.ap-southeast-1.aws.neon.tech/qm_dev?sslmode=require&channel_binding=require";
+const DIRECT_URL = "postgresql://qm_owner:s3cret@ep-quiet-bird-a1b2c3.ap-southeast-1.aws.neon.tech/qm_dev?sslmode=require&channel_binding=require";
+const SECRET_PARTS = ["qm_owner", "s3cret", "ep-quiet-bird", "neon.tech", "qm_dev", "qm_prod", "ep-loud-cat"];
 
 describe("migrations run over the direct, unpooled connection (QM-174)", () => {
   it("finds the dev and production migrate steps of deploy-migrate.yml", () => {
@@ -152,8 +172,6 @@ describe("migrations run over the direct, unpooled connection (QM-174)", () => {
       expect(guards.length, `${step.job}: one guard`).toBe(1);
       const check = guards[0]!;
       expect(check.index, `${step.job}: guard before migrate`).toBeLessThan(step.index);
-      expect(check.env.get("DIRECT_DATABASE_URL"), step.job).toBe(DIRECT);
-      expect(check.run, step.job).toBe(`bash ${GUARD}`);
       // Skipped only when the migration is skipped too, and never allowed to fail quietly.
       expect(check.condition === null || check.condition === step.condition, step.job).toBe(true);
       expect(check.text, step.job).not.toMatch(/continue-on-error/);
@@ -162,44 +180,86 @@ describe("migrations run over the direct, unpooled connection (QM-174)", () => {
     }
   });
 
+  it("gives every guard the direct URL and its own environment's pooled URL, and nothing else", () => {
+    const guards = STEPS.filter(isGuard);
+    expect(guards.map((step) => `${step.workflow} ${step.job}`)).toEqual([
+      "deploy-migrate.yml dev",
+      "deploy-migrate.yml production-preflight",
+      "deploy-migrate.yml production-migrate",
+    ]);
+    for (const check of guards) {
+      expect(check.run, check.job).toBe(`bash ${GUARD}`);
+      expect(Object.fromEntries(check.env), check.job).toEqual({ DIRECT_DATABASE_URL: DIRECT, POOLED_DATABASE_URL: POOLED_SECRET[check.job] });
+    }
+  });
+
   describe("the guard script", () => {
     it("exists", () => {
       expect(existsSync(join(ROOT, GUARD))).toBe(true);
     });
 
-    const POOLED = "postgresql://qm_owner:s3cret-pooler@ep-quiet-bird-a1b2c3-pooler.ap-southeast-1.aws.neon.tech/qm_dev?sslmode=require";
-    const DIRECT_URL = "postgresql://qm_owner:s3cret@ep-quiet-bird-a1b2c3.ap-southeast-1.aws.neon.tech/qm_dev?sslmode=require";
-    const SECRET_PARTS = ["qm_owner", "s3cret", "ep-quiet-bird", "neon.tech", "qm_dev"];
-
     it.each([
       ["a pooler host", POOLED],
-      ["a pooler host in capitals, with a port", "postgres://u:p@EP-QUIET-BIRD-A1B2C3-POOLER.ap-southeast-1.aws.neon.tech:5432/qm_dev"],
+      ["a pooler host in capitals, with a port", "postgres://qm_owner:s3cret@EP-QUIET-BIRD-A1B2C3-POOLER.ap-southeast-1.aws.neon.tech:5432/qm_dev"],
       ["an empty value", ""],
       ["whitespace", "  \n"],
       ["no host", "postgresql:///qm_dev?host=ep-quiet-bird-a1b2c3-pooler.neon.tech"],
       ["something that is not a Postgres URL", "ep-quiet-bird-a1b2c3.ap-southeast-1.aws.neon.tech"],
+      ["a pooler host in ?host=", `${DIRECT_URL}&host=ep-quiet-bird-a1b2c3-pooler.ap-southeast-1.aws.neon.tech`],
+      ["?HOSTADDR=", `${DIRECT_URL}&HOSTADDR=10.0.0.1`],
+      ["?pgbouncer=true", `${DIRECT_URL}&pgbouncer=true`],
+      ["?dbname=", `${DIRECT_URL}&dbname=qm_prod`],
+      ["a percent-encoded host", "postgresql://qm_owner:s3cret@ep-quiet-bird-a1b2c3%2Dpooler.ap-southeast-1.aws.neon.tech/qm_dev"],
+      ["no database", "postgresql://qm_owner:s3cret@ep-quiet-bird-a1b2c3.ap-southeast-1.aws.neon.tech"],
+      ["another endpoint (production's URL pasted into dev)", "postgresql://qm_owner:s3cret@ep-loud-cat-z9y8x7.ap-southeast-1.aws.neon.tech/qm_dev?sslmode=require"],
+      ["the same endpoint, another database", "postgresql://qm_owner:s3cret@ep-quiet-bird-a1b2c3.ap-southeast-1.aws.neon.tech/qm_prod?sslmode=require"],
+      ["the same endpoint, another user", "postgresql://qm_other:s3cret@ep-quiet-bird-a1b2c3.ap-southeast-1.aws.neon.tech/qm_dev?sslmode=require"],
     ])("fails on %s", (_label, value) => {
       const result = guard(value);
       expect(result.status).not.toBe(0);
-      expect(result.output).toMatch(/::error::/);
-      for (const part of SECRET_PARTS) expect(result.output).not.toContain(part);
+      expect(result.printed).toMatch(/::error::/);
+      for (const part of SECRET_PARTS) expect(result.printed).not.toContain(part);
     });
 
     it("fails when the secret is not set at all", () => {
       const result = guard(undefined);
       expect(result.status).not.toBe(0);
-      expect(result.output).toMatch(/::error::/);
+      expect(result.printed).toMatch(/::error::/);
     });
 
-    it("passes a direct host, printing neither the URL nor the host", () => {
+    it("fails when the pooled URL to compare with is missing", () => {
+      for (const pooled of [null, ""]) {
+        const result = guard(DIRECT_URL, pooled);
+        expect(result.status).not.toBe(0);
+        expect(result.printed).toMatch(/::error::/);
+        for (const part of SECRET_PARTS) expect(result.printed).not.toContain(part);
+      }
+    });
+
+    it("fails when the pooled URL names another database (a dev URL in production-release)", () => {
+      const result = guard(DIRECT_URL, "postgresql://qm_owner:s3cret@ep-loud-cat-z9y8x7-pooler.ap-southeast-1.aws.neon.tech/qm_prod?sslmode=require");
+      expect(result.status).not.toBe(0);
+      for (const part of SECRET_PARTS) expect(result.printed).not.toContain(part);
+    });
+
+    it("passes the direct host of the same database, printing no URL, host, user or database", () => {
       const result = guard(DIRECT_URL);
       expect(result.status).toBe(0);
-      expect(result.output.trim()).not.toBe("");
-      for (const part of SECRET_PARTS) expect(result.output).not.toContain(part);
+      expect(result.printed.trim()).not.toBe("");
+      for (const part of SECRET_PARTS) expect(result.printed).not.toContain(part);
+    });
+
+    it("masks the host, user and database for the rest of the job, since Prisma prints them", () => {
+      expect(guard(DIRECT_URL).masks).toEqual(
+        expect.arrayContaining(["ep-quiet-bird-a1b2c3.ap-southeast-1.aws.neon.tech", "ep-quiet-bird-a1b2c3-pooler.ap-southeast-1.aws.neon.tech", "qm_owner", "qm_dev"]),
+      );
     });
 
     it("checks the host, not the password", () => {
-      const result = guard("postgresql://u:has-pooler-in-it@ep-quiet-bird-a1b2c3.neon.tech/qm_dev");
+      const result = guard(
+        "postgresql://qm_owner:has-pooler-in-it@ep-quiet-bird-a1b2c3.ap-southeast-1.aws.neon.tech/qm_dev",
+        "postgresql://qm_owner:has-pooler-in-it@ep-quiet-bird-a1b2c3-pooler.ap-southeast-1.aws.neon.tech/qm_dev",
+      );
       expect(result.status).toBe(0);
     });
   });
