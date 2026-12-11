@@ -85,8 +85,8 @@ describe("redacting reporter (QM-142, QM-143, QM-165, QM-167)", () => {
       ],
     };
     new RedactingReporter().onTestEnd({} as never, result as never);
-    expect(result.attachments[0].body.toString("utf8")).toBe(`typed ${REDACTED}`);
-    expect(result.attachments[1].body.toString("utf8")).not.toContain("Pass-123");
-    expect(result.attachments[2].body).toBe(png);
+    expect(result.attachments[0]?.body.toString("utf8")).toBe(`typed ${REDACTED}`);
+    expect(result.attachments[1]?.body.toString("utf8")).not.toContain("Pass-123");
+    expect(result.attachments[2]?.body).toBe(png);
   });
 });
