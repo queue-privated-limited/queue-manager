@@ -5,6 +5,7 @@ import {
   accessLostMessage,
   accessLostOutcome,
   askAccessLost,
+  deskRefusalMessage,
   isRevocation,
   nextSelectedLocationId,
   readErrorCode,
@@ -149,5 +150,49 @@ describe("askAccessLost", () => {
         throw new Error("boom");
       }),
     ).toBe("retry");
+  });
+});
+
+// QM-149: since QM-130 a desk action at a location the operator lost answers 404, so the desk
+// asks the same check the live stream does before showing the API's "not found" message.
+describe("deskRefusalMessage", () => {
+  const notFound = { code: "LOCATION_NOT_FOUND", message: "Service location not found" };
+
+  it("shows nothing of its own once the check confirms the location is gone", async () => {
+    // The check itself puts up the access-lost line, the one the stream shows.
+    expect(await deskRefusalMessage(404, notFound, () => "stop")).toBeNull();
+    expect(await deskRefusalMessage(403, { code: "FORBIDDEN", message: "Forbidden" }, async () => "stop")).toBeNull();
+  });
+
+  // QM-130: the status route answers an entry at a location the caller can't manage like an unknown entry.
+  it("asks about an entry the status route no longer finds", async () => {
+    const entryGone = { code: "ENTRY_NOT_FOUND", message: "Queue entry not found" };
+    expect(await deskRefusalMessage(404, entryGone, () => "stop")).toBeNull();
+    expect(await deskRefusalMessage(404, entryGone, () => "retry")).toBe("Queue entry not found");
+  });
+
+  it("keeps the API's message when the location is still the operator's", async () => {
+    expect(await deskRefusalMessage(404, notFound, () => "retry")).toBe("Service location not found");
+  });
+
+  it("keeps the API's message when the check fails or there is none", async () => {
+    expect(
+      await deskRefusalMessage(404, notFound, () => {
+        throw new Error("offline");
+      }),
+    ).toBe("Service location not found");
+    expect(await deskRefusalMessage(404, notFound, undefined)).toBe("Service location not found");
+  });
+
+  it("doesn't ask about any other refusal", async () => {
+    let asked = 0;
+    const check = () => {
+      asked += 1;
+      return "stop" as const;
+    };
+    expect(await deskRefusalMessage(409, { code: "STATUS_CHANGED", message: "Changed" }, check)).toBe("Changed");
+    expect(await deskRefusalMessage(403, { code: null, message: "Proxy says no" }, check)).toBe("Proxy says no");
+    expect(await deskRefusalMessage(404, { code: null, message: "Not here" }, check)).toBe("Not here");
+    expect(asked).toBe(0);
   });
 });
