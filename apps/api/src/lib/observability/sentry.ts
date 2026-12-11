@@ -83,7 +83,8 @@ const TRUNCATED = "[truncated]";
  * `password=two words` keeps `words`; an unlabelled secret under 20 characters, or one with no
  * separator (`password is x`), stays; credentials without `://` (`admin:pw@host`) are left to the
  * email check; a URL whose userinfo holds an unescaped quote, space or angle bracket ends before
- * its @; a token-like run starting with `/` is judged per path segment; non-ASCII digits and email
+ * its @; a URL password of digits then `?` (`admin:12?ab@db`, which reads as a port and a query)
+ * is kept, as is a credentialed URL inside another URL's query (`?target=postgres://u:pw@db`); a token-like run starting with `/` is judged per path segment; non-ASCII digits and email
  * addresses with non-ASCII characters aren't recognised. Prisma errors keep only their first and
  * last line (prismaSummary) only when thrown as Prisma errors: code that wraps one in a new Error
  * must not copy its message.
@@ -137,10 +138,11 @@ function stripUrlCredentials(text: string): string {
     const queryStart = rest.indexOf("?");
     const searchEnd = queryStart === -1 ? rest.length : queryStart;
     let userinfoEnd = searchEnd > 0 ? rest.lastIndexOf("@", searchEnd - 1) : -1;
-    // A ? in the password: before it stands `user:Pa`, a colon not followed by a port's digits.
-    const beforeQuery = rest.slice(0, searchEnd);
-    if (userinfoEnd === -1 && queryStart !== -1 && !/[/#[]/.test(beforeQuery) && /:\d*\D/.test(beforeQuery)) {
-      userinfoEnd = rest.indexOf("@", queryStart);
+    // A ? in the password: the authority (up to the first / ? or #) reads `user:Pa`, a colon not
+    // followed by a port's digits, so the userinfo runs to the next @ anywhere after it.
+    const authority = rest.slice(0, authorityEnd(rest, 0));
+    if (userinfoEnd === -1 && !authority.startsWith("[") && /:\d*\D/.test(authority)) {
+      userinfoEnd = rest.indexOf("@", authority.length);
     }
     if (userinfoEnd === -1) {
       out += text.slice(from, end);

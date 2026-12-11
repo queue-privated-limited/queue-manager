@@ -171,6 +171,8 @@ describe("redact secrets", () => {
       ["https://bob:pa/ss@host/x", "pa/ss"],
       ["postgresql://u:p#wXq7@db:5432/qm", "p#wXq7"],
       ["postgres://admin:Pa?ss#word@db.internal:5432/qm", "Pa?ss#word"],
+      ["postgres://admin:hunt/er?2@db.example.com/qm", "hunt/er?2"],
+      ["postgres://admin:p#ss?word@db", "p#ss?word"],
     ] as const) {
       expectNoFragment(redact(text), password);
     }
