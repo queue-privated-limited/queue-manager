@@ -158,7 +158,10 @@ describe.skipIf(!url)("listLocations against Postgres (QM-86)", () => {
   it("pages at every size in exactly the database's ORDER BY name, id: no repeats, no skips", async () => {
     const expected = await databaseOrder();
     expect(expected).toHaveLength(NAMES.length + extra.length - 1); // all but the deleted row
-    for (const limit of [1, 2, 3, 5, 7, 10, 30, 100]) {
+    // QM-179: size 1 puts a page boundary between every pair of rows, ties included; 7 leaves a
+    // short last page; 30 is exactly one full page with nothing after it; 100 is more than all.
+    // Other sizes cross only boundaries size 1 already crosses, at a query per page.
+    for (const limit of [1, 7, 30, 100]) {
       const { ids, sizes } = await walk({ ...base, limit });
       expect(ids, `limit ${limit}`).toEqual(expected);
       expect(new Set(ids).size).toBe(ids.length);
@@ -172,7 +175,10 @@ describe.skipIf(!url)("listLocations against Postgres (QM-86)", () => {
     const open = all.filter((rowId) => !notOpen.has(rowId));
     expect(open).toHaveLength(all.length - 3);
     expect(open).toEqual(expect.arrayContaining(["open_ist_closed_6th", "open_ny_closed_5th", "open_old_close"].map(id)));
-    for (const limit of [1, 4, 9, 100]) {
+    // QM-179: two queries a page here, and the previous test already pages at size 1. Size 2 puts a
+    // boundary at every other row, so some pages end just before left-out rows and must still be
+    // full; 9 leaves a short last page; 100 is more than all.
+    for (const limit of [2, 9, 100]) {
       const { ids, sizes } = await walk({ ...base, openOnly: true, limit });
       expect(ids, `limit ${limit}`).toEqual(open);
       expect(sizes.slice(0, -1).every((size) => size === limit), `limit ${limit}`).toBe(true);
