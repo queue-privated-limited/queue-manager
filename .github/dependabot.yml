@@ -1,4 +1,8 @@
 version: 2
+# QM-158. Version updates come weekly as one grouped PR per ecosystem for minor and patch
+# bumps; a major bump still opens its own PR. Security updates are separate: Dependabot opens
+# them per advisory, ungrouped (the groups below apply only to version updates, the default for
+# `applies-to`), and `open-pull-requests-limit` doesn't cap them.
 updates:
   - package-ecosystem: "npm"
     directory: "/"
@@ -8,6 +12,39 @@ updates:
     labels:
       - "dependencies"
       - "security"
+    groups:
+      npm-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    # Packages the Expo SDK pins (`npx expo install --check` in apps/mobile checks them against
+    # expo/bundledNativeModules.json): they move only with an Expo SDK upgrade or SDK patch, all
+    # together, through `npx expo install --fix` in apps/mobile, never one at a time. react and
+    # react-dom are also pinned for the whole monorepo by the root `overrides`, so the API's Next
+    # app stays on the same React, and @types/react* follow react. A native package bump changes
+    # the EAS runtime fingerprint, so over-the-air updates stop reaching installed builds until a
+    # new build ships.
+    # Each rule names update-types and no `versions`: Dependabot applies only an ignore rule's
+    # `versions` to security updates (dependabot-core IgnoreCondition#ignored_versions), so these
+    # rules stop version updates while security updates for these packages still open.
+    ignore:
+      - dependency-name: "expo"
+        update-types: ["version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "expo-*"
+        update-types: ["version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "@expo/*"
+        update-types: ["version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "react"
+        update-types: ["version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "react-dom"
+        update-types: ["version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "react-native"
+        update-types: ["version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "react-native-*"
+        update-types: ["version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "@types/react"
+        update-types: ["version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "@types/react-dom"
+        update-types: ["version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -17,3 +54,7 @@ updates:
     labels:
       - "dependencies"
       - "ci"
+    groups:
+      actions-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
