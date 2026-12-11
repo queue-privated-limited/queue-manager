@@ -6,7 +6,7 @@ import RedactingReporter, { REDACTED, redact } from "./redactingReporter";
 
 const PASSWORD = 'Demo"Pass-123';
 
-describe("redacting reporter (QM-142, QM-143)", () => {
+describe("redacting reporter (QM-142, QM-143, QM-165)", () => {
   let dir: string;
   const saved = process.env.E2E_DEMO_PASSWORD;
   beforeEach(() => {

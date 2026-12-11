@@ -61,8 +61,8 @@ its own).
   link's token included) as subtitle, and a failed locator assertion attaches a page snapshot
   (`error-context.md`) that reads back every field, a typed password included. So
   `src/redactingReporter.ts`, listed before the HTML reporter, replaces the suite's secrets in step
-  titles and subtitles, errors and text attachments, and the config turns off the extra snapshot Playwright takes
-  when a test fails (`PLAYWRIGHT_NO_COPY_PROMPT`).
+  titles and subtitles, errors and text attachments, and the config turns off the extra snapshot
+  Playwright takes when a test fails (`PLAYWRIGHT_NO_COPY_PROMPT`).
 - Traces and videos are off: a trace records every typed value and the network's tokens.
   Screenshots are taken only on failure; password fields show dots.
 - `scan-artifacts` (`src/scanArtifacts.ts`) then reads every file under `playwright-report/` and

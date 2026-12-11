@@ -10,9 +10,9 @@ import { readRunSecrets } from "./runSecrets";
  * suite). A goto step's subtitle is its URL, so a confirmation link's token too (QM-165, found by
  * the scan on dev). Listed before the HTML reporter, this reporter replaces the suite's secrets in
  * step titles and subtitles, error texts and text attachments as each step and test ends; the HTML
- * reporter builds its report from the same objects and files at the end of the run. That relies on Playwright handing
- * every reporter the same objects, so it is not the guarantee: the artifact scan, which fails the
- * run and blocks the upload if any secret is left, is.
+ * reporter builds its report from the same objects and files at the end of the run. That relies on
+ * Playwright handing every reporter the same objects, so it is not the guarantee: the artifact
+ * scan, which fails the run and blocks the upload if any secret is left, is.
  */
 export const REDACTED = "[redacted]";
 
