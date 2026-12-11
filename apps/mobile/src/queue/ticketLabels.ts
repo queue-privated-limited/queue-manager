@@ -85,3 +85,12 @@ export function tokenRowLabel(tokenNumber: number, parts: readonly (string | nul
   const text = parts.map((part) => part?.trim()).filter((part): part is string => Boolean(part));
   return [`Token ${tokenNumber}`, ...text].join(", ");
 }
+
+/**
+ * The desk walk-in form's consent switch (QM-133). While the clinic's alerts don't go out yet, the
+ * note shown beside the switch is read with it, after the switch's visible text.
+ */
+export function walkInAlertsLabel(note: string | null): string {
+  const label = "Visitor agrees to SMS and WhatsApp turn alerts";
+  return note ? `${label}. ${note}` : label;
+}
