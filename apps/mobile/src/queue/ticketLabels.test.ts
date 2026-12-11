@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { joinAlertsLabel, leaveQueueLabel, stayInQueueLabel } from "./ticketLabels";
+import {
+  aheadCountLabel,
+  aheadOfYouText,
+  joinAlertsLabel,
+  leaveQueueLabel,
+  stayInQueueLabel,
+  tokenRingLabel,
+  tokenRowLabel,
+} from "./ticketLabels";
 
 // QM-77: a visitor can hold several tickets, so each ticket control names its clinic and token.
 describe("ticket control labels", () => {
@@ -55,5 +63,46 @@ describe("join alerts switch label", () => {
     for (const label of [joinAlertsLabel(["Aarey Hospital"], false), nextClinic]) {
       expect(label.startsWith("Text me when my turn is near")).toBe(true);
     }
+  });
+});
+
+// QM-141: TalkBack stopped on the bare count "3", then on "people ahead of you", after the token
+// ring had already read the count. The row is now one element and the ring no longer says it.
+describe("people ahead row label", () => {
+  it.each([
+    [0, "0 people ahead of you", "people ahead of you"],
+    [1, "1 person ahead of you", "person ahead of you"],
+    [3, "3 people ahead of you", "people ahead of you"],
+  ])("reads %i as %j, matching the visible count and text", (ahead, label, visible) => {
+    expect(aheadOfYouText(ahead)).toBe(visible);
+    expect(aheadCountLabel(ahead)).toBe(label);
+    expect(aheadCountLabel(ahead)).toBe(`${ahead} ${aheadOfYouText(ahead)}`);
+  });
+});
+
+describe("token ring label", () => {
+  it("names the token and the wait without repeating the count the row below reads", () => {
+    const label = tokenRingLabel({ tokenNumber: 4, aheadNow: 3, percent: 0 });
+    expect(label).toBe("Token 4. 0% of the wait done.");
+    expect(label).not.toMatch(/ahead/);
+  });
+
+  it("says it's nearly your turn when no one is ahead", () => {
+    expect(tokenRingLabel({ tokenNumber: 4, aheadNow: 0, percent: 100 })).toBe(
+      "Token 4. It's your turn or almost your turn.",
+    );
+  });
+});
+
+// QM-141: the desk's queue and missed rows stopped on the bare token number before the name.
+describe("desk row label", () => {
+  it("reads the token, then the row's text, as one item", () => {
+    expect(tokenRowLabel(12, ["Ravi Kumar", "Walk-in, Male, 34 yrs", "Waiting"])).toBe(
+      "Token 12, Ravi Kumar, Walk-in, Male, 34 yrs, Waiting",
+    );
+  });
+
+  it("skips empty parts", () => {
+    expect(tokenRowLabel(5, ["Asha", "", null, undefined, "  ", "Called"])).toBe("Token 5, Asha, Called");
   });
 });
