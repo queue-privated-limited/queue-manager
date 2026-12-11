@@ -3,6 +3,9 @@
  * several clinics, so every control on a ticket card names its clinic and token, and the join
  * alerts switch names the clinic it applies to. Each label starts with the control's visible text
  * (WCAG 2.5.3 Label in Name), so voice control still finds it by what it shows.
+ *
+ * Also the labels that group a number and its words into one screen-reader item (QM-141): the
+ * ticket's "people ahead" row and token ring, and the desk's token rows.
  */
 
 interface TicketRef {
@@ -35,4 +38,50 @@ export function joinAlertsLabel(joinableNames: readonly string[], moreToLoad: bo
   const only = joinableNames.length === 1 && !moreToLoad ? joinableNames[0]?.trim() : undefined;
   const scope = only ? `at ${only}` : "for the next clinic I join";
   return `Text me when my turn is near, ${scope}, by SMS and WhatsApp`;
+}
+
+/**
+ * The visible words after the count in the ticket's "people ahead" row (QM-53): "person ahead of
+ * you" for one, "people ahead of you" otherwise, including zero.
+ */
+export function aheadOfYouText(ahead: number): string {
+  return ahead === 1 ? "person ahead of you" : "people ahead of you";
+}
+
+/**
+ * The "people ahead" row's single screen-reader label, "3 people ahead of you" (QM-141). The row
+ * shows the count and the words as two Texts; read separately, TalkBack stopped on the bare "3".
+ * The row is the one place the count is read, because it is also the live region that announces
+ * changes; the token ring's label leaves the count out (tokenRingLabel).
+ */
+export function aheadCountLabel(ahead: number): string {
+  return `${ahead} ${aheadOfYouText(ahead)}`;
+}
+
+/**
+ * The token ring's label. It leaves out the count of people ahead, which the row just below reads
+ * (aheadCountLabel), so the count isn't heard twice in a row (QM-141).
+ */
+export function tokenRingLabel({
+  tokenNumber,
+  aheadNow,
+  percent,
+}: {
+  tokenNumber: number;
+  aheadNow: number;
+  percent: number;
+}): string {
+  return aheadNow === 0
+    ? `Token ${tokenNumber}. It's your turn or almost your turn.`
+    : `Token ${tokenNumber}. ${percent}% of the wait done.`;
+}
+
+/**
+ * A desk row's single label: "Token 12, Ravi Kumar, Walk-in, 34 yrs, Waiting" (QM-141). Without
+ * it TalkBack stopped on the bare token number, then on each Text of the row. The row's buttons
+ * stay separate and keep their own labels, which already name the token.
+ */
+export function tokenRowLabel(tokenNumber: number, parts: readonly (string | null | undefined)[]): string {
+  const text = parts.map((part) => part?.trim()).filter((part): part is string => Boolean(part));
+  return [`Token ${tokenNumber}`, ...text].join(", ");
 }
