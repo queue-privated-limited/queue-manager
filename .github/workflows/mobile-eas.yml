@@ -28,57 +28,46 @@ permissions:
   contents: read
 
 jobs:
-  eas-build:
+  # Two jobs, one per Expo token (QM-139). Each token lives in the GitHub environment its job names,
+  # so a workflow on any other branch can't read it: dev builds only from main, preview and
+  # production builds only from a version tag. Neither environment has a reviewer, so a build asks
+  # for no approval, as before. Production-Deployment.md section 3b.
+  build-dev:
+    if: inputs.profile == 'dev'
     runs-on: ubuntu-latest
+    environment: dev
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
-      - name: Setup Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - name: Build
+        uses: ./.github/actions/eas-build
         with:
-          node-version-file: ".nvmrc"
-          cache: "npm"
+          profile: dev
+          platform: ${{ inputs.platform }}
+          submit: ${{ inputs.submit }}
+          # The repository EXPO_TOKEN is the fallback until the owner sets the environment secret.
+          expo-token: ${{ secrets.EXPO_DEV_TOKEN || secrets.EXPO_TOKEN }}
+          expo-token-name: EXPO_DEV_TOKEN
 
-      - name: Install dependencies
-        run: npm ci
+  build-release:
+    if: inputs.profile != 'dev'
+    runs-on: ubuntu-latest
+    environment: production-release
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - name: Build shared workspace
-        run: npm run build --workspace=@qm/shared
-
-      - name: Trigger EAS Build
-        working-directory: apps/mobile
-        env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-        run: |
-          if [ -z "${EXPO_TOKEN}" ]; then
-            echo "EXPO_TOKEN secret is not set. Add EXPO_TOKEN in GitHub repo secrets to run EAS builds."
-            exit 1
-          fi
-          # --no-wait: EAS free-tier queues can take hours; don't hold a runner.
-          # The build continues on Expo; its link is in the log and the job summary.
-          SUBMIT_FLAG=""
-          if [ "${{ inputs.submit }}" = "true" ]; then
-            if [ "${{ inputs.profile }}" != "production" ]; then
-              echo "::error::Store submission is only allowed for the production profile."
-              exit 1
-            fi
-            # Uses eas.json submit.production (Play internal track, draft release) and the
-            # Google service-account key stored in EAS credentials (see Play-Store-Listing.md).
-            SUBMIT_FLAG="--auto-submit"
-          fi
-          npx --yes eas-cli@28.2.0 build \
-            --platform "${{ inputs.platform }}" \
-            --profile "${{ inputs.profile }}" \
-            --non-interactive \
-            --no-wait \
-            ${SUBMIT_FLAG} \
-            --json > eas-build.json
-          node -e '
-            const builds = JSON.parse(require("fs").readFileSync("eas-build.json", "utf8"));
-            const lines = builds.map((b) => `- ${b.platform} (${b.buildProfile}): https://expo.dev/accounts/${b.app.ownerAccount.name}/projects/${b.app.slug}/builds/${b.id}`);
-            console.log(lines.join("\n"));
-            require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, "### EAS builds queued\n" + lines.join("\n") + "\n");
-          '
+      - name: Build
+        uses: ./.github/actions/eas-build
+        with:
+          profile: ${{ inputs.profile }}
+          platform: ${{ inputs.platform }}
+          submit: ${{ inputs.submit }}
+          # The repository EXPO_TOKEN is the fallback until the owner sets the environment secret.
+          expo-token: ${{ secrets.EXPO_PRODUCTION_TOKEN || secrets.EXPO_TOKEN }}
+          expo-token-name: EXPO_PRODUCTION_TOKEN
