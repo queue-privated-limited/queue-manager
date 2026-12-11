@@ -31,6 +31,7 @@ import { QueueDayControls } from "./QueueDayControls";
 import { createLatestRequestGuard } from "./latestRequest";
 import { liveQueueState } from "./liveQueueState";
 import { boardEntry } from "./boardEntry";
+import { boardNameProps, boardNameStyle } from "./boardName";
 import {
   bringBackPlacement,
   revealUndoNow,
@@ -661,7 +662,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
             <Numeral size={type.display.m} color={colors.onInk}>
               {shown.tokenNumber}
             </Numeral>
-            <Text style={styles.boardName} numberOfLines={1}>
+            <Text style={styles.boardName} {...boardNameProps}>
               {shown.patientName}
             </Text>
           </>
@@ -1122,7 +1123,7 @@ const styles = StyleSheet.create({
   boardMain: { gap: 2, minWidth: 160, flexShrink: 1 },
   boardSide: { gap: space.s },
   boardLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.onInk },
-  boardName: { fontFamily: fonts.semibold, fontSize: type.title, color: colors.onInk },
+  boardName: boardNameStyle,
   columns: { flexDirection: "row", gap: space.xl, alignItems: "flex-start" },
   column: { gap: space.m, minWidth: 0 },
   // Side by side only: stacked on a phone, flex: 1 (basis 0) would squeeze and clip each column.
