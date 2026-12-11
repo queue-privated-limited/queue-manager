@@ -80,8 +80,23 @@ async function countLiveActiveTickets(tx: Prisma.TransactionClient, userId: stri
  * account, so that account's joins run one at a time whichever clinics they are for, and the
  * active-ticket cap (QM-74) is counted only after any other join of theirs has committed or rolled
  * back. Under READ COMMITTED each statement sees everything committed before it started, so the
- * count taken after the lock is current. The account lock is always taken before the clinic's row
- * lock and nothing else takes it, so the two can't deadlock.
+ * count taken after the lock is current.
+ *
+ * A request with an idempotency key then takes a transaction-scoped advisory lock on that key
+ * (QM-173), so requests with one key run one at a time even when they are for different clinics
+ * and so lock different clinic rows. The second one's key lookup then sees the first one's entry
+ * and replays it or answers IDEMPOTENCY_KEY_CONFLICT, instead of both missing and the second
+ * insert failing on the key's unique index.
+ *
+ * The key lock uses the two-key form, `pg_advisory_xact_lock(173, hashtext(key))`: Postgres keeps
+ * two-key locks apart from one-key locks, which are the account lock above and `pending-signup:`
+ * (`lib/auth/pendingSignup.ts`), the only other advisory lock in the API. So no key, however it is
+ * chosen, can hash onto an account's or a sign-up's lock. It is taken for joins too,
+ * where the account lock already orders one account's keys, so every caller gets the same guard.
+ *
+ * Lock order is always account, then key, then the clinic's row. A transaction takes at most one
+ * of each, and nothing else takes these advisory locks, so they can't deadlock. Two different keys
+ * with one 32-bit hash only wait for each other.
  */
 export async function allocateQueueEntry(
   prisma: PrismaClient,
@@ -90,6 +105,9 @@ export async function allocateQueueEntry(
   return prisma.$transaction(async (tx) => {
     if (input.userId) {
       await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${`active-tickets:${input.userId}`}))`;
+    }
+    if (input.idempotencyKey) {
+      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(173, hashtext(${input.idempotencyKey}))`;
     }
 
     // Lock the location row to serialize concurrent tokenNumber allocations. QM-81: the clinic's
