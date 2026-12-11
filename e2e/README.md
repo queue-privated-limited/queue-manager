@@ -66,7 +66,7 @@ its own).
 - On CI, Playwright puts the checked-out commit's message in the report's metadata, and a commit
   message once quoted a credentialed postgres URL (`QM-181`). The config turns that off
   (`captureGitInfo`), and the redacting reporter also replaces any credentialed postgres URL, raw
-  or URL-encoded, and the dev database URL's parts in every encoding the scan checks, in the
+  or URL-encoded, and the dev database URL and its parts raw, JSON-escaped and URL-encoded, in the
   metadata and each test's stdout and stderr too.
 - Traces and videos are off: a trace records every typed value and the network's tokens.
   Screenshots are taken only on failure; password fields show dots.

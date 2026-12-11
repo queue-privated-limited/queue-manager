@@ -13,19 +13,22 @@ export type Secret = { label: string; value: string };
 
 /**
  * A postgres URL with credentials (anything before an `@`), raw or URL-encoded, whatever its value.
- * The redacting reporter removes the text these match (QM-181), so the scan and it share them.
+ * The redacting reporter removes the text these match (QM-181), so the scan and it share them;
+ * `stop` is the set of characters (a regex class body) that end a URL.
  */
-export const DATABASE_URL_PATTERNS: { label: string; pattern: RegExp }[] = [
-  { label: "a database URL", pattern: /postgres(?:ql)?:\/\/[^\s"'<>]+@/ },
-  { label: "a URL-encoded database URL", pattern: /postgres(?:ql)?%3A%2F%2F[^\s"'<>]+%40/i },
-];
+export function databaseUrlPatterns(stop = `\\s"'<>`): { label: string; pattern: RegExp }[] {
+  return [
+    { label: "a database URL", pattern: new RegExp(`postgres(?:ql)?:\\/\\/[^${stop}]+@`) },
+    { label: "a URL-encoded database URL", pattern: new RegExp(`postgres(?:ql)?%3A%2F%2F[^${stop}]+%40`, "i") },
+  ];
+}
 
 /** Secret-shaped text no artifact may hold whatever its value: sign-in tokens, link tokens, database URLs. */
 const PATTERNS: { label: string; pattern: RegExp }[] = [
   { label: "a JWT (sign-in token)", pattern: /eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\./ },
   { label: "a bearer token", pattern: /Bearer\s+[A-Za-z0-9._~+/-]{20,}/ },
   { label: "a confirmation or reset link token", pattern: /(?:verify-email|reset-password)\?token=[A-Za-z0-9_-]{16,}/ },
-  ...DATABASE_URL_PATTERNS,
+  ...databaseUrlPatterns(),
 ];
 
 /** Every form a value may take in a report: raw, JSON-escaped, URL-encoded and base64 (any alignment). */
@@ -63,19 +66,20 @@ function rules(secrets: { label: string; forms: string[] }[]): Rule[] {
 
 /**
  * The path (`a.b[0].c`) of the first string in `value` that `matches`. Keys that aren't plain names,
- * or that match themselves, show as `[?]`, so no part of the path can be the secret.
+ * or that match any rule (`secret`), show as `[?]`, so no part of the path can be a secret.
  */
-function jsonPath(value: unknown, matches: (text: string) => boolean, path = ""): string | undefined {
+function jsonPath(value: unknown, matches: (text: string) => boolean, secret: (text: string) => boolean, path = ""): string | undefined {
   if (typeof value === "string") return matches(value) ? path || "(the root)" : undefined;
   if (Array.isArray(value)) {
     for (const [i, item] of value.entries()) {
-      const found = jsonPath(item, matches, `${path}[${i}]`);
+      const found = jsonPath(item, matches, secret, `${path}[${i}]`);
       if (found) return found;
     }
   } else if (value !== null && typeof value === "object") {
     for (const [key, item] of Object.entries(value)) {
       if (matches(key)) return `${path}[?] (a key)`;
-      const found = jsonPath(item, matches, /^[A-Za-z_$][\w$]*$/.test(key) ? `${path}${path ? "." : ""}${key}` : `${path}[?]`);
+      const step = /^[A-Za-z_$][\w$]*$/.test(key) && !secret(key) ? `${path}${path ? "." : ""}${key}` : `${path}[?]`;
+      const found = jsonPath(item, matches, secret, step);
       if (found) return found;
     }
   }
@@ -97,14 +101,16 @@ function scanText(data: Buffer, secrets: { label: string; forms: string[] }[]): 
     }
   }
   const found: { label: string; where: string }[] = [];
-  for (const rule of rules(secrets)) {
+  const all = rules(secrets);
+  const anySecret = (text: string) => all.some((rule) => rule.find(text) >= 0);
+  for (const rule of all) {
     let offset = rule.find(latin1);
     if (offset < 0) {
       const index = rule.find(utf8);
       if (index < 0) continue;
       offset = Buffer.byteLength(utf8.slice(0, index), "utf8");
     }
-    const path = isJson ? jsonPath(parsed, (text) => rule.find(text) >= 0) : undefined;
+    const path = isJson ? jsonPath(parsed, (text) => rule.find(text) >= 0, anySecret) : undefined;
     found.push({ label: rule.label, where: path ? `${path}, byte ${offset}` : `byte ${offset}` });
   }
   return found;
