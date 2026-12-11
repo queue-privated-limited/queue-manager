@@ -348,8 +348,14 @@ export function createOperatorsDb() {
         data: { metadata?: unknown; entityId?: string };
       }) => {
         const filter = where.entityId;
+        // endsWith is a LIKE pattern whose wildcards the caller escaped (escapeLike); "\x" matches "x".
+        const likeLiteral = (pattern: string) => pattern.replace(/\\(.)/g, "$1");
         const entityMatches = (entityId: string) =>
-          typeof filter === "string" ? entityId === filter : "not" in filter ? entityId !== filter.not : entityId.endsWith(filter.endsWith);
+          typeof filter === "string"
+            ? entityId === filter
+            : "not" in filter
+              ? entityId !== filter.not
+              : entityId.endsWith(likeLiteral(filter.endsWith));
         const hit = audit.filter(
           (row) =>
             row.action === where.action &&

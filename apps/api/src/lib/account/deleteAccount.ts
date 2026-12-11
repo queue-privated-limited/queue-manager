@@ -1,5 +1,6 @@
 import { Prisma } from "../../../generated/prisma/client";
 import { ERASED_ADDRESS, INVITE_ADDRESS_ENTITY, INVITE_REFUSED_ACTION, inviteAddressHash } from "../audit/inviteRefusal";
+import { escapeLike } from "../escapeLike";
 import { ACTIVE_QUEUE_STATUSES } from "../queue/token";
 import { lockUserRow } from "./lockUser";
 
@@ -27,6 +28,8 @@ export async function deleteAccountData(
   now: Date = new Date(),
   options: { keepRefusedInviteTrail?: boolean } = {},
 ): Promise<DeleteAccountResult> {
+  // The id goes into prefix and suffix matches below; an empty one would match other accounts' rows.
+  if (!userId) throw new Error("deleteAccountData needs a user id");
   // Lock the user row first. A concurrent queue join's foreign-key check waits on this lock,
   // so it can't slip a new, un-anonymised entry in between the scrub and the delete.
   await lockUserRow(tx, userId);
@@ -62,10 +65,26 @@ export async function deleteAccountData(
     },
   });
 
+  // QM-172: a walk-in this account created as staff has the key "walkin:<staffId>:<key>" and no
+  // userId, so the update above doesn't reach it. The walk-in stays (it is the clinic's visit); only
+  // the key goes. The column's unique btree index has no text_pattern_ops, so outside the C
+  // collation a LIKE prefix can't use it: a sequential scan of QueueEntry, accepted for a rare
+  // operation at this size. The id is escaped: Prisma's startsWith leaves % and _ as wildcards.
+  // A walk-in has no foreign key to its staff member; what orders a concurrent one against this
+  // delete is its WALKIN_CREATED audit insert (actorId references User) in allocateQueueEntry.
+  // Keep that insert in the walk-in's transaction, or a walk-in racing the delete keeps its key.
+  // Accepted: staff calling a walk-in they issued while their own deletion runs take these locks
+  // in the other order (entry, then the audit insert's key-share on User), so PostgreSQL may abort
+  // one of the two with a deadlock error; nothing is left half-done and a retry succeeds.
+  await tx.queueEntry.updateMany({
+    where: { idempotencyKey: { startsWith: `walkin:${escapeLike(userId)}:` } },
+    data: { idempotencyKey: null },
+  });
+
   // The clinic owner's invite record keeps an operator's email in metadata (entityId is
   // "<locationId>:<userId>"). It isn't this user's own row, so actorId SetNull doesn't reach it.
   await tx.auditLog.updateMany({
-    where: { action: "OPERATOR_INVITED", entityId: { endsWith: `:${userId}` } },
+    where: { action: "OPERATOR_INVITED", entityId: { endsWith: `:${escapeLike(userId)}` } },
     data: { metadata: Prisma.DbNull },
   });
   const account = await tx.user.findUnique({ where: { id: userId }, select: { email: true, pendingInviteAt: true } });

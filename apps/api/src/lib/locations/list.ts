@@ -1,5 +1,6 @@
 import type { LocationListQuery, LocationListResponse } from "@qm/shared";
 import type { Prisma, PrismaClient } from "../../../generated/prisma/client";
+import { escapeLike } from "../escapeLike";
 import { getLocationQueueDate } from "../queue/date";
 import { LOCATION_SELECT, toLocationDto } from "../queue/dayClose";
 import { VISITOR_VISIBLE_LOCATION } from "./visibility";
@@ -31,11 +32,6 @@ export function decodeLocationCursor(text: string): LocationCursor | null {
  * location can be on, so a `closedOn` before it no longer applies anywhere.
  */
 const EARLIEST_ZONE = "Etc/GMT+12";
-
-/** LIKE treats % and _ as wildcards; a visitor typing them means the characters themselves. */
-function escapeLike(word: string): string {
-  return word.replace(/[\\%_]/g, (char) => `\\${char}`);
-}
 
 type ListClient = { serviceLocation: Pick<PrismaClient["serviceLocation"], "findMany"> };
 
@@ -83,6 +79,7 @@ export async function listLocations(
 ): Promise<LocationListResponse> {
   const { q, limit, openOnly, organizationId, cursor, audience } = filters;
   const conditions: Prisma.ServiceLocationWhereInput[] = q.map((word) => {
+    // A visitor typing % or _ means the characters themselves.
     const contains = escapeLike(word);
     return {
       OR: [
