@@ -70,6 +70,12 @@ export async function deleteAccountData(
   // the key goes. The column's unique btree index has no text_pattern_ops, so outside the C
   // collation a LIKE prefix can't use it: a sequential scan of QueueEntry, accepted for a rare
   // operation at this size. The id is escaped: Prisma's startsWith leaves % and _ as wildcards.
+  // A walk-in has no foreign key to its staff member; what orders a concurrent one against this
+  // delete is its WALKIN_CREATED audit insert (actorId references User) in allocateQueueEntry.
+  // Keep that insert in the walk-in's transaction, or a walk-in racing the delete keeps its key.
+  // Accepted: staff calling a walk-in they issued while their own deletion runs take these locks
+  // in the other order (entry, then the audit insert's key-share on User), so PostgreSQL may abort
+  // one of the two with a deadlock error; nothing is left half-done and a retry succeeds.
   await tx.queueEntry.updateMany({
     where: { idempotencyKey: { startsWith: `walkin:${escapeLike(userId)}:` } },
     data: { idempotencyKey: null },
