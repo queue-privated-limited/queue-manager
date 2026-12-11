@@ -73,7 +73,7 @@ const TRUNCATED = "[truncated]";
  * Each pass is a linear scan, or a pattern whose repeats are all bounded, over text capped at
  * MAX_TEXT_LENGTH, so no input can make it slow:
  * 1. cap the text, dropping a word the cap cuts, since half a secret is still a secret;
- * 2. a URL with credentials keeps only its origin;
+ * 2. a URL with credentials keeps only its origin, marked `scheme://[redacted]@host:port`;
  * 3. the value of a secret-named field (`password=`, `"api_key":"…"`, `Authorization: …`) and the
  *    word after an auth scheme (Bearer, Basic, Token) become [secret];
  * 4. per word: emails become [email], long token-like runs become [secret];
@@ -115,7 +115,14 @@ function cap(text: string): string {
 
 const URL_END = "\"'`<>";
 
-/** `scheme://user:pass@host:port/path?query` keeps only `scheme://host:port`. */
+/** The index of the first `/`, `?` or `#` from `start`, or the end. */
+function authorityEnd(rest: string, start: number): number {
+  let i = start;
+  while (i < rest.length && !"/?#".includes(rest.charAt(i))) i++;
+  return i;
+}
+
+/** `scheme://user:pass@host:port/path?query` keeps only `scheme://[redacted]@host:port`. */
 function stripUrlCredentials(text: string): string {
   let out = "";
   let from = 0;
@@ -123,15 +130,22 @@ function stripUrlCredentials(text: string): string {
     let end = at + 3;
     while (end < text.length && !URL_END.includes(text.charAt(end)) && !isSpace(text.charAt(end))) end++;
     const rest = text.slice(at + 3, end);
-    // Userinfo sits in the authority, before the first / ? or #; an @ in the query is just data. The
-    // last @ there, since a password can hold an unescaped @ (an unescaped / ends the authority early).
-    let authorityEnd = 0;
-    while (authorityEnd < rest.length && !"/?#".includes(rest.charAt(authorityEnd))) authorityEnd++;
-    const userinfoEnd = rest.lastIndexOf("@", authorityEnd - 1);
-    if (authorityEnd === 0 || userinfoEnd === -1) {
+    // Fail closed: the userinfo ends at the last @ before the query, even past a / or #, since a
+    // password can hold either unescaped. Only a query (`?email=a@b.com`) holds an @ that isn't
+    // userinfo. A path with an @ (`/users/@me`) can cost part of the host, so the host is marked
+    // as inferred: `scheme://[redacted]@host`.
+    const queryStart = rest.indexOf("?");
+    const searchEnd = queryStart === -1 ? rest.length : queryStart;
+    let userinfoEnd = searchEnd > 0 ? rest.lastIndexOf("@", searchEnd - 1) : -1;
+    // A ? in the password: before it stands `user:Pa`, a colon not followed by a port's digits.
+    const beforeQuery = rest.slice(0, searchEnd);
+    if (userinfoEnd === -1 && queryStart !== -1 && !/[/#[]/.test(beforeQuery) && /:\d*\D/.test(beforeQuery)) {
+      userinfoEnd = rest.indexOf("@", queryStart);
+    }
+    if (userinfoEnd === -1) {
       out += text.slice(from, end);
     } else {
-      out += text.slice(from, at + 3) + rest.slice(userinfoEnd + 1, authorityEnd);
+      out += `${text.slice(from, at + 3)}[redacted]@${rest.slice(userinfoEnd + 1, authorityEnd(rest, userinfoEnd + 1))}`;
     }
     from = end;
   }
@@ -307,10 +321,10 @@ function isTokenLike(run: string): boolean {
 }
 
 /**
- * 9+ digits with up to 3 phone-style separators (space, tab, dash, en dash, dot, brackets) between
+ * 9+ digits with up to 5 phone-style separators (space, tab, dash, en dash, dot, brackets) between
  * any two, on one line. Each repeat takes a digit, so matching stays linear on any input.
  */
-const DIGIT_RUN = /\+?\(?\d(?:[ \t().\u2013-]{0,3}\d){8,}/g;
+const DIGIT_RUN = /\+?\(?\d(?:[ \t().\u2013-]{0,5}\d){8,}/g;
 /** A real calendar date, so a phone number written 9876-54-3210 isn't kept as one. */
 const DATE_LIKE = /^(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d)/;
 

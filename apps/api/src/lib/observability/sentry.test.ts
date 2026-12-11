@@ -162,10 +162,20 @@ describe("redact secrets", () => {
     const out = redact("connect postgresql://qm_user:Sup3rS3cretPw@db.internal:5432/qm?sslmode=require failed");
     expectNoFragment(out, "qm_user");
     expectNoFragment(out, "Sup3rS3cretPw");
-    expect(out).toBe("connect postgresql://db.internal:5432 failed");
+    expect(out).toBe("connect postgresql://[redacted]@db.internal:5432 failed");
     const odd = redact('url="https://bob:p@ssw0rd@api.example.com/v1"');
     expectNoFragment(odd, "p@ssw0rd");
-    expect(odd).toBe('url="https://api.example.com"');
+    expect(odd).toBe('url="https://[redacted]@api.example.com"');
+    // A / or # in the password doesn't end the userinfo early.
+    for (const [text, password] of [
+      ["https://bob:pa/ss@host/x", "pa/ss"],
+      ["postgresql://u:p#wXq7@db:5432/qm", "p#wXq7"],
+      ["postgres://admin:Pa?ss#word@db.internal:5432/qm", "Pa?ss#word"],
+    ] as const) {
+      expectNoFragment(redact(text), password);
+    }
+    expect(redact("https://bob:pa/ss@host/x")).toBe("https://[redacted]@host");
+    expect(redact("see https://api.example.com/v1/docs#intro now")).toBe("see https://api.example.com/v1/docs#intro now");
   });
 
   it("leaves a URL with an @ only in its query to the email check", () => {
