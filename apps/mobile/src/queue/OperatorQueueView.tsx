@@ -12,6 +12,8 @@ import {
 } from "react-native";
 import { type Gender, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
 import { useAuth } from "../auth/AuthContext";
+import { loadClinicProfile } from "../clinic/clinicProfile";
+import type { ReviewStatus } from "../clinic/reviewBanner";
 import { Button, Numeral, StatusPill, TextField, useRevealInScreen } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import {
@@ -69,6 +71,9 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   const signedIn = Boolean(user);
   const wide = useWindowDimensions().width >= 900;
   const [locations, setLocations] = useState<ServiceLocationDto[]>([]);
+  // QM-138: the clinic's review status from /auth/me, so the queue's status line and Reopen say
+  // whether visitors can join, as the Clinic tab does. Until it is read, the approved wording.
+  const [reviewStatus, setReviewStatus] = useState<ReviewStatus>(undefined);
   const [selectedLocationId, setSelectedLocationId] = useState<string | null>(null);
   const [entries, setEntries] = useState<QueueEntryDto[]>([]);
   // Live-queue load state, separate from form errors, so "empty" is shown only after a load (QM-32).
@@ -174,6 +179,13 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   }, [patientName, phoneNumber, ageText, gender, smsConsent, selectedLocationId]);
   useEffect(() => setIssued(null), [selectedLocationId]);
 
+  // QM-138: read on every location load and on pull-to-refresh, so an approval or suspension
+  // shows without reopening the desk.
+  const loadReviewStatus = useCallback(async () => {
+    const profile = await loadClinicProfile(authFetch);
+    if (profile) setReviewStatus(profile.organizationReviewStatus);
+  }, [authFetch]);
+
   /** Resolves to the reloaded list, or null when it could not be loaded. */
   const loadLocations = useCallback(async (): Promise<ServiceLocationDto[] | null> => {
     if (!signedIn) {
@@ -181,6 +193,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       return null;
     }
     setError(null);
+    void loadReviewStatus();
     try {
       const locRes = await authFetch(`/queue/locations`);
       if (!locRes.ok) {
@@ -198,7 +211,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     } finally {
       setLoading(false);
     }
-  }, [signedIn]);
+  }, [signedIn, loadReviewStatus]);
 
   const loadLiveQueue = useCallback(
     /** `cause` tells the new-arrival chime why the queue is re-read (QM-73); see ArrivalReadCause. */
@@ -328,6 +341,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     setRefreshing(true);
     try {
       if (selectedLocationId) {
+        void loadReviewStatus();
         await loadLiveQueue(selectedLocationId);
       } else {
         await loadLocations();
@@ -1028,6 +1042,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         <QueueDayControls
           location={selectedLocation}
           waitingCount={waitingCount}
+          reviewStatus={reviewStatus}
           onChanged={(updated) => {
             setLocations((list) => list.map((l) => (l.id === updated.id ? updated : l)));
             void refreshSelectedQueue();
