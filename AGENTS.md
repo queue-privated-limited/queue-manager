@@ -36,7 +36,7 @@ Where the `superpowers` plugin is installed (Claude Code, Antigravity), use its 
 | :--- | :--- |
 | Design & spec | `brainstorming` (new behaviour), `writing-plans` (multi-step work) |
 | Implementation | `using-git-worktrees`, `test-driven-development`, `executing-plans` or `subagent-driven-development` (tasks of one plan, one after another); `systematic-debugging` for any bug, failing test or red CI |
-| Parallel work (up to 4 independent issues) | `dispatching-parallel-agents`, one worktree and branch per issue |
+| Parallel work (up to 4 issues in active implementation) | `dispatching-parallel-agents`, one worktree and branch per issue |
 | Before claiming done | `verification-before-completion` (the full gate in §3) |
 | Review | `requesting-code-review` (an independent reviewer), `receiving-code-review` |
 | Finish | `finishing-a-development-branch` |
@@ -53,8 +53,8 @@ These repository rules override the skills' defaults:
 
 ## 3. ADLC Execution Rules (Non-Negotiable)
 
-1. **Ticket-Driven Branches**: One Jira issue per branch, named `<type>/QM-<id>-<short-slug>` (e.g., `chore/QM-7-monorepo-ci`). At most 4 issues are in progress at once, each in its own git worktree. Never commit feature work directly to `main`.
-2. **Jira Lifecycle**: Move the issue to **In Progress** (`twg jira workitem transition --id QM-<id> --transition-id 21`) before creating its branch or starting any work on it, including bugs filed mid-sprint and work handed to an agent. Move it to **Done** (transition `31`) only after the change is merged and verified, with an evidence comment (commands and results; screenshots attached with `twg jira workitem attachment upload`).
+1. **Ticket-Driven Branches**: One Jira issue per branch, named `<type>/QM-<id>-<short-slug>` (e.g., `chore/QM-7-monorepo-ci`). At most 4 issues are in active implementation (**In Progress**) at once, each in its own git worktree. Issues that are only waiting don't count (§3.2). Never commit feature work directly to `main`.
+2. **Jira Lifecycle**: Move the issue to **In Progress** (`twg jira workitem transition --id QM-<id> --transition-id 21`) before creating its branch or starting any work on it, including bugs filed mid-sprint and work handed to an agent. Move an issue that is only waiting (on a scheduled job, an external event or the owner) to **On Hold** (transition `2`), with a comment saying what it waits for; move it back to **In Progress** (`21`) when work resumes, or to Done once the wait ends in verification. Move it to **Done** (transition `31`) only after the change is merged and verified, with an evidence comment (commands and results; screenshots attached with `twg jira workitem attachment upload`).
 3. **A Bug for Every Defect**: Every defect found (in review, QA, on a device or in production) gets its own Jira Bug under the bugs epic `QM-59`, in the active sprint, before its fix starts. Don't fold a defect into an unrelated or finished story. Bug fixes start with a test that fails because of the bug, committed before the fix.
 4. **Conventional Commits**: `<type>(QM-<id>): <imperative summary>` (links commits/PRs to Jira).
 5. **Verification Gate**: Before claiming any task is done, run the full gate after the final edit and observe every step passing. In a fresh clone or worktree, set up first, as CI does: `npm install && npm run build --workspace=@qm/shared && npm run db:generate --workspace=@qm/api`. Then: `npm audit --audit-level=critical && npm run lint && npm run typecheck && npm test && npm run build && EXPO_PUBLIC_API_URL=https://queue-manager-api-q4co.onrender.com/api/v1 npm run build:web --workspace=@qm/mobile`. The API's database suites (`*.db.test.ts`) skip unless `TEST_DATABASE_URL` points at a migrated database whose name contains `test`. CI always runs them, so run them locally when a change touches the database. Always set `DATABASE_URL` explicitly for Prisma commands that touch a database.

@@ -188,6 +188,11 @@ Nothing auto-deploys to production (`autoDeployTrigger: "off"` for both the API 
 
 If a build, health check or readiness check fails, that step turns the run red within 30 minutes (20 for the web app) instead of passing silently. Each environment deploys one run at a time, and none is cancelled mid-migration.
 
+**A migration failed** (for example a data migration hit its `lock_timeout`, QM-159). Prisma records the failed migration in `_prisma_migrations`, and every later `prisma migrate deploy` stops with `P3009` until it is resolved, so re-running the job alone doesn't help:
+1. Confirm it rolled back. A migration file runs as one transaction, so a failed one changed nothing. The job log names the failing statement. `npx prisma migrate status` (with `DATABASE_URL` set explicitly to that database) lists it as failed.
+2. Mark it rolled back, with `DATABASE_URL` set explicitly to the same database: `DATABASE_URL=<that database> npx prisma migrate resolve --rolled-back <migration folder name>` (in `apps/api`).
+3. Re-run the failed job (dev: the merge's run; production: the tag's run, from **Re-run failed jobs**). Its `migrate deploy` applies the migration again.
+
 **Releasing.** Test the sprint's work on dev (web at `app.dev.shubham-yadav.in`, phone with the EAS `dev` APK). Merge the release-prep PR (version bump and changelog), then push the tag: `git tag -a vX.Y.Z -m "Release vX.Y.Z: <summary>" <commit on main> && git push origin vX.Y.Z`. The tag also starts the Release workflow, which publishes the Docker image and the GitHub release.
 
 **Urgent fixes.** Merge the fix to `main`, confirm it on dev, and push a patch tag (`vX.Y.(Z+1)`). That releases everything on `main` up to the tag, so keep `main` releasable; if it isn't, revert the unfinished work first.
