@@ -86,24 +86,21 @@ export function queueDayStatus(
 } {
   if (!location.isQueueOpen) return { state: "notAccepting", text: "Not accepting new patients." };
   if (location.closedForToday) return { state: "closedForToday", text: "Closed for today. Opens again tomorrow." };
-  return { state: "open", text: `Open${visitorsCanJoin(reviewStatus, "the queue")}` };
+  const text = {
+    visible: "Open. Visitors can join the queue.",
+    pending: "Open. Visitors can join once your clinic is approved.",
+    hidden: "Open, but visitors can't see your clinic, so they can't join.",
+  }[visitorAccess(reviewStatus)];
+  return { state: "open", text };
 }
 
 /** Said after the day is reopened (QM-135: only promising visitors who can see the clinic). */
 export function reopenedMessage(reviewStatus?: ReviewStatus): string {
-  return `Reopened${visitorsCanJoin(reviewStatus, "again")}`;
-}
-
-/** The rest of a status line after "Open" or "Reopened", per what visitors can see. */
-function visitorsCanJoin(reviewStatus: ReviewStatus, whenVisible: string): string {
-  switch (visitorAccess(reviewStatus)) {
-    case "pending":
-      return ". Visitors can join once your clinic is approved.";
-    case "hidden":
-      return ", but visitors can't see your clinic, so they can't join.";
-    default:
-      return `. Visitors can join ${whenVisible}.`;
-  }
+  return {
+    visible: "Reopened. Visitors can join again.",
+    pending: "Reopened. Visitors can join once your clinic is approved.",
+    hidden: "Reopened, but visitors can't see your clinic, so they can't join.",
+  }[visitorAccess(reviewStatus)];
 }
 
 export function closeDayMessage(expired: number): string {

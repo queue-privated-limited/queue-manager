@@ -103,10 +103,13 @@ describe("queueDayStatus", () => {
 
 describe("reopenedMessage", () => {
   it("says visitors can join again only when they can see the clinic (QM-135)", () => {
-    expect(reopenedMessage("APPROVED")).toBe("Reopened. Visitors can join again.");
-    expect(reopenedMessage(undefined)).toBe("Reopened. Visitors can join again.");
+    for (const status of ["APPROVED", null, undefined] as const) {
+      expect(reopenedMessage(status)).toBe("Reopened. Visitors can join again.");
+    }
     expect(reopenedMessage("PENDING")).toBe("Reopened. Visitors can join once your clinic is approved.");
-    expect(reopenedMessage("SUSPENDED")).toBe("Reopened, but visitors can't see your clinic, so they can't join.");
+    for (const status of ["REJECTED", "SUSPENDED"] as const) {
+      expect(reopenedMessage(status)).toBe("Reopened, but visitors can't see your clinic, so they can't join.");
+    }
   });
 });
 
