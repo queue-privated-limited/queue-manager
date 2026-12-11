@@ -143,7 +143,7 @@ Clinic                                   Queue (desk)
 
 - A provider with no location sees "You have no locations yet" and a **Set up your clinic** button on the Queue tab, instead of "Ask your provider to add you."
 - The location form has name, optional address and the turn-alert distance (1 to 20). A new location takes the device's time zone.
-- Close day always asks first and says how many people are waiting. A closed day reads "Closed for today. Opens again tomorrow." When the provider's switch is off it reads "Not accepting new patients."; Close day is still offered, to close out the tickets still waiting. Reopening lets people join again but does not give back the places that were lost. Reopen leaves the switch alone: with the switch off it reads "Reopened, but not accepting new patients until Accepting patients is turned on." (QM-137).
+- Close day always asks first and says how many people are waiting. A closed day reads "Closed for today. Opens again tomorrow." When the provider's switch is off it reads "Not accepting new patients."; Close day is still offered, to close out the tickets still waiting. Reopening lets people join again (while the switch is on) but does not give back the places that were lost. Reopen leaves the switch alone: with the switch off it reads "Reopened, but not accepting new patients until Accepting patients is turned on." (QM-137).
 - The result of every action is announced to screen readers; the confirmation is an alert.
 
 ### Operators (`QM-67`)
