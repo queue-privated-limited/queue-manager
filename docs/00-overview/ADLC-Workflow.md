@@ -27,7 +27,8 @@ The **Agentic Development Lifecycle (ADLC)** operationalizes our OPC SDLC so a s
    │                         systematic-debugging, verification-before-completion
    ▼
 [4. Independent Review]  ──▶ [ sdlc-code-reviewer ] (fresh-eyes diff + security/RBAC audit)
-   │                         Verdict: Approve | Request Changes; CI green; squash-merge
+   │                         Verdict: Approve | Request Changes (before any PR opens)
+   │                         One open PR at a time: caller merges main in, opens PR, CI green, squash-merge
    │                         superpowers: requesting-/receiving-code-review, finishing-a-development-branch (PR only)
    ▼
 [5. QA on dev]           ──▶ [ sdlc-qa-engineer ]     (merge deploys to dev: web via Playwright,
