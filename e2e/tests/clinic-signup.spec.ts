@@ -52,10 +52,12 @@ test("a new clinic stays hidden from visitors until it is approved", async ({ pa
   await page.getByRole("button", { name: "Confirm my email", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Email confirmed" })).toBeVisible();
 
-  // The owner sees the clinic under review and can add a location meanwhile.
+  // The owner lands on the Queue tab, with no location yet (Web-UX-Spec), and the Clinic tab says
+  // the clinic is under review and lets them add a location meanwhile.
   await signIn(page, email, password);
-  await expect(page.getByText("Your clinic is under review; visitors can't see it yet.").first()).toBeVisible();
+  await expect(page.getByText("You have no locations yet. Add your first one to start a queue.")).toBeVisible();
   await openTab(page, "Clinic");
+  await expect(page.getByText("Your clinic is under review; visitors can't see it yet.").first()).toBeVisible();
   await page.getByLabel("Location name", { exact: true }).fill(locationName);
   await page.getByRole("button", { name: "Add location", exact: true }).click();
   await expect(page.getByText(`${locationName} added. Visitors can join its queue once your clinic is approved.`).last()).toBeVisible();

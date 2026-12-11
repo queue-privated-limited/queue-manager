@@ -57,10 +57,11 @@ its own).
 - Passwords come only from `E2E_DEMO_PASSWORD` (the `dev` secret `DEV_SEED_DEMO_PASSWORD`). The
   CI sign-up's password is derived from it and the run id. They are typed with `fill()` into an
   empty password field (`src/ui.ts`) and never read back.
-- Playwright titles a fill step `Fill "<value>"`, and a failed locator assertion attaches a page
-  snapshot (`error-context.md`) that reads back every field, a typed password included. So
+- Playwright titles a fill step `Fill "<value>"`, gives a navigation step its URL (a confirmation
+  link's token included) as subtitle, and a failed locator assertion attaches a page snapshot
+  (`error-context.md`) that reads back every field, a typed password included. So
   `src/redactingReporter.ts`, listed before the HTML reporter, replaces the suite's secrets in step
-  titles, errors and text attachments, and the config turns off the extra snapshot Playwright takes
+  titles and subtitles, errors and text attachments, and the config turns off the extra snapshot Playwright takes
   when a test fails (`PLAYWRIGHT_NO_COPY_PROMPT`).
 - Traces and videos are off: a trace records every typed value and the network's tokens.
   Screenshots are taken only on failure; password fields show dots.
