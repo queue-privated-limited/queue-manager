@@ -24,10 +24,10 @@ Use **Trunk-Based Development (TBD)** with short-lived feature branches:
 ## 2. Sprint Cadence (1–2 Week Sprints)
 
 - **Sprint Length**: 1–2 weeks, around a single Sprint Goal.
-- **WIP Limit**: Max **4 issues in progress** at any time, each on its own branch and git worktree.
-- **Jira Lifecycle**: `To Do` → **`In Progress` before any branch, code or agent work starts** → `Done` only after merge and verification (see DoD). Defects found during the sprint become their own Bugs under `QM-59` in the active sprint, before their fix starts.
+- **WIP Limit**: Max **4 issues in active implementation** (`In Progress`) at any time, each on its own branch and git worktree; issues that are only waiting go to `On Hold` and don't count.
+- **Jira Lifecycle**: `To Do` → **`In Progress` before any branch, code or agent work starts** → (`On Hold` while only waiting, with a comment saying what for, then back to `In Progress`) → `Done` only after merge and verification (see DoD). Defects found during the sprint become their own Bugs under `QM-59` in the active sprint, before their fix starts.
 - **Weekly Ritual (30 mins)**:
-  1. Review `QM` Sprint Board (`To Do` → `In Progress` → `Done`).
+  1. Review `QM` Sprint Board (`To Do` → `In Progress` → `Done`, with `On Hold` for waiting issues).
   2. Update `docs/` and Confluence if architecture or scope changed.
   3. Propose a release when the Sprint Goal is met; the owner says "tag" to cut it.
 

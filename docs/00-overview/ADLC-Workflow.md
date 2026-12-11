@@ -19,7 +19,7 @@ The **Agentic Development Lifecycle (ADLC)** operationalizes our OPC SDLC so a s
    │                         superpowers: brainstorming, writing-plans
    ▼
 [3. Implementation]      ──▶ [ sdlc-fullstack-engineer ]
-   │                         Branch: <type>/QM-<id>-<slug>, own git worktree (max 4 in parallel)
+   │                         Branch: <type>/QM-<id>-<slug>, own git worktree (max 4 in active implementation)
    │                         Bugs: failing test first; vertical slice + story tests
    │                         Full gate (audit, lint, typecheck, test, build, web build)
    │                         superpowers: using-git-worktrees, test-driven-development,
@@ -37,6 +37,7 @@ The **Agentic Development Lifecycle (ADLC)** operationalizes our OPC SDLC so a s
    │                         "E2E (dev)"; red = a regression to fix
    │                         first. Checks by hand cover what it doesn't (e2e/README.md)
    │                         Defects found -> new Bug under QM-59 (In Progress before its fix)
+   │                         Waiting only (job, event, owner) -> On Hold, outside the limit of 4
    ▼
 [6. Sync & Close]        ──▶ Evidence comment + screenshots on QM-XX, then -> Done; docs/ synced
    ▼
