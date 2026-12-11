@@ -18,9 +18,11 @@ jobs:
       - name: Enforce Conventional Commit + Jira Key (QM-XX) in PR Title
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_ACTOR: ${{ github.actor }}
+          # The PR's author, never the run's actor: that is whoever triggered this run, such as
+          # the owner pressing "Update branch" on a Dependabot PR (QM-164).
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
-          if [[ "$PR_ACTOR" == "dependabot[bot]" && "$PR_TITLE" =~ ^chore\(deps\): ]]; then
+          if [[ "$PR_AUTHOR" == "dependabot[bot]" && "$PR_TITLE" =~ ^chore\(deps\): ]]; then
             echo "Dependabot PR allowed: $PR_TITLE"
             exit 0
           fi
