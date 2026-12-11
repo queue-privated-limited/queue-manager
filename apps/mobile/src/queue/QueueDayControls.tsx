@@ -23,7 +23,7 @@ export function QueueDayControls({
   location: ServiceLocationDto;
   /** People still waiting, when the caller knows (the desk does): shown before closing. */
   waitingCount?: number;
-  /** The clinic's review status, when the caller knows (the Clinic tab does): QM-135. */
+  /** The clinic's review status from /auth/me (the Clinic tab, QM-135; the desk, QM-138). */
   reviewStatus?: ReviewStatus;
   onChanged: (location: ServiceLocationDto) => void;
 }) {

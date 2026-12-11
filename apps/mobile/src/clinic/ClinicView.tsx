@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, StyleSheet, Switch, Text, View } from "react-native";
-import { ProfileDtoSchema, type ProfileDto, type ServiceLocationDto } from "@qm/shared";
+import { type ProfileDto, type ServiceLocationDto } from "@qm/shared";
 import { useAuth } from "../auth/AuthContext";
 import { QueueDayControls } from "../queue/QueueDayControls";
 import { readApiErrorMessage } from "../ui/apiError";
 import { Button } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { useAnnouncer } from "../ui/useAnnouncer";
+import { loadClinicProfile } from "./clinicProfile";
 import { LocationForm } from "./LocationForm";
 import { OperatorsSection } from "./OperatorsSection";
 import { clinicReviewBanner, firstLocationLead, locationAddedNotice } from "./reviewBanner";
@@ -46,16 +47,10 @@ export function ClinicView() {
   ) : null;
 
   // QM-81: whether the founder has approved the clinic. Read alongside the locations; if it can't
-  // be read, no banner is shown and the tab works as before.
+  // be read (offline, the locations load reports it), no banner is shown and the tab works as before.
   const loadReview = useCallback(async () => {
-    try {
-      const res = await authFetch(`/auth/me`);
-      if (!res.ok) return;
-      const parsed = ProfileDtoSchema.safeParse(((await res.json()) as { user: unknown }).user);
-      if (parsed.success) setReview(parsed.data);
-    } catch {
-      // Offline: the locations load reports it.
-    }
+    const profile = await loadClinicProfile(authFetch);
+    if (profile) setReview(profile);
   }, [authFetch]);
 
   const load = useCallback(async () => {
