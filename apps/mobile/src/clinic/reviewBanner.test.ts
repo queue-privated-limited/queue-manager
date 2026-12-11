@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { clinicReviewBanner, firstLocationLead, locationAddedNotice } from "./reviewBanner";
+import {
+  clinicReviewBanner,
+  firstLocationLead,
+  locationAddedNotice,
+  WALK_IN_ALERTS_NOTE,
+  walkInAlertsNote,
+} from "./reviewBanner";
 
 // QM-81: the Clinic tab says when visitors can't see the clinic, and why.
 describe("clinicReviewBanner", () => {
@@ -74,5 +80,22 @@ describe("firstLocationLead", () => {
         `${start} Once it is added, you can run it from the Queue tab. Visitors can't see your clinic, so they can't join its queue.`,
       );
     }
+  });
+});
+
+// QM-133: the walk-in form says alerts don't go out until the clinic is approved.
+describe("walkInAlertsNote", () => {
+  it.each(["PENDING", "REJECTED", "SUSPENDED"] as const)("shows the note for a %s clinic", (status) => {
+    expect(walkInAlertsNote(status)).toBe("Text alerts start once your clinic is approved.");
+    expect(walkInAlertsNote(status)).toBe(WALK_IN_ALERTS_NOTE);
+  });
+
+  it("shows no note for an approved clinic", () => {
+    expect(walkInAlertsNote("APPROVED")).toBeNull();
+  });
+
+  it("shows no note while the status is loading or unknown, as the desk keeps the approved wording", () => {
+    expect(walkInAlertsNote(undefined)).toBeNull();
+    expect(walkInAlertsNote(null)).toBeNull();
   });
 });

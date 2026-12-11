@@ -13,11 +13,11 @@ import {
 import { type Gender, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
 import { useAuth } from "../auth/AuthContext";
 import { loadClinicProfile } from "../clinic/clinicProfile";
-import type { ReviewStatus } from "../clinic/reviewBanner";
+import { walkInAlertsNote, type ReviewStatus } from "../clinic/reviewBanner";
 import { Button, Numeral, StatusPill, TextField, useRevealInScreen } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { statusPill } from "../ui/statusPill";
-import { tokenRowLabel } from "./ticketLabels";
+import { tokenRowLabel, WALK_IN_ALERTS_SWITCH_TEXT, walkInAlertsLabel } from "./ticketLabels";
 import {
   accessLostBannerVisible,
   accessLostMessage,
@@ -931,6 +931,8 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     </View>
   );
 
+  // QM-133: alerts don't go out until the clinic is approved, so the consent switch says so.
+  const alertsNote = walkInAlertsNote(reviewStatus);
   const intake = (
     <View style={[styles.column, wide && styles.columnWide, styles.panel]}>
       <Text style={styles.sectionTitle} accessibilityRole="header">
@@ -978,11 +980,24 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         </View>
       </View>
       <View style={styles.switchRow}>
-        <Text style={styles.switchLabel}>Visitor agrees to SMS and WhatsApp turn alerts</Text>
+        <View style={styles.switchText}>
+          <Text style={styles.switchLabel}>{WALK_IN_ALERTS_SWITCH_TEXT}</Text>
+          {alertsNote ? (
+            // Read with the switch (its label ends with the note), so screen readers skip it here.
+            <Text
+              style={styles.switchNote}
+              importantForAccessibility="no-hide-descendants"
+              accessibilityElementsHidden
+              aria-hidden
+            >
+              {alertsNote}
+            </Text>
+          ) : null}
+        </View>
         <Switch
           value={smsConsent}
           onValueChange={setSmsConsent}
-          accessibilityLabel="Visitor agrees to SMS and WhatsApp turn alerts"
+          accessibilityLabel={walkInAlertsLabel(alertsNote)}
           trackColor={{ true: colors.ink, false: colors.controlBorder }}
         />
       </View>
@@ -1162,7 +1177,9 @@ const styles = StyleSheet.create({
   choiceLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink },
   choiceLabelSelected: { color: colors.onInk },
   switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.m, minHeight: 44 },
-  switchLabel: { fontFamily: fonts.body, fontSize: type.small, color: colors.ink, flex: 1 },
+  switchText: { flex: 1, gap: space.xs },
+  switchLabel: { fontFamily: fonts.body, fontSize: type.small, color: colors.ink },
+  switchNote: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted },
   muted: { fontFamily: fonts.body, fontSize: type.small, color: colors.muted, textAlign: "center" },
   error: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose },
 });
