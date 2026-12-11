@@ -110,6 +110,28 @@ export function reopenedMessage(
   }[visitorAccess(reviewStatus)];
 }
 
+/**
+ * The last Close day or Reopen here, and the state it led to. Kept instead of its sentence, so the
+ * sentence is worded at render time from the current location and review status (QM-144).
+ */
+export type QueueDayOutcome =
+  | { action: "close-day"; state: QueueDayState; expired: number }
+  | { action: "reopen"; state: QueueDayState };
+
+/**
+ * The desk's and Clinic tab's status line: the outcome of the last action while the location is
+ * still in the state it led to, otherwise the plain status. Both follow a review status re-read.
+ */
+export function queueDayLine(
+  location: Pick<ServiceLocationDto, "isQueueOpen" | "closedForToday">,
+  reviewStatus: ReviewStatus | undefined,
+  outcome: QueueDayOutcome | null,
+): string {
+  const status = queueDayStatus(location, reviewStatus);
+  if (outcome?.state !== status.state) return status.text;
+  return outcome.action === "reopen" ? reopenedMessage(location, reviewStatus) : closeDayMessage(outcome.expired);
+}
+
 export function closeDayMessage(expired: number): string {
   if (expired === 0) return "Closed for today. No one was waiting.";
   return `Closed for today. ${expired} waiting ${expired === 1 ? "ticket was" : "tickets were"} expired.`;
