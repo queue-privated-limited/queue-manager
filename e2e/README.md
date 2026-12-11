@@ -117,7 +117,8 @@ Every merge to `main` that can change what the suite tests, or the suite itself,
   deploy and the run still ends "success". The secretless `deployed` job reads that run's jobs and
   skips the suite unless its `dev` job ran the steps "Deploy this exact commit to dev" and "Wait
   until dev serves this commit…" for this commit. The skipped commit gets no **E2E (dev)** status,
-  because nothing was deployed to test: the newer commit's own deploy runs the suite and marks it.
+  because nothing was deployed to test: the deploy of the newest API change on `main` (which may
+  supersede the next one too) runs the suite and marks its commit.
   If the jobs can't be read after three tries, the suite runs anyway (with a warning).
 - Before testing, a deploy run's suite waits (at most 10 minutes) until the dev API's
   `/api/v1/health` and the web app's `/version.json` each report the deployed commit **or a newer
@@ -126,7 +127,9 @@ Every merge to `main` that can change what the suite tests, or the suite itself,
   merges often redeploy dev while a suite waits, so it rarely serves exactly the deployed commit.
   If that hasn't happened after 10 minutes, it tests what dev serves, with a warning. The run's summary
   lists the deployed commit and the commits the API and web app served. The **E2E (dev)** status
-  goes on the deployed commit and, when dev served newer commits that contain it, on those too; if
+  goes on the deployed commit and, when dev served newer commits that contain it, on those too,
+  unless one already has an **E2E (dev)** status of its own (from its own run, which is never
+  overwritten, or when that can't be read); if
   dev served anything else, the status's description names it ("dev served API abc1234, web
   def5678").
 - A merge that changes only `apps/mobile/**`, `e2e/**` or `e2e-dev.yml` runs it on `push`: the

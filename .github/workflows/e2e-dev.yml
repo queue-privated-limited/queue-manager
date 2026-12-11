@@ -145,7 +145,13 @@ jobs:
   # read its jobs and run the suite only if the dev job deployed this commit and saw dev serve it.
   # Names no secret and no environment.
   deployed:
-    if: github.event_name == 'workflow_run'
+    # Only for the deploy runs `e2e` accepts, so a failed deploy run gets no status, as before.
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -404,6 +410,15 @@ jobs:
             fi
           fi
           for target in ${TARGETS}; do
+            # A newer served commit may already hold its own run's result, from its own specs: never
+            # overwrite it (nor mark it when that can't be read). Only SHA's status is always set.
+            if [ "${target}" != "${SHA}" ]; then
+              OWN="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${target}/statuses" --jq '[.[] | select(.context == "E2E (dev)")] | length' 2>/dev/null || echo unknown)"
+              if [ "${OWN}" != "0" ]; then
+                echo "Not marking ${target}: it has its own E2E (dev) status, or it couldn't be read (${OWN})."
+                continue
+              fi
+            fi
             gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${target}" \
               -f state="${STATE}" -f context="E2E (dev)" -f description="${DESCRIPTION}" -f target_url="${RUN_URL}" > /dev/null
             echo "Marked ${target}: ${STATE}"

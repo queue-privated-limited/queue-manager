@@ -117,6 +117,8 @@ interface Stubs {
   compares?: Record<string, string[]>;
   /** The jobs API's answer for the deploy run (gh's --jq filter runs on it with jq); absent = the call fails. */
   jobs?: unknown;
+  /** A commit's statuses as the statuses API lists them (gh's --jq filter runs on them); "fail" = the call fails; absent = none. */
+  statuses?: Record<string, unknown>;
 }
 
 /** Takes the next line of "$1" (the last one once they run out) into $line, counting calls in "$1.n". */
@@ -145,6 +147,11 @@ case "$*" in
     [ "$line" != fail ] || exit 1
     echo "$line" ;;
   *"/jobs"*) [ -f "$STUB_DIR/jobs.json" ] || exit 1; jq -r "$4" "$STUB_DIR/jobs.json" ;;
+  *"/commits/"*"/statuses"*)
+    f="$STUB_DIR/statuses-$(printf %s "$2" | cut -d/ -f5).json"
+    [ -f "$f" ] || { echo "[]" | jq -r "$4"; exit 0; }
+    [ "$(cat "$f")" != '"fail"' ] || exit 1
+    jq -r "$4" "$f" ;;
   *) exit 1 ;;
 esac
 `.replace("NEXT_LINE", NEXT_LINE);
@@ -163,6 +170,7 @@ function runStep(step: string, env: Record<string, string>, stubs: Stubs = {}) {
   if (stubs.web) lines("web", stubs.web);
   for (const [served, statuses] of Object.entries(stubs.compares ?? {})) lines(`compare-${served}`, statuses);
   if (stubs.jobs !== undefined) writeFileSync(join(dir, "jobs.json"), JSON.stringify(stubs.jobs));
+  for (const [commit, list] of Object.entries(stubs.statuses ?? {})) writeFileSync(join(dir, `statuses-${commit}.json`), JSON.stringify(list));
   writeFileSync(join(bin, "curl"), CURL_STUB, { mode: 0o755 });
   writeFileSync(join(bin, "gh"), GH_STUB, { mode: 0o755 });
   writeFileSync(join(bin, "sleep"), "#!/bin/bash\nexit 0\n", { mode: 0o755 });
@@ -351,7 +359,7 @@ describe("dev e2e workflow after a superseded or overtaken deploy (QM-171)", () 
   const checkDeploy = (jobs?: unknown) =>
     runStep(CHECK_STEP, { GH_TOKEN: "t", DEPLOY_RUN_ID: "42", DEPLOYED_SHA: DEPLOYED }, jobs === undefined ? {} : { jobs });
   const waitForDev = (deployed: string, stubs: Stubs) => runStep(WAIT_STEP, { GH_TOKEN: "t", DEPLOYED_SHA: deployed }, stubs);
-  const mark = (env: Record<string, string>) =>
+  const mark = (env: Record<string, string>, statuses: Record<string, unknown> = {}) =>
     runStep("Mark the tested commit", {
       GH_TOKEN: "t",
       SHA: DEPLOYED,
@@ -363,12 +371,12 @@ describe("dev e2e workflow after a superseded or overtaken deploy (QM-171)", () 
       COVERED: "",
       RUN_URL: "https://example.invalid/run",
       ...env,
-    });
+    }, { statuses });
   const posts = (gh: string[]) => gh.filter((call) => call.includes("-X POST"));
 
   it("checks the deploy run's dev job in a secretless job before the suite", () => {
     expect(WORKFLOW).toMatch(
-      /^ {2}deployed:\n {4}if: github\.event_name == 'workflow_run'\n {4}runs-on: ubuntu-latest\n {4}timeout-minutes: 5\n {4}permissions:\n {6}actions: read\n/m,
+      /^ {2}deployed:\n(?: {4}#.*\n)* {4}if: >-\n {6}github\.event_name == 'workflow_run' &&\n {6}github\.event\.workflow_run\.conclusion == 'success' &&\n {6}github\.event\.workflow_run\.event == 'push' &&\n {6}github\.event\.workflow_run\.head_branch == 'main' &&\n {6}github\.event\.workflow_run\.head_repository\.full_name == github\.repository\n {4}runs-on: ubuntu-latest\n {4}timeout-minutes: 5\n {4}permissions:\n {6}actions: read\n/m,
     );
     expect(WORKFLOW).toMatch(/^ {4}needs: \[changes, deployed\]$/m);
     expect(WORKFLOW).toContain("needs.deployed.result == 'success' &&\n       needs.deployed.outputs.run == 'true'");
@@ -495,6 +503,25 @@ describe("dev e2e workflow after a superseded or overtaken deploy (QM-171)", () 
     expect(other[0]).toContain("dev served API ddddddd, web ccccccc");
     // A served value that isn't a commit id is never used.
     expect(posts(mark({ API: "../x", WEB: DEPLOYED, COVERED: "true" }).gh)).toHaveLength(1);
+  });
+
+  it("never overwrites a newer served commit's own result, nor marks it when that can't be read", () => {
+    // The newer commit's own run (its own specs) may already have marked it, red or green.
+    const own = mark({ API: DEPLOYED, WEB: NEWER, COVERED: "true", RESULT: "success" }, { [NEWER]: [{ context: "E2E (dev)", state: "failure" }] });
+    expect(own.status).toBe(0);
+    expect(posts(own.gh)).toHaveLength(1);
+    expect(posts(own.gh)[0]).toContain(`statuses/${DEPLOYED} `);
+    // Other contexts don't count; an unreadable list does: skip.
+    expect(posts(mark({ API: DEPLOYED, WEB: NEWER, COVERED: "true" }, { [NEWER]: [{ context: "CI", state: "success" }] }).gh)).toHaveLength(2);
+    expect(posts(mark({ API: DEPLOYED, WEB: NEWER, COVERED: "true" }, { [NEWER]: "fail" }).gh)).toHaveLength(1);
+  });
+
+  it("keeps every status description within GitHub's 140 characters", () => {
+    const script = stepScript("Mark the tested commit");
+    const descriptions = [...script.matchAll(/DESCRIPTION="([^"$]+)"/g)].map((match) => match[1]!);
+    expect(descriptions.length).toBeGreaterThanOrEqual(5);
+    const suffix = " (dev served API 1234567, web 1234567)";
+    for (const description of descriptions) expect((description + suffix).length, description).toBeLessThanOrEqual(140);
   });
 
   it("marks the commit 're-run it' when the deploy run couldn't be checked", () => {
