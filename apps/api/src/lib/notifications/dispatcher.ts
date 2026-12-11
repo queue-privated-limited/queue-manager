@@ -1,7 +1,9 @@
+import * as Sentry from "@sentry/nextjs";
 import type { NotificationChannel, PrismaClient } from "../../../generated/prisma/client";
 import { isOrganizationVisibleToVisitors, VISITOR_VISIBLE_LOCATION } from "@/lib/locations/visibility";
 import { publishQueueUpdate } from "@/lib/queue/events";
 import { ACTIVE_QUEUE_STATUSES } from "@/lib/queue/token";
+import { thrownErrorCode, thrownErrorFacts, toNotificationErrorCode, type ThrownErrorFacts } from "./errorCodes";
 import {
   defaultNotificationProviders,
   type NotificationKind,
@@ -242,7 +244,12 @@ function alertChannels(
   return channels;
 }
 
-/** Sends one channel and records the outcome. A provider that throws is logged as FAILED. */
+/**
+ * Sends one channel and records the outcome. A provider that throws is logged as FAILED.
+ * The row holds a fixed code only (QM-151): the visitor and staff read it, and an error's text can
+ * name hosts, accounts or tokens. A send that threw is reported to the server log and Sentry as
+ * structured facts only (see `reportThrownSend`); its message text goes nowhere.
+ */
 async function sendAndLog(
   prisma: PrismaClient,
   queueEntryId: string,
@@ -250,24 +257,53 @@ async function sendAndLog(
   item: Channel,
 ): Promise<void> {
   let result: ProviderDeliveryResult;
+  let thrown: ThrownErrorFacts | null = null;
   try {
     result = await item.send();
   } catch (err) {
-    result = {
-      ok: false,
-      errorMessage: err instanceof Error ? err.message : "DISPATCH_ERROR",
-    };
+    thrown = thrownErrorFacts(err);
+    result = { ok: false, errorCode: thrownErrorCode(err) };
   }
 
-  await prisma.notificationLog.create({
+  const errorCode = result.ok ? null : toNotificationErrorCode(result.errorCode);
+  const row = await prisma.notificationLog.create({
     data: {
       queueEntryId,
       kind,
       channel: item.channel,
       status: result.ok ? "SENT" : "FAILED",
       providerMessageId: result.providerMessageId ?? null,
-      errorMessage: result.ok ? null : (result.errorMessage ?? "SEND_FAILED"),
+      errorMessage: errorCode,
     },
+  });
+  if (thrown && errorCode) {
+    reportThrownSend({ notificationLogId: row.id, channel: item.channel, kind, code: errorCode, ...thrown });
+  }
+}
+
+/**
+ * A send that threw, as fixed-shape fields only: the log row's id, channel, kind, our code, the
+ * error's class name and a system error code. Grouped in Sentry by channel and error class, so an
+ * outage shows as one issue; spike protection caps a burst.
+ */
+function reportThrownSend(facts: {
+  notificationLogId: string;
+  channel: NotificationChannel;
+  kind: NotificationKind;
+  code: string;
+} & ThrownErrorFacts): void {
+  console.error(`[notifications] send failed ${JSON.stringify(facts)}`);
+  Sentry.captureMessage("Notification send failed", {
+    level: "error",
+    tags: {
+      notification_log_id: facts.notificationLogId,
+      channel: facts.channel,
+      kind: facts.kind,
+      code: facts.code,
+      error_name: facts.errorName,
+      ...(facts.systemCode ? { system_code: facts.systemCode } : {}),
+    },
+    fingerprint: ["notification-send", facts.channel, facts.errorName],
   });
 }
 

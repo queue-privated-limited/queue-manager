@@ -60,14 +60,14 @@ describe("defaultNotificationProviders", () => {
     const wa = await defaultNotificationProviders.sendWhatsApp(samplePayload);
     const push = await defaultNotificationProviders.sendPush(samplePayload);
 
-    expect(sms).toEqual({ ok: false, errorMessage: "SMS_PROVIDER_NOT_CONFIGURED" });
+    expect(sms).toEqual({ ok: false, errorCode: "SMS_PROVIDER_NOT_CONFIGURED" });
     expect(wa).toEqual({
       ok: false,
-      errorMessage: "WHATSAPP_PROVIDER_NOT_CONFIGURED",
+      errorCode: "WHATSAPP_PROVIDER_NOT_CONFIGURED",
     });
     expect(push).toEqual({
       ok: false,
-      errorMessage: "PUSH_PROVIDER_NOT_CONFIGURED",
+      errorCode: "PUSH_PROVIDER_NOT_CONFIGURED",
     });
   });
 
@@ -88,8 +88,11 @@ describe("defaultNotificationProviders", () => {
     const sms = await defaultNotificationProviders.sendSms(samplePayload);
     expect(sms).toEqual({ ok: true, providerMessageId: "SM999" });
 
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const push = await defaultNotificationProviders.sendPush(samplePayload);
-    expect(push).toEqual({ ok: false, errorMessage: "PUSH_HTTP_502" });
+    // QM-151: a fixed code for the log row; the status itself goes to the server log only.
+    expect(push).toEqual({ ok: false, errorCode: "PROVIDER_UNAVAILABLE" });
+    expect(warn).toHaveBeenCalledWith("[notifications] PUSH provider answered HTTP 502");
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
