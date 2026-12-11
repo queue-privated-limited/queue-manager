@@ -12,6 +12,7 @@ import {
 } from "../src/lib/dev/devClinics";
 import { getPrisma } from "../src/lib/prisma";
 import { getLocationQueueDate } from "../src/lib/queue/date";
+import { seedDemoPassword } from "../src/lib/seed/demoPassword";
 
 /**
  * Development database only (QM-85): real Goregaon East clinics with demo staff accounts and one
@@ -52,8 +53,8 @@ async function main() {
   if (process.env.SEED_DEV_DATA !== "true") {
     throw new Error("Refusing to seed dev clinics: set SEED_DEV_DATA=true (development database only).");
   }
-  const demoPassword = process.env.SEED_DEMO_PASSWORD;
-  if (!demoPassword) throw new Error("SEED_DEMO_PASSWORD is required for the dev clinic accounts.");
+  // QM-175: required, and never the public demo password outside a local database.
+  const demoPassword = seedDemoPassword();
 
   const prisma = getPrisma();
   const passwordHash = await hashPassword(demoPassword);
