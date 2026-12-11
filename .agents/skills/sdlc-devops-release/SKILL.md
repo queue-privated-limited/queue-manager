@@ -49,14 +49,15 @@ Full procedure: `docs/03-devops/Production-Deployment.md` §3. Production builds
 
 1. The owner has said "tag". Agents never tag, and never approve the `production` environment deployment, on their own.
 2. CI (`verify`) is green on `main`. Dev is healthy on the release commit, and `sdlc-qa-engineer` has signed off on dev (web and phone).
-3. Version bumped in every `package.json` and `apps/mobile/app.json`; the CHANGELOG `[Unreleased]` section moved under the new version with today's date.
-4. Rollback target recorded: the previous `vX.Y.Z` and its commit.
-5. Annotated tag pushed: `git tag -a vX.Y.Z -m "Release vX.Y.Z: <summary>"`. `Migrate & Deploy` then runs preflight, dev check, migrate, moves `production`, and deploys the API and the web app, once the owner approves the environment.
-6. Production verified: `/api/v1/health` `commit` equals the tagged commit, `/health/ready` is 200, and the web app's `/version.json` or a new string in its live bundle confirms the release.
-7. Jira, on tag day:
+3. No open Dependabot PR is older than a week (`QM-158`): `gh pr list --author app/dependabot --state open --json number,title,createdAt`. Each one is merged (CI green, changelog read) or closed with a comment saying why. Expo-pinned packages move only with `npx expo install --fix` in `apps/mobile` (see `.github/dependabot.yml`); a security update for one is never left open.
+4. Version bumped in every `package.json` and `apps/mobile/app.json`; the CHANGELOG `[Unreleased]` section moved under the new version with today's date.
+5. Rollback target recorded: the previous `vX.Y.Z` and its commit.
+6. Annotated tag pushed: `git tag -a vX.Y.Z -m "Release vX.Y.Z: <summary>"`. `Migrate & Deploy` then runs preflight, dev check, migrate, moves `production`, and deploys the API and the web app, once the owner approves the environment.
+7. Production verified: `/api/v1/health` `commit` equals the tagged commit, `/health/ready` is 200, and the web app's `/version.json` or a new string in its live bundle confirms the release.
+8. Jira, on tag day:
    - The version `vX.Y.Z` is marked released with today's date, and every shipped issue carries it as its fix version. The next version is created for ongoing sprint work.
    - The sprint closes with its release (`QM-157`). Create the next sprint (`twg jira sprint create --board-id 3 ...`), move every open issue to it (`twg jira workitem update --id QM-N --sprint <new id>`; `sprint complete --incomplete-issues-destination-id` answers HTTP 400), complete the old sprint, then start the new one. Two sprints are never active at once, and work filed after the tag goes into the new sprint.
-8. Android over-the-air update for the release, if any: `mobile-eas-update.yml` from the tag to `preview`/`production` (§3b).
+9. Android over-the-air update for the release, if any: `mobile-eas-update.yml` from the tag to `preview`/`production` (§3b).
 
 ## Output Format
 

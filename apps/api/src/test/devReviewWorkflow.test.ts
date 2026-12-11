@@ -56,7 +56,8 @@ describe("dev review workflow (QM-132)", () => {
   it("pins every action to a commit", () => {
     const uses = lines.filter((line) => /^\s+(?:- )?uses: /.test(line));
     expect(uses.length).toBeGreaterThan(0);
-    for (const line of uses) expect(line).toMatch(/uses: [\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+$/);
+    // The comment names the tag: `# v4` by hand, `# v7.2.0` when Dependabot bumps it (QM-158).
+    for (const line of uses) expect(line).toMatch(/uses: [\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+(?:\.\d+){0,2}$/);
   });
 
   it("offers exactly the shared reason codes, and checks them again in the shell", () => {

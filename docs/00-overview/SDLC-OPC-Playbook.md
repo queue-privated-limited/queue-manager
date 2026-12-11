@@ -61,6 +61,7 @@ Before moving a Jira Story to **Done**:
 2. **Release Checklist**:
    - All Sprint `Done` criteria met and `sdlc-qa-engineer` sign-off complete.
    - Database migrations already applied on dev by `Migrate & Deploy`, and dev healthy on the release commit.
+   - No open Dependabot PR older than a week (`gh pr list --author app/dependabot --state open`): each is merged or closed with a reason. Expo-pinned packages move only with `npx expo install --fix` (`.github/dependabot.yml`, QM-158).
    - Smoke test of core flows (`register-flow`, `login-flow`, `user`, `operator`, `service-provider`).
    - Git tag created on the owner's "tag": `git tag -a vX.Y.Z -m "Release vX.Y.Z: <summary>"`. The tag run migrates and deploys production after the owner approves the `production` environment (`docs/03-devops/Production-Deployment.md` §3).
    - Jira version `vX.Y.Z` marked released.
