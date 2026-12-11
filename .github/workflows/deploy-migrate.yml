@@ -25,13 +25,18 @@ name: Migrate & Deploy (dev on merge, production on tag)
 #   dev                  DEV_DATABASE_URL, DEV_SEED_DEMO_PASSWORD, RENDER_DEV_DEPLOY_HOOK_URL
 #                        (main only, no reviewer: dev deploys stay unattended)
 #   production-release   DATABASE_URL, SEED_DEMO_PASSWORD, RENDER_DEPLOY_HOOK_URL,
-#                        RENDER_WEB_DEPLOY_HOOK_URL (version tags only, no reviewer)
+#                        RENDER_WEB_DEPLOY_HOOK_URL (tags v[0-9]* only, no reviewer)
 #   production           PRODUCTION_BRANCH_DEPLOY_KEY (version tags only, required reviewer)
-# production-release has no reviewer of its own: the database is first touched by
-# production-migrate, which needs production-branch-check, so the owner's approval of that job
-# still comes before any migration, and a release still asks for approval twice (check and move),
-# as before. Putting these secrets in `production` instead would ask three more times per release
-# and put the deploy key on the runner that runs npm ci. A test checks the mapping
+# production-release has no reviewer of its own. In this workflow the database is first touched by
+# production-migrate, which needs production-branch-check, so for this (honest) workflow the owner's
+# approval still comes before any migration, and a release still asks for approval twice (check
+# and move), as before. Putting these secrets in `production` instead would ask three more times
+# per release and put the deploy key on the runner that runs npm ci.
+# Residual risk: anyone able to create a v* tag can read DATABASE_URL, SEED_DEMO_PASSWORD and the
+# deploy hooks without approval, by tagging a commit whose workflow names production-release. The
+# control is the admin-only tag ruleset ("Tags: admin only", id 29036201: all tags, creation,
+# update and deletion restricted, bypass the admin role only); the owner account, also used by
+# agents, is the only admin. A test checks the mapping
 # (apps/api/src/test/workflowSecrets.test.ts); the owner's setup is in Production-Deployment.md.
 on:
   push:

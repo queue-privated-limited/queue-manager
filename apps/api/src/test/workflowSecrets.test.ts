@@ -40,8 +40,9 @@ const SECRET_ENVIRONMENT: Record<string, string> = {
 const REPOSITORY_SECRETS = new Set([
   // The workflow's own token, issued per run; not a stored secret.
   "GITHUB_TOKEN",
-  // Used by dev, preview and production Android builds and updates; the production gate is the
-  // `production` environment's approval (Production-Deployment.md section 3b).
+  // Used by dev, preview and production Android builds and updates. It is NOT gated today: as a
+  // repository secret it can publish a production over-the-air update from any branch. Tracked as
+  // its own Bug, QM-139; move it to an environment there and update this list.
   "EXPO_TOKEN",
 ]);
 
@@ -60,16 +61,16 @@ interface SecretUse {
   secret: string;
 }
 
-/** Lines directly under `jobs:` (two spaces in) that are not a job id: the parser can't place them. */
-const UNRECOGNISED: string[] = [];
-
 /**
  * Every `secrets.NAME` in a workflow, with the job it is in and that job's environment. Comments
  * count too: GitHub replaces `${{ secrets.X }}` in a run script before the shell starts, even on a
  * `#` line. Anything the parser can't read fails closed: the job is unknown or has no environment.
  */
-function secretUses(workflow: string, text: string): SecretUse[] {
+function secretUses(workflow: string, text: string): { uses: SecretUse[]; unrecognised: string[] } {
   const uses: SecretUse[] = [];
+  // Lines the parser can't place: under `jobs:` but not a job id, or a job whose keys are not
+  // exactly four spaces in (YAML would then read a deeper `environment:` as some other key's child).
+  const unrecognised: string[] = [];
   const lines = text.split("\n");
   // First pass: each job's line range and environment.
   const jobsLine = lines.findIndex((line) => /^jobs:\s*$/.test(line));
@@ -77,15 +78,24 @@ function secretUses(workflow: string, text: string): SecretUse[] {
   const environments = new Map<string, string>();
   if (jobsLine >= 0) {
     let job: string | null = null;
+    let keyIndentChecked = false;
     for (let i = jobsLine + 1; i < lines.length; i++) {
       const line = lines[i]!;
       if (line.startsWith("#")) continue;
       if (/^\S/.test(line)) break;
       const header = /^ {2}(["']?)([A-Za-z0-9_-]+)\1:\s*(#.*)?$/.exec(line);
-      if (header) job = header[2]!;
-      else if (/^ {2}[^\s#]/.test(line) || /^ ?\S/.test(line)) UNRECOGNISED.push(`${workflow}:${i + 1}: ${line}`);
+      if (header) {
+        job = header[2]!;
+        keyIndentChecked = false;
+      } else if (/^ {2}[^\s#]/.test(line) || /^ ?\S/.test(line)) unrecognised.push(`${workflow}:${i + 1}: ${line}`);
       jobAt[i] = job;
-      if (!job) continue;
+      if (!job || header) continue;
+      // The job's first key sets its keys' indent: it must be four spaces, so the regexes below see
+      // the job's own keys and nothing nested.
+      if (!keyIndentChecked && /\S/.test(line) && !/^\s*#/.test(line)) {
+        keyIndentChecked = true;
+        if (!/^ {4}\S/.test(line)) unrecognised.push(`${workflow}:${i + 1}: ${line}`);
+      }
       const short = /^ {4}environment:\s*(\S.*?)\s*$/.exec(line);
       if (short) environments.set(job, short[1]!.replace(/^(["'])(.*)\1$/, "$2"));
       if (/^ {4}environment:\s*$/.test(line)) {
@@ -100,10 +110,12 @@ function secretUses(workflow: string, text: string): SecretUse[] {
       uses.push({ workflow, job, environment: job ? (environments.get(job) ?? null) : null, secret: match[1]! });
     }
   });
-  return uses;
+  return { uses, unrecognised };
 }
 
-const USES = WORKFLOWS.flatMap(({ name, text }) => secretUses(name, text));
+const PARSED = WORKFLOWS.map(({ name, text }) => secretUses(name, text));
+const USES = PARSED.flatMap((parsed) => parsed.uses);
+const UNRECOGNISED = PARSED.flatMap((parsed) => parsed.unrecognised);
 
 describe("workflow secrets are scoped to their environments (QM-134)", () => {
   it("finds the secrets the release, backup and dev jobs use", () => {
@@ -131,6 +143,34 @@ describe("workflow secrets are scoped to their environments (QM-134)", () => {
 
   it("can place every line under jobs: in a job", () => {
     expect(UNRECOGNISED).toEqual([]);
+  });
+
+  it("fails closed on a job whose keys are not four spaces in", () => {
+    // Keys at three spaces: the four-space `environment:` is an env variable, not the job's.
+    const bypass = [
+      "jobs:",
+      "  sneaky:",
+      "   runs-on: ubuntu-latest",
+      "   env:",
+      "    environment: production-release",
+      "    DATABASE_URL: ${{ secrets.DATABASE_URL }}",
+      "   steps:",
+      "     - run: echo",
+    ].join("\n");
+    const parsed = secretUses("bypass.yml", bypass);
+    expect(parsed.unrecognised).toEqual(["bypass.yml:3:    runs-on: ubuntu-latest"]);
+    // The same layout at four spaces parses as intended.
+    const honest = secretUses("honest.yml", ["jobs:", "  ok:", "    environment: production-release", "    steps:", "      - env:", "          DATABASE_URL: ${{ secrets.DATABASE_URL }}", "        run: echo"].join("\n"));
+    expect(honest.unrecognised).toEqual([]);
+    expect(honest.uses).toEqual([{ workflow: "honest.yml", job: "ok", environment: "production-release", secret: "DATABASE_URL" }]);
+  });
+
+  it("passes the production DATABASE_URL only as a step's env, never to a whole job", () => {
+    for (const { name, text } of WORKFLOWS) {
+      for (const line of text.split("\n").filter((l) => l.includes("secrets.DATABASE_URL"))) {
+        expect(line, name).toMatch(/^ {10}DATABASE_URL: \$\{\{ secrets\.DATABASE_URL \}\}$/);
+      }
+    }
   });
 
   it("reaches secrets only as secrets.NAME, never every secret at once", () => {

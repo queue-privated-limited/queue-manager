@@ -36,35 +36,48 @@ A **repository** secret goes to any job of any workflow, on any branch, that nam
 
 | Environment | Who can use it | Reviewer | Secrets | Jobs |
 | --- | --- | --- | --- | --- |
-| `production-release` | tags `v*` only | none | `DATABASE_URL`, `SEED_DEMO_PASSWORD`, `RENDER_DEPLOY_HOOK_URL`, `RENDER_WEB_DEPLOY_HOOK_URL` | `deploy-migrate.yml`: `production-preflight`, `production-migrate`, `production-deploy` |
+| `production-release` | tags `v[0-9]*` only | none | `DATABASE_URL`, `SEED_DEMO_PASSWORD`, `RENDER_DEPLOY_HOOK_URL`, `RENDER_WEB_DEPLOY_HOOK_URL` | `deploy-migrate.yml`: `production-preflight`, `production-migrate`, `production-deploy` |
 | `production` | tags `v*` only | the owner | `PRODUCTION_BRANCH_DEPLOY_KEY` | `deploy-migrate.yml`: `production-branch-check`, `production-branch-move` (section 3, QM-106); `mobile-eas-update.yml` for `preview`/`production` (approval only, section 3b) |
 | `production-backup` | `main` only | none | `BACKUP_DATABASE_URL`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`, `BACKUP_AGE_RECIPIENT`, `BACKUP_HEARTBEAT_URL` | `db-backup.yml` (section "Database backups") |
 | `dev` | `main` only | none | `DEV_DATABASE_URL`, `DEV_SEED_DEMO_PASSWORD`, `RENDER_DEV_DEPLOY_HOOK_URL` | `deploy-migrate.yml`: `dev`; `dev-review-clinics.yml`: `review` |
-| (repository) | every workflow | none | `EXPO_TOKEN` | the EAS build and update workflows, for dev builds as well as production ones (section 3b) |
+| (repository) | every workflow | none | `EXPO_TOKEN` | the EAS build and update workflows, for dev builds as well as production ones (section 3b). Not gated: it can publish a production over-the-air update from any branch; tracked as QM-139 |
 
 Variables (not secrets) stay where they are: `DEV_DATABASE_SHA256` is a repository variable; `BACKUP_S3_ENDPOINT` and `BACKUP_S3_BUCKET` are `production-backup` variables.
 
-**Why `production-release` and not `production`.** A release runs five jobs one after another, and each job that names an environment with a required reviewer waits for its own approval. In `production`, the three release jobs would add three approvals to the two a release already asks for, and `production-migrate` (which runs `npm ci` and Prisma) would run on a machine that holds the deploy key, which section 3 rules out. `production-release` has no reviewer and needs none: the database is first touched by `production-migrate`, which runs only after `production-branch-check`, so the owner's first approval still comes before any migration, and a release still asks for approval twice, as before. Only version tags can use it, and only an admin can create a tag (the tag ruleset in section 3). Preflight reads the secrets before that approval, but only to check that they are set.
+**Why `production-release` and not `production`.** A release runs five jobs one after another, and each job that names an environment with a required reviewer waits for its own approval. In `production`, the three release jobs would add three approvals to the two a release already asks for, and `production-migrate` (which runs `npm ci` and Prisma) would run on a machine that holds the deploy key, which section 3 rules out. `production-release` has no reviewer. In this repository's own release workflow the database is first touched by `production-migrate`, which runs only after `production-branch-check`, so for that workflow the owner's first approval still comes before any migration, and a release still asks for approval twice, as before. That ordering is a property of the honest workflow, not a control: a different workflow at a tag can read the secrets without waiting for anyone (next paragraph). Preflight reads the secrets before the approval, but only to check that they are set.
+
+**Residual risk: whoever can create a `v*` tag can read these secrets.** Anyone able to create a `v*` tag can read `DATABASE_URL`, `SEED_DEMO_PASSWORD` and the deploy hooks without any approval, by tagging a commit whose workflow names `production-release`. The control is the admin-only tag ruleset ("Tags: admin only", id `29036201`: all tags; creation, update and deletion restricted; bypass: the admin role only; section 3, "The `production` branch", step 2). The owner account, which agents also use, is the only admin. Keep it that way: adding an admin, or adding a deploy key, integration or role to that ruleset's bypass list, hands out the production database.
 
 **`dev` adds no approval.** It has no reviewer and no wait timer, so dev deploys and the dev clinic review stay unattended. Allowing only `main` makes GitHub enforce what the jobs' `if: github.ref == 'refs/heads/main'` only asked for.
 
 **Moving the secrets into environments (owner, once).** Agents never handle these values; the owner runs every step. `gh secret set` without `--body` asks for the value, so it stays out of shell history and off the command line. GitHub never shows a stored secret again, so take each value from where it was made (Neon, Render → Settings → Deploy Hook, your password manager). An environment secret overrides a repository secret of the same name, and until it exists the jobs read the repository copy, so this order never breaks a release or a dev deploy:
 
-1. **Create the two environments**, before or after the QM-134 merge. If the merge comes first, the first run that names a missing environment creates it with no rules and uses the repository secrets; set the rules below then. The `PUT` works on an existing environment too and leaves its secrets alone:
+1. **Create the two environments, preferably before the QM-134 merge.** If the merge comes first, the first run that names a missing environment creates it with no rules and uses the repository secrets; set the rules below at once. The `PUT` works on an existing environment too and leaves its secrets alone. **Never run this `PUT` against `production`**: a `PUT` without `reviewers` clears that environment's required reviewers, the approval gate on the deploy key. Change `production` only in Settings → Environments:
    ```bash
    # from a clone of this repository
    gh api -X PUT repos/queue-privated-limited/queue-manager/environments/production-release \
      -F 'deployment_branch_policy[protected_branches]=false' \
      -F 'deployment_branch_policy[custom_branch_policies]=true'
    gh api -X POST repos/queue-privated-limited/queue-manager/environments/production-release/deployment-branch-policies \
-     -f name='v*' -f type=tag
+     -f name='v[0-9]*' -f type=tag
    gh api -X PUT repos/queue-privated-limited/queue-manager/environments/dev \
      -F 'deployment_branch_policy[protected_branches]=false' \
      -F 'deployment_branch_policy[custom_branch_policies]=true'
    gh api -X POST repos/queue-privated-limited/queue-manager/environments/dev/deployment-branch-policies \
      -f name=main -f type=branch
    ```
-   Check in Settings → Environments: `production-release` shows "Selected branches and tags" with the tag rule `v*` and no required reviewers; `dev` shows the branch rule `main` and no required reviewers or wait timer. `production` and `production-backup` stay as they are.
+   Check each environment from the command line:
+   ```bash
+   gh api repos/queue-privated-limited/queue-manager/environments/production-release \
+     --jq '{policy: .deployment_branch_policy, rules: [.protection_rules[].type]}'
+   gh api repos/queue-privated-limited/queue-manager/environments/production-release/deployment-branch-policies \
+     --jq '[.branch_policies[] | {name, type}]'
+   gh api repos/queue-privated-limited/queue-manager/environments/dev \
+     --jq '{policy: .deployment_branch_policy, rules: [.protection_rules[].type]}'
+   gh api repos/queue-privated-limited/queue-manager/environments/dev/deployment-branch-policies \
+     --jq '[.branch_policies[] | {name, type}]'
+   ```
+   Expect, for both: `policy` is `{"custom_branch_policies":true,"protected_branches":false}` and `rules` holds `branch_policy` only (no `required_reviewers`, no `wait_timer`). The policies are exactly `[{"name":"v[0-9]*","type":"tag"}]` for `production-release` and `[{"name":"main","type":"branch"}]` for `dev`. Run the same two reads for `production`: it must still list `required_reviewers` and the tag policy `v*`. `production-backup` stays as it is.
 2. **Set the environment secrets** (each command asks for the value):
    ```bash
    gh secret set DATABASE_URL --env production-release                 # the production Neon pooled string
@@ -79,7 +92,13 @@ Variables (not secrets) stay where they are: `DEV_DATABASE_SHA256` is a reposito
    ```
 3. **Merge the QM-134 change**, if it isn't merged yet. Its merge runs the dev deploy, which now reads the `dev` environment.
    Then check the new dev values while the repository copies still exist (the environment copies already take precedence): `gh workflow run deploy-migrate.yml --ref main`, then `gh run watch`; the run must end with "Dev is serving ... and its database is reachable". Then `gh workflow run dev-review-clinics.yml --ref main -f action=list` must list the dev clinics. If either fails, fix the `dev` value with `gh secret set` before going on. The production values can only be exercised by a tag run, which step 5 covers.
-4. **Delete the repository copies**, only after steps 1 to 3:
+4. **Delete the repository copies**, only after steps 1 to 3, and only after confirming the tag ruleset that the residual risk above rests on:
+   ```bash
+   gh api repos/queue-privated-limited/queue-manager/rulesets --jq '[.[] | {id, name, target, enforcement}]'
+   gh api repos/queue-privated-limited/queue-manager/rulesets/29036201 \
+     --jq '{name, target, enforcement, include: .conditions.ref_name.include, exclude: .conditions.ref_name.exclude, rules: [.rules[].type], bypass: .bypass_actors}'
+   ```
+   Confirm: `target` is `tag`, `enforcement` is `active`, `include` is `["~ALL"]` with nothing excluded, `rules` contains `creation`, `update` and `deletion`, and `bypass` lists only the admin role (`"actor_type": "RepositoryRole"`, `"actor_id": 5`), with no `DeployKey`, `Integration` or other role. If anything differs, fix the ruleset (Settings → Rules → Rulesets) before deleting anything.
    ```bash
    gh secret delete DATABASE_URL
    gh secret delete SEED_DEMO_PASSWORD
@@ -311,7 +330,7 @@ npx eas-cli@28.2.0 update:roll-back-to-embedded --channel <channel> --platform a
 
 Phones move to the rollback on their next launch, like any update. Then fix forward on `main` as usual.
 
-**Who can publish.** Without update code signing (a paid EAS plan feature, see ADR-004), anyone with an Expo token for this project can publish. That is the `EXPO_TOKEN` secret and the owner's Expo account (2FA on): treat both like the production deploy secrets. `EXPO_TOKEN` is a repository secret today; the production gate is the `production` environment's approval, not the token.
+**Who can publish.** Without update code signing (a paid EAS plan feature, see ADR-004), anyone with an Expo token for this project can publish. That is the `EXPO_TOKEN` secret and the owner's Expo account (2FA on): treat both like the production deploy secrets. `EXPO_TOKEN` is a repository secret today, so the token itself is not gated: a workflow on any branch that names it can publish a production over-the-air update, whatever `mobile-eas-update.yml`'s `production` environment asks for. That is tracked as its own Bug, QM-139.
 
 ## 3c. Minimum app version: "Update required" (`QM-116`)
 
