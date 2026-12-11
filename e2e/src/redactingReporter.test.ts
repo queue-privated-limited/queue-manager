@@ -41,4 +41,15 @@ describe("redacting reporter (QM-142, QM-143)", () => {
     expect(fill.title).toBe(`Fill "${REDACTED}"`);
     expect(readFileSync(file, "utf8")).toBe(`- textbox "Password": ${REDACTED}\n`);
   });
+
+  it("redacts step subtitles, where Playwright 1.66 puts a navigation's URL (QM-165)", () => {
+    // A goto step is titled "Navigate" with the URL, a link token included, as its subtitle.
+    const ended = { title: "Navigate", subtitle: `/verify-email?token=${PASSWORD}`, steps: [], error: undefined };
+    const nested = { title: "Navigate", subtitle: `/verify-email?token=${PASSWORD}`, steps: [], error: undefined };
+    const reporter = new RedactingReporter();
+    reporter.onStepEnd({} as never, {} as never, ended as never);
+    reporter.onTestEnd({} as never, { steps: [{ title: "Confirm", steps: [nested] }], errors: [], attachments: [] } as never);
+    expect(ended.subtitle).toBe(`/verify-email?token=${REDACTED}`);
+    expect(nested.subtitle).toBe(`/verify-email?token=${REDACTED}`);
+  });
 });
