@@ -534,6 +534,12 @@ async function decide(
     io.err(`No clinic with id ${args.orgId}.`);
     return 1;
   }
+  // QM-142: the e2e suite only reviews the clinic its own run signed up, which it names "E2E ...".
+  // A guard rail against a wrong id, not a boundary: anyone can sign up a clinic with that name.
+  if (database.auditBy === E2E_WORKFLOW_AUDIT_BY && !org.name.startsWith("E2E ")) {
+    io.err("Refusing: the e2e workflow reviews only its own E2E clinics. Nothing changed.");
+    return 2;
+  }
   const from = org.reviewStatus;
   if (!transition.from.includes(from)) {
     io.err(`Can't ${args.command} a clinic that is ${from} (allowed from ${transition.from.join(", ")}). Nothing changed.`);

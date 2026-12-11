@@ -67,6 +67,7 @@ test("a new clinic stays hidden from visitors until it is approved", async ({ pa
   const [location] = (await ownLocations(owner.api)).filter((l) => l.name === locationName);
   expect(location).toBeDefined();
 
+  const cleanupErrors: unknown[] = [];
   try {
     // Hidden: not listed, and a join answers like an unknown location.
     expect(await publicList()).toEqual([]);
@@ -87,11 +88,18 @@ test("a new clinic stays hidden from visitors until it is approved", async ({ pa
     await expect(page.getByRole("button", { name: `Join queue at ${locationName}` })).toBeVisible({ timeout: 30_000 });
   } finally {
     // Hidden again, so no E2E clinic stays listed on dev, even if approve failed after its change;
-    // and its location goes.
-    const now = await owner.api.call<{ user?: { organizationReviewStatus?: string } }>("GET", "/auth/me");
-    if (now.body.user?.organizationReviewStatus === "APPROVED") await reviewClinic("suspend", user.organizationId);
-    await owner.api.call("DELETE", `/locations/${location!.id}`);
-    await owner.api.signOut(owner.refreshToken);
+    // and its location goes. Each step runs whatever the others did, and a cleanup error doesn't
+    // hide the test's own failure.
+    const step = (run: () => Promise<unknown>) => run().then(() => undefined, (error: unknown) => cleanupErrors.push(error));
+    let status: string | undefined;
+    await step(async () => {
+      status = (await owner.api.ok<{ user: { organizationReviewStatus: string } }>("GET", "/auth/me")).user.organizationReviewStatus;
+    });
+    // Suspend unless the clinic is known not to be listed (still PENDING, or already hidden).
+    if (status !== "PENDING" && status !== "SUSPENDED" && status !== "REJECTED") await step(() => reviewClinic("suspend", user.organizationId));
+    await step(() => owner.api.ok("DELETE", `/locations/${location!.id}`));
+    await step(() => owner.api.signOut(owner.refreshToken));
   }
+  if (cleanupErrors.length > 0) throw cleanupErrors[0];
   expect(await publicList()).toEqual([]);
 });

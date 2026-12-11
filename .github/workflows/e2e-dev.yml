@@ -18,9 +18,11 @@ name: E2E (dev)
 #   The impact is limited to dev (its own Neon database and demo accounts); Playwright is pinned in
 #   the lockfile and only Chromium is installed.
 # - This repository is public, and so are its logs and artifacts. The database URL's parts are
-#   masked in the log before the suite starts. Traces and videos are off; the HTML report and
-#   failure screenshots are uploaded for 7 days only after scan-artifacts finds no password, token
-#   or database detail in them. They hold the suite's `E2E` data and demo data only.
+#   masked in the log before the suite starts, and so is the run's own sign-up password. Traces and
+#   videos are off; the HTML report and failure screenshots are uploaded for 7 days only after
+#   scan-artifacts finds no password, token or database detail in them. They hold the suite's `E2E`
+#   data and demo data, but a failure screenshot taken at the demo clinic's desk or visitor list may
+#   also show entries other dev users made there (accepted risk; dev holds no real visitors).
 # - The `report` job marks the deployed commit with the status "E2E (dev)". It runs no repository
 #   code, names no secret and may only write commit statuses.
 on:
@@ -76,20 +78,30 @@ jobs:
         env:
           DEPLOYED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          # The free dev API may be asleep (30-60 s to wake); the web app deploys on its own.
-          for _ in $(seq 1 40); do
+          # The free dev API may be asleep (30-60 s to wake). The web app deploys on its own, so wait
+          # (up to 10 minutes) for both to serve the deployed commit, then test what dev serves.
+          DEADLINE=$((SECONDS + 600))
+          while :; do
             API="$(curl -fsS --connect-timeout 10 --max-time 60 https://api.dev.shubham-yadav.in/api/v1/health | jq -r '.commit // empty' 2>/dev/null || true)"
             WEB="$(curl -fsS --connect-timeout 10 --max-time 30 "https://app.dev.shubham-yadav.in/version.json?t=${SECONDS}" | jq -r '.commit // empty' 2>/dev/null || true)"
-            [ -n "${API}" ] && [ -n "${WEB}" ] && break
+            # Commits come from the servers: keep them only if they are commit ids.
+            [[ "${API}" =~ ^[0-9a-f]{40}$ ]] || API=""
+            [[ "${WEB}" =~ ^[0-9a-f]{40}$ ]] || WEB=""
+            if [ -n "${API}" ] && [ -n "${WEB}" ]; then
+              if [ -z "${DEPLOYED_SHA}" ] || { [ "${API}" = "${DEPLOYED_SHA}" ] && [ "${WEB}" = "${DEPLOYED_SHA}" ]; }; then break; fi
+            fi
+            [ "${SECONDS}" -ge "${DEADLINE}" ] && break
             sleep 15
           done
           if [ -z "${API}" ] || [ -z "${WEB}" ]; then
             echo "::error::Dev did not answer within 10 minutes (API: ${API:-none}, web: ${WEB:-none})."
             exit 1
           fi
-          if [ -n "${DEPLOYED_SHA}" ] && [ "${API}" != "${DEPLOYED_SHA}" ]; then
-            echo "::warning::The dev API serves ${API}, not the deployed ${DEPLOYED_SHA} (a newer deploy may have superseded it). Testing what dev serves."
-          fi
+          for served in "API:${API}" "web app:${WEB}"; do
+            if [ -n "${DEPLOYED_SHA}" ] && [ "${served#*:}" != "${DEPLOYED_SHA}" ]; then
+              echo "::warning::The dev ${served%%:*} serves ${served#*:}, not the deployed ${DEPLOYED_SHA} (a newer deploy may have superseded it, or it is still building). Testing what dev serves."
+            fi
+          done
           {
             echo "### Dev under test"
             echo "- API commit: \`${API}\`"
@@ -97,9 +109,11 @@ jobs:
             echo "- Suite commit: \`$(git rev-parse HEAD)\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Mask the dev database URL's parts in the log
+      - name: Mask the dev database URL's parts and the run's password in the log
         working-directory: e2e
         env:
+          E2E_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          E2E_DEMO_PASSWORD: ${{ secrets.DEV_SEED_DEMO_PASSWORD }}
           E2E_DEV_DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
         run: npx tsx src/maskDatabaseUrl.ts
 

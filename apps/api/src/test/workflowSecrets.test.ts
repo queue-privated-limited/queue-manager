@@ -201,7 +201,9 @@ describe("workflow secrets are scoped to their environments (QM-134)", () => {
     expect(jobs.get("report")).not.toMatch(/environment:|secrets\.|\buses:|actions\/checkout|npm |npx /);
     // Only from a push to main in this repository; never a pull request.
     expect(text).not.toMatch(/pull_request/);
+    expect(text).toMatch(/github\.event\.workflow_run\.conclusion == 'success'/);
     expect(text).toMatch(/github\.event\.workflow_run\.event == 'push'/);
+    expect(text).toMatch(/github\.event\.workflow_run\.head_branch == 'main'/);
     expect(text).toMatch(/github\.event\.workflow_run\.head_repository\.full_name == github\.repository/);
   });
 

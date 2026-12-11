@@ -21,16 +21,26 @@ export async function signIn(page: Page, email: string, password: string): Promi
   await page.getByLabel("Email", { exact: true }).fill(email);
   await fillPassword(page, "Password", password);
   const signOut = page.getByRole("button", { name: "Sign out" });
-  const noConnection = page.getByRole("alert").filter({ hasText: "No connection" });
   // The free dev API may be waking up or briefly unreachable: the app then says "No connection",
-  // and pressing Sign in again (the fields keep their text) is what a person would do.
+  // and pressing Sign in again (the fields keep their text) is what a person would do. Each try
+  // waits for its own sign-in request to end, so an alert left from the last try can't end it early.
+  const isLogin = (url: string) => new URL(url).pathname.endsWith("/auth/login");
   for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const settled = Promise.race([
+      page.waitForResponse((response) => isLogin(response.url()) && response.request().method() === "POST", { timeout: 120_000 }),
+      page.waitForEvent("requestfailed", { predicate: (request) => isLogin(request.url()), timeout: 120_000 }),
+    ]).catch(() => null);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(signOut.or(noConnection)).toBeVisible({ timeout: 90_000 });
-    if (await signOut.isVisible()) return;
-    await page.waitForTimeout(5_000);
+    await settled;
+    if (await signOut.isVisible({ timeout: 0 }).catch(() => false)) return;
+    try {
+      await expect(signOut).toBeVisible({ timeout: 15_000 });
+      return;
+    } catch {
+      if (attempt === 3) throw new Error("Signing in failed three times (the dev API may be down).");
+      await page.waitForTimeout(5_000);
+    }
   }
-  await expect(signOut).toBeVisible();
 }
 
 /** Opens a home tab (Queue, Clinic, Insights, Profile). */

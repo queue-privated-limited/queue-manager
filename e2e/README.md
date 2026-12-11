@@ -45,7 +45,12 @@ npm run e2e
 
 `npm run e2e` runs Playwright, then `scan-artifacts`. Only dev or `localhost` URLs are accepted. The
 clinic sign-up spec is skipped locally: it needs the dev database, which only the workflow holds,
-and people and agents never use it.
+and people and agents never use it. The script uses POSIX shell syntax: run it on macOS or Linux
+(or WSL), not from Windows `cmd`.
+
+Don't run it locally while an **E2E (dev)** workflow run is going on: each run's setup deletes
+every `E2E ` location the demo owner has, the other run's included (a run's teardown deletes only
+its own).
 
 ## Passwords and artifacts (`QM-143`)
 
@@ -75,6 +80,14 @@ and people and agents never use it.
 5. If **Check the artifacts hold no secret** failed, nothing was uploaded: treat it as a leak in the
    suite and fix the suite before anything else.
 
+Failures that aren't the product:
+
+- **"You can hold up to N tickets at once"** in the visitor spec: the shared demo visitor holds the
+  most active tickets allowed, at clinics other than the suite's (setup cancels only tickets at
+  `E2E ` locations). Leave those queues as the demo visitor, then re-run.
+- **Dev did not answer within 10 minutes**: the free dev API or web app didn't come up; check
+  Render, then re-run.
+
 A failure that is a product defect gets its own Jira Bug under `QM-59` (AGENTS.md section 3.3).
 
 ## Re-running
@@ -82,6 +95,9 @@ A failure that is a product defect gets its own Jira Bug under `QM-59` (AGENTS.m
 - **Re-run failed jobs** on the run's page (the commit's status updates when it finishes), or
 - `gh workflow run e2e-dev.yml --ref main`, then `gh run watch`. A dispatch tests what dev serves
   and doesn't change any commit's status.
+
+Runs queue one at a time and GitHub keeps only the newest waiting run, so a deploy whose run was
+replaced while it waited gets no **E2E (dev)** status; the next one tests what dev serves then.
 
 Only `main` can run it: the `dev` environment gives its secrets to `main` only. A merge that
 changes only the web app doesn't run "Migrate & Deploy", so it doesn't start the suite: dispatch it.

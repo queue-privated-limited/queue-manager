@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { PrismaClient } from "../generated/prisma/client";
 import { getLocationQueueDate } from "../src/lib/queue/date";
 import { testDatabaseUrl } from "../src/test/testDatabase";
-import { DEV_WORKFLOW_AUDIT_BY, SCRIPT_VERSION, databaseFingerprint, main, type ScriptIo } from "./review-clinics";
+import { DEV_WORKFLOW_AUDIT_BY, E2E_WORKFLOW_AUDIT_BY, SCRIPT_VERSION, databaseFingerprint, main, type ScriptIo } from "./review-clinics";
 
 /**
  * QM-81: the founder's review script against a real Postgres. Runs only when TEST_DATABASE_URL
@@ -47,6 +47,7 @@ describe.skipIf(!url)("review-clinics script (QM-81)", () => {
         { id: id("pending"), name: `${run} Pending Clinic`, slug: id("pending") },
         { id: id("approved"), name: `${run} Approved Clinic`, slug: id("approved"), reviewStatus: "APPROVED" },
         { id: id("other"), name: `${run} Other Pending`, slug: id("other") },
+        { id: id("e2e"), name: `E2E ${run} clinic`, slug: id("e2e") },
       ],
     });
     await db.user.create({ data: { id: id("owner"), name: "Owner", email: `${id("owner")}@qm81.example`, passwordHash: "x", role: "SERVICE_PROVIDER" } });
@@ -361,6 +362,25 @@ describe.skipIf(!url)("review-clinics script (QM-81)", () => {
       expect(await devWorkflow(["suspend", id("approved"), "--reason=POLICY_VIOLATION", "--apply", `--confirm=${id("approved")}`]).done).toBe(0);
       expect(await status("approved")).toBe("SUSPENDED");
       expect((await audit("approved"))[0]!.metadata).toMatchObject({ by: DEV_WORKFLOW_AUDIT_BY, reasonCode: "POLICY_VIOLATION" });
+    });
+
+    // QM-142: the e2e suite's job reviews only its own "E2E ..." clinics, and audits as e2e-workflow.
+    it("from e2e-dev.yml, approves only an E2E clinic, audited as the e2e workflow", async () => {
+      const parsed = new URL(url!);
+      const e2e = (argv: string[]) =>
+        script(argv, "", undefined, {
+          CI: "true",
+          GITHUB_ACTIONS: "true",
+          REVIEW_TARGET: "dev",
+          GITHUB_WORKFLOW_REF: "queue-privated-limited/queue-manager/.github/workflows/e2e-dev.yml@refs/heads/main",
+          REVIEW_DEV_DATABASE_SHA256: databaseFingerprint(parsed.hostname, decodeURIComponent(parsed.pathname.slice(1))),
+        }).done;
+      expect(await e2e(["approve", id("other"), "--apply", `--confirm=${id("other")}`])).toBe(2);
+      expect(await status("other")).toBe("PENDING");
+      expect(await audit("other")).toEqual([]);
+      expect(await e2e(["approve", id("e2e"), "--apply", `--confirm=${id("e2e")}`])).toBe(0);
+      expect(await status("e2e")).toBe("APPROVED");
+      expect((await audit("e2e"))[0]!.metadata).toMatchObject({ by: E2E_WORKFLOW_AUDIT_BY, from: "PENDING", to: "APPROVED" });
     });
 
     it("changes nothing when --confirm names another clinic", async () => {

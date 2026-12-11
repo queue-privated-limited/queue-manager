@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import type { Reporter, TestCase, TestError, TestResult, TestStep } from "@playwright/test/reporter";
-import { runPassword } from "./env";
+import { runId, runPassword } from "./env";
 import { readRunSecrets } from "./runSecrets";
 
 /**
@@ -25,7 +25,8 @@ export default class RedactingReporter implements Reporter {
   private secrets(): string[] {
     const demo = process.env.E2E_DEMO_PASSWORD ?? "";
     const values = [demo, ...readRunSecrets().map((s) => s.value)];
-    if (demo && process.env.E2E_RUN_ID) values.push(runPassword(demo, process.env.E2E_RUN_ID));
+    // The same run id the specs use (env.ts), so the same derived password.
+    if (demo) values.push(runPassword(demo, runId));
     // JSON-escaped forms too: titles quote the value.
     return [...new Set(values.flatMap((v) => (v ? [v, JSON.stringify(v).slice(1, -1)] : [])))].sort((a, b) => b.length - a.length);
   }
