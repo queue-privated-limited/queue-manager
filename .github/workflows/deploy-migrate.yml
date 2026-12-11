@@ -163,6 +163,11 @@ jobs:
           # Opt-in for the dev-only clinic data (QM-85). Never set this in the production job.
           SEED_DEV_DATA: "true"
         run: |
+          # QM-175: check here too, not only in the preflight; the seed itself also refuses.
+          if [ -z "${SEED_DEMO_PASSWORD}" ]; then
+            echo "::error::DEV_SEED_DEMO_PASSWORD secret is required to seed dev (QM-175)."
+            exit 1
+          fi
           # Dev holds only the Goregaon East clinics, their demo staff and one demo visitor
           # (QM-85). Safe to repeat on any day; it does not run the production demo seed.
           npm run db:seed:dev --workspace=@qm/api
@@ -434,7 +439,14 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           SEED_DEMO_PASSWORD: ${{ secrets.SEED_DEMO_PASSWORD }}
-        run: npm run db:seed --workspace=@qm/api
+        run: |
+          # QM-175: "Re-run failed jobs" starts at this job and skips production-preflight's check
+          # of this secret, so check it here. The seed itself also refuses to run without it.
+          if [ -z "${SEED_DEMO_PASSWORD}" ]; then
+            echo "::error::SEED_DEMO_PASSWORD secret is required to seed production (QM-175)."
+            exit 1
+          fi
+          npm run db:seed --workspace=@qm/api
 
   production-branch-move:
     # QM-106: only after the migration, so the head of `production` is always code this database

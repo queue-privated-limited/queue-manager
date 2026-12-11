@@ -83,7 +83,7 @@ Variables (not secrets) stay where they are: `DEV_DATABASE_SHA256` is a reposito
    gh secret set DATABASE_URL --env production-release                 # the production Neon pooled string
    gh secret set RENDER_DEPLOY_HOOK_URL --env production-release       # queue-manager-api → Settings → Deploy Hook
    gh secret set RENDER_WEB_DEPLOY_HOOK_URL --env production-release   # queue-manager-web → Settings → Deploy Hook
-   gh secret set SEED_DEMO_PASSWORD --env production-release           # only needed to seed production; never DemoPass123!
+   gh secret set SEED_DEMO_PASSWORD --env production-release           # only needed to seed production; never DemoPass123! (the seed refuses it, QM-175)
    gh secret set DEV_DATABASE_URL --env dev
    gh secret set DEV_SEED_DEMO_PASSWORD --env dev
    gh secret set RENDER_DEV_DEPLOY_HOOK_URL --env dev
@@ -302,7 +302,7 @@ Dev is seeded on every run with `db:seed:dev` (it needs the `DEV_SEED_DEMO_PASSW
 DATABASE_URL="postgresql://..." npm run db:deploy --workspace=@qm/api
 DATABASE_URL="postgresql://..." SEED_DEMO_PASSWORD="<random-strong-password>" npm run db:seed --workspace=@qm/api
 ```
-> The repo is public, so never seed production with the default `SEED_DEMO_PASSWORD` (`DemoPass123!`): it would expose working demo `OPERATOR` / `SERVICE_PROVIDER` logins.
+> The repo is public, so never seed production with the public demo password (`DemoPass123!`, in `.env.example` and `docker-compose.yml`): it would expose working demo `OPERATOR` / `SERVICE_PROVIDER` logins. Since QM-175 both seeds (`db:seed`, `db:seed:dev`) fail closed before touching the database: with `SEED_DEMO_PASSWORD` unset or empty they stop with "Refusing to seed: SEED_DEMO_PASSWORD is not set" (there is no default), and they accept the public password only for a local database (host `localhost`, `127.0.0.1`, `[::1]` or the Compose service `postgres`). The workflow's dev and production seed steps also check their secret themselves, because **Re-run failed jobs** on `production-migrate` skips `production-preflight`'s check.
 
 ## 3b. Over-the-air updates for Android (`QM-71`)
 

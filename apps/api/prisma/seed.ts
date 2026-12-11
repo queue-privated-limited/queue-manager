@@ -4,10 +4,12 @@ import { hashPassword } from "../src/lib/auth/password";
 import { operatorOwner } from "../src/lib/operators/operators";
 import { getPrisma } from "../src/lib/prisma";
 import { getLocationQueueDate } from "../src/lib/queue/date";
+import { seedDemoPassword } from "../src/lib/seed/demoPassword";
 
 async function main() {
+  // QM-175: no default password; checked before the database is touched.
+  const demoPassword = seedDemoPassword();
   const prisma = getPrisma();
-  const demoPassword = process.env.SEED_DEMO_PASSWORD ?? "DemoPass123!";
   const passwordHash = await hashPassword(demoPassword);
 
   const org = await prisma.organization.upsert({
