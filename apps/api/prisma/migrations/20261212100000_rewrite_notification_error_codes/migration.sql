@@ -17,7 +17,10 @@
 -- (apps/api/src/lib/notifications/errorCodesMigration.db.test.ts runs this file.)
 --
 -- The update takes row locks on "NotificationLog". If a long transaction holds one, fail the
--- deploy job (it can be re-run) instead of queueing notification writes behind the wait.
+-- deploy job instead of queueing notification writes behind the wait. The failed migration rolls
+-- back but stays recorded, so later deploys stop with P3009 until it is marked rolled back
+-- (`prisma migrate resolve --rolled-back`, Production-Deployment.md "A migration failed"); then
+-- re-run the job.
 -- Prisma currently sends a migration file as one query, which Postgres runs as one implicit
 -- transaction, so the setting ends with it. Were that to change, Postgres would warn and apply
 -- no timeout: slower to fail, nothing else.

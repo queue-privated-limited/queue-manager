@@ -19,7 +19,9 @@ import { toNotificationErrorCode } from "./errorCodes";
  * other suites' rows: inside one transaction a temporary "NotificationLog" holding copies of this
  * suite's rows shadows the shared table (Postgres looks in pg_temp first), the migration file runs
  * unchanged against it, as one simple-protocol query like `prisma migrate deploy` sends it, and only
- * the copies' results are written back.
+ * the copies' results are written back. That run wraps the file in an explicit BEGIN, so it doesn't
+ * prove that `SET LOCAL` takes effect in the implicit transaction `prisma migrate deploy` runs the
+ * file in; it checks the rewrite, not the lock timeout.
  * Runs only when TEST_DATABASE_URL names a migrated test database; CI sets it.
  */
 const url = testDatabaseUrl();
@@ -35,6 +37,8 @@ const ROWS: Array<[name: string, before: string | null, after: string | null]> =
   ["push503", "PUSH_HTTP_503", "PROVIDER_UNAVAILABLE"],
   ["twilio302", "TWILIO_HTTP_302", "PROVIDER_UNAVAILABLE"],
   ["trailingNewline", "TWILIO_HTTP_429\n", "SEND_FAILED"],
+  ["leadingLine", "x\nTWILIO_HTTP_429", "SEND_FAILED"],
+  ["arabicIndicDigits", "PUSH_HTTP_٤٢٩", "SEND_FAILED"],
   ["fourDigits", "PUSH_HTTP_4290", "SEND_FAILED"],
   ["lowercase", "twilio_http_429", "SEND_FAILED"],
   ["otherProvider", "SMTP_HTTP_429", "SEND_FAILED"],
@@ -44,8 +48,8 @@ const ROWS: Array<[name: string, before: string | null, after: string | null]> =
   ["sent", null, null],
 ];
 
-/** Runs the migration file, as written, over this suite's rows only (see above). */
-async function applyMigration(): Promise<void> {
+/** Runs the migration file, as written, over this suite's rows only (see above); the rows it updated. */
+async function applyMigration(): Promise<number> {
   const sql = readFileSync(MIGRATION, "utf8");
   const client = new Client({ connectionString: url });
   await client.connect();
@@ -63,12 +67,16 @@ async function applyMigration(): Promise<void> {
       `INSERT INTO pg_temp."NotificationLog" SELECT * FROM public."NotificationLog" WHERE starts_with("queueEntryId", $1)`,
       [run],
     );
-    await client.query(sql);
+    // A file of several statements answers one result per statement; the UPDATE is the last.
+    const results: unknown = await client.query(sql);
+    const update = (Array.isArray(results) ? results.at(-1) : results) as { command: string; rowCount: number | null };
+    if (update.command !== "UPDATE") throw new Error(`The migration's last statement is ${update.command}, not UPDATE`);
     await client.query(
       `UPDATE public."NotificationLog" p SET "errorMessage" = t."errorMessage"
        FROM pg_temp."NotificationLog" t WHERE p.id = t.id`,
     );
     await client.query("COMMIT");
+    return update.rowCount ?? 0;
   } catch (err) {
     await client.query("ROLLBACK");
     throw err;
@@ -123,7 +131,7 @@ describe.skipIf(!url)("the QM-159 migration rewrites old notification errors to 
   });
 
   it("stores only fixed codes or NULL, as the API maps each value on read", async () => {
-    await applyMigration();
+    expect(await applyMigration()).toBe(ROWS.filter(([, before, after]) => before !== after).length);
     const after = await stored();
     expect(after).toEqual(Object.fromEntries(ROWS.map(([name, , code]) => [name, code])));
     for (const [name, before] of ROWS) {
@@ -136,7 +144,7 @@ describe.skipIf(!url)("the QM-159 migration rewrites old notification errors to 
 
   it("changes nothing when run again", async () => {
     const before = await stored();
-    await applyMigration();
+    expect(await applyMigration()).toBe(0);
     expect(await stored()).toEqual(before);
   });
 });
