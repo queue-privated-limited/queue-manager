@@ -86,11 +86,13 @@ export function tokenRowLabel(tokenNumber: number, parts: readonly (string | nul
   return [`Token ${tokenNumber}`, ...text].join(", ");
 }
 
+/** The visible text beside the desk walk-in form's consent switch. */
+export const WALK_IN_ALERTS_SWITCH_TEXT = "Visitor agrees to SMS and WhatsApp turn alerts";
+
 /**
  * The desk walk-in form's consent switch (QM-133). While the clinic's alerts don't go out yet, the
  * note shown beside the switch is read with it, after the switch's visible text.
  */
 export function walkInAlertsLabel(note: string | null): string {
-  const label = "Visitor agrees to SMS and WhatsApp turn alerts";
-  return note ? `${label}. ${note}` : label;
+  return note ? `${WALK_IN_ALERTS_SWITCH_TEXT}. ${note}` : WALK_IN_ALERTS_SWITCH_TEXT;
 }

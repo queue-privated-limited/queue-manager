@@ -17,7 +17,7 @@ import { walkInAlertsNote, type ReviewStatus } from "../clinic/reviewBanner";
 import { Button, Numeral, StatusPill, TextField, useRevealInScreen } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { statusPill } from "../ui/statusPill";
-import { tokenRowLabel, walkInAlertsLabel } from "./ticketLabels";
+import { tokenRowLabel, WALK_IN_ALERTS_SWITCH_TEXT, walkInAlertsLabel } from "./ticketLabels";
 import {
   accessLostBannerVisible,
   accessLostMessage,
@@ -981,7 +981,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       </View>
       <View style={styles.switchRow}>
         <View style={styles.switchText}>
-          <Text style={styles.switchLabel}>Visitor agrees to SMS and WhatsApp turn alerts</Text>
+          <Text style={styles.switchLabel}>{WALK_IN_ALERTS_SWITCH_TEXT}</Text>
           {alertsNote ? (
             // Read with the switch (its label ends with the note), so screen readers skip it here.
             <Text
