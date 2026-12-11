@@ -47,6 +47,9 @@ export async function GET(request: Request, context: RouteContext) {
       entry.locationId,
     );
     // QM-130: an entry at a location the caller can't manage answers like an unknown entry.
+    // Accepted residual risk: an unknown entry takes one query fewer. Entry ids are unguessable
+    // cuids, so the timing difference isn't worth closing. Unlike the status route, this route
+    // has no rate limit of its own.
     if (!access.ok) {
       return apiError(404, "ENTRY_NOT_FOUND", "Queue entry not found");
     }
