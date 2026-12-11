@@ -113,4 +113,22 @@ describe("artifact scan (QM-142, QM-143)", () => {
     expect(encodings("abc")).toEqual([]);
     expect(encodings("abcdefgh").every((form) => form.length >= 6)).toBe(true);
   });
+
+  it("says where a rule matched: the JSON path and byte offset, never the value (QM-181)", () => {
+    const body = { metadata: { gitCommit: { body: "Example: postgresql://someone:hunter22@localhost/qm" } }, files: [{ title: "ok" }] };
+    const report = zip({ "report.json": JSON.stringify(body) });
+    const html = `<html><script>window.playwrightReportBase64 = "data:application/zip;base64,${report.toString("base64")}";</script></html>`;
+    const findings = scanBuffer("index.html", Buffer.from(html), SECRETS);
+    expect(findings).toEqual([
+      { file: "index.html!embedded-zip!report.json", label: "a database URL", where: "metadata.gitCommit.body, byte 43" },
+    ]);
+    expect(JSON.stringify(findings)).not.toContain("hunter22");
+    // A secret's value is located too, in an array; a file that isn't JSON gets the offset only.
+    expect(scanBuffer("r.json", Buffer.from(JSON.stringify({ steps: [{ title: `fill ${PASSWORD}` }] })), SECRETS)[0]?.where).toBe("steps[0].title, byte 25");
+    expect(scanBuffer("a.txt", Buffer.from(`ab ${PASSWORD}`), SECRETS)[0]?.where).toBe("byte 3");
+  });
+
+  it("finds a URL-encoded credentialed database URL (QM-181)", () => {
+    expect(labels("a.txt", `?next=${encodeURIComponent("postgresql://user:pw@ep-x.neon.tech/db")}`)).toEqual(["a URL-encoded database URL"]);
+  });
 });
