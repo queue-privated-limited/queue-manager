@@ -1,6 +1,6 @@
 {
   "name": "queue-manager",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "private": true,
   "description": "Queue Manager (QM) \u2014 Multi-role digital queue & appointment platform",
   "workspaces": [
