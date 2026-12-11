@@ -386,7 +386,7 @@ Approvals stay as they were: a `preview` or `production` update waits once for t
    npx eas-cli@28.2.0 channel:protect preview
    ```
    From now on only the production robot and the owner can publish, republish, roll back, edit or delete these channels (the rollback commands above still work for the owner).
-7. **Delete the repository copy, then revoke its token in Expo**, only after steps 4 and 5 passed. Deleting it from GitHub doesn't revoke it, and any branch could read it until now:
+7. **Delete the repository copy, then revoke its token in Expo** (the deletion is done; the Expo revocation is still the owner's to do, see Status above), only after steps 4 and 5 passed. Deleting it from GitHub doesn't revoke it, and any branch could read it until now:
    ```bash
    gh secret delete EXPO_TOKEN
    gh secret list    # none of the secrets the workflows use is left; look into any other entry

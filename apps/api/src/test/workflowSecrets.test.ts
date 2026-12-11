@@ -151,11 +151,13 @@ describe("workflow secrets are scoped to their environments (QM-134)", () => {
 
   it("names at most one secret per expression, so no secret falls back to another", () => {
     // `${{ secrets.A || secrets.B }}` would hand a job B too, wherever B lives.
+    const several: string[] = [];
     for (const { name, text } of WORKFLOWS) {
       for (const [, expression] of text.matchAll(/\$\{\{([\s\S]*?)\}\}/g)) {
-        expect(expression!.match(/secrets\./gi)?.length ?? 0, `${name}: \${{${expression}}}`).toBeLessThanOrEqual(1);
+        if ((expression!.match(/secrets\./gi)?.length ?? 0) > 1) several.push(`${name}: \${{${expression}}}`);
       }
     }
+    expect(several).toEqual([]);
   });
 
   it("gives each Expo token only to its own environment's jobs (QM-139)", () => {
