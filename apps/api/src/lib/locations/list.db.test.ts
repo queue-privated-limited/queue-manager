@@ -1,5 +1,5 @@
 import { PrismaPg } from "@prisma/adapter-pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaClient } from "../../../generated/prisma/client";
 import { testDatabaseUrl } from "../../test/testDatabase";
 import { getLocationQueueDate } from "../queue/date";
@@ -20,6 +20,28 @@ const NOW = new Date("2026-12-07T08:00:00.000Z");
 const DAY = 24 * 60 * 60 * 1000;
 const run = `qm86${Date.now().toString(36)}`;
 const id = (name: string) => `${run}_${name}`;
+
+/**
+ * QM-179: the most database queries one test may send. They run one after another (every page is
+ * one query, two with openOnly, which first reads the zones with a recent close), so a test's time
+ * grows with their number. On a machine shared by several gates the paging test once took 5.4 s
+ * for its 72 queries and failed vitest's 5 s limit, while most of those walked the same 30 rows at
+ * sizes that showed nothing new. Holding each test to this budget keeps it well inside the limit.
+ */
+const QUERY_BUDGET = 40;
+
+/** A client that counts every query it sends, so each test can be held to QUERY_BUDGET. */
+function countingClient(connectionString: string | undefined) {
+  const counter = { queries: 0 };
+  const client = new PrismaClient({
+    adapter: new PrismaPg({ connectionString }),
+    log: [{ emit: "event", level: "query" }],
+  });
+  client.$on("query", () => {
+    counter.queries += 1;
+  });
+  return { client, counter };
+}
 
 /** Mixed case, accents, other scripts, punctuation and exact duplicates. */
 const NAMES = [
@@ -55,7 +77,8 @@ it.runIf(!url && process.env.CI)("needs TEST_DATABASE_URL in CI", () => {
 });
 
 describe.skipIf(!url)("listLocations against Postgres (QM-86)", () => {
-  let db: PrismaClient;
+  let db: ReturnType<typeof countingClient>["client"];
+  let counter: ReturnType<typeof countingClient>["counter"];
   const org = id("org");
   // The public list (QM-81: of an approved clinic).
   const base: LocationListFilters = { q: [], limit: 20, openOnly: false, organizationId: org, audience: "visitor" };
@@ -102,7 +125,7 @@ describe.skipIf(!url)("listLocations against Postgres (QM-86)", () => {
 
   beforeAll(async () => {
     expect(todayNewYork.getTime()).toBe(todayIndia.getTime() - DAY);
-    db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
+    ({ client: db, counter } = countingClient(url));
     await db.organization.create({ data: { id: org, name: "QM-86 Clinics", slug: org, reviewStatus: "APPROVED" } });
     await db.serviceLocation.createMany({
       data: [
@@ -117,6 +140,14 @@ describe.skipIf(!url)("listLocations against Postgres (QM-86)", () => {
       ],
     });
   }, 60_000);
+
+  beforeEach(() => {
+    counter.queries = 0;
+  });
+
+  afterEach(() => {
+    expect(counter.queries, "queries sent by this test").toBeLessThanOrEqual(QUERY_BUDGET);
+  });
 
   afterAll(async () => {
     await db.serviceLocation.deleteMany({ where: { id: { startsWith: run } } });
