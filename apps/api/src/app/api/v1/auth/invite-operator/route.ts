@@ -57,8 +57,8 @@ export async function POST(request: Request) {
 
   const access = await verifyLocationOwner(prisma, auth.user, locationId);
   if (!access.ok) {
-    const reason = access.response.status === 404 ? "LOCATION_NOT_FOUND" : "FORBIDDEN";
-    return refused(auth.user.organizationId ?? null, reason, access.response);
+    // QM-130: both refusals answer alike; only the audit row says which it was.
+    return refused(auth.user.organizationId ?? null, access.refusal, access.response);
   }
   const { organizationId } = access.location;
 

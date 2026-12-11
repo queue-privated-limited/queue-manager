@@ -122,6 +122,7 @@ describe("GET /api/v1/queue/[id]/notifications", () => {
       }),
       { params: Promise.resolve({ id: "qe_1" }) },
     );
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404); // QM-130: like an unknown entry
+    expect((await res.json()).error.code).toBe("ENTRY_NOT_FOUND");
   });
 });

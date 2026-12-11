@@ -46,7 +46,10 @@ export async function GET(request: Request, context: RouteContext) {
       auth.user,
       entry.locationId,
     );
-    if (!access.ok) return access.response;
+    // QM-130: an entry at a location the caller can't manage answers like an unknown entry.
+    if (!access.ok) {
+      return apiError(404, "ENTRY_NOT_FOUND", "Queue entry not found");
+    }
   }
 
   const logs = await prisma.notificationLog.findMany({

@@ -761,7 +761,7 @@ describe("operator management", () => {
     it("audits every refused invite with who tried, the clinic, the location and why, and never the address", async () => {
       const visitor = state.addUser("visitor@example.com", "USER");
       expect((await invite(visitor.email)).status).toBe(409);
-      expect((await invite("x@clinic.example", { locationId: "loc_other" })).status).toBe(403);
+      expect((await invite("x@clinic.example", { locationId: "loc_other" })).status).toBe(404); // QM-130
       expect((await invite("y@clinic.example", { locationId: "loc_missing" })).status).toBe(404);
       for (let i = 0; i < 5; i += 1) expect((await invite(email)).status).toBe(201);
       expect((await invite(email)).status).toBe(429);
@@ -796,19 +796,21 @@ describe("operator management", () => {
   });
 
   describe("only the owning provider manages operators", () => {
-    it("returns 401 without a token and 403 for operators, visitors and other providers", async () => {
+    it("returns 401 without a token, 403 for operators and visitors, and 404 for other providers", async () => {
       await invite("desk@clinic.example");
       const operatorId = state.users[0]!.id;
-      const outsiders = [
-        await bearer(operatorId, "OPERATOR"),
-        await bearer("u_1", "USER"),
-        await bearer("sp_2", "SERVICE_PROVIDER", "org_2"),
-        await bearer("sp_3", "SERVICE_PROVIDER"),
-      ];
-      for (const headers of outsiders) {
+      const otherRoles = [await bearer(operatorId, "OPERATOR"), await bearer("u_1", "USER")];
+      for (const headers of otherRoles) {
         expect((await invite("new@clinic.example", { headers })).status).toBe(403);
         expect((await list("loc_1", headers)).status).toBe(403);
         expect((await remove(operatorId, "loc_1", headers)).status).toBe(403);
+      }
+      // QM-130: another provider's location answers like one that doesn't exist.
+      const otherProviders = [await bearer("sp_2", "SERVICE_PROVIDER", "org_2"), await bearer("sp_3", "SERVICE_PROVIDER")];
+      for (const headers of otherProviders) {
+        expect(await errorCode(await invite("new@clinic.example", { headers }))).toBe("LOCATION_NOT_FOUND");
+        expect(await errorCode(await list("loc_1", headers))).toBe("LOCATION_NOT_FOUND");
+        expect(await errorCode(await remove(operatorId, "loc_1", headers))).toBe("LOCATION_NOT_FOUND");
       }
       expect((await invite("new@clinic.example", { headers: {} })).status).toBe(401);
       expect((await list("loc_1", {})).status).toBe(401);
@@ -927,11 +929,12 @@ describe("operator management", () => {
       await remove(user.id);
 
       expect(await myLocations(headers)).toEqual([]);
-      expect((await reopen(headers)).status).toBe(403);
+      // QM-130: answered like a location that doesn't exist.
+      expect(await errorCode(await reopen(headers))).toBe("LOCATION_NOT_FOUND");
       const stream = await streamGet(
         new Request("http://localhost/api/v1/queue/stream?locationId=loc_1", { headers }),
       );
-      expect(stream.status).toBe(403);
+      expect(stream.status).toBe(404);
     });
 
     it("only removes them from that location", async () => {

@@ -14,6 +14,14 @@ describe("isRevocation", () => {
     expect(isRevocation(403, "FORBIDDEN")).toBe(true);
   });
 
+  // QM-130: the API answers a location the user may no longer manage like an unknown one.
+  it("is a 404 whose error code is LOCATION_NOT_FOUND", () => {
+    expect(isRevocation(404, "LOCATION_NOT_FOUND")).toBe(true);
+    expect(isRevocation(404, null)).toBe(false);
+    expect(isRevocation(404, "ENTRY_NOT_FOUND")).toBe(false);
+    expect(isRevocation(403, "LOCATION_NOT_FOUND")).toBe(false);
+  });
+
   it("is not any other 403: a proxy or firewall page says nothing about the assignment", () => {
     expect(isRevocation(403, null)).toBe(false);
     expect(isRevocation(403, "RATE_LIMITED")).toBe(false);

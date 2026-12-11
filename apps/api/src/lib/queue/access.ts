@@ -7,24 +7,27 @@ export type LocationAccessResult =
   | { ok: true; location: ServiceLocation }
   | { ok: false; response: NextResponse };
 
-// Accepted risk (QM-81, ADR-007): staff routes answer 403 for another clinic's location and 404
-// for one that doesn't exist, so a signed-in owner can tell ids apart. Visitor paths can't (they
-// answer an unapproved clinic like an unknown id). Fixed separately: QM-130.
-const notFound = (): LocationAccessResult => ({
-  ok: false,
-  response: apiError(404, "LOCATION_NOT_FOUND", "Service location not found"),
-});
+/**
+ * The owner check's result. A refusal also says why, for the audit log only (QM-104): the
+ * response is the same either way.
+ */
+export type LocationOwnerResult =
+  | { ok: true; location: ServiceLocation }
+  | { ok: false; response: NextResponse; refusal: "LOCATION_NOT_FOUND" | "FORBIDDEN" };
 
-const forbidden = (message: string): LocationAccessResult => ({
-  ok: false,
-  response: apiError(403, "FORBIDDEN", message),
-});
+/**
+ * QM-130: every refusal, whether the location doesn't exist or isn't the caller's to manage, gets
+ * this one answer, so a signed-in owner or operator can't tell which location ids exist. Visitor
+ * paths answer a clinic that isn't approved the same way (QM-81).
+ */
+export function locationNotFound(): NextResponse {
+  return apiError(404, "LOCATION_NOT_FOUND", "Service location not found");
+}
 
-function ownerAccess(user: AccessTokenPayload, location: ServiceLocation): LocationAccessResult {
-  if (user.role !== "SERVICE_PROVIDER" || !user.organizationId || location.organizationId !== user.organizationId) {
-    return forbidden("You do not own this service location");
-  }
-  return { ok: true, location };
+const refused = (): LocationAccessResult => ({ ok: false, response: locationNotFound() });
+
+function owns(user: AccessTokenPayload, location: ServiceLocation): boolean {
+  return user.role === "SERVICE_PROVIDER" && !!user.organizationId && location.organizationId === user.organizationId;
 }
 
 function findLocation(prisma: PrismaClient, locationId: string): Promise<ServiceLocation | null> {
@@ -68,14 +71,17 @@ export function workingOperatorsWhere(location: { id: string; organizationId: st
 /**
  * Verifies that the caller is the SERVICE_PROVIDER whose organization owns `locationId`.
  * For what only the owner may do, such as managing the location's operators (QM-67).
+ * Another clinic's location answers like an unknown one (QM-130).
  */
 export async function verifyLocationOwner(
   prisma: PrismaClient,
   user: AccessTokenPayload,
   locationId: string,
-): Promise<LocationAccessResult> {
+): Promise<LocationOwnerResult> {
   const location = await findLocation(prisma, locationId);
-  return location ? ownerAccess(user, location) : notFound();
+  if (!location) return { ok: false, response: locationNotFound(), refusal: "LOCATION_NOT_FOUND" };
+  if (!owns(user, location)) return { ok: false, response: locationNotFound(), refusal: "FORBIDDEN" };
+  return { ok: true, location };
 }
 
 /**
@@ -83,24 +89,27 @@ export async function verifyLocationOwner(
  * or an authenticated SERVICE_PROVIDER owns the location's organization.
  * An operator removed from the location (`isActive: false`) is refused straight away,
  * whatever their access token says (QM-67).
+ * QM-130: a location the caller can't manage answers exactly like an unknown one, after the same
+ * single query, so neither the answer nor the number of queries tells them apart.
  */
 export async function verifyLocationStaffAccess(
   prisma: PrismaClient,
   user: AccessTokenPayload,
   locationId: string,
 ): Promise<LocationAccessResult> {
-  const location = await findLocation(prisma, locationId);
-  if (!location) return notFound();
-
-  if (user.role === "SERVICE_PROVIDER") return ownerAccess(user, location);
-
-  if (user.role === "OPERATOR") {
-    const assignment = await prisma.locationOperator.findFirst({
-      where: { locationId, ...workingAssignmentWhere(user.sub) },
-    });
-    if (!assignment) return forbidden("You are not assigned to this service location");
-    return { ok: true, location };
+  if (user.role === "SERVICE_PROVIDER") {
+    const location = await findLocation(prisma, locationId);
+    return location && owns(user, location) ? { ok: true, location } : refused();
   }
 
-  return forbidden("Insufficient role permissions");
+  if (user.role === "OPERATOR") {
+    // `workingAssignmentWhere` already requires a location that isn't deleted.
+    const assignment = await prisma.locationOperator.findFirst({
+      where: { locationId, ...workingAssignmentWhere(user.sub) },
+      include: { location: true },
+    });
+    return assignment ? { ok: true, location: assignment.location } : refused();
+  }
+
+  return refused();
 }

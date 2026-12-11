@@ -388,7 +388,7 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
       }),
       { params: Promise.resolve({ id: "loc_1" }) },
     );
-    expect(patchRes.status).toBe(403);
+    expect(patchRes.status).toBe(404); // QM-130: like an unknown location
 
     const delRes = await deleteLocation(
       new Request("http://localhost/api/v1/locations/loc_1", {
@@ -397,6 +397,6 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
       }),
       { params: Promise.resolve({ id: "loc_1" }) },
     );
-    expect(delRes.status).toBe(403);
+    expect(delRes.status).toBe(404);
   });
 });

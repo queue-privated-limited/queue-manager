@@ -33,7 +33,8 @@ function mockDb({ assigned = true, expired = 3, location = LOCATION as typeof LO
   const db = {
     $queryRaw: vi.fn(async () => [{ id: "loc_1" }]),
     serviceLocation: { findFirst: vi.fn(async () => location), update },
-    locationOperator: { findFirst: vi.fn(async () => (assigned ? { id: "lo_1" } : null)) },
+    // The assignment query brings its location along (QM-130).
+    locationOperator: { findFirst: vi.fn(async () => (assigned && location ? { id: "lo_1", location } : null)) },
     queueEntry: { updateMany },
     auditLog: { create: auditCreate },
     $transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) => work(db)),
@@ -70,10 +71,10 @@ describe("POST /queue/close-day and /queue/reopen", () => {
 
     expect((await handler(post(path, null))).status).toBe(401);
     expect((await handler(post(path, await tokenFor("USER")))).status).toBe(403);
-    // An operator who isn't (or is no longer) assigned here.
-    expect((await handler(post(path, await tokenFor("OPERATOR")))).status).toBe(403);
-    // A provider from another organization.
-    expect((await handler(post(path, await tokenFor("SERVICE_PROVIDER", "org_other")))).status).toBe(403);
+    // An operator who isn't (or is no longer) assigned here, and a provider from another
+    // organization, get the answer for an unknown location (QM-130).
+    expect((await handler(post(path, await tokenFor("OPERATOR")))).status).toBe(404);
+    expect((await handler(post(path, await tokenFor("SERVICE_PROVIDER", "org_other")))).status).toBe(404);
     expect((await handler(post(path, await tokenFor("SERVICE_PROVIDER", "org_1"), {}))).status).toBe(400);
 
     expect(updateMany).not.toHaveBeenCalled();

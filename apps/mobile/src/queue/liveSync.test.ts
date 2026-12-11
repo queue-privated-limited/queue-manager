@@ -594,6 +594,31 @@ describe("createLiveSync", () => {
       t.sync.stop();
     });
 
+    // QM-130: the API answers a location the operator may no longer run like an unknown one.
+    it("asks the screen about a 404 LOCATION_NOT_FOUND, and stops when it confirms", async () => {
+      const onAccessLost = vi.fn(() => "stop" as const);
+      const t = setup({ locationIds: ["loc_1"], onAccessLost });
+      t.answers.push(refused(404, "LOCATION_NOT_FOUND"));
+      t.sync.start();
+      await settle();
+      expect(onAccessLost).toHaveBeenCalledTimes(1);
+      // Still idle: it never went live.
+      expect(t.statuses).toEqual([]);
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(t.paths).toHaveLength(1);
+    });
+
+    it("treats a 404 that is not the API's own as any other 404", async () => {
+      const onAccessLost = vi.fn(() => "stop" as const);
+      const t = setup({ locationIds: ["loc_1"], onAccessLost });
+      t.answers.push(refused(404, undefined));
+      t.sync.start();
+      await settle();
+      expect(onAccessLost).not.toHaveBeenCalled();
+      expect(t.statuses).toEqual([]);
+      t.sync.stop();
+    });
+
     it("treats a 403 that is not the API's own as any other refusal", async () => {
       const onAccessLost = vi.fn(() => "stop" as const);
       const t = setup({ locationIds: ["loc_1"], onAccessLost });

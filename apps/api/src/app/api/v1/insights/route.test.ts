@@ -31,7 +31,7 @@ describe("GET /api/v1/insights", () => {
     }
   });
 
-  it("validates range (400), missing location (404), and cross-org IDOR (403)", async () => {
+  it("validates range (400), missing location (404), and answers cross-org IDOR the same way (QM-130)", async () => {
     const { token } = await signAccessToken({
       sub: "sp_1",
       email: "owner@clinic.example",
@@ -67,7 +67,8 @@ describe("GET /api/v1/insights", () => {
         headers: { Authorization: `Bearer ${token}` },
       }),
     );
-    expect(idorLoc.status).toBe(403);
+    expect(idorLoc.status).toBe(404);
+    expect(await idorLoc.json()).toEqual(await missingLoc.json());
   });
 
   const EMPTY_TOTALS = {

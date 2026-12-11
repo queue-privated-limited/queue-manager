@@ -10,11 +10,13 @@ export type AccessLostOutcome = "retry" | "stop";
 export type AccessLostBanner = { lostId: string; shownFor: string | null };
 
 /**
- * Only the API's own refusal means the assignment is gone. Any other 403 (a proxy, a firewall)
- * says nothing about it and is retried like every other failure.
+ * Only the API's own refusal can mean the assignment is gone: `404 LOCATION_NOT_FOUND`, which
+ * since QM-130 is also its answer for a location the user may no longer manage, or `403
+ * FORBIDDEN` from an API older than that. Any other 403 or 404 (a proxy, a firewall) says
+ * nothing about it.
  */
 export function isRevocation(status: number, errorCode: string | null | undefined): boolean {
-  return status === 403 && errorCode === "FORBIDDEN";
+  return (status === 403 && errorCode === "FORBIDDEN") || (status === 404 && errorCode === "LOCATION_NOT_FOUND");
 }
 
 /**
