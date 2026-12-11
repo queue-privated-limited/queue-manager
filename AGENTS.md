@@ -61,7 +61,8 @@ These repository rules override the skills' defaults:
 6. **Independent Review Gate**: Non-trivial code changes must be reviewed by `sdlc-code-reviewer` (or an independent review subagent that didn't write the change) before merge.
 7. **Docs & Tracker Sync**: Update `docs/` and Jira/Confluence (through `twg` or the Atlassian MCP) whenever contracts, schemas, or ticket statuses change. Fetch a Jira issue or Confluence page immediately before editing it.
 8. **Stop on a Refusal**: If a permission check, branch protection or hook refuses an action (e.g., a force-push), stop and report it. Don't route around it.
-9. **Merge One at a Time**: Build in parallel, but merge each PR as soon as its review approves and CI is green. Update a PR's branch only when it is next to merge, so each merge costs at most one extra CI run.
+9. **Changelog Fragments**: A PR never edits `CHANGELOG.md`. It adds its entry as `changes/QM-<id>.md`: a section line (`Added`, `Changed`, `Removed`, `Fixed` or `Security`), a blank line, then the entry (`changes/README.md`). Only the release PR, titled `chore(QM-<id>): prepare release vX.Y.Z ...`, changes `CHANGELOG.md`, by running `node scripts/collect-changes.mjs vX.Y.Z <YYYY-MM-DD>`; the PR Hygiene `changelog` job fails any other PR that changes it.
+10. **Merge One at a Time**: Build in parallel, but merge each PR as soon as its review approves and CI is green. Update a PR's branch only when it is next to merge, so each merge costs at most one extra CI run.
 
 ---
 
@@ -83,7 +84,7 @@ Four roles run in a context of their own, as subagents or custom agents. Their d
 - Never prints secrets (tokens, keys, passwords, connection strings); it names the variable instead.
 - Reports back to whoever started it. Merging, tagging and moving an issue to Done stay with the caller.
 
-**`qm-builder`**: moves the issue to In Progress (§3.2) before branching; works in its own worktree under `.claude/worktrees/` on `<type>/QM-<id>-<slug>` from `origin/main`; for a bug, commits the failing test before the fix; pushes and opens a PR with `gh pr create`. Never merges.
+**`qm-builder`**: moves the issue to In Progress (§3.2) before branching; works in its own worktree under `.claude/worktrees/` on `<type>/QM-<id>-<slug>` from `origin/main`; for a bug, commits the failing test before the fix; records the change in `changes/QM-<id>.md`, never `CHANGELOG.md` (§3.9); pushes and opens a PR with `gh pr create`. Never merges.
 
 **`qm-code-reviewer`, `qm-security-reviewer`**: never edit files, commit, push, or comment, review or change status on GitHub or Jira. They return the verdict and findings in the skill's output format to the caller. Where a tool gives them a shell, only read-only commands (`git diff`/`log`/`show`, `gh pr view`/`diff`/`checks`); they read CI results instead of running the gate. They read a change from git, never from a builder's worktree: `gh pr diff <n>` or `git diff origin/main...<branch>` for the diff, and `git show <branch-or-sha>:<path>` for a whole changed or added file, and `git show`/`git grep` at the reviewed commit for any other file, since the main checkout may be on another commit. `.claude/worktrees/` is git-ignored, so the Claude Code guard refuses it, and a worktree can hold edits the PR doesn't. Reviewers without a shell read the PR's branch checked out in their own workspace, or the output of those commands that the caller passes them. The security reviewer checks a design or a diff against the skill's abuse cases and privacy rules. The caller records what the reviewers can't write: the threat model in the Jira issue, a Bug for each defect (§3.3) and follow-up issues.
 

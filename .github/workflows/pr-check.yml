@@ -31,3 +31,32 @@ jobs:
             exit 1
           fi
           echo "PR title valid: $PR_TITLE"
+
+  # QM-177: a PR records its change in changes/QM-<id>.md (changes/README.md), so parallel PRs
+  # don't conflict on CHANGELOG.md. Only the release PR, titled
+  # `chore(QM-<id>): prepare release vX.Y.Z ...`, changes CHANGELOG.md, by running
+  # scripts/collect-changes.mjs. The title, not the branch, is the rule: the release PR's branch
+  # follows the usual `chore/QM-<id>-<slug>` name, and an edited title re-runs this job. Dependabot
+  # needs no exemption: it changes only manifests and lockfiles. A renamed file counts by its old
+  # name too.
+  changelog:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Changes go in changes/QM-<id>.md; only a release PR edits CHANGELOG.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)')
+          if ! grep -qFx 'CHANGELOG.md' <<<"$files"; then
+            echo "CHANGELOG.md unchanged."
+            exit 0
+          fi
+          if [[ "$PR_TITLE" =~ ^chore\(QM-[0-9]+\):\ prepare\ (release\ v[0-9]+\.[0-9]+\.[0-9]+|v[0-9]+\.[0-9]+\.[0-9]+\ release)(\ |$) ]]; then
+            echo "Release PR may change CHANGELOG.md: $PR_TITLE"
+            exit 0
+          fi
+          echo "::error::Only the release PR ('chore(QM-<id>): prepare release vX.Y.Z') changes CHANGELOG.md. Add changes/QM-<id>.md instead (changes/README.md)."
+          exit 1
