@@ -24,6 +24,11 @@ const id = (name: string) => `${run}_${name}`;
  * Holds each idempotency-key lookup until both requests have reached theirs, so without a lock on
  * the key both lookups miss before either inserts. A request that never arrives (it waits on a
  * lock instead) releases the other after `timeoutMs`.
+ *
+ * The test uses 1500 ms. Without the fix both requests reach their lookups within milliseconds, so
+ * the barrier opens at the second arrival long before that. With it, the second request's
+ * transaction stays open for the timeout plus the first one's work, which must stay well under
+ * Prisma's 5000 ms interactive-transaction timeout even on a slow CI runner.
  */
 function keyLookupBarrier(parties: number, timeoutMs: number) {
   let arrived = 0;
@@ -89,7 +94,7 @@ describe.skipIf(!url)("concurrent walk-ins with one key at two clinics (QM-173)"
   };
 
   it("gives one walk-in its ticket and the other 409, never 500", async () => {
-    const waitForBoth = keyLookupBarrier(2, 3000);
+    const waitForBoth = keyLookupBarrier(2, 1500);
     // Every transaction the route opens sees a client whose idempotency-key lookup waits at the barrier.
     const realTransaction = db.$transaction.bind(db) as (fn: (tx: unknown) => unknown, opts?: unknown) => Promise<unknown>;
     vi.spyOn(db, "$transaction").mockImplementation(((fn: (tx: unknown) => unknown, opts?: unknown) =>

@@ -89,8 +89,9 @@ async function countLiveActiveTickets(tx: Prisma.TransactionClient, userId: stri
  * insert failing on the key's unique index.
  *
  * The key lock uses the two-key form, `pg_advisory_xact_lock(173, hashtext(key))`: Postgres keeps
- * two-key locks apart from the one-key locks (`active-tickets:`, `pending-signup:`), so no key,
- * however it is chosen, can hash onto an account's or a sign-up's lock. It is taken for joins too,
+ * two-key locks apart from one-key locks, which are the account lock above and `pending-signup:`
+ * (`lib/auth/pendingSignup.ts`), the only other advisory lock in the API. So no key, however it is
+ * chosen, can hash onto an account's or a sign-up's lock. It is taken for joins too,
  * where the account lock already orders one account's keys, so every caller gets the same guard.
  *
  * Lock order is always account, then key, then the clinic's row. A transaction takes at most one
