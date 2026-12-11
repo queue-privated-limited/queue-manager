@@ -100,5 +100,19 @@ A failure that is a product defect gets its own Jira Bug under `QM-59` (AGENTS.m
 Runs queue one at a time and GitHub keeps only the newest waiting run, so a deploy whose run was
 replaced while it waited gets no **E2E (dev)** status; the next one tests what dev serves then.
 
-Only `main` can run it: the `dev` environment gives its secrets to `main` only. A merge that
-changes only the web app doesn't run "Migrate & Deploy", so it doesn't start the suite: dispatch it.
+Only `main` can run it: the `dev` environment gives its secrets to `main` only.
+
+## When it runs (QM-154)
+
+Every merge to `main` that can change what the suite tests, or the suite itself, runs it once:
+
+- A merge that changes the API's paths (those of "Migrate & Deploy") runs it after that deploy
+  succeeds, once dev serves the commit (`workflow_run`). A failed deploy runs no suite.
+- A merge that changes only `apps/mobile/**`, `e2e/**` or `e2e-dev.yml` runs it on `push`: the
+  workflow waits (at most 15 minutes, then fails) until `https://app.dev.shubham-yadav.in/version.json`
+  reports that commit, or a newer one that contains it, then tests it and marks it. Render rebuilds
+  the dev web app for every commit to `main` (no `buildFilter` in `render.dev.yaml`), so an
+  e2e-only merge waits for that rebuild too.
+- A merge that changes both runs it only after the deploy: the push run sees an API path and stops
+  in its secretless `changes` job, so the same commit isn't tested twice.
+- Anything else (docs only, say) doesn't run it; dispatch it if needed.
