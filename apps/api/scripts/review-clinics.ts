@@ -11,12 +11,15 @@
  * Safety rules:
  * - DATABASE_URL must be given explicitly: no `.env` file is read. Only the founder holds the
  *   production one; agents never run this against production.
- * - Refuses to run under CI (`CI` or `GITHUB_ACTIONS` set), with one exception (QM-132): the
- *   dev-only workflow `.github/workflows/dev-review-clinics.yml`. Under GitHub Actions it runs only
+ * - Refuses to run under CI (`CI` or `GITHUB_ACTIONS` set), with two exceptions: the dev-only
+ *   workflows `.github/workflows/dev-review-clinics.yml` (QM-132) and `.github/workflows/e2e-dev.yml`
+ *   (QM-142, which approves and then suspends only the clinic its own run signed up), each from
+ *   main (`GITHUB_WORKFLOW_REF`). Under GitHub Actions it runs only
  *   with `REVIEW_TARGET=dev` and a DATABASE_URL whose host and database, as pg resolves them, have the
  *   fingerprint in `REVIEW_DEV_DATABASE_SHA256` (the repository variable DEV_DATABASE_SHA256, which
  *   the owner sets apart from the secret, from `fingerprint`). There the workflow dispatch is the confirmation: `--apply` needs
- *   `--confirm=<orgId>` instead of a typed answer; audit rows say `by: "dev-workflow"`. Actions logs
+ *   `--confirm=<orgId>` instead of a typed answer; audit rows say `by: "dev-workflow"` (or
+ *   `"e2e-workflow"` from the e2e suite). Actions logs
  *   of this public repository are public, so there it prints no owner-typed text at all: ids,
  *   statuses, reason codes, counts, times and time zones only, and the database host is masked.
  *   `--confirm` and `REVIEW_TARGET` are refused anywhere else.
@@ -63,6 +66,25 @@ const LOCATION_CHANGES_SHOWN = 500;
 const AUDIT_BY = "review-clinics";
 /** QM-132: the audit `by` of a change made by the dev-only review workflow. */
 export const DEV_WORKFLOW_AUDIT_BY = "dev-workflow";
+/** QM-142: the audit `by` of a change made by the dev e2e suite to the clinic its run signed up. */
+export const E2E_WORKFLOW_AUDIT_BY = "e2e-workflow";
+
+/**
+ * QM-142: the workflows that may run the dev path, from main only, and the audit `by` each writes.
+ * `GITHUB_WORKFLOW_REF` is `<owner>/<repo>/.github/workflows/<file>@<ref>`. A guard rail against
+ * accidents, not a security boundary: any code in the same job could set these variables. What keeps
+ * other branches out is the `dev` environment, which gives DEV_DATABASE_URL to main only.
+ */
+const DEV_PATH_WORKFLOWS: Record<string, string> = {
+  "dev-review-clinics.yml": DEV_WORKFLOW_AUDIT_BY,
+  "e2e-dev.yml": E2E_WORKFLOW_AUDIT_BY,
+};
+
+/** The audit `by` for the workflow in `GITHUB_WORKFLOW_REF`, or null when it may not use the dev path. */
+export function devPathAuditBy(workflowRef: string | undefined): string | null {
+  const match = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/\.github\/workflows\/([a-z0-9-]+\.yml)@refs\/heads\/main$/.exec(workflowRef ?? "");
+  return match ? (DEV_PATH_WORKFLOWS[match[1]!] ?? null) : null;
+}
 
 /**
  * Quotes owner-derived text for the terminal; every such value the script prints goes through it.
@@ -185,8 +207,10 @@ export function parseArgs(argv: string[], now: Date = new Date()): ParsedArgs | 
 export type Database = {
   host: string;
   name: string;
-  /** QM-132: running in the dev-only review workflow, against the dev database. */
+  /** QM-132: running in the dev-only review workflow (or the e2e suite), against the dev database. */
   devWorkflow: boolean;
+  /** The audit `by` of a decision: `review-clinics`, or the dev workflow's (QM-142). */
+  auditBy: string;
 };
 
 /**
@@ -266,7 +290,11 @@ export function describeDatabase(env: Record<string, string | undefined>): Datab
   if (!url) return "DATABASE_URL is not set. Give it explicitly for this command; no .env file is read.";
   if (!devWorkflow) {
     const target = resolveTarget(url);
-    return typeof target === "string" ? target : { host: target.host, name: target.name, devWorkflow };
+    return typeof target === "string" ? target : { host: target.host, name: target.name, devWorkflow, auditBy: AUDIT_BY };
+  }
+  const auditBy = devPathAuditBy(env.GITHUB_WORKFLOW_REF);
+  if (!auditBy) {
+    return "Refusing: REVIEW_TARGET=dev runs only in dev-review-clinics.yml or e2e-dev.yml, from main.";
   }
 
   const expected = env.REVIEW_DEV_DATABASE_SHA256?.trim().toLowerCase();
@@ -278,7 +306,7 @@ export function describeDatabase(env: Record<string, string | undefined>): Datab
   if (dev.fingerprint !== expected) {
     return "Refusing: REVIEW_TARGET=dev, but DATABASE_URL is not the dev database (its fingerprint doesn't match REVIEW_DEV_DATABASE_SHA256).";
   }
-  return { host: dev.host, name: dev.name, devWorkflow };
+  return { host: dev.host, name: dev.name, devWorkflow, auditBy };
 }
 
 /**
@@ -566,7 +594,7 @@ async function decide(
         action: transition.action,
         entityType: "Organization",
         entityId: org.id,
-        metadata: { by: database.devWorkflow ? DEV_WORKFLOW_AUDIT_BY : AUDIT_BY, from, to: transition.to, reasonCode: args.reasonCode, scriptVersion: SCRIPT_VERSION },
+        metadata: { by: database.auditBy, from, to: transition.to, reasonCode: args.reasonCode, scriptVersion: SCRIPT_VERSION },
       },
     });
     return true;

@@ -14,7 +14,8 @@
     "db:deploy": "prisma migrate deploy",
     "db:seed": "prisma generate && prisma db seed",
     "db:seed:dev": "prisma generate && tsx prisma/seed-dev.ts",
-    "review-clinics": "tsx scripts/review-clinics.ts"
+    "review-clinics": "tsx scripts/review-clinics.ts",
+    "e2e-signup-link": "tsx scripts/e2e-signup-link.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",

@@ -1,0 +1,76 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import type { Reporter, TestCase, TestError, TestResult, TestStep } from "@playwright/test/reporter";
+import { runPassword } from "./env";
+import { readRunSecrets } from "./runSecrets";
+
+/**
+ * QM-142 / QM-143: Playwright titles a fill step `Fill "<the value>"`, and a failed locator
+ * assertion attaches a page snapshot (error-context.md) that reads back every field's value, so the
+ * HTML report would hold every password the suite types (both found by the scan while building the
+ * suite). Listed before the HTML reporter, this reporter replaces the suite's secrets in step
+ * titles, error texts and text attachments as each step and test ends; the HTML reporter builds its
+ * report from the same objects and files at the end of the run. That relies on Playwright handing
+ * every reporter the same objects, so it is not the guarantee: the artifact scan, which fails the
+ * run and blocks the upload if any secret is left, is.
+ */
+export const REDACTED = "[redacted]";
+
+export function redact(text: string, secrets: string[]): string {
+  let out = text;
+  for (const secret of secrets) if (secret.length >= 6) out = out.split(secret).join(REDACTED);
+  return out;
+}
+
+export default class RedactingReporter implements Reporter {
+  private secrets(): string[] {
+    const demo = process.env.E2E_DEMO_PASSWORD ?? "";
+    const values = [demo, ...readRunSecrets().map((s) => s.value)];
+    if (demo && process.env.E2E_RUN_ID) values.push(runPassword(demo, process.env.E2E_RUN_ID));
+    // JSON-escaped forms too: titles quote the value.
+    return [...new Set(values.flatMap((v) => (v ? [v, JSON.stringify(v).slice(1, -1)] : [])))].sort((a, b) => b.length - a.length);
+  }
+
+  private redactError(error: TestError, secrets: string[]): void {
+    for (const key of ["message", "stack", "snippet", "value"] as const) {
+      const value = error[key];
+      if (typeof value === "string") (error as Record<string, unknown>)[key] = redact(value, secrets);
+    }
+  }
+
+  onStepEnd(_test: TestCase, _result: TestResult, step: TestStep): void {
+    const secrets = this.secrets();
+    (step as { title: string }).title = redact(step.title, secrets);
+    if (step.error) this.redactError(step.error, secrets);
+  }
+
+  onTestEnd(_test: TestCase, result: TestResult): void {
+    const secrets = this.secrets();
+    const walk = (steps: TestStep[]) => {
+      for (const step of steps) {
+        (step as { title: string }).title = redact(step.title, secrets);
+        if (step.error) this.redactError(step.error, secrets);
+        walk(step.steps);
+      }
+    };
+    walk(result.steps);
+    for (const error of result.errors) {
+      this.redactError(error, secrets);
+      // A failed locator assertion carries a page snapshot, which reads back every field's value.
+      const withContext = error as TestError & { errorContext?: string };
+      if (typeof withContext.errorContext === "string") withContext.errorContext = redact(withContext.errorContext, secrets);
+    }
+    if (result.error) this.redactError(result.error, secrets);
+    // error-context.md holds that snapshot; the worker wrote it before the reporters saw the test.
+    for (const attachment of result.attachments) {
+      if (attachment.path && /^text\/|json/.test(attachment.contentType)) {
+        const text = readFileSync(attachment.path, "utf8");
+        const clean = redact(text, secrets);
+        if (clean !== text) writeFileSync(attachment.path, clean, "utf8");
+      }
+    }
+  }
+
+  printsToStdio(): boolean {
+    return false;
+  }
+}

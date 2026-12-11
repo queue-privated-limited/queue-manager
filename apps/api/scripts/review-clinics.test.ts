@@ -42,7 +42,7 @@ describe("review-clinics safety (QM-81)", () => {
   });
 
   it("names the host and database, never the URL or its password", () => {
-    expect(describeDatabase({ DATABASE_URL: SECRET_URL })).toEqual({ host: "db.example.com", name: "qm_prod", devWorkflow: false });
+    expect(describeDatabase({ DATABASE_URL: SECRET_URL })).toEqual({ host: "db.example.com", name: "qm_prod", devWorkflow: false, auditBy: "review-clinics" });
     const refusal = describeDatabase({ DATABASE_URL: "mysql://founder:s3cr3t-pass@db.example.com/x" });
     expect(refusal).toEqual(expect.any(String));
     expect(String(refusal)).not.toContain("s3cr3t");
@@ -89,6 +89,7 @@ describe("review-clinics in the dev workflow (QM-132)", () => {
     CI: "true",
     GITHUB_ACTIONS: "true",
     REVIEW_TARGET: "dev",
+    GITHUB_WORKFLOW_REF: "queue-privated-limited/queue-manager/.github/workflows/dev-review-clinics.yml@refs/heads/main",
     REVIEW_DEV_DATABASE_SHA256: DEV_SHA,
     DATABASE_URL: DEV_URL,
     ...overrides,
@@ -97,7 +98,7 @@ describe("review-clinics in the dev workflow (QM-132)", () => {
   it("runs under GitHub Actions only with REVIEW_TARGET=dev and the dev database's host and name", () => {
     // What the owner gets from: printf '%s' 'ep-dev-123.ap-southeast-1.aws.neon.tech/qm_dev' | shasum -a 256
     expect(DEV_SHA).toBe("0e8bd7a034bfe29bc3aabddc2ac8cd9c2f9014d30668caf733862e7480ed1142");
-    expect(describeDatabase(devEnv())).toEqual({ host: "ep-dev-123.ap-southeast-1.aws.neon.tech", name: "qm_dev", devWorkflow: true });
+    expect(describeDatabase(devEnv())).toEqual({ host: "ep-dev-123.ap-southeast-1.aws.neon.tech", name: "qm_dev", devWorkflow: true, auditBy: "dev-workflow" });
     // Node keeps a postgresql: URL's host case as typed; databaseFingerprint lowercases the host, so
     // an upper-case host still matches. The variable's hash may be upper case too.
     expect(describeDatabase(devEnv({ DATABASE_URL: DEV_URL.replace("ep-dev-123", "EP-DEV-123") }))).toMatchObject({ devWorkflow: true });
@@ -131,7 +132,7 @@ describe("review-clinics in the dev workflow (QM-132)", () => {
   it("hashes the host and database pg would really connect to", () => {
     // Outside the dev workflow such a query isn't refused, and the script reports where pg goes.
     const moved = describeDatabase({ DATABASE_URL: `${DEV_URL}&host=ep-prod-999.example` });
-    expect(moved).toEqual({ host: "ep-prod-999.example", name: "qm_dev", devWorkflow: false });
+    expect(moved).toEqual({ host: "ep-prod-999.example", name: "qm_dev", devWorkflow: false, auditBy: "review-clinics" });
   });
 
   it("prints only the dev fingerprint of DATABASE_URL for the owner, and never connects", async () => {
@@ -168,6 +169,23 @@ describe("review-clinics in the dev workflow (QM-132)", () => {
       expect(result).toEqual(expect.any(String));
       expect(String(result)).not.toContain("s3cr3t");
       expect(String(result)).not.toContain("ep-prod-999");
+    }
+  });
+
+  // QM-142 security review (M3): the dev path is for two workflows, from main, each with its own audit `by`.
+  it("runs the dev path only in dev-review-clinics.yml or e2e-dev.yml on main, and audits which", () => {
+    const e2e = describeDatabase(devEnv({ GITHUB_WORKFLOW_REF: "queue-privated-limited/queue-manager/.github/workflows/e2e-dev.yml@refs/heads/main" }));
+    expect(e2e).toMatchObject({ devWorkflow: true, auditBy: "e2e-workflow" });
+    for (const ref of [
+      undefined,
+      "",
+      "queue-privated-limited/queue-manager/.github/workflows/ci.yml@refs/heads/main",
+      "queue-privated-limited/queue-manager/.github/workflows/dev-review-clinics.yml@refs/heads/feature",
+      "queue-privated-limited/queue-manager/.github/workflows/e2e-dev.yml@refs/tags/v1.0.0",
+      "queue-privated-limited/queue-manager/.github/workflows/e2e-dev.yml@refs/heads/main-not",
+      "queue-privated-limited/queue-manager/.github/workflows/x/e2e-dev.yml@refs/heads/main",
+    ]) {
+      expect(describeDatabase(devEnv({ GITHUB_WORKFLOW_REF: ref })), String(ref)).toMatch(/dev-review-clinics\.yml or e2e-dev\.yml/);
     }
   });
 

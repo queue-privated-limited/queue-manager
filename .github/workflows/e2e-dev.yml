@@ -1,0 +1,171 @@
+name: E2E (dev)
+
+# QM-142: the web app's Playwright suite (e2e/) against dev, after every successful dev deploy and
+# on demand, so a regression in a main journey shows as a red check on the deployed commit.
+# What it covers, how to read a failure and how to re-run: e2e/README.md.
+#
+# - Triggers: a "Migrate & Deploy" run that succeeded for a push to main (tag runs and failed
+#   deploys don't count), or a dispatch from main (`gh workflow run e2e-dev.yml --ref main`). The
+#   `dev` environment gives its secrets to main only, so a dispatch from any other branch gets none
+#   and the job's `if` skips it. Merges that change only the web app don't run "Migrate & Deploy"
+#   (its path filter), so they don't start this either: dispatch it after such a change.
+# - Secrets (QM-134, environment `dev`, named only in this job, each only in the steps that need
+#   it): DEV_SEED_DEMO_PASSWORD signs in to the seeded demo accounts; DEV_DATABASE_URL lets the
+#   clinic sign-up spec confirm its own sign-up (apps/api/scripts/e2e-signup-link.ts) and approve,
+#   then suspend, its own clinic (review-clinics.ts, audited as e2e-workflow). Accepted risk
+#   (security review of QM-142): both share the Playwright process with @playwright/test, its
+#   dependencies and the Chromium it downloads, more third-party code than the dev deploy job runs.
+#   The impact is limited to dev (its own Neon database and demo accounts); Playwright is pinned in
+#   the lockfile and only Chromium is installed.
+# - This repository is public, and so are its logs and artifacts. The database URL's parts are
+#   masked in the log before the suite starts. Traces and videos are off; the HTML report and
+#   failure screenshots are uploaded for 7 days only after scan-artifacts finds no password, token
+#   or database detail in them. They hold the suite's `E2E` data and demo data only.
+# - The `report` job marks the deployed commit with the status "E2E (dev)". It runs no repository
+#   code, names no secret and may only write commit statuses.
+on:
+  workflow_run:
+    workflows: ["Migrate & Deploy (dev on merge, production on tag)"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time against dev; a queued run waits rather than cancelling one mid-way.
+concurrency:
+  group: e2e-dev
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # QM-134: holds DEV_SEED_DEMO_PASSWORD and DEV_DATABASE_URL; main only, no reviewer.
+    environment: dev
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # The deployed commit for a deploy run; main's head for a dispatch.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - name: Install dependencies and Chromium
+        run: |
+          npm ci
+          npm run build --workspace=@qm/shared
+          npm run db:generate --workspace=@qm/api
+          cd e2e && npx playwright install --with-deps chromium
+
+      - name: Wait for dev, and record what it serves
+        env:
+          DEPLOYED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # The free dev API may be asleep (30-60 s to wake); the web app deploys on its own.
+          for _ in $(seq 1 40); do
+            API="$(curl -fsS --connect-timeout 10 --max-time 60 https://api.dev.shubham-yadav.in/api/v1/health | jq -r '.commit // empty' 2>/dev/null || true)"
+            WEB="$(curl -fsS --connect-timeout 10 --max-time 30 "https://app.dev.shubham-yadav.in/version.json?t=${SECONDS}" | jq -r '.commit // empty' 2>/dev/null || true)"
+            [ -n "${API}" ] && [ -n "${WEB}" ] && break
+            sleep 15
+          done
+          if [ -z "${API}" ] || [ -z "${WEB}" ]; then
+            echo "::error::Dev did not answer within 10 minutes (API: ${API:-none}, web: ${WEB:-none})."
+            exit 1
+          fi
+          if [ -n "${DEPLOYED_SHA}" ] && [ "${API}" != "${DEPLOYED_SHA}" ]; then
+            echo "::warning::The dev API serves ${API}, not the deployed ${DEPLOYED_SHA} (a newer deploy may have superseded it). Testing what dev serves."
+          fi
+          {
+            echo "### Dev under test"
+            echo "- API commit: \`${API}\`"
+            echo "- Web commit: \`${WEB}\`"
+            echo "- Suite commit: \`$(git rev-parse HEAD)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Mask the dev database URL's parts in the log
+        working-directory: e2e
+        env:
+          E2E_DEV_DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+        run: npx tsx src/maskDatabaseUrl.ts
+
+      - name: Run the e2e suite against dev
+        working-directory: e2e
+        env:
+          CI: "true"
+          E2E_BASE_URL: https://app.dev.shubham-yadav.in
+          E2E_API_URL: https://api.dev.shubham-yadav.in/api/v1
+          E2E_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          E2E_RUN_SECRETS_FILE: ${{ runner.temp }}/qm-e2e-run-values.jsonl
+          E2E_DEMO_PASSWORD: ${{ secrets.DEV_SEED_DEMO_PASSWORD }}
+          E2E_DEV_DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+          E2E_DEV_DATABASE_SHA256: ${{ vars.DEV_DATABASE_SHA256 }}
+        run: |
+          if [ -z "${E2E_DEMO_PASSWORD}" ] || [ -z "${E2E_DEV_DATABASE_URL}" ] || [ -z "${E2E_DEV_DATABASE_SHA256}" ]; then
+            echo "::error::The dev secrets DEV_SEED_DEMO_PASSWORD and DEV_DATABASE_URL and the variable DEV_DATABASE_SHA256 are required."
+            exit 1
+          fi
+          npx playwright test
+
+      - name: Check the artifacts hold no secret
+        id: scan
+        if: always()
+        working-directory: e2e
+        env:
+          E2E_RUN_SECRETS_FILE: ${{ runner.temp }}/qm-e2e-run-values.jsonl
+          E2E_DEMO_PASSWORD: ${{ secrets.DEV_SEED_DEMO_PASSWORD }}
+          E2E_DEV_DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+        run: npx tsx src/scanArtifactsCli.ts
+
+      - name: Upload the report (7 days)
+        if: always() && steps.scan.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-dev-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  report:
+    needs: e2e
+    if: always() && github.event_name == 'workflow_run' && needs.e2e.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Mark the deployed commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          RESULT: ${{ needs.e2e.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if ! [[ "${SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::No deployed commit to mark."
+            exit 1
+          fi
+          case "${RESULT}" in
+            success) STATE=success; DESCRIPTION="The web e2e suite passed on dev" ;;
+            cancelled) STATE=error; DESCRIPTION="The web e2e run was cancelled; re-run it" ;;
+            *) STATE=failure; DESCRIPTION="The web e2e suite failed on dev; open the run" ;;
+          esac
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${SHA}" \
+            -f state="${STATE}" -f context="E2E (dev)" -f description="${DESCRIPTION}" -f target_url="${RUN_URL}" > /dev/null
+          echo "Marked ${SHA}: ${STATE}"

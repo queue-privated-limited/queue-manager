@@ -286,6 +286,7 @@ describe.skipIf(!url)("review-clinics script (QM-81)", () => {
         CI: "true",
         GITHUB_ACTIONS: "true",
         REVIEW_TARGET: "dev",
+        GITHUB_WORKFLOW_REF: "queue-privated-limited/queue-manager/.github/workflows/dev-review-clinics.yml@refs/heads/main",
         REVIEW_DEV_DATABASE_SHA256: databaseFingerprint(parsed.hostname, decodeURIComponent(parsed.pathname.slice(1))),
       });
     };
