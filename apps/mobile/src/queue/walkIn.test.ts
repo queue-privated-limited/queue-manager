@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildWalkInRequest, createWalkInKey, type WalkInForm } from "./walkIn";
+import { buildWalkInRequest, createWalkInKey, issuedElsewhereNote, type WalkInForm } from "./walkIn";
 
 const form = (over: Partial<WalkInForm> = {}): WalkInForm => ({
   patientName: " Meera ",
@@ -48,5 +48,26 @@ describe("buildWalkInRequest", () => {
     expect(a.length).toBeGreaterThanOrEqual(8);
     expect(a.length).toBeLessThanOrEqual(128);
     expect(createWalkInKey()).not.toBe(a);
+  });
+});
+
+// QM-156: a token issued after the operator switched location is confirmed on the new one, naming
+// the location it was issued at, both on screen and to screen readers.
+describe("issuedElsewhereNote", () => {
+  const locations = [
+    { id: "loc_1", name: "Front Desk" },
+    { id: "loc_2", name: "Eye OPD" },
+  ];
+
+  it("names the token, the patient and the location it was issued at", () => {
+    expect(issuedElsewhereNote({ tokenNumber: 12, patientName: "Meera" }, "loc_1", locations)).toBe(
+      "Token 12 issued to Meera at Front Desk.",
+    );
+  });
+
+  it("falls back to the previous location when that location is no longer listed", () => {
+    expect(issuedElsewhereNote({ tokenNumber: 3, patientName: "Ravi" }, "loc_gone", locations)).toBe(
+      "Token 3 issued to Ravi at the previous location.",
+    );
   });
 });
