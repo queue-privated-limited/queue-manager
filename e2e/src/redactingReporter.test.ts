@@ -6,7 +6,7 @@ import RedactingReporter, { REDACTED, redact } from "./redactingReporter";
 
 const PASSWORD = 'Demo"Pass-123';
 
-describe("redacting reporter (QM-142, QM-143, QM-165)", () => {
+describe("redacting reporter (QM-142, QM-143, QM-165, QM-167)", () => {
   let dir: string;
   const saved = process.env.E2E_DEMO_PASSWORD;
   beforeEach(() => {
@@ -51,5 +51,42 @@ describe("redacting reporter (QM-142, QM-143, QM-165)", () => {
     reporter.onTestEnd({} as never, { steps: [{ title: "Confirm", steps: [nested] }], errors: [], attachments: [] } as never);
     expect(ended.subtitle).toBe(`/verify-email?token=${REDACTED}`);
     expect(nested.subtitle).toBe(`/verify-email?token=${REDACTED}`);
+  });
+  it("redacts an error's causes, nested ones included (QM-167)", () => {
+    const inner = { message: `inner ${PASSWORD}`, stack: `at ${PASSWORD}` };
+    const middle = { message: `middle ${PASSWORD}`, cause: inner };
+    const stepError = { message: "step", cause: { value: `value ${PASSWORD}` } };
+    const step = { title: "Sign in", steps: [], error: stepError };
+    const result = {
+      steps: [step],
+      errors: [{ message: "outer", cause: middle }],
+      error: { message: "outer", cause: middle },
+      attachments: [],
+    };
+    const ended = { title: "Click", steps: [], error: { message: "x", cause: { snippet: `snippet ${PASSWORD}` } } };
+    const reporter = new RedactingReporter();
+    reporter.onStepEnd({} as never, {} as never, ended as never);
+    reporter.onTestEnd({} as never, result as never);
+    expect(JSON.stringify(result)).not.toContain("Pass-123");
+    expect(JSON.stringify(ended)).not.toContain("Pass-123");
+    expect(inner.message).toBe(`inner ${REDACTED}`);
+  });
+
+  it("redacts inline text attachment bodies and leaves binary ones alone (QM-167)", () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, ...Buffer.from(PASSWORD)]);
+    const result = {
+      steps: [],
+      errors: [],
+      error: undefined,
+      attachments: [
+        { name: "note", contentType: "text/plain", body: Buffer.from(`typed ${PASSWORD}`) },
+        { name: "data", contentType: "application/json", body: Buffer.from(JSON.stringify({ password: PASSWORD })) },
+        { name: "image", contentType: "image/png", body: png },
+      ],
+    };
+    new RedactingReporter().onTestEnd({} as never, result as never);
+    expect(result.attachments[0]?.body.toString("utf8")).toBe(`typed ${REDACTED}`);
+    expect(result.attachments[1]?.body.toString("utf8")).not.toContain("Pass-123");
+    expect(result.attachments[2]?.body).toBe(png);
   });
 });

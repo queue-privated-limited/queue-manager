@@ -9,7 +9,8 @@ import { readRunSecrets } from "./runSecrets";
  * HTML report would hold every password the suite types (both found by the scan while building the
  * suite). A goto step's subtitle is its URL, so a confirmation link's token too (QM-165, found by
  * the scan on dev). Listed before the HTML reporter, this reporter replaces the suite's secrets in
- * step titles and subtitles, error texts and text attachments as each step and test ends; the HTML
+ * step titles and subtitles, error texts (causes included) and text attachments, on disk or inline
+ * (QM-167), as each step and test ends; the HTML
  * reporter builds its report from the same objects and files at the end of the run. That relies on
  * Playwright handing every reporter the same objects, so it is not the guarantee: the artifact
  * scan, which fails the run and blocks the upload if any secret is left, is.
@@ -37,6 +38,8 @@ export default class RedactingReporter implements Reporter {
       const value = error[key];
       if (typeof value === "string") (error as Record<string, unknown>)[key] = redact(value, secrets);
     }
+    // QM-167: an error's cause is a TestError too, and may have its own.
+    if (error.cause) this.redactError(error.cause, secrets);
   }
 
   private redactStep(step: TestStep, secrets: string[]): void {
@@ -67,11 +70,17 @@ export default class RedactingReporter implements Reporter {
     }
     if (result.error) this.redactError(result.error, secrets);
     // error-context.md holds that snapshot; the worker wrote it before the reporters saw the test.
+    // QM-167: an attachment made with a body rather than a path carries its text inline.
     for (const attachment of result.attachments) {
-      if (attachment.path && /^text\/|json/.test(attachment.contentType)) {
+      if (!/^text\/|json/.test(attachment.contentType)) continue;
+      if (attachment.path) {
         const text = readFileSync(attachment.path, "utf8");
         const clean = redact(text, secrets);
         if (clean !== text) writeFileSync(attachment.path, clean, "utf8");
+      } else if (attachment.body) {
+        const text = attachment.body.toString("utf8");
+        const clean = redact(text, secrets);
+        if (clean !== text) (attachment as { body?: Buffer }).body = Buffer.from(clean, "utf8");
       }
     }
   }
