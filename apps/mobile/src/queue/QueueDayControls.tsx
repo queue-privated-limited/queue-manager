@@ -52,7 +52,7 @@ export function QueueDayControls({
   // A double tap must not send two requests.
   const inFlight = useRef(false);
   // An answer that lands after the control moved to another location is not shown there (QM-153).
-  const selection = useRef(createDeskSelection()).current;
+  const [selection] = useState(createDeskSelection);
 
   useEffect(() => {
     selection.pick(location.id);
@@ -81,7 +81,7 @@ export function QueueDayControls({
           res,
           action === "close-day" ? "Couldn't close the day. Try again." : "Couldn't reopen the queue. Try again.",
         );
-        const message = await deskRefusalMessage(res.status, refusal, onAccessLost);
+        const message = await deskRefusalMessage(res.status, refusal, selection.checkWhileCurrent(at, onAccessLost));
         if (selection.isCurrent(at)) setError(message);
         return;
       }

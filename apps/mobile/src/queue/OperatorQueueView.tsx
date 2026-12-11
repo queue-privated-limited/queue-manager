@@ -77,7 +77,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   const queueRequests = useRef(createLatestRequestGuard()).current;
   // QM-153: a desk action's result, or the access check's line, shows only at the location it was
   // started at. The operator's picks reach it at once (pickLocation); other moves follow the state.
-  const selection = useRef(createDeskSelection()).current;
+  const [selection] = useState(createDeskSelection);
   useEffect(() => selection.follow(selectedLocationId), [selectedLocationId, selection]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -400,7 +400,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
             code: typeof body?.error?.code === "string" ? body.error.code : null,
             message: body?.error?.message ?? "Could not add walk-in patient.",
           },
-          handleAccessLost,
+          selection.checkWhileCurrent(at, handleAccessLost),
         );
         if (selection.isCurrent(at)) setIntakeError(message);
         return;
@@ -447,7 +447,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         body: JSON.stringify({ locationId: selectedLocationId }),
       });
       if (!res.ok) {
-        const message = await deskRefusalMessage(res.status, await readApiError(res, "Could not call next token."), handleAccessLost);
+        const message = await deskRefusalMessage(res.status, await readApiError(res, "Could not call next token."), selection.checkWhileCurrent(at, handleAccessLost));
         if (selection.isCurrent(at)) setError(message);
         return;
       }
@@ -520,7 +520,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         const message =
           err.code === "STATUS_CHANGED"
             ? `Token ${entry.tokenNumber} changed at another desk${options.isUndo ? "; nothing was undone" : ""}. The queue has been refreshed.`
-            : await deskRefusalMessage(res.status, err, handleAccessLost);
+            : await deskRefusalMessage(res.status, err, selection.checkWhileCurrent(at, handleAccessLost));
         if (!selection.isCurrent(at)) return;
         setError(message);
         if (err.code === "STATUS_CHANGED" || err.code === "BRING_BACK_WINDOW_PASSED") {
@@ -1100,7 +1100,9 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           onAccessLost={handleAccessLost}
           onChanged={(updated) => {
             setLocations((list) => list.map((l) => (l.id === updated.id ? updated : l)));
-            void refreshSelectedQueue();
+            // A Close day or Reopen that lands after a switch reloads nothing: the reload is for the
+            // location selected now, and only its own queue may show (QM-153).
+            if (selection.isSelected(updated.id)) void loadLiveQueue(updated.id);
           }}
         />
       ) : null}

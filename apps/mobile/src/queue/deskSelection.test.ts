@@ -58,6 +58,36 @@ describe("createDeskSelection", () => {
     expect(selection.isCurrent(call)).toBe(true);
   });
 
+  it("runs an action's access check only while the action's result may still show", async () => {
+    const selection = createDeskSelection();
+    selection.pick("a");
+    const call = selection.start("a");
+    let runs = 0;
+    const check = selection.checkWhileCurrent(call, () => {
+      runs += 1;
+      return "stop";
+    });
+    expect(await check?.()).toBe("stop");
+    // Picked during the action: the check would start after the pick, so its own ticket can't tell.
+    selection.pick("b");
+    expect(await check?.()).toBe("retry");
+    expect(runs).toBe(1);
+  });
+
+  it("keeps a missing access check missing (the Clinic tab has none)", () => {
+    const selection = createDeskSelection();
+    selection.pick("a");
+    expect(selection.checkWhileCurrent(selection.start("a"), undefined)).toBeUndefined();
+  });
+
+  it("says which location is selected now", () => {
+    const selection = createDeskSelection();
+    selection.pick("a");
+    selection.pick("b");
+    expect(selection.isSelected("a")).toBe(false);
+    expect(selection.isSelected("b")).toBe(true);
+  });
+
   it("treats a result started for another location than the selected one as stale", () => {
     const selection = createDeskSelection();
     selection.pick("b");
