@@ -204,10 +204,13 @@ describe("workflow secrets are scoped to their environments (QM-134)", () => {
     expect(text).toMatch(/^permissions:\n {2}contents: read\n/m);
     const job = () => /^ {2}([A-Za-z0-9_-]+):\n((?: {4}.*\n|\s*\n)*)/gm;
     const jobs = new Map([...text.slice(text.indexOf("\njobs:\n")).matchAll(job())].map((match) => [match[1]!, match[2]!]));
-    expect([...jobs.keys()]).toEqual(["changes", "e2e", "report"]);
+    expect([...jobs.keys()]).toEqual(["changes", "deployed", "e2e", "report"]);
     expect(jobs.get("e2e")).not.toMatch(/^ {4}permissions:/m);
     // QM-154: the push run's path check and web wait hold no secret and add no permission.
     expect(jobs.get("changes")).not.toMatch(/^ {4}permissions:|environment:|secrets\./m);
+    // QM-171: the deploy run's check holds no secret and may only read Actions runs.
+    expect(jobs.get("deployed")).toMatch(/^ {4}permissions:\n {6}actions: read\n {4}outputs:/m);
+    expect(jobs.get("deployed")).not.toMatch(/environment:|secrets\.|\buses:|npm |npx /);
     expect(jobs.get("report")).toMatch(/^ {4}permissions:\n {6}statuses: write\n {4}steps:/m);
     expect(jobs.get("report")).not.toMatch(/environment:|secrets\.|\buses:|actions\/checkout|npm |npx /);
     // Only from a push to main in this repository; never a pull request.

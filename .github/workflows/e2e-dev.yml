@@ -24,6 +24,11 @@ name: E2E (dev)
 #     builds every commit to main (autoDeployTrigger: commit, no buildFilter), e2e-only ones too,
 #     so the wait applies to every push run; a guard test fails if a buildFilter is added.
 #   * The suite then checks out the pushed commit (`github.sha`), and `report` marks it.
+# - QM-171: a "Migrate & Deploy" run ends `success` even when its dev job skipped a superseded commit,
+#   so the secretless `deployed` job reads the run's jobs and skips the suite (no status: nothing was
+#   deployed) unless the dev job deployed the commit. The suite's wait then ends once the dev API and
+#   web app each serve the deployed commit or a newer one that contains it (serves-commit.sh, shared
+#   with the push wait), and `report` names what dev served and marks those newer commits too.
 # - Secrets (QM-134, environment `dev`, named only in this job, each only in the steps that need
 #   it): DEV_SEED_DEMO_PASSWORD signs in to the seeded demo accounts; DEV_DATABASE_URL lets the
 #   clinic sign-up spec confirm its own sign-up (apps/api/scripts/e2e-signup-link.ts) and approve,
@@ -114,7 +119,6 @@ jobs:
           # render.dev.yaml's web service builds every commit to main (no buildFilter), so this push
           # is being built too. Wait at most 15 minutes, then fail.
           DEADLINE=$((SECONDS + 900))
-          COMPARED=""
           while :; do
             WEB="$(curl -fsS --connect-timeout 10 --max-time 30 "https://app.dev.shubham-yadav.in/version.json?t=${SECONDS}" | jq -r '.commit // empty' 2>/dev/null || true)"
             # The commit comes from the server: keep it only if it is a commit id.
@@ -123,15 +127,11 @@ jobs:
               echo "The dev web app serves ${PUSHED_SHA}."
               break
             fi
-            # A newer push may have replaced this build: a commit that contains this one will do.
-            if [ -n "${WEB}" ] && [ "${WEB}" != "${COMPARED}" ]; then
-              STATUS="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${PUSHED_SHA}...${WEB}" --jq .status 2>/dev/null || true)"
-              # A failed call (empty status) is asked again on the next poll.
-              [ -z "${STATUS}" ] || COMPARED="${WEB}"
-              if [ "${STATUS}" = "ahead" ]; then
-                echo "::warning::The dev web app serves ${WEB}, a newer commit that contains ${PUSHED_SHA}. Testing that."
-                break
-              fi
+            # A newer push may have replaced this build: a commit that contains this one will do. A
+            # failed compare call is asked again on the next poll (serves-commit.sh, QM-171).
+            if [ -n "${WEB}" ] && bash .github/scripts/serves-commit.sh "${PUSHED_SHA}" "${WEB}"; then
+              echo "::warning::The dev web app serves ${WEB}, a newer commit that contains ${PUSHED_SHA}. Testing that."
+              break
             fi
             if [ "${SECONDS}" -ge "${DEADLINE}" ]; then
               echo "::error::The dev web app did not serve ${PUSHED_SHA} within 15 minutes (it serves ${WEB:-nothing}). Check the queue-manager-web-dev deploy on Render, then re-run."
@@ -140,9 +140,63 @@ jobs:
             sleep 20
           done
 
+  # QM-171: deploy runs only. A "Migrate & Deploy" run concludes `success` even when its dev job
+  # deployed nothing (its preflight skips a commit that a newer API change on main supersedes), so
+  # read its jobs and run the suite only if the dev job deployed this commit and saw dev serve it.
+  # Names no secret and no environment.
+  deployed:
+    # Only for the deploy runs `e2e` accepts, so a failed deploy run gets no status, as before.
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - name: Skip when the deploy run didn't deploy its commit
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_RUN_ID: ${{ github.event.workflow_run.id }}
+          DEPLOYED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # The latest attempt of the run's dev job: its conclusion, commit, and the conclusions of
+          # its deploy and wait steps (deploy-migrate.yml; a guard test checks these names).
+          JOB=""
+          for attempt in 1 2 3; do
+            if JOB="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${DEPLOY_RUN_ID}/jobs?filter=latest" --jq '[.jobs[] | select(.name == "dev")][0] // {} | [(.conclusion // "none"), (.head_sha // "none"), ([(.steps // [])[] | select(.name == "Deploy this exact commit to dev")][0].conclusion // "none"), ([(.steps // [])[] | select(.name == "Wait until dev serves this commit and its database is ready")][0].conclusion // "none")] | join(" ")' 2>/dev/null)"; then
+              break
+            fi
+            JOB=""
+            [ "${attempt}" -eq 3 ] || sleep 10
+          done
+          if [ -z "${JOB}" ]; then
+            # Run the suite: at worst it tests what dev serves after its 10-minute wait, as before.
+            echo "::warning::Could not read the jobs of deploy run ${DEPLOY_RUN_ID}; running the suite."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          read -r CONCLUSION HEAD DEPLOY WAIT <<< "${JOB}"
+          if [ "${CONCLUSION}" = "success" ] && [ "${HEAD}" = "${DEPLOYED_SHA}" ] && [ "${DEPLOY}" = "success" ] && [ "${WAIT}" = "success" ]; then
+            echo "Deploy run ${DEPLOY_RUN_ID} deployed ${DEPLOYED_SHA} to dev."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            # No "E2E (dev)" status: nothing was deployed to test. A newer commit superseded this one,
+            # and its own deploy run starts the suite and marks it.
+            echo "::notice::Deploy run ${DEPLOY_RUN_ID} didn't deploy ${DEPLOYED_SHA} (dev job: ${CONCLUSION}, deploy step: ${DEPLOY}, wait step: ${WAIT}, job commit: ${HEAD}). Skipping the suite."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
   e2e:
-    needs: changes
-    # `changes` runs for pushes only; !cancelled() lets the other events through its skip.
+    needs: [changes, deployed]
+    # `changes` runs for pushes only and `deployed` for deploy runs only; !cancelled() lets each
+    # event through the other's skip.
     if: >-
       !cancelled() && (
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
@@ -154,7 +208,9 @@ jobs:
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_branch == 'main' &&
-       github.event.workflow_run.head_repository.full_name == github.repository))
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       needs.deployed.result == 'success' &&
+       needs.deployed.outputs.run == 'true'))
     # One suite at a time against dev; a queued one waits rather than cancelling one mid-way. A
     # newer queued one cancels a waiting one, whose commit `report` then marks "re-run it".
     concurrency:
@@ -164,6 +220,11 @@ jobs:
     timeout-minutes: 30
     # QM-134: holds DEV_SEED_DEMO_PASSWORD and DEV_DATABASE_URL; main only, no reviewer.
     environment: dev
+    # QM-171: what dev served when the suite started, for `report` (commit ids, checked there too).
+    outputs:
+      api: ${{ steps.served.outputs.api }}
+      web: ${{ steps.served.outputs.web }}
+      covered: ${{ steps.served.outputs.covered }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -186,14 +247,18 @@ jobs:
           cd e2e && npx playwright install --with-deps chromium
 
       - name: Wait for dev, and record what it serves
+        id: served
         env:
+          GH_TOKEN: ${{ github.token }}
           DEPLOYED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           # DEPLOYED_SHA is empty for a push and a dispatch: a push run reaches here only once
           # `changes` saw the web app serve its commit, and it changed no API path.
           # The free dev API may be asleep (30-60 s to wake). The web app deploys on its own, so wait
-          # (up to 10 minutes) for both to serve the deployed commit, then test what dev serves.
+          # (up to 10 minutes) until each serves the deployed commit or, since later merges may have
+          # redeployed dev meanwhile, a newer one that contains it (QM-171). Then test what dev serves.
           DEADLINE=$((SECONDS + 600))
+          COVERED=false
           while :; do
             API="$(curl -fsS --connect-timeout 10 --max-time 60 https://api.dev.shubham-yadav.in/api/v1/health | jq -r '.commit // empty' 2>/dev/null || true)"
             WEB="$(curl -fsS --connect-timeout 10 --max-time 30 "https://app.dev.shubham-yadav.in/version.json?t=${SECONDS}" | jq -r '.commit // empty' 2>/dev/null || true)"
@@ -201,7 +266,12 @@ jobs:
             [[ "${API}" =~ ^[0-9a-f]{40}$ ]] || API=""
             [[ "${WEB}" =~ ^[0-9a-f]{40}$ ]] || WEB=""
             if [ -n "${API}" ] && [ -n "${WEB}" ]; then
-              if [ -z "${DEPLOYED_SHA}" ] || { [ "${API}" = "${DEPLOYED_SHA}" ] && [ "${WEB}" = "${DEPLOYED_SHA}" ]; }; then break; fi
+              [ -n "${DEPLOYED_SHA}" ] || break
+              # A failed compare call is asked again on the next poll.
+              if bash .github/scripts/serves-commit.sh "${DEPLOYED_SHA}" "${API}" && bash .github/scripts/serves-commit.sh "${DEPLOYED_SHA}" "${WEB}"; then
+                COVERED=true
+                break
+              fi
             fi
             [ "${SECONDS}" -ge "${DEADLINE}" ] && break
             sleep 15
@@ -210,13 +280,24 @@ jobs:
             echo "::error::Dev did not answer within 10 minutes (API: ${API:-none}, web: ${WEB:-none})."
             exit 1
           fi
-          for served in "API:${API}" "web app:${WEB}"; do
-            if [ -n "${DEPLOYED_SHA}" ] && [ "${served#*:}" != "${DEPLOYED_SHA}" ]; then
-              echo "::warning::The dev ${served%%:*} serves ${served#*:}, not the deployed ${DEPLOYED_SHA} (a newer deploy may have superseded it, or it is still building). Testing what dev serves."
-            fi
-          done
+          if [ -n "${DEPLOYED_SHA}" ]; then
+            for served in "API:${API}" "web app:${WEB}"; do
+              [ "${served#*:}" != "${DEPLOYED_SHA}" ] || continue
+              if [ "${COVERED}" = "true" ]; then
+                echo "::notice::The dev ${served%%:*} serves ${served#*:}, a newer commit that contains the deployed ${DEPLOYED_SHA}. Testing that."
+              else
+                echo "::warning::The dev ${served%%:*} serves ${served#*:}, not the deployed ${DEPLOYED_SHA} or a newer commit that contains it, after 10 minutes. Testing what dev serves."
+              fi
+            done
+          fi
+          {
+            echo "api=${API}"
+            echo "web=${WEB}"
+            echo "covered=${COVERED}"
+          } >> "$GITHUB_OUTPUT"
           {
             echo "### Dev under test"
+            [ -z "${DEPLOYED_SHA}" ] || echo "- Deployed commit: \`${DEPLOYED_SHA}\`"
             echo "- API commit: \`${API}\`"
             echo "- Web commit: \`${WEB}\`"
             echo "- Suite commit: \`$(git rev-parse HEAD)\`"
@@ -270,12 +351,14 @@ jobs:
           if-no-files-found: ignore
 
   report:
-    needs: [changes, e2e]
-    # Also for a push whose wait for the web app failed or was cancelled (`e2e` then skips).
+    needs: [changes, deployed, e2e]
+    # Also for a push whose wait for the web app failed or was cancelled, and for a deploy run whose
+    # check failed or was cancelled (`e2e` then skips). Not for a deploy run that didn't deploy.
     if: >-
       always() && (github.event_name == 'workflow_run' || github.event_name == 'push') &&
       (needs.e2e.result != 'skipped' ||
-       (github.event_name == 'push' && (needs.changes.result == 'failure' || needs.changes.result == 'cancelled')))
+       (github.event_name == 'push' && (needs.changes.result == 'failure' || needs.changes.result == 'cancelled')) ||
+       (github.event_name == 'workflow_run' && (needs.deployed.result == 'failure' || needs.deployed.result == 'cancelled')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -288,6 +371,11 @@ jobs:
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           RESULT: ${{ needs.e2e.result }}
           CHANGES: ${{ needs.changes.result }}
+          DEPLOY_CHECK: ${{ needs.deployed.result }}
+          # QM-171: what dev served, and whether both contain SHA (then they are marked too).
+          API: ${{ needs.e2e.outputs.api }}
+          WEB: ${{ needs.e2e.outputs.web }}
+          COVERED: ${{ needs.e2e.outputs.covered }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if ! [[ "${SHA}" =~ ^[0-9a-f]{40}$ ]]; then
@@ -296,15 +384,42 @@ jobs:
           fi
           if [ "${RESULT}" = "skipped" ] && [ "${CHANGES}" = "failure" ]; then
             RESULT=web-wait
+          elif [ "${RESULT}" = "skipped" ] && [ "${DEPLOY_CHECK}" = "failure" ]; then
+            RESULT=deploy-check
           elif [ "${RESULT}" = "skipped" ]; then
             RESULT=cancelled
           fi
           case "${RESULT}" in
             web-wait) STATE=failure; DESCRIPTION="Dev's web app didn't serve this commit in 15 minutes, or the run failed before the suite" ;;
+            deploy-check) STATE=error; DESCRIPTION="Couldn't check that the deploy run deployed this commit; re-run it" ;;
             success) STATE=success; DESCRIPTION="The web e2e suite passed on dev" ;;
             cancelled) STATE=error; DESCRIPTION="The web e2e run was cancelled; re-run it" ;;
             *) STATE=failure; DESCRIPTION="The web e2e suite failed on dev; open the run" ;;
           esac
-          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${SHA}" \
-            -f state="${STATE}" -f context="E2E (dev)" -f description="${DESCRIPTION}" -f target_url="${RUN_URL}" > /dev/null
-          echo "Marked ${SHA}: ${STATE}"
+          # QM-171: name what dev served when it isn't SHA, and mark those commits too when both
+          # contain SHA (the wait checked that): the suite tested them. A status is at most 140 characters.
+          [[ "${API}" =~ ^[0-9a-f]{40}$ ]] || API=""
+          [[ "${WEB}" =~ ^[0-9a-f]{40}$ ]] || WEB=""
+          TARGETS="${SHA}"
+          if [ -n "${API}" ] && [ -n "${WEB}" ] && { [ "${API}" != "${SHA}" ] || [ "${WEB}" != "${SHA}" ]; }; then
+            DESCRIPTION="${DESCRIPTION} (dev served API ${API:0:7}, web ${WEB:0:7})"
+            if [ "${COVERED}" = "true" ]; then
+              for served in "${API}" "${WEB}"; do
+                case " ${TARGETS} " in *" ${served} "*) ;; *) TARGETS="${TARGETS} ${served}" ;; esac
+              done
+            fi
+          fi
+          for target in ${TARGETS}; do
+            # A newer served commit may already hold its own run's result, from its own specs: never
+            # overwrite it (nor mark it when that can't be read). Only SHA's status is always set.
+            if [ "${target}" != "${SHA}" ]; then
+              OWN="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${target}/statuses" --jq '[.[] | select(.context == "E2E (dev)")] | length' 2>/dev/null || echo unknown)"
+              if [ "${OWN}" != "0" ]; then
+                echo "Not marking ${target}: it has its own E2E (dev) status, or it couldn't be read (${OWN})."
+                continue
+              fi
+            fi
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${target}" \
+              -f state="${STATE}" -f context="E2E (dev)" -f description="${DESCRIPTION}" -f target_url="${RUN_URL}" > /dev/null
+            echo "Marked ${target}: ${STATE}"
+          done
