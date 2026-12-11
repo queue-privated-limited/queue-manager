@@ -55,6 +55,7 @@ describe.skipIf(!url)("a location the caller can't manage answers like an unknow
     other: id("loc_other"),
   } as const;
   const otherEntry = id("entry_other");
+  const unassignedEntry = id("entry_unassigned");
 
   beforeAll(async () => {
     db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
@@ -85,17 +86,18 @@ describe.skipIf(!url)("a location the caller can't manage answers like an unknow
         { userId: id("other_operator"), locationId: loc.other },
       ],
     });
-    await db.queueEntry.create({
-      data: {
-        id: otherEntry,
-        locationId: loc.other,
-        patientName: "Other clinic visitor",
+    await db.queueEntry.createMany({
+      data: [
+        { id: otherEntry, locationId: loc.other, patientName: "Other clinic visitor" },
+        { id: unassignedEntry, locationId: loc.unassigned, patientName: "Unassigned desk visitor" },
+      ].map((entry) => ({
+        ...entry,
         phoneNumber: "",
         tokenNumber: 1,
         queueDate: getLocationQueueDate("Asia/Kolkata"),
-        status: "WAITING",
-        entryType: "WALK_IN",
-      },
+        status: "WAITING" as const,
+        entryType: "WALK_IN" as const,
+      })),
     });
   });
 
@@ -192,6 +194,10 @@ describe.skipIf(!url)("a location the caller can't manage answers like an unknow
   describe.each(entryRoutes)("$name", ({ call }) => {
     it.each<Caller>(["owner", "operator"])("%s, another clinic's entry", async (who) => {
       await expectSameAnswer((e) => call(who, e), otherEntry, UNKNOWN_ENTRY, "ENTRY_NOT_FOUND");
+    });
+
+    it("operator, an entry at their own clinic's location they aren't assigned to", async () => {
+      await expectSameAnswer((e) => call("operator", e), unassignedEntry, UNKNOWN_ENTRY, "ENTRY_NOT_FOUND");
     });
   });
 

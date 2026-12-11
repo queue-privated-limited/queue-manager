@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   accessLostBannerVisible,
+  accessLostCheck,
   accessLostMessage,
   accessLostOutcome,
   askAccessLost,
@@ -30,6 +31,22 @@ describe("isRevocation", () => {
   it("is not another status that happens to carry the code", () => {
     expect(isRevocation(401, "FORBIDDEN")).toBe(false);
     expect(isRevocation(500, "FORBIDDEN")).toBe(false);
+  });
+});
+
+// QM-130: a visitor's screen has no check, so its sync must get none, or a 404 would be retried
+// as an outage ("Reconnecting") instead of left as nothing to listen to.
+describe("accessLostCheck", () => {
+  it("gives the sync no check when the screen has none", () => {
+    expect(accessLostCheck(false, () => undefined)).toBeUndefined();
+  });
+
+  it("asks the screen's latest check, and retries when it has gone", async () => {
+    let screen: (() => "stop" | "retry") | undefined = () => "stop";
+    const check = accessLostCheck(true, () => screen);
+    expect(await check?.()).toBe("stop");
+    screen = undefined;
+    expect(await check?.()).toBe("retry");
   });
 });
 

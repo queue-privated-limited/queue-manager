@@ -65,6 +65,18 @@ export async function askAccessLost(
   }
 }
 
+/**
+ * The `onAccessLost` the live sync gets: the screen's own check, read through `current` so the
+ * latest one is used, or none at all when the screen has none (a visitor's). With none, a stream
+ * refused with `404 LOCATION_NOT_FOUND` stays "nothing to listen to" rather than an outage (QM-130).
+ */
+export function accessLostCheck(
+  screenChecks: boolean,
+  current: () => (() => AccessLostOutcome | Promise<AccessLostOutcome>) | undefined,
+): (() => AccessLostOutcome | Promise<AccessLostOutcome>) | undefined {
+  return screenChecks ? () => current()?.() ?? "retry" : undefined;
+}
+
 export function accessLostMessage(locationName: string | undefined): string {
   return `You no longer have access to ${locationName ?? "this location"}. Ask your provider if this is a mistake.`;
 }
