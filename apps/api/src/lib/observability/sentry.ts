@@ -123,14 +123,15 @@ function stripUrlCredentials(text: string): string {
     let end = at + 3;
     while (end < text.length && !URL_END.includes(text.charAt(end)) && !isSpace(text.charAt(end))) end++;
     const rest = text.slice(at + 3, end);
-    // The last @: a password can hold an unescaped @ or /, so the host is what follows the last one.
-    const userinfoEnd = rest.lastIndexOf("@");
-    if (userinfoEnd === -1) {
+    // Userinfo sits in the authority, before the first / ? or #; an @ in the query is just data. The
+    // last @ there, since a password can hold an unescaped @ (an unescaped / ends the authority early).
+    let authorityEnd = 0;
+    while (authorityEnd < rest.length && !"/?#".includes(rest.charAt(authorityEnd))) authorityEnd++;
+    const userinfoEnd = rest.lastIndexOf("@", authorityEnd - 1);
+    if (authorityEnd === 0 || userinfoEnd === -1) {
       out += text.slice(from, end);
     } else {
-      let hostEnd = userinfoEnd + 1;
-      while (hostEnd < rest.length && !"/?#".includes(rest.charAt(hostEnd))) hostEnd++;
-      out += text.slice(from, at + 3) + rest.slice(userinfoEnd + 1, hostEnd);
+      out += text.slice(from, at + 3) + rest.slice(userinfoEnd + 1, authorityEnd);
     }
     from = end;
   }
@@ -289,13 +290,13 @@ function redactTokenRun(run: string): string {
   return isTokenLike(run) ? "[secret]" : run;
 }
 
+/** Database ids (`@default(cuid())`) aren't credentials: access is checked by owner (QM-130, QM-150). */
+const CUID = /^c[a-z0-9]{24}$/;
+
 /**
  * 20+ characters with both letters and digits, or both cases in short lowercase stretches
  * (random text), not the words of an identifier such as PrismaClientValidationError.
  */
-/** Database ids (`@default(cuid())`) aren't credentials: access is checked by owner (QM-130, QM-150). */
-const CUID = /^c[a-z0-9]{24}$/;
-
 function isTokenLike(run: string): boolean {
   if (run.length < 20 || CUID.test(run)) return false;
   if (/[A-Za-z]/.test(run) && /\d/.test(run)) return true;
@@ -305,8 +306,11 @@ function isTokenLike(run: string): boolean {
   return lowerLetters / lowerStretches.length < 3;
 }
 
-/** A run of digits with phone-style separators (space, tab, dash, en dash, dot, brackets) on one line. */
-const DIGIT_RUN = /\+?[\d(][\d \t().\u2013-]{6,64}\d/g;
+/**
+ * 9+ digits with up to 3 phone-style separators (space, tab, dash, en dash, dot, brackets) between
+ * any two, on one line. Each repeat takes a digit, so matching stays linear on any input.
+ */
+const DIGIT_RUN = /\+?\(?\d(?:[ \t().\u2013-]{0,3}\d){8,}/g;
 /** A real calendar date, so a phone number written 9876-54-3210 isn't kept as one. */
 const DATE_LIKE = /^(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d)/;
 
@@ -315,6 +319,6 @@ function redactNumbers(text: string): string {
   return text.replace(DIGIT_RUN, (run) => {
     // Keep a leading date, but still check what follows it ("2026-12-07 9876543210").
     if (DATE_LIKE.test(run)) return run.slice(0, 10) + redactNumbers(run.slice(10));
-    return run.replace(/\D/g, "").length >= 9 ? "[number]" : run;
+    return "[number]";
   });
 }

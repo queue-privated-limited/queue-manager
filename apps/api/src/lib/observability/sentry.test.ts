@@ -50,6 +50,11 @@ describe("redact", () => {
     expect(redact(prismaStyle)).toBe('Invalid `prisma.user.findUnique()` invocation: where: { email: "[email]", phone: "[number]" }');
   });
 
+  // Code review: a number padded away from a stray digit is still a phone number.
+  it("catches a phone number after a far-off digit", () => {
+    expect(redact("1" + " ".repeat(60) + "9876543210")).toBe("1" + " ".repeat(60) + "[number]");
+  });
+
   it("catches phone formats with brackets and dots, whole", () => {
     expect(redact("call +91 (987) 654-3210 now")).toBe("call [number] now");
     expect(redact("(98765) 43210")).toBe("[number]");
@@ -158,9 +163,15 @@ describe("redact secrets", () => {
     expectNoFragment(out, "qm_user");
     expectNoFragment(out, "Sup3rS3cretPw");
     expect(out).toBe("connect postgresql://db.internal:5432 failed");
-    const odd = redact('url="https://bob:p@ss/w0rd@api.example.com/v1"');
-    expectNoFragment(odd, "p@ss/w0rd");
-    expect(odd).toContain("https://api.example.com");
+    const odd = redact('url="https://bob:p@ssw0rd@api.example.com/v1"');
+    expectNoFragment(odd, "p@ssw0rd");
+    expect(odd).toBe('url="https://api.example.com"');
+  });
+
+  it("leaves a URL with an @ only in its query to the email check", () => {
+    expect(redact("GET https://api.example.com/v1/users?email=rohit@example.com failed")).toBe(
+      "GET https://api.example.com/v1/users?email=[email] failed",
+    );
   });
 
   it("removes long token-like runs but keeps identifiers, paths and messages readable", () => {
@@ -192,6 +203,26 @@ describe("redact secrets", () => {
       expect(performance.now() - started).toBeLessThan(1000);
       expect(out.length).toBeLessThanOrEqual(4096 + 20);
     }
+  });
+
+  // Code review: inputs under the cap reach every pattern and scan.
+  it("finishes quickly on hostile input under the cap", () => {
+    for (const text of [
+      "a@".repeat(2000),
+      "1.".repeat(2000),
+      "a.".repeat(2000),
+      "token\\".repeat(500),
+      "[".repeat(4000),
+      "password=" + "\\".repeat(4000),
+      "password: " + "[".repeat(4000),
+      "1 ".repeat(2000),
+    ]) {
+      const started = performance.now();
+      redact(text);
+      expect(performance.now() - started).toBeLessThan(1000);
+    }
+    expect(redact("password=" + "\\".repeat(4000))).toBe("password=[secret]");
+    expect(redact("password: " + "[".repeat(4000))).toBe("password: [secret]");
   });
 });
 
