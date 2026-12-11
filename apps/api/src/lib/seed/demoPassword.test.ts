@@ -21,7 +21,7 @@ describe("seedDemoPassword (QM-175)", () => {
     expect(seedDemoPassword({ SEED_DEMO_PASSWORD: PUBLIC_DEMO_PASSWORD, DATABASE_URL: LOCAL })).toBe(
       PUBLIC_DEMO_PASSWORD,
     );
-    for (const url of [REMOTE, undefined, "not a url"]) {
+    for (const url of [REMOTE, undefined, "not a url", `${LOCAL}&host=db.example.com`]) {
       expect(() => seedDemoPassword({ SEED_DEMO_PASSWORD: PUBLIC_DEMO_PASSWORD, DATABASE_URL: url })).toThrow(
         /public demo password/,
       );
@@ -46,6 +46,13 @@ describe("isLocalDatabase (QM-175)", () => {
     ["postgresql://u:p@localhost.example.com/qm", false],
     ["postgresql://u:p@postgres.example.com/qm", false],
     ["postgresql://localhost:p@db.example.com/qm", false],
+    ["postgresql://u:p@localhost:5432/qm?sslmode=disable&schema=public", true],
+    // QM-175 F1: pg-connection-string lets these query options replace the URL's host.
+    ["postgresql://u:p@localhost/qm?host=db.example.com", false],
+    ["postgresql://u:p@localhost/qm?schema=public&host=ep-prod.neon.tech", false],
+    ["postgresql://u:p@localhost/qm?hostaddr=203.0.113.7", false],
+    ["postgresql://u:p@postgres/qm?HOST=db.example.com", false],
+    ["postgresql://u:p@localhost/qm?options=-c%20search_path%3Dother", false],
     [undefined, false],
     ["", false],
     ["not a url", false],

@@ -255,7 +255,8 @@ jobs:
               *) echo "::error::${NAME} is missing or not a Render deploy hook URL."; exit 1 ;;
             esac
           done
-          # Public repo: never seed production with the default demo password.
+          # Public repo: never seed production with a missing password; the seed also refuses the
+          # public one (QM-175).
           if [ "${SEED}" = "true" ] && [ -z "${SEED_DEMO_PASSWORD}" ]; then
             echo "::error::SEED_DEMO_PASSWORD secret is required to seed production."
             exit 1
