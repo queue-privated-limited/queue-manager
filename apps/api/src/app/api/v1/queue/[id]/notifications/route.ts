@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/auth/rbac";
 import { apiError } from "@/lib/http";
+import { toNotificationErrorCode } from "@/lib/notifications/errorCodes";
 import { getPrisma } from "@/lib/prisma";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 
@@ -78,7 +79,8 @@ export async function GET(request: Request, context: RouteContext) {
         kind: l.kind,
         status: l.status,
         providerMessageId: l.providerMessageId,
-        errorMessage: l.errorMessage,
+        // QM-151: only a fixed code, also for older rows that may hold an error's raw text.
+        errorMessage: l.errorMessage === null ? null : toNotificationErrorCode(l.errorMessage),
         createdAt: l.createdAt.toISOString(),
       })),
     },
