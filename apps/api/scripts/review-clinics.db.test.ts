@@ -210,6 +210,11 @@ describe.skipIf(!url)("review-clinics script (QM-81)", () => {
   it("shows today's active tickets before a suspension", async () => {
     expect(await script(["suspend", id("approved"), "--reason=POLICY_VIOLATION"]).done).toBe(0);
     expect(lines.join("\n")).toContain("Active tickets today: 2");
+    // QM-136: holders aren't cut off (ADR-007); only new visitors lose the clinic.
+    expect(lines.join("\n")).not.toMatch(/stop seeing/);
+    expect(lines.join("\n")).toContain(
+      "New visitors can't find or join it. People holding these tickets keep them, their place in line and the location's name, and are still served, but get no live updates or turn alerts. Staff keep working.",
+    );
     expect(await script(["suspend", id("approved"), "--reason=POLICY_VIOLATION", "--apply"], `${run} Approved Clinic`).done).toBe(0);
     expect(await status("approved")).toBe("SUSPENDED");
     expect((await audit("approved")).map((r) => r.action)).toEqual(["ORG_SUSPENDED"]);
