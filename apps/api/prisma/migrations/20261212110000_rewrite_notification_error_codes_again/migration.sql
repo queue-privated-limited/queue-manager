@@ -4,7 +4,8 @@
 -- raw text in "NotificationLog"."errorMessage". The API maps those rows on read
 -- (toNotificationErrorCode in apps/api/src/lib/notifications/errorCodes.ts); this rewrites them at
 -- rest the same way. It must ship in a release after the one carrying QM-151 and QM-159, so the API
--- serving when it runs already writes codes:
+-- serving when it runs already writes codes (in the same release it would run right after QM-159's,
+-- before the deploy, and change nothing):
 -- - TWILIO_HTTP_4xx and PUSH_HTTP_4xx become PROVIDER_REJECTED;
 -- - any other TWILIO_HTTP_<3 digits> or PUSH_HTTP_<3 digits> becomes PROVIDER_UNAVAILABLE;
 -- - anything else that isn't NULL or a fixed code becomes SEND_FAILED.
