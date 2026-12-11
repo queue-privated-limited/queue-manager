@@ -83,7 +83,7 @@ Variables (not secrets) stay where they are: `DEV_DATABASE_SHA256` is a reposito
    gh secret set DATABASE_URL --env production-release                 # the production Neon pooled string
    gh secret set RENDER_DEPLOY_HOOK_URL --env production-release       # queue-manager-api → Settings → Deploy Hook
    gh secret set RENDER_WEB_DEPLOY_HOOK_URL --env production-release   # queue-manager-web → Settings → Deploy Hook
-   gh secret set SEED_DEMO_PASSWORD --env production-release           # only needed to seed production; never DemoPass123!
+   gh secret set SEED_DEMO_PASSWORD --env production-release           # only needed to seed production; never DemoPass123! (the seed refuses it, QM-175)
    gh secret set DEV_DATABASE_URL --env dev
    gh secret set DEV_SEED_DEMO_PASSWORD --env dev
    gh secret set RENDER_DEV_DEPLOY_HOOK_URL --env dev
@@ -210,7 +210,7 @@ If a build, health check or readiness check fails, that step turns the run red w
 2. Mark it rolled back, with `DATABASE_URL` set explicitly to the same database: `DATABASE_URL=<that database> npx prisma migrate resolve --rolled-back <migration folder name>` (in `apps/api`).
 3. Re-run the failed job (dev: the merge's run; production: the tag's run, from **Re-run failed jobs**). Its `migrate deploy` applies the migration again.
 
-**Releasing.** Test the sprint's work on dev (web at `app.dev.shubham-yadav.in`, phone with the EAS `dev` APK). Merge the release-prep PR (version bump and changelog), then push the tag: `git tag -a vX.Y.Z -m "Release vX.Y.Z: <summary>" <commit on main> && git push origin vX.Y.Z`. The tag also starts the Release workflow, which publishes the Docker image and the GitHub release.
+**Releasing.** Test the sprint's work on dev (web at `app.dev.shubham-yadav.in`, phone with the EAS `dev` APK). Merge the release-prep PR (version bump, and the changelog collected with `node scripts/collect-changes.mjs vX.Y.Z <YYYY-MM-DD>`; title `chore(QM-<id>): prepare release vX.Y.Z ...`). Check that `changes/` on the commit to tag holds only `README.md`: a fragment merged after the script ran isn't collected and would ship unlisted, so collect it in a follow-up release PR first. Then push the tag: `git tag -a vX.Y.Z -m "Release vX.Y.Z: <summary>" <commit on main> && git push origin vX.Y.Z`. The tag also starts the Release workflow, which publishes the Docker image and the GitHub release.
 
 **Urgent fixes.** Merge the fix to `main`, confirm it on dev, and push a patch tag (`vX.Y.(Z+1)`). That releases everything on `main` up to the tag, so keep `main` releasable; if it isn't, revert the unfinished work first.
 
@@ -302,7 +302,7 @@ Dev is seeded on every run with `db:seed:dev` (it needs the `DEV_SEED_DEMO_PASSW
 DATABASE_URL="postgresql://..." npm run db:deploy --workspace=@qm/api
 DATABASE_URL="postgresql://..." SEED_DEMO_PASSWORD="<random-strong-password>" npm run db:seed --workspace=@qm/api
 ```
-> The repo is public, so never seed production with the default `SEED_DEMO_PASSWORD` (`DemoPass123!`): it would expose working demo `OPERATOR` / `SERVICE_PROVIDER` logins.
+> The repo is public, so never seed production with the public demo password (`DemoPass123!`, in `.env.example` and `docker-compose.yml`): it would expose working demo `OPERATOR` / `SERVICE_PROVIDER` logins. Since QM-175 both seeds (`db:seed`, `db:seed:dev`) fail closed before touching the database: with `SEED_DEMO_PASSWORD` unset or empty they stop with "Refusing to seed: SEED_DEMO_PASSWORD is not set" (there is no default), and they accept the public password only for a local database (host `localhost`, `127.0.0.1`, `[::1]` or the Compose service `postgres`, with no query options but `schema` and `sslmode`, since `?host=` or `?hostaddr=` would replace the host). Accepted residual risk: "local" is judged from the URL without resolving it, so a tunnel or proxy listening on localhost that forwards to a remote database, or a `postgres` name that resolves elsewhere, counts as local; never point one at production and seed with the public password. The workflow's dev and production seed steps also check their secret themselves, because **Re-run failed jobs** on `production-migrate` skips `production-preflight`'s check.
 
 ## 3b. Over-the-air updates for Android (`QM-71`)
 

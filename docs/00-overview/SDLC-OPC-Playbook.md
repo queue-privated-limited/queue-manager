@@ -24,7 +24,7 @@ Use **Trunk-Based Development (TBD)** with short-lived feature branches:
 ## 2. Sprint Cadence (1–2 Week Sprints)
 
 - **Sprint Length**: 1–2 weeks, around a single Sprint Goal.
-- **WIP Limit**: Max **4 issues in active implementation** (`In Progress`) at any time, each on its own branch and git worktree; issues that are only waiting go to `On Hold` and don't count.
+- **WIP Limit**: Keep **4 issues in active implementation** (`In Progress`), never more, until the sprint has no startable work, each on its own branch and git worktree, taken only from the active sprint, never the backlog. Issues that are only waiting go to `On Hold` and don't count. An issue that can't merge yet (it must ship in a later release) is still built now; its PR waits and the issue goes to `On Hold`. Merge each other PR as soon as it is approved and green, one at a time.
 - **Jira Lifecycle**: `To Do` → **`In Progress` before any branch, code or agent work starts** → (`On Hold` while only waiting, with a comment saying what for, then back to `In Progress`) → `Done` only after merge and verification (see DoD). Defects found during the sprint become their own Bugs under `QM-59` in the active sprint, before their fix starts.
 - **Weekly Ritual (30 mins)**:
   1. Review `QM` Sprint Board (`To Do` → `In Progress` → `Done`, with `On Hold` for waiting issues).
@@ -51,7 +51,7 @@ Before moving a Jira Story to **Done**:
 - [ ] Independent code review completed (`sdlc-code-reviewer`).
 - [ ] Relevant `docs/` updated (API/Schema/PRD) if behavior changed.
 - [ ] Verified on dev after the merge (web via Playwright, Android on a real phone where the change touches the app), with an evidence comment and screenshots attached to the Jira issue; then the issue transitioned to `Done`.
-- [ ] CHANGELOG `[Unreleased]` entry added, and the issue's fix version set to the upcoming release.
+- [ ] Changelog entry added as `changes/QM-<id>.md` (not in `CHANGELOG.md`), and the issue's fix version set to the upcoming release.
 
 ---
 
@@ -65,4 +65,4 @@ Before moving a Jira Story to **Done**:
    - Smoke test of core flows (`register-flow`, `login-flow`, `user`, `operator`, `service-provider`).
    - Git tag created on the owner's "tag": `git tag -a vX.Y.Z -m "Release vX.Y.Z: <summary>"`. The tag run migrates and deploys production after the owner approves the `production` environment (`docs/03-devops/Production-Deployment.md` §3).
    - Jira version `vX.Y.Z` marked released.
-3. **Changelog**: `CHANGELOG.md` (Keep a Changelog), written by hand in each PR under `[Unreleased]` and moved under the version at release.
+3. **Changelog**: `CHANGELOG.md` (Keep a Changelog). Each PR adds its entry as a fragment, `changes/QM-<id>.md` (a section line, a blank line, the entry; `changes/README.md`), so parallel PRs don't conflict (QM-177). The release PR, titled `chore(QM-<id>): prepare release vX.Y.Z ...`, runs `node scripts/collect-changes.mjs vX.Y.Z <YYYY-MM-DD>`, which moves `[Unreleased]` and every fragment under the new version and deletes the fragments. The PR Hygiene `changelog` job fails any other PR that changes `CHANGELOG.md`.

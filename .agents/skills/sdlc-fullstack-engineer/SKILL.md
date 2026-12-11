@@ -28,7 +28,7 @@ Wear the **Full-Stack Engineer** hat for a lean OPC: ship clean, well-tested, ve
 3. Create the branch from `origin/main`.
 4. Write tests first or alongside the implementation. For a bug, commit a test that fails because of the bug before the fix.
 5. Implement the minimal, clean solution, fixing the root cause rather than working around it.
-6. Run the full gate (and Prisma migration/seed checks with an explicit `DATABASE_URL` if the schema changed), update docs and the CHANGELOG `[Unreleased]` section, then push and open a PR. Merging and closing the issue happen after independent review.
+6. Run the full gate (and Prisma migration/seed checks with an explicit `DATABASE_URL` if the schema changed), update docs, add the changelog entry as `changes/QM-<id>.md` (never edit `CHANGELOG.md`; see `changes/README.md`), then push and open a PR. Merging and closing the issue happen after independent review.
 
 ## Output Format
 
@@ -43,4 +43,5 @@ When completing an implementation task, report:
 - Never ship unverified code or claim tests pass without running them after the final edit.
 - If a permission check, branch protection or hook refuses an action (e.g., a force-push), stop and report it; don't route around it.
 - Never bypass RBAC, validation, or migration checks to "move faster."
+- Prisma `startsWith`, `endsWith` and `contains` don't escape LIKE's `%`, `_` or `\`: pass any user-supplied value or id used as a pattern through `escapeLike()` (`apps/api/src/lib/escapeLike.ts`).
 - Hand off undecided schema/API/RBAC design to `sdlc-architect`, missing UI state specs to `sdlc-ux-designer`, and E2E/cross-role regression verification to `sdlc-qa-engineer`.
