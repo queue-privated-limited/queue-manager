@@ -89,12 +89,44 @@ describe("redact on secret-like text", () => {
     expect(redact("Authorization: Basic dXNlcjpwYXNzd29yZA==")).toBe("Authorization: Basic [secret]");
   });
 
-  it("cuts very long text, so a huge error can't stall the process", () => {
-    const started = performance.now();
-    const out = redact("a-".repeat(50_000));
-    expect(performance.now() - started).toBeLessThan(500);
-    expect(out.endsWith("…[truncated]")).toBe(true);
-    expect(out.length).toBe(4096 + "…[truncated]".length);
+  it("removes the whole credential after an Authorization scheme, short or quoted", () => {
+    for (const [input, secret] of [
+      ["Authorization: Bearer x1", "x1"],
+      ["Authorization: Bearer abc", "abc"],
+      ['{"Authorization":"Bearer Zq9Xv7Wp3Lm8"}', "Zq9Xv7Wp3Lm8"],
+      ["auth=Bearer Zq9Xv7Wp3Lm8, retry", "Zq9Xv7Wp3Lm8"],
+      ["Token Zq9X", "Zq9X"],
+      ["Basic 'dXNlcjpwYXNz'", "dXNlcjpwYXNz"],
+      ["Basic dXNlcjpwYXNz;", "dXNlcjpwYXNz"],
+    ]) {
+      expect(redact(input!)).not.toContain(secret);
+    }
+  });
+
+  it("cuts after redacting, so a secret at the cut leaves no part behind", () => {
+    const secret = "Zq9Xv7Wp3Lm8Rt5Yu2Io4Pa6Sd1Fg0Hj3Kl";
+    for (let shift = -40; shift <= 0; shift += 4) {
+      const pad = "x ".repeat(2048 + shift / 2);
+      for (const tail of [`api_key=${secret} more`, `Bearer ${secret} more`, `${secret} more`]) {
+        const out = redact(pad + tail);
+        expect(out.length).toBeLessThanOrEqual(4096 + "…[truncated]".length);
+        expect(out).not.toContain(secret.slice(0, 4));
+      }
+    }
+  });
+
+  it("stays fast and leaks nothing on very long input", () => {
+    const secret = "Zq9Xv7Wp3Lm8Rt5Yu2Io4Pa6Sd1Fg0Hj3Kl";
+    for (const filler of ["a-", "a.", "1 (", "x@", "token"]) {
+      const started = performance.now();
+      const out = redact(filler.repeat(50_000) + ` Bearer ${secret}`);
+      expect(performance.now() - started).toBeLessThan(500);
+      expect(out.endsWith("…[truncated]")).toBe(true);
+      expect(out).not.toContain(secret.slice(0, 4));
+    }
+    // A secret straddling the input cap is dropped with the partial word at the cut.
+    const straddling = redact("b ".repeat(32_766) + `Bearer ${secret}`);
+    expect(straddling).not.toContain(secret.slice(0, 4));
   });
 
   it("removes long token-like runs but keeps ordinary identifiers", () => {
