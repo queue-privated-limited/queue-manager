@@ -382,7 +382,10 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         setIntakeError(
           await deskRefusalMessage(
             res.status,
-            { code: body?.error?.code ?? null, message: body?.error?.message ?? "Could not add walk-in patient." },
+            {
+              code: typeof body?.error?.code === "string" ? body.error.code : null,
+              message: body?.error?.message ?? "Could not add walk-in patient.",
+            },
             handleAccessLost,
           ),
         );
