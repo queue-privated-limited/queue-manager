@@ -52,6 +52,7 @@ Before moving a Jira Story to **Done**:
 - [ ] Relevant `docs/` updated (API/Schema/PRD) if behavior changed.
 - [ ] Verified on dev after the merge (web via Playwright, Android on a real phone where the change touches the app), with an evidence comment and screenshots attached to the Jira issue; then the issue transitioned to `Done`.
 - [ ] Changelog entry added as `changes/QM-<id>.md` (not in `CHANGELOG.md`), and the issue's fix version set to the upcoming release.
+- [ ] For a Bug: its **Root cause analysis** field (`customfield_10044`) filled with the cause, why it wasn't caught earlier, and the change that stops it recurring. Jira refuses Done on a Bug without it (AGENTS.md §3.3).
 
 ---
 
