@@ -57,7 +57,7 @@ Refs: [ADR-002](../02-architecture/ADR-002-Web-Client-Expo-Web.md), [Web UX Spec
 
 ### Sprints 7–11 *(Done)*
 
-Jira holds each sprint's full ticket list; the [CHANGELOG](../../CHANGELOG.md) describes every change.
+Jira holds each sprint's full ticket list; the [CHANGELOG](../../CHANGELOG.md) describes every released change, and [`changes/`](../../changes/README.md) every change merged since the last release.
 
 - **Sprint 7 (`v0.4.0`)**: release v0.4.0, prepare the Google Play listing (everything not needing the Play account), clear the last expo-doctor warning.
 - **Sprint 8 (`v0.5.0`)**: unblock the Play launch: account deletion (`QM-50`), real alert consent (`QM-57`), working password-reset email (`QM-56`).
