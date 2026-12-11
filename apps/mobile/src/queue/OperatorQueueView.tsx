@@ -14,6 +14,7 @@ import { type Gender, type QueueEntryDto, type ServiceLocationDto } from "@qm/sh
 import { useAuth } from "../auth/AuthContext";
 import { loadClinicProfile } from "../clinic/clinicProfile";
 import { walkInAlertsNote, type ReviewStatus } from "../clinic/reviewBanner";
+import { readApiError, readApiErrorMessage } from "../ui/apiError";
 import { Button, Numeral, StatusPill, TextField, useRevealInScreen } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { statusPill } from "../ui/statusPill";
@@ -22,6 +23,7 @@ import {
   accessLostBannerVisible,
   accessLostMessage,
   accessLostOutcome,
+  deskRefusalMessage,
   nextSelectedLocationId,
   type AccessLostBanner,
 } from "./accessLost";
@@ -54,19 +56,6 @@ type MissedEntry = { id: string; tokenNumber: number; patientName: string; entry
 type DeskTarget = "WAITING" | "IN_PROGRESS" | "COMPLETED" | "NO_SHOW" | "CANCELLED";
 
 const GENDERS: Gender[] = ["MALE", "FEMALE", "OTHER"];
-
-async function readApiError(res: Response, fallback: string): Promise<{ code: string | null; message: string }> {
-  try {
-    const body = (await res.json()) as { error?: { code?: string; message?: string } };
-    return { code: body?.error?.code ?? null, message: body?.error?.message || fallback };
-  } catch {
-    return { code: null, message: fallback };
-  }
-}
-
-async function readApiErrorMessage(res: Response, fallback: string): Promise<string> {
-  return (await readApiError(res, fallback)).message;
-}
 
 /** Staff desk (QM-54): Now serving board, live queue rows, walk-in intake (two columns ≥900px). */
 export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => void }) {
@@ -390,7 +379,16 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           setDuplicatePhone({ tokenNumber: body.error.details.tokenNumber });
           return;
         }
-        setIntakeError(body?.error?.message ?? "Could not add walk-in patient.");
+        setIntakeError(
+          await deskRefusalMessage(
+            res.status,
+            {
+              code: typeof body?.error?.code === "string" ? body.error.code : null,
+              message: body?.error?.message ?? "Could not add walk-in patient.",
+            },
+            handleAccessLost,
+          ),
+        );
         return;
       }
       const { entry } = (await res.json()) as { entry: QueueEntryDto };
@@ -426,7 +424,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         body: JSON.stringify({ locationId: selectedLocationId }),
       });
       if (!res.ok) {
-        setError(await readApiErrorMessage(res, "Could not call next token."));
+        setError(await deskRefusalMessage(res.status, await readApiError(res, "Could not call next token."), handleAccessLost));
         return;
       }
       await loadLiveQueue(selectedLocationId);
@@ -497,7 +495,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         setError(
           err.code === "STATUS_CHANGED"
             ? `Token ${entry.tokenNumber} changed at another desk${options.isUndo ? "; nothing was undone" : ""}. The queue has been refreshed.`
-            : err.message,
+            : await deskRefusalMessage(res.status, err, handleAccessLost),
         );
         if (err.code === "STATUS_CHANGED" || err.code === "BRING_BACK_WINDOW_PASSED") {
           await loadLiveQueue(selectedLocationId);
@@ -1071,6 +1069,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           location={selectedLocation}
           waitingCount={waitingCount}
           reviewStatus={reviewStatus}
+          onAccessLost={handleAccessLost}
           onChanged={(updated) => {
             setLocations((list) => list.map((l) => (l.id === updated.id ? updated : l)));
             void refreshSelectedQueue();
