@@ -518,7 +518,12 @@ async function decide(
   printLocations(locations, database, io);
   io.out(`Change: ${from} -> ${transition.to}${args.reasonCode ? `, reason ${args.reasonCode}` : ""}${args.note ? ", with a note to the owner" : ""}`);
   if (args.command === "suspend") {
-    io.out(`Active tickets today: ${await activeTicketsToday(db, org.id)} (their holders stop seeing the clinic; staff keep working).`);
+    // QM-136: what ADR-007 hides is the clinic's listing, GET /locations/:id, the visitor join, the
+    // visitor stream and the alert dispatchers. A holder's own ticket stays readable and served.
+    io.out(`Active tickets today: ${await activeTicketsToday(db, org.id)}`);
+    io.out(
+      "New visitors can't find or join it. People holding these tickets keep them, their place in line and the location's name, and are still served, but get no live updates or turn alerts. Staff keep working.",
+    );
   }
   if (!args.apply) {
     io.out("Dry run: nothing changed. Add --apply to make the change.");
