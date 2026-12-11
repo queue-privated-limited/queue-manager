@@ -30,7 +30,8 @@ The **Agentic Development Lifecycle (ADLC)** operationalizes our OPC SDLC so a s
    │                         superpowers: requesting-/receiving-code-review, finishing-a-development-branch (PR only)
    ▼
 [5. QA on dev]           ──▶ [ sdlc-qa-engineer ]     (merge deploys to dev: web via Playwright,
-   │                                                   Android on a real phone via adb; evidence)
+   │                                                   Android on a real phone via mobile-mcp,
+   │                                                   Maestro and adb; evidence)
    │                         Defects found -> new Bug under QM-59 (In Progress before its fix)
    ▼
 [6. Sync & Close]        ──▶ Evidence comment + screenshots on QM-XX, then -> Done; docs/ synced
@@ -80,3 +81,9 @@ Before an AI agent starts work on `Queue-Manager`, ensure the local environment 
    - `gh auth status` authenticated for `queue-privated-limited/queue-manager`.
    - `twg` CLI (`twg login`, `twg upkeep enable`, `twg skills install`) and/or the `atlassian` MCP (`npx -y mcp-remote https://mcp.atlassian.com/v2/mcp`), signed in to `babe8901-jira.atlassian.net`, for Jira and Confluence.
    - `adb` with the test Android phone connected, for device checks; `npx eas-cli@28.2.0` logged in for builds and updates.
+   - Phone tools (`QM-147`; which one fits which job: `sdlc-qa-engineer`). Maestro needs Java 17+: `brew install mobile-dev-inc/tap/maestro`. Then add both MCP servers to Claude Code at local scope (not committed), telemetry off:
+     ```bash
+     claude mcp add mobile-mcp -s local -e MOBILEMCP_DISABLE_TELEMETRY=1 -- npx -y @mobilenext/mobile-mcp@latest
+     claude mcp add maestro -s local -e MAESTRO_CLI_NO_ANALYTICS=1 -- maestro mcp
+     ```
+     Also export `MAESTRO_CLI_NO_ANALYTICS=1` in the shell profile for `maestro` CLI runs. Tools without these MCP servers use the `maestro` CLI and `adb` from the shell.

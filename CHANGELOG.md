@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- **Phone testing tools for QA (`QM-147`)**: the QA skill now says which tool fits which phone check: mobile-mcp for live, exploratory checks on a ticket (accessibility tree, taps, screenshots), Maestro for repeatable flows (`maestro test`, `.maestro/` YAML, the base for `QM-145`), and `adb` only for device settings (read and restored), `logcat` and what neither covers. The `QM-143` password rule now names both tools: no element list, hierarchy dump or screenshot while a password field holds text, and Maestro types it with `inputText: ${PASSWORD}` from `maestro test -e`, never written into a flow. One-time setup with telemetry off: ADLC-Workflow.md section 4. Docs only.
+
 ## [0.10.0] - 2026-12-11
 
 ### Added
