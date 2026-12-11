@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import type { ServiceLocationDto } from "@qm/shared";
 import { useAuth } from "../auth/AuthContext";
-import { closeDayMessage, queueDayStatus, type QueueDayState } from "../clinic/clinicForms";
+import { closeDayMessage, queueDayStatus, reopenedMessage, type QueueDayState } from "../clinic/clinicForms";
+import type { ReviewStatus } from "../clinic/reviewBanner";
 import { readApiErrorMessage } from "../ui/apiError";
 import { Button } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
@@ -16,11 +17,14 @@ import { useAnnouncer } from "../ui/useAnnouncer";
 export function QueueDayControls({
   location,
   waitingCount,
+  reviewStatus,
   onChanged,
 }: {
   location: ServiceLocationDto;
   /** People still waiting, when the caller knows (the desk does): shown before closing. */
   waitingCount?: number;
+  /** The clinic's review status, when the caller knows (the Clinic tab does): QM-135. */
+  reviewStatus?: ReviewStatus;
   onChanged: (location: ServiceLocationDto) => void;
 }) {
   const { user, authFetch } = useAuth();
@@ -39,7 +43,7 @@ export function QueueDayControls({
     setResult(null);
   }, [location.id]);
 
-  const status = queueDayStatus(location);
+  const status = queueDayStatus(location, reviewStatus);
 
   async function send(action: "close-day" | "reopen") {
     if (inFlight.current) return;
@@ -63,7 +67,7 @@ export function QueueDayControls({
         return;
       }
       const data = (await res.json()) as { location: ServiceLocationDto; expired?: number };
-      const message = action === "close-day" ? closeDayMessage(data.expired ?? 0) : "Reopened. Visitors can join again.";
+      const message = action === "close-day" ? closeDayMessage(data.expired ?? 0) : reopenedMessage(reviewStatus);
       setConfirming(false);
       setResult({ state: queueDayStatus(data.location).state, text: message });
       announce(message);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clinicReviewBanner, locationAddedNotice } from "./reviewBanner";
+import { clinicReviewBanner, firstLocationLead, locationAddedNotice } from "./reviewBanner";
 
 // QM-81: the Clinic tab says when visitors can't see the clinic, and why.
 describe("clinicReviewBanner", () => {
@@ -44,5 +44,35 @@ describe("locationAddedNotice", () => {
     expect(locationAddedNotice("Main", "APPROVED")).toBe("Main added. It is open, so visitors can join its queue.");
     expect(locationAddedNotice("Main", undefined)).toBe("Main added. It is open, so visitors can join its queue.");
     expect(locationAddedNotice("Main", "PENDING")).toBe("Main added. Visitors can join its queue once your clinic is approved.");
+  });
+
+  it("says visitors can't see a rejected or suspended clinic (QM-135)", () => {
+    for (const status of ["REJECTED", "SUSPENDED"] as const) {
+      expect(locationAddedNotice("Main", status)).toBe("Main added. Visitors can't see your clinic, so they can't join its queue.");
+    }
+  });
+});
+
+// QM-135: the first-location panel follows the review status, like the banner above it.
+describe("firstLocationLead", () => {
+  const start = "A location is where people queue, such as a clinic or a counter.";
+
+  it("keeps today's wording for an approved clinic or an API that doesn't report review status", () => {
+    for (const status of ["APPROVED", null, undefined] as const) {
+      expect(firstLocationLead(status)).toBe(
+        `${start} Once it is added, visitors can join its queue and you can run it from the Queue tab.`,
+      );
+    }
+  });
+
+  it("says visitors can join only once the clinic is approved, or can't see it at all", () => {
+    expect(firstLocationLead("PENDING")).toBe(
+      `${start} Once it is added, you can run it from the Queue tab. Visitors can join its queue once your clinic is approved.`,
+    );
+    for (const status of ["REJECTED", "SUSPENDED"] as const) {
+      expect(firstLocationLead(status)).toBe(
+        `${start} Once it is added, you can run it from the Queue tab. Visitors can't see your clinic, so they can't join its queue.`,
+      );
+    }
   });
 });

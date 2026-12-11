@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildLocationRequest, closeDayMessage, queueDayStatus, type LocationForm } from "./clinicForms";
+import { buildLocationRequest, closeDayMessage, queueDayStatus, reopenedMessage, type LocationForm } from "./clinicForms";
 
 const form = (over: Partial<LocationForm> = {}): LocationForm => ({
   name: " Andheri West OPD ",
@@ -80,6 +80,36 @@ describe("queueDayStatus", () => {
       state: "notAccepting",
       text: "Not accepting new patients.",
     });
+  });
+
+  // QM-135: an open queue in a clinic visitors can't see must not say visitors can join it.
+  it("says visitors can join only once the clinic is approved", () => {
+    const open = { isQueueOpen: true, closedForToday: false };
+    for (const status of ["APPROVED", null, undefined] as const) {
+      expect(queueDayStatus(open, status).text).toBe("Open. Visitors can join the queue.");
+    }
+    expect(queueDayStatus(open, "PENDING")).toEqual({
+      state: "open",
+      text: "Open. Visitors can join once your clinic is approved.",
+    });
+    for (const status of ["REJECTED", "SUSPENDED"] as const) {
+      expect(queueDayStatus(open, status)).toEqual({
+        state: "open",
+        text: "Open, but visitors can't see your clinic, so they can't join.",
+      });
+    }
+  });
+});
+
+describe("reopenedMessage", () => {
+  it("says visitors can join again only when they can see the clinic (QM-135)", () => {
+    for (const status of ["APPROVED", null, undefined] as const) {
+      expect(reopenedMessage(status)).toBe("Reopened. Visitors can join again.");
+    }
+    expect(reopenedMessage("PENDING")).toBe("Reopened. Visitors can join once your clinic is approved.");
+    for (const status of ["REJECTED", "SUSPENDED"] as const) {
+      expect(reopenedMessage(status)).toBe("Reopened, but visitors can't see your clinic, so they can't join.");
+    }
   });
 });
 
