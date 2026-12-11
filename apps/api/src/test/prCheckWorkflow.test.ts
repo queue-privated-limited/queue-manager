@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -13,20 +15,27 @@ import { describe, expect, it } from "vitest";
 const WORKFLOW = readFileSync(fileURLToPath(new URL("../../../../.github/workflows/pr-check.yml", import.meta.url)), "utf8");
 const lines = WORKFLOW.split("\n");
 
-/** The lines of the title step's `run: |` block, dedented. */
-function runScript(): string {
+const TITLE_STEP = "Enforce Conventional Commit + Jira Key (QM-XX) in PR Title";
+const CHANGELOG_STEP = "Changes go in changes/QM-<id>.md; only a release PR edits CHANGELOG.md";
+
+/** The lines of the named step's `run: |` block, dedented. */
+function runScript(step = TITLE_STEP): string {
   const out: string[] = [];
   let indent = -1;
+  let inStep = false;
   for (const line of lines) {
+    const name = /^\s*- name: (.*)$/.exec(line);
+    if (name) inStep = name[1] === step;
     const start = /^(\s*)(?:- )?run: \|\s*$/.exec(line);
     if (start) {
-      indent = start[1]!.length;
+      if (inStep) indent = start[1]!.length;
       continue;
     }
     if (indent >= 0 && line.trim() !== "" && line.search(/\S/) <= indent) indent = -1;
     if (indent >= 0) out.push(line);
   }
   const body = out.filter((line) => line.trim() !== "");
+  if (body.length === 0) throw new Error(`no run script for step "${step}"`);
   const margin = Math.min(...body.map((line) => line.search(/\S/)));
   return out.map((line) => line.slice(margin)).join("\n");
 }
@@ -52,6 +61,10 @@ describe("PR title workflow (QM-164)", () => {
     expect(expressions).toEqual([
       "          PR_TITLE: ${{ github.event.pull_request.title }}",
       "          PR_AUTHOR: ${{ github.event.pull_request.user.login }}",
+      "          GH_TOKEN: ${{ github.token }}",
+      "          REPO: ${{ github.repository }}",
+      "          PR_NUMBER: ${{ github.event.pull_request.number }}",
+      "          PR_TITLE: ${{ github.event.pull_request.title }}",
     ]);
   });
 
@@ -64,5 +77,81 @@ describe("PR title workflow (QM-164)", () => {
     expect(check("dependabot[bot]", "Bump vitest from 3.2.3 to 3.2.4")).toBe(1);
     expect(check("octocat", "fix(QM-164): exempt Dependabot PR titles by author")).toBe(0);
     expect(check("octocat", "fix: no key")).toBe(1);
+  });
+});
+
+/**
+ * QM-177: a PR records its change in `changes/QM-<id>.md`; only the release PR, titled
+ * `chore(QM-<id>): prepare release vX.Y.Z ...`, edits CHANGELOG.md (by running
+ * scripts/collect-changes.mjs). The check lists the PR's files with `gh api`; here a fake `gh` on
+ * PATH records its arguments and answers with the given files, or fails when told to.
+ */
+describe("CHANGELOG.md check (QM-177)", () => {
+  function changelogCheck(title: string, files: string[], ghFails = false) {
+    const bin = mkdtempSync(join(tmpdir(), "qm-fake-gh-"));
+    try {
+      const gh = join(bin, "gh");
+      writeFileSync(
+        gh,
+        [
+          "#!/bin/bash",
+          'echo "$@" > "$(dirname "$0")/args"',
+          'if [[ -n "$FAKE_GH_FAIL" ]]; then exit 1; fi',
+          'printf "%s" "$FAKE_FILES"',
+        ].join("\n"),
+      );
+      chmodSync(gh, 0o755);
+      // GitHub runs `run:` scripts with `bash -e {0}`; `-o pipefail` too when `shell: bash` is set.
+      const result = spawnSync("bash", ["-e", "-c", runScript(CHANGELOG_STEP)], {
+        env: {
+          NODE_ENV: "test",
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+          GH_TOKEN: "fake",
+          REPO: "owner/repo",
+          PR_NUMBER: "42",
+          PR_TITLE: title,
+          FAKE_FILES: files.join("\n"),
+          ...(ghFails ? { FAKE_GH_FAIL: "1" } : {}),
+        },
+        encoding: "utf8",
+      });
+      return { status: result.status, args: readFileSync(join(bin, "args"), "utf8") };
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  }
+
+  it("runs as its own job, reading the PR's files with the job's read-only token", () => {
+    expect(WORKFLOW).toMatch(/^ {2}changelog:$/m);
+    expect(WORKFLOW).toMatch(/^ {2}pull-requests: read$/m);
+    expect(runScript(CHANGELOG_STEP)).not.toContain("${{");
+    const { args } = changelogCheck("feat(QM-9): add x", ["apps/api/x.ts"]);
+    expect(args).toContain("repos/owner/repo/pulls/42/files");
+    expect(args).toContain("--paginate");
+    expect(args).toContain("previous_filename");
+  });
+
+  it("passes a PR that leaves CHANGELOG.md alone", () => {
+    expect(changelogCheck("feat(QM-9): add x", ["apps/api/x.ts", "changes/QM-9.md"]).status).toBe(0);
+    expect(changelogCheck("feat(QM-9): add x", ["docs/CHANGELOG.md", "CHANGELOG.md.bak"]).status).toBe(0);
+    expect(changelogCheck("feat(QM-9): add x", []).status).toBe(0);
+  });
+
+  it("fails any other PR that changes CHANGELOG.md, a Dependabot title included", () => {
+    expect(changelogCheck("feat(QM-9): add x", ["apps/api/x.ts", "CHANGELOG.md"]).status).toBe(1);
+    expect(changelogCheck("chore(deps): bump vitest from 3.2.3 to 3.2.4", ["CHANGELOG.md"]).status).toBe(1);
+    expect(changelogCheck("chore(QM-9): prepare release notes", ["CHANGELOG.md"]).status).toBe(1);
+    expect(changelogCheck("fix(QM-9): prepare release v1.2.3", ["CHANGELOG.md"]).status).toBe(1);
+    expect(changelogCheck("chore(QM-9): prepare release v1.2.3x", ["CHANGELOG.md"]).status).toBe(1);
+  });
+
+  it("lets the release PR change CHANGELOG.md", () => {
+    expect(changelogCheck("chore(QM-177): prepare release v0.11.0", ["CHANGELOG.md", "changes/QM-1.md"]).status).toBe(0);
+    expect(changelogCheck("chore(QM-177): prepare release v0.11.0 (Sprint 14)", ["CHANGELOG.md"]).status).toBe(0);
+    expect(changelogCheck("chore(QM-148): prepare v0.10.0 release (clinic review)", ["CHANGELOG.md"]).status).toBe(0);
+  });
+
+  it("fails closed when the file list can't be read", () => {
+    expect(changelogCheck("feat(QM-9): add x", [], true).status).not.toBe(0);
   });
 });

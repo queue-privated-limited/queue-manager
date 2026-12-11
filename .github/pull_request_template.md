@@ -13,4 +13,5 @@
 - [ ] Unit/integration tests added or updated (`npm test`)
 - [ ] Server-side RBAC, Zod validation, and tenant isolation verified
 - [ ] Documentation in `docs/` updated if API, schema, or product behavior changed
+- [ ] Changelog entry added as `changes/QM-<id>.md`; `CHANGELOG.md` untouched unless this is the release PR (`changes/README.md`)
 - [ ] Commit messages & PR title include `QM-<id>`
