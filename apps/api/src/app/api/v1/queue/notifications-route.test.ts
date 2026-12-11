@@ -142,7 +142,8 @@ describe("GET /api/v1/queue/[id]/notifications", () => {
       },
     ]);
     // The column isn't read at all.
-    expect(findMany.mock.calls[0][0].select).not.toHaveProperty("providerMessageId");
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(findMany.mock.calls[0]?.[0].select).not.toHaveProperty("providerMessageId");
   });
 
   // QM-151: rows written before the fix may hold a provider's or an error's raw text.
