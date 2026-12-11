@@ -1,5 +1,5 @@
 import { PrismaPg } from "@prisma/adapter-pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaClient } from "../../../generated/prisma/client";
 import { testDatabaseUrl } from "../../test/testDatabase";
 import { getLocationQueueDate } from "../queue/date";
@@ -20,6 +20,28 @@ const NOW = new Date("2026-12-07T08:00:00.000Z");
 const DAY = 24 * 60 * 60 * 1000;
 const run = `qm86${Date.now().toString(36)}`;
 const id = (name: string) => `${run}_${name}`;
+
+/**
+ * QM-179: the most database queries one test may send. They run one after another (every page is
+ * one query, two with openOnly, which first reads the zones with a recent close), so a test's time
+ * grows with their number. On a machine shared by several gates the paging test once took 5.4 s
+ * for its 72 queries and failed vitest's 5 s limit, while most of those walked the same 30 rows at
+ * sizes that showed nothing new. Holding each test to this budget keeps it well inside the limit.
+ */
+const QUERY_BUDGET = 40;
+
+/** A client that counts every query it sends, so each test can be held to QUERY_BUDGET. */
+function countingClient(connectionString: string | undefined) {
+  const counter = { queries: 0 };
+  const client = new PrismaClient({
+    adapter: new PrismaPg({ connectionString }),
+    log: [{ emit: "event", level: "query" }],
+  });
+  client.$on("query", () => {
+    counter.queries += 1;
+  });
+  return { client, counter };
+}
 
 /** Mixed case, accents, other scripts, punctuation and exact duplicates. */
 const NAMES = [
@@ -55,7 +77,8 @@ it.runIf(!url && process.env.CI)("needs TEST_DATABASE_URL in CI", () => {
 });
 
 describe.skipIf(!url)("listLocations against Postgres (QM-86)", () => {
-  let db: PrismaClient;
+  let db: ReturnType<typeof countingClient>["client"];
+  let counter: ReturnType<typeof countingClient>["counter"];
   const org = id("org");
   // The public list (QM-81: of an approved clinic).
   const base: LocationListFilters = { q: [], limit: 20, openOnly: false, organizationId: org, audience: "visitor" };
@@ -102,7 +125,7 @@ describe.skipIf(!url)("listLocations against Postgres (QM-86)", () => {
 
   beforeAll(async () => {
     expect(todayNewYork.getTime()).toBe(todayIndia.getTime() - DAY);
-    db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
+    ({ client: db, counter } = countingClient(url));
     await db.organization.create({ data: { id: org, name: "QM-86 Clinics", slug: org, reviewStatus: "APPROVED" } });
     await db.serviceLocation.createMany({
       data: [
@@ -118,6 +141,14 @@ describe.skipIf(!url)("listLocations against Postgres (QM-86)", () => {
     });
   }, 60_000);
 
+  beforeEach(() => {
+    counter.queries = 0;
+  });
+
+  afterEach(() => {
+    expect(counter.queries, "queries sent by this test").toBeLessThanOrEqual(QUERY_BUDGET);
+  });
+
   afterAll(async () => {
     await db.serviceLocation.deleteMany({ where: { id: { startsWith: run } } });
     await db.organization.deleteMany({ where: { id: { startsWith: run } } });
@@ -127,7 +158,10 @@ describe.skipIf(!url)("listLocations against Postgres (QM-86)", () => {
   it("pages at every size in exactly the database's ORDER BY name, id: no repeats, no skips", async () => {
     const expected = await databaseOrder();
     expect(expected).toHaveLength(NAMES.length + extra.length - 1); // all but the deleted row
-    for (const limit of [1, 2, 3, 5, 7, 10, 30, 100]) {
+    // QM-179: size 1 puts a page boundary between every pair of rows, ties included; 7 leaves a
+    // short last page; 30 is exactly one full page with nothing after it; 100 is more than all.
+    // Other sizes cross only boundaries size 1 already crosses, at a query per page.
+    for (const limit of [1, 7, 30, 100]) {
       const { ids, sizes } = await walk({ ...base, limit });
       expect(ids, `limit ${limit}`).toEqual(expected);
       expect(new Set(ids).size).toBe(ids.length);
@@ -141,7 +175,11 @@ describe.skipIf(!url)("listLocations against Postgres (QM-86)", () => {
     const open = all.filter((rowId) => !notOpen.has(rowId));
     expect(open).toHaveLength(all.length - 3);
     expect(open).toEqual(expect.arrayContaining(["open_ist_closed_6th", "open_ny_closed_5th", "open_old_close"].map(id)));
-    for (const limit of [1, 4, 9, 100]) {
+    // QM-179: two queries a page here, and the previous test already pages at size 1. Size 2 puts a
+    // boundary at every other row, so some pages end just before left-out rows and must still be
+    // full, and the 27 open rows leave it a one-row last page; 9 fills exactly three pages with
+    // nothing after; 100 is more than all.
+    for (const limit of [2, 9, 100]) {
       const { ids, sizes } = await walk({ ...base, openOnly: true, limit });
       expect(ids, `limit ${limit}`).toEqual(open);
       expect(sizes.slice(0, -1).every((size) => size === limit), `limit ${limit}`).toBe(true);
