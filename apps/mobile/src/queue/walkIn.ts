@@ -57,3 +57,17 @@ export function buildWalkInRequest(
 export function createWalkInKey(): string {
   return `walkin-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
+
+/**
+ * The confirmation for a walk-in whose token was issued after the operator switched location
+ * (QM-156). Its card belongs to the location it was issued at, so the newly selected location shows
+ * this note instead, and screen readers hear the same words.
+ */
+export function issuedElsewhereNote(
+  issued: { tokenNumber: number; patientName: string },
+  locationId: string,
+  locations: readonly { id: string; name: string }[],
+): string {
+  const where = locations.find((l) => l.id === locationId)?.name ?? "the previous location";
+  return `Token ${issued.tokenNumber} issued to ${issued.patientName} at ${where}.`;
+}

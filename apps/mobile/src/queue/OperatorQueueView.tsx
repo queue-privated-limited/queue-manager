@@ -44,7 +44,7 @@ import {
   UNDO_SECONDS,
   type UndoAnchor,
 } from "./deskUndo";
-import { buildWalkInRequest, createWalkInKey } from "./walkIn";
+import { buildWalkInRequest, createWalkInKey, issuedElsewhereNote } from "./walkIn";
 import { useAnnouncer } from "../ui/useAnnouncer";
 import type { LiveRefresh } from "./liveSync";
 import { chimeQuiet, createArrivalWatch, type ArrivalReadCause } from "./arrivals";
@@ -174,7 +174,13 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     setDuplicatePhone(null);
     setIntakeError(null);
   }, [patientName, phoneNumber, ageText, gender, smsConsent, selectedLocationId]);
-  useEffect(() => setIssued(null), [selectedLocationId]);
+  // QM-156: a token issued after the operator switched location, confirmed on the new one by a note
+  // naming where it was issued. It lasts until dismissed, the next submission or another switch.
+  const [issuedElsewhere, setIssuedElsewhere] = useState<string | null>(null);
+  useEffect(() => {
+    setIssued(null);
+    setIssuedElsewhere(null);
+  }, [selectedLocationId]);
 
   // QM-138: read on every location load and on pull-to-refresh, so an approval or suspension
   // shows without reopening the desk.
@@ -361,6 +367,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     if (!signedIn || !selectedLocationId) return;
     // The card is for the last patient; a new submission must not leave it looking current.
     setIssued(null);
+    setIssuedElsewhere(null);
     walkInKey.current ??= createWalkInKey();
     const request = buildWalkInRequest(
       selectedLocationId,
@@ -407,16 +414,25 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       }
       const { entry } = (await res.json()) as { entry: QueueEntryDto };
       // The patient has a token either way, so the form is cleared and the token announced. The
-      // card and the queue reload belong to the location it was issued at (QM-153).
+      // card and the queue reload belong to the location it was issued at (QM-153); after a switch,
+      // the new location shows a note naming that location instead (QM-156).
       const current = selection.isCurrent(at);
-      const issuedAt = current ? "" : ` at ${locations.find((l) => l.id === at.locationId)?.name ?? "the previous location"}`;
-      announce(`Token ${entry.tokenNumber} issued to ${request.body.patientName}${issuedAt}.`);
       setPatientName("");
       setPhoneNumber("");
       setAgeText("");
       setGender(null);
       setSmsConsent(false);
-      if (!current) return;
+      if (!current) {
+        const note = issuedElsewhereNote(
+          { tokenNumber: entry.tokenNumber, patientName: request.body.patientName },
+          at.locationId,
+          locations,
+        );
+        announce(note);
+        setIssuedElsewhere(note);
+        return;
+      }
+      announce(`Token ${entry.tokenNumber} issued to ${request.body.patientName}.`);
       arrivalWatch.addOwn(entry.id);
       setIssued({ tokenNumber: entry.tokenNumber, patientName: entry.patientName ?? request.body.patientName, positionAhead: entry.positionAhead });
       await loadLiveQueue(selectedLocationId);
@@ -977,6 +993,20 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           </Text>
         </View>
       ) : null}
+      {issuedElsewhere ? (
+        // Announced once when it appears (see handleWalkInSubmit), so not a live region as well.
+        <View style={[styles.confirmBox, styles.issuedElsewhere]}>
+          <Text style={styles.confirmText}>{issuedElsewhere}</Text>
+          <View style={styles.actions}>
+            <Button
+              label="Dismiss"
+              accessibilityLabel={`Dismiss: ${issuedElsewhere}`}
+              variant="secondary"
+              onPress={() => setIssuedElsewhere(null)}
+            />
+          </View>
+        </View>
+      ) : null}
       <TextField ref={nameField} label="Name" value={patientName} onChangeText={setPatientName} autoComplete="off" />
       <TextField
         label="Phone number (optional)"
@@ -1151,6 +1181,7 @@ const styles = StyleSheet.create({
   issuedToken: { color: colors.ink },
   issuedText: { fontFamily: fonts.body, fontSize: type.body, lineHeight: 22, color: colors.ink, textAlign: "center" },
   confirmBox: { gap: space.s, marginTop: space.s, padding: space.m, borderRadius: radius.row, backgroundColor: colors.paper },
+  issuedElsewhere: { marginTop: 0, borderWidth: 2, borderColor: colors.tealText },
   confirmText: { fontFamily: fonts.medium, fontSize: type.small, lineHeight: 20, color: colors.ink },
   container: { width: "100%", gap: space.l },
   center: { alignItems: "center", gap: space.m, paddingVertical: space.xl },
