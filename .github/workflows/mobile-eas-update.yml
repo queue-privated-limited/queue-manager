@@ -73,8 +73,7 @@ jobs:
         with:
           channel: ${{ inputs.channel }}
           message: ${{ inputs.message }}
-          # The repository EXPO_TOKEN is the fallback until the owner sets the environment secret.
-          expo-token: ${{ secrets.EXPO_PRODUCTION_TOKEN || secrets.EXPO_TOKEN }}
+          expo-token: ${{ secrets.EXPO_PRODUCTION_TOKEN }}
           expo-token-name: EXPO_PRODUCTION_TOKEN
           eas-cli-version: ${{ env.EAS_CLI_VERSION }}
 
@@ -94,7 +93,6 @@ jobs:
         with:
           channel: dev
           message: ${{ inputs.message }}
-          # The repository EXPO_TOKEN is the fallback until the owner sets the environment secret.
-          expo-token: ${{ secrets.EXPO_DEV_TOKEN || secrets.EXPO_TOKEN }}
+          expo-token: ${{ secrets.EXPO_DEV_TOKEN }}
           expo-token-name: EXPO_DEV_TOKEN
           eas-cli-version: ${{ env.EAS_CLI_VERSION }}
