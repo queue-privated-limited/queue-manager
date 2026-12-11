@@ -543,7 +543,7 @@ The monitor is the second line. A schema that is behind the code can only begin 
 - What is never reported:
   - request bodies, headers, cookies, query strings (also stripped from the Next.js request-path context) and `extra` data; only method and path are kept;
   - users and breadcrumbs;
-  - emails and phone numbers (9 or more digits) in error text and log messages, which are redacted (`apps/api/src/lib/observability/sentry.ts`).
+  - emails and phone numbers (9 or more digits) in error text and log messages (and log message parameters), which are redacted (`apps/api/src/lib/observability/sentry.ts`), as are credentials (`QM-160`): the credentials in a URL (only `scheme://host:port` is kept), the value of a secret-named field (`password=`, `token=`, `api_key:`, `Authorization:`, `Cookie:`, their JSON forms, quoted or not), the value after `Bearer`, `Basic` or `Token`, and token-like runs of 20 or more characters (letters with digits, or random-looking mixed case; this also hides ids such as UUIDs). Error text is cut to 4096 characters at a whitespace, dropping a word the cut would split, and marked `[truncated]`.
   - the queries quoted in Prisma errors, which can contain free text such as a patient's name. Only the first line (the operation) and the last line (the cause) are kept; stack-frame variables are cleared too.
 - Only errors that escape a route handler are reported; a handler that catches an error and returns a 500 itself still logs only to Render.
 - Performance tracing is off, and the SDK does not hook module loading for it (`enableRuntimeChannelInjection: false`).

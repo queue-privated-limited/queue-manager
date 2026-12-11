@@ -83,7 +83,7 @@ describe("redact secrets", () => {
       ["Authorization: Bearer Rv81tQw4Zs", "Rv81tQw4Zs"],
       ['{"authorization":["Bearer Hj47kLm2Np"]}', "Hj47kLm2Np"],
       ["Authorization=Token Wq38zXc6Bv", "Wq38zXc6Bv"],
-    ]) {
+    ] as const) {
       const out = redact(text);
       expectNoFragment(out, secret);
       expect(out).toContain("[secret]");
@@ -95,7 +95,7 @@ describe("redact secrets", () => {
       ["sent Bearer eyJhbGci.eyJzdWIi.c2lnbmF0 upstream", "eyJhbGci.eyJzdWIi.c2lnbmF0"],
       ["got basic YWxhZGRpbjpvcGVu back", "YWxhZGRpbjpvcGVu"],
       ["header Token tokq77val rejected", "tokq77val"],
-    ]) {
+    ] as const) {
       const out = redact(text);
       expectNoFragment(out, secret);
       expect(out).toMatch(/^\w+ \w+ \[secret\] \w+$/);
@@ -138,11 +138,10 @@ describe("redact secrets", () => {
 
   it("caps long text and drops a secret cut by the cap", () => {
     const secret = "Zx81Qw4Lp0Mn7Bv3Cr6Ty";
-    const filler = "word ".repeat(818); // 4090 characters
     for (const text of [
-      `${filler}xx ${secret} tail`, // a bare token across the cap
-      `${filler}Bearer ${secret}`, // a scheme value across the cap
-      `${filler}password: "aa ${secret} bb"`, // a quoted value whose closing quote is past the cap
+      `${"word ".repeat(818)}xx ${secret} tail`, // a bare token across the cap (it starts at 4093)
+      `${"word ".repeat(817)}Bearer ${secret}`, // an auth scheme's value across the cap (from 4092)
+      `${"word ".repeat(810)}password: "aa ${secret} ${"bb ".repeat(20)}"`, // a quoted value closed past the cap
     ]) {
       const out = redact(text);
       expectNoFragment(out, secret);
