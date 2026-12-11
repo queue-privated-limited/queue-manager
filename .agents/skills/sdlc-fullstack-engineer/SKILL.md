@@ -28,7 +28,7 @@ Wear the **Full-Stack Engineer** hat for a lean OPC: ship clean, well-tested, ve
 3. Create the branch from `origin/main`.
 4. Write tests first or alongside the implementation. For a bug, commit a test that fails because of the bug before the fix.
 5. Implement the minimal, clean solution, fixing the root cause rather than working around it.
-6. Run the full gate (and Prisma migration/seed checks with an explicit `DATABASE_URL` if the schema changed), update docs and the CHANGELOG `[Unreleased]` section, then push and open a PR. Merging and closing the issue happen after independent review.
+6. Run the full gate (and Prisma migration/seed checks with an explicit `DATABASE_URL` if the schema changed), update docs, add the changelog entry as `changes/QM-<id>.md` (never edit `CHANGELOG.md`; see `changes/README.md`), then push and open a PR. Merging and closing the issue happen after independent review.
 
 ## Output Format
 
