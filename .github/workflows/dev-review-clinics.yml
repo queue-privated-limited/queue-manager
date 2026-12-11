@@ -5,17 +5,20 @@ name: Review a dev clinic
 # Production clinics are reviewed only by the founder, from their own machine (ADR-007,
 # Production-Deployment.md section 3d). What keeps it off production:
 #
-# - It names one secret, DEV_DATABASE_URL, only in the step that runs the script, and no
-#   environment (a test checks). Note that the production DATABASE_URL is a repository secret, so
-#   it is kept out by this file never naming it, not by GitHub.
+# - It names one secret, DEV_DATABASE_URL, only in the step that runs the script, and one
+#   environment, `dev` (a test checks). Since QM-134 the production DATABASE_URL is a secret of the
+#   `production-release` environment, which only version tags can use, so once its repository copy is
+#   deleted (Production-Deployment.md) GitHub keeps it out of this job even if the file named it.
 # - The script refuses under CI unless REVIEW_TARGET=dev, the URL carries no query parameter that
 #   could move the connection (?host=, ?port=, ...), and the fingerprint of the host and database pg
 #   resolves (SHA-256 of "<host lowercased>/<database>") equals the repository variable
 #   DEV_DATABASE_SHA256, which the owner sets apart from the secret. A production URL pasted into
 #   DEV_DATABASE_URL by mistake is refused. A hash rather than the host: variables are shown
 #   unmasked in the job log, and the hash doesn't show the host.
-# - Runs only from main (the job's `if`; a dispatch on another branch runs that branch's copy of
-#   this file, so this holds against mistakes, not against someone who can push), one at a time.
+# - Runs only from main, one at a time. The job's `if` alone would hold only against mistakes (a
+#   dispatch on another branch runs that branch's copy of this file); the `dev` environment allows
+#   only main, so once the repository copy of DEV_DATABASE_URL is deleted (QM-134) GitHub gives a
+#   run from any other branch no database URL at all.
 #   Inputs reach the shell only through env and are checked against fixed lists before anything is
 #   installed (no ${{ }} inside run: scripts).
 # - Dry run unless `apply` is ticked. The dispatch is the confirmation: the script gets the clinic id
@@ -63,6 +66,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # QM-134: holds DEV_DATABASE_URL; main only, no reviewer.
+    environment: dev
     steps:
       - name: Check the inputs
         env:

@@ -1,0 +1,200 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+/**
+ * QM-134: every secret a workflow names belongs to one GitHub environment (or, for the few listed
+ * below, to the repository), and may be named only inside a job that declares that environment.
+ *
+ * GitHub gives an environment's secrets only to jobs that name the environment, and only from the
+ * branches or tags the environment allows. A repository secret goes to any job of any workflow on
+ * any branch that names it. Environment secrets override repository secrets of the same name, so
+ * once every job that reads a secret names its environment, the repository copy can be deleted
+ * (Production-Deployment.md, "Where each secret lives").
+ *
+ * These read the workflows' text: a new secret, or one named outside its environment, fails here
+ * before review. A tripwire, not a proof: GitHub enforces the environments, and review still reads
+ * every workflow change.
+ */
+const SECRET_ENVIRONMENT: Record<string, string> = {
+  // Tag runs of deploy-migrate.yml: preflight, migrate, deploy. Version tags only, no reviewer.
+  DATABASE_URL: "production-release",
+  SEED_DEMO_PASSWORD: "production-release",
+  RENDER_DEPLOY_HOOK_URL: "production-release",
+  RENDER_WEB_DEPLOY_HOOK_URL: "production-release",
+  // The two key jobs only. Version tags only, required reviewer.
+  PRODUCTION_BRANCH_DEPLOY_KEY: "production",
+  // Nightly backup. main only, no reviewer.
+  BACKUP_DATABASE_URL: "production-backup",
+  BACKUP_S3_ACCESS_KEY_ID: "production-backup",
+  BACKUP_S3_SECRET_ACCESS_KEY: "production-backup",
+  BACKUP_AGE_RECIPIENT: "production-backup",
+  BACKUP_HEARTBEAT_URL: "production-backup",
+  // deploy-migrate.yml's dev job and dev-review-clinics.yml. main only, no reviewer.
+  DEV_DATABASE_URL: "dev",
+  DEV_SEED_DEMO_PASSWORD: "dev",
+  RENDER_DEV_DEPLOY_HOOK_URL: "dev",
+};
+
+/** Secrets that stay repository secrets, and why. */
+const REPOSITORY_SECRETS = new Set([
+  // The workflow's own token, issued per run; not a stored secret.
+  "GITHUB_TOKEN",
+  // Used by dev, preview and production Android builds and updates. It is NOT gated today: as a
+  // repository secret it can publish a production over-the-air update from any branch. Tracked as
+  // its own Bug, QM-139; move it to an environment there and update this list.
+  "EXPO_TOKEN",
+]);
+
+const WORKFLOWS_DIR = fileURLToPath(new URL("../../../../.github/workflows/", import.meta.url));
+const WORKFLOWS = readdirSync(WORKFLOWS_DIR)
+  .filter((name) => /\.ya?ml$/.test(name))
+  .sort()
+  .map((name) => ({ name, text: readFileSync(`${WORKFLOWS_DIR}${name}`, "utf8") }));
+
+interface SecretUse {
+  workflow: string;
+  /** The job's id, or null for a secret named outside `jobs:` (workflow-level env, triggers). */
+  job: string | null;
+  /** The job's `environment:` (its `name:` in the long form), or null when it declares none. */
+  environment: string | null;
+  secret: string;
+}
+
+/**
+ * Every `secrets.NAME` in a workflow, with the job it is in and that job's environment. Comments
+ * count too: GitHub replaces `${{ secrets.X }}` in a run script before the shell starts, even on a
+ * `#` line. Anything the parser can't read fails closed: the job is unknown or has no environment.
+ */
+function secretUses(workflow: string, text: string): { uses: SecretUse[]; unrecognised: string[] } {
+  const uses: SecretUse[] = [];
+  // Lines the parser can't place: under `jobs:` but not a job id, or a job whose keys are not
+  // exactly four spaces in (YAML would then read a deeper `environment:` as some other key's child).
+  const unrecognised: string[] = [];
+  const lines = text.split("\n");
+  // First pass: each job's line range and environment.
+  const jobsLine = lines.findIndex((line) => /^jobs:\s*$/.test(line));
+  const jobAt: (string | null)[] = lines.map(() => null);
+  const environments = new Map<string, string>();
+  if (jobsLine >= 0) {
+    let job: string | null = null;
+    let keyIndentChecked = false;
+    for (let i = jobsLine + 1; i < lines.length; i++) {
+      const line = lines[i]!;
+      if (line.startsWith("#")) continue;
+      if (/^\S/.test(line)) break;
+      const header = /^ {2}(["']?)([A-Za-z0-9_-]+)\1:\s*(#.*)?$/.exec(line);
+      if (header) {
+        job = header[2]!;
+        keyIndentChecked = false;
+      } else if (/^ {2}[^\s#]/.test(line) || /^ ?\S/.test(line)) unrecognised.push(`${workflow}:${i + 1}: ${line}`);
+      jobAt[i] = job;
+      if (!job || header) continue;
+      // The job's first key sets its keys' indent: it must be four spaces, so the regexes below see
+      // the job's own keys and nothing nested.
+      if (!keyIndentChecked && /\S/.test(line) && !/^\s*#/.test(line)) {
+        keyIndentChecked = true;
+        if (!/^ {4}\S/.test(line)) unrecognised.push(`${workflow}:${i + 1}: ${line}`);
+      }
+      const short = /^ {4}environment:\s*(\S.*?)\s*$/.exec(line);
+      if (short) environments.set(job, short[1]!.replace(/^(["'])(.*)\1$/, "$2"));
+      if (/^ {4}environment:\s*$/.test(line)) {
+        const name = /^ {6}name:\s*(\S.*?)\s*$/.exec(lines[i + 1] ?? "");
+        if (name) environments.set(job, name[1]!.replace(/^(["'])(.*)\1$/, "$2"));
+      }
+    }
+  }
+  lines.forEach((line, i) => {
+    for (const match of line.matchAll(/secrets\.([A-Za-z_][A-Za-z0-9_]*)/g)) {
+      const job = jobAt[i] ?? null;
+      uses.push({ workflow, job, environment: job ? (environments.get(job) ?? null) : null, secret: match[1]! });
+    }
+  });
+  return { uses, unrecognised };
+}
+
+const PARSED = WORKFLOWS.map(({ name, text }) => secretUses(name, text));
+const USES = PARSED.flatMap((parsed) => parsed.uses);
+const UNRECOGNISED = PARSED.flatMap((parsed) => parsed.unrecognised);
+
+describe("workflow secrets are scoped to their environments (QM-134)", () => {
+  it("finds the secrets the release, backup and dev jobs use", () => {
+    const named = new Set(USES.map((use) => use.secret));
+    for (const secret of ["DATABASE_URL", "PRODUCTION_BRANCH_DEPLOY_KEY", "BACKUP_DATABASE_URL", "DEV_DATABASE_URL"]) {
+      expect(named).toContain(secret);
+    }
+  });
+
+  it("names every secret inside a job, never at workflow level", () => {
+    expect(USES.filter((use) => use.job === null)).toEqual([]);
+  });
+
+  it("knows every secret a workflow names: environment or repository, decided on purpose", () => {
+    const unknown = USES.filter((use) => !(use.secret in SECRET_ENVIRONMENT) && !REPOSITORY_SECRETS.has(use.secret));
+    expect(unknown).toEqual([]);
+  });
+
+  it("names each environment secret only in a job that declares its environment", () => {
+    const misplaced = USES.filter((use) => use.secret in SECRET_ENVIRONMENT && use.environment !== SECRET_ENVIRONMENT[use.secret]).map(
+      (use) => `${use.workflow} job ${use.job ?? "-"} (environment: ${use.environment ?? "none"}) names ${use.secret}, which belongs to ${SECRET_ENVIRONMENT[use.secret]}`,
+    );
+    expect(misplaced).toEqual([]);
+  });
+
+  it("can place every line under jobs: in a job", () => {
+    expect(UNRECOGNISED).toEqual([]);
+  });
+
+  it("fails closed on a job whose keys are not four spaces in", () => {
+    // Keys at three spaces: the four-space `environment:` is an env variable, not the job's.
+    const bypass = [
+      "jobs:",
+      "  sneaky:",
+      "   runs-on: ubuntu-latest",
+      "   env:",
+      "    environment: production-release",
+      "    DATABASE_URL: ${{ secrets.DATABASE_URL }}",
+      "   steps:",
+      "     - run: echo",
+    ].join("\n");
+    const parsed = secretUses("bypass.yml", bypass);
+    expect(parsed.unrecognised).toEqual(["bypass.yml:3:    runs-on: ubuntu-latest"]);
+    // The same layout at four spaces parses as intended.
+    const honest = secretUses("honest.yml", ["jobs:", "  ok:", "    environment: production-release", "    steps:", "      - env:", "          DATABASE_URL: ${{ secrets.DATABASE_URL }}", "        run: echo"].join("\n"));
+    expect(honest.unrecognised).toEqual([]);
+    expect(honest.uses).toEqual([{ workflow: "honest.yml", job: "ok", environment: "production-release", secret: "DATABASE_URL" }]);
+  });
+
+  it("passes the production DATABASE_URL only as a step's env, never to a whole job", () => {
+    for (const { name, text } of WORKFLOWS) {
+      for (const line of text.split("\n").filter((l) => l.includes("secrets.DATABASE_URL"))) {
+        expect(line, name).toMatch(/^ {10}DATABASE_URL: \$\{\{ secrets\.DATABASE_URL \}\}$/);
+      }
+    }
+  });
+
+  it("reaches secrets only as secrets.NAME, never every secret at once", () => {
+    for (const { name, text } of WORKFLOWS) {
+      expect(text, name).not.toMatch(/secrets:\s*inherit/i);
+      // Expression names are case-insensitive: toJson(secrets), join(secrets.*, ','),
+      // SECRETS.X and secrets['X'] all reach secrets this scan would not see.
+      for (const [, expression] of text.matchAll(/\$\{\{([\s\S]*?)\}\}/g)) {
+        const odd = expression!.replace(/\bsecrets\.[A-Za-z_][A-Za-z0-9_]*\b(?![.[*])/g, "").match(/secrets/i);
+        expect(odd, `${name}: \${{${expression}}}`).toBeNull();
+      }
+    }
+  });
+
+  it("uses no YAML anchors, aliases or merge keys, which could carry a secret into another job", () => {
+    for (const { name, text } of WORKFLOWS) {
+      expect(text, name).not.toMatch(/^\s*<<\s*:/m);
+      expect(text, name).not.toMatch(/(?::|^\s*-)\s+[&*][A-Za-z0-9_-]+(?:\s|$)/m);
+    }
+  });
+
+  it("keeps the deploy key's jobs apart from the release secrets", () => {
+    // The `production` environment holds only the key: its two jobs install nothing (QM-106).
+    const keyJobs = USES.filter((use) => use.environment === "production" && use.workflow === "deploy-migrate.yml");
+    expect(new Set(keyJobs.map((use) => use.secret))).toEqual(new Set(["PRODUCTION_BRANCH_DEPLOY_KEY"]));
+  });
+});
