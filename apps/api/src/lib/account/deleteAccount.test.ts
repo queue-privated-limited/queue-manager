@@ -28,7 +28,11 @@ function mockTx({
         calls.push(args.where.status ? "queueEntry.findActive" : "queueEntry.findHistory");
         return args.where.status ? active : history.map((id) => ({ id }));
       }),
-      updateMany: vi.fn(async (args: { data: Record<string, unknown> }) => {
+      updateMany: vi.fn(async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+        if (args.where.idempotencyKey) {
+          calls.push("queueEntry.clearWalkInKeys");
+          return { count: 1 };
+        }
         calls.push(args.data.status ? "queueEntry.cancel" : "queueEntry.anonymize");
         return { count: args.data.status ? active.length : history.length };
       }),
@@ -61,6 +65,7 @@ describe("deleteAccountData", () => {
       "queueEntry.findHistory",
       "notificationLog.scrub",
       "queueEntry.anonymize",
+      "queueEntry.clearWalkInKeys",
       "auditLog.scrubInvites",
       "user.findEmail",
       "auditLog.scrubInvites",
@@ -99,9 +104,15 @@ describe("deleteAccountData", () => {
         anonymizedAt: now,
       },
     });
+    // QM-172: walk-ins this account created as staff keep the visit, lose the key that names it.
+    // The id's "_" is escaped, so the LIKE prefix matches only this id.
+    expect(tx.queueEntry.updateMany).toHaveBeenNthCalledWith(3, {
+      where: { idempotencyKey: { startsWith: "walkin:u\\_1:" } },
+      data: { idempotencyKey: null },
+    });
     // The owner's invite record holds the operator's email in metadata.
     expect(tx.auditLog.updateMany).toHaveBeenCalledWith({
-      where: { action: "OPERATOR_INVITED", entityId: { endsWith: ":u_1" } },
+      where: { action: "OPERATOR_INVITED", entityId: { endsWith: ":u\\_1" } },
       data: { metadata: Prisma.DbNull },
     });
     // QM-104: refused invites to the address keep only its keyed hash; that goes too.
@@ -134,5 +145,11 @@ describe("deleteAccountData", () => {
     expect(calls).not.toContain("notificationLog.scrub");
     expect(calls).toContain("user.delete");
     expect(result.affectedQueues).toEqual([]);
+  });
+
+  it("refuses an empty id before touching anything: its prefix match would reach every walk-in", async () => {
+    const { tx, calls } = mockTx();
+    await expect(deleteAccountData(tx as never, "")).rejects.toThrow("needs a user id");
+    expect(calls).toEqual([]);
   });
 });
