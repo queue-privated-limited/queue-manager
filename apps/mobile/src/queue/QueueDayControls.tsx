@@ -12,6 +12,7 @@ import {
 import type { ReviewStatus } from "../clinic/reviewBanner";
 import { readApiError } from "../ui/apiError";
 import { deskRefusalMessage, type AccessLostOutcome } from "./accessLost";
+import { createDeskSelection } from "./deskSelection";
 import { Button } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { useAnnouncer } from "../ui/useAnnouncer";
@@ -50,18 +51,22 @@ export function QueueDayControls({
   const { announce, region } = useAnnouncer("polite");
   // A double tap must not send two requests.
   const inFlight = useRef(false);
+  // An answer that lands after the control moved to another location is not shown there (QM-153).
+  const [selection] = useState(createDeskSelection);
 
   useEffect(() => {
+    selection.pick(location.id);
     setConfirming(false);
     setError(null);
     setResult(null);
-  }, [location.id]);
+  }, [location.id, selection]);
 
   const status = queueDayStatus(location, reviewStatus);
 
   async function send(action: "close-day" | "reopen") {
     if (inFlight.current) return;
     inFlight.current = true;
+    const at = selection.start(location.id);
     setBusy(true);
     setError(null);
     setResult(null);
@@ -76,19 +81,22 @@ export function QueueDayControls({
           res,
           action === "close-day" ? "Couldn't close the day. Try again." : "Couldn't reopen the queue. Try again.",
         );
-        setError(await deskRefusalMessage(res.status, refusal, onAccessLost));
+        const message = await deskRefusalMessage(res.status, refusal, selection.checkWhileCurrent(at, onAccessLost));
+        if (selection.isCurrent(at)) setError(message);
         return;
       }
       const data = (await res.json()) as { location: ServiceLocationDto; expired?: number };
       const state = queueDayStatus(data.location).state;
       const expired = data.expired ?? 0;
       const message = action === "close-day" ? closeDayMessage(expired) : reopenedMessage(data.location, reviewStatus);
+      // The caller still gets the changed location; only this control's line and message are dropped.
+      onChanged(data.location);
+      if (!selection.isCurrent(at)) return;
       setConfirming(false);
       setResult(action === "close-day" ? { action, state, expired } : { action, state });
       announce(message);
-      onChanged(data.location);
     } catch {
-      setError("No connection. Check your internet and try again.");
+      if (selection.isCurrent(at)) setError("No connection. Check your internet and try again.");
     } finally {
       inFlight.current = false;
       setBusy(false);
