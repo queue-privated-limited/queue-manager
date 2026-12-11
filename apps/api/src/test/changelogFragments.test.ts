@@ -142,8 +142,9 @@ ${OLD_RELEASE}`);
     expect(remaining()).toEqual(["QM-7.md", "README.md"]);
   });
 
-  it("refuses, changing nothing, on a bad fragment name, section line or blank line", () => {
-    for (const [name, text] of [
+  // One test per case: each spawns node twice, so a single test for all of them outgrew the
+  // 5 s timeout under the full suite's load.
+  it.each([
       ["qm-7.md", "Fixed\n\n- **Fix (`QM-7`)**: x.\n"],
       ["QM-7.txt", "Fixed\n\n- **Fix (`QM-7`)**: x.\n"],
       ["QM-7.md", "Bugfix\n\n- **Fix (`QM-7`)**: x.\n"],
@@ -154,16 +155,18 @@ ${OLD_RELEASE}`);
       ["QM-7.md", "Fixed\n\n- **Fix (`QM-7`)**: x.\n## [9.9.9] - 2000-01-01\n"],
       ["QM-7.md", "Fixed\n\n- **Fix (`QM-7`)**: x.\n\n### Security\n- **Sneaky (`QM-7`)**: y.\n"],
       ["QM-7.md", "Fixed\n\n- **Fix (`QM-7`)**: x.\nunindented text\n"],
-    ] as const) {
-      setup("\n### Added\n- **Only (`QM-5`)**: x.\n", { [name]: text });
-      const before = changelog();
-      const result = collect("v0.2.0", "2026-12-12");
-      expect(result.status, `${name}: ${JSON.stringify(text)}`).toBe(1);
-      expect(result.stderr).toContain(name);
-      expect(changelog()).toBe(before);
-      expect(collect("--check").status).toBe(1);
-      rmSync(dir, { recursive: true, force: true });
-    }
+      ["QM-7.md", "Fixed\n\n- **Fix (`QM-7`)**: x.\n  ## [9.9.9] - 2000-01-01\n"],
+      ["QM-7.md", "Fixed\n\n- **Fix (`QM-7`)**: x.\n   ###\n"],
+      ["QM-7.md", "Fixed\n\n- **Fix (`QM-7`)**: x.\n  Some text\n  ===\n"],
+      ["QM-7.md", "Fixed\n\n- **Fix (`QM-7`)**: x.\n  Some text\n  ---\n"],
+  ] as const)("refuses, changing nothing, the bad fragment %s %j", (name, text) => {
+    setup("\n### Added\n- **Only (`QM-5`)**: x.\n", { [name]: text });
+    const before = changelog();
+    const result = collect("v0.2.0", "2026-12-12");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(name);
+    expect(changelog()).toBe(before);
+    expect(collect("--check").status).toBe(1);
   });
 
   it("refuses a malformed version or date", () => {

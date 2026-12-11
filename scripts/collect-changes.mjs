@@ -68,8 +68,14 @@ function readFragments(root) {
     if (!/^- \*\*.+\(`QM-[0-9]+`/.test(entry[0] ?? "")) {
       throw new Refusal(`changes/${name}: the entry must start with a bullet like "- **Title (\`QM-<id>\`)**: ..."`);
     }
-    // Only bullets and their indented continuation lines, so a fragment can't add a heading.
-    const stray = entry.find((line) => line.trim() !== "" && !line.startsWith("- ") && !/^\s/.test(line));
+    // Only bullets and their indented continuation lines, so a fragment can't add a heading:
+    // not an ATX heading, even indented, nor a setext underline under an indented line.
+    const stray = entry.find(
+      (line, index) =>
+        (line.trim() !== "" && !line.startsWith("- ") && !/^\s/.test(line)) ||
+        /^\s*#{1,6}(\s|$)/.test(line) ||
+        (index > 0 && /^\s/.test(entry[index - 1]) && entry[index - 1].trim() !== "" && /^\s*(=+|-+)\s*$/.test(line)),
+    );
     if (stray !== undefined) {
       throw new Refusal(`changes/${name}: every line must be a "- " bullet or indented under one: ${stray}`);
     }
