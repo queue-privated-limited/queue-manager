@@ -68,3 +68,17 @@ export function firstLocationLead(status: ReviewStatus): string {
     ? `${start} Once it is added, you can run it from the Queue tab. ${notYet}`
     : `${start} Once it is added, visitors can join its queue and you can run it from the Queue tab.`;
 }
+
+/** QM-133: the note beside the walk-in form's alert switch while the clinic's alerts don't go out. */
+export const WALK_IN_ALERTS_NOTE = "Text alerts start once your clinic is approved.";
+
+/**
+ * QM-133: the note shown beside the walk-in form's SMS and WhatsApp switch, or null when there is
+ * none. A clinic visitors can't see sends no alerts (QM-81), so the note shows for a pending,
+ * rejected or suspended clinic. The switch stays enabled: the visitor's consent is still recorded
+ * and used for their later alerts once the clinic is approved. Until the status is read, or if it
+ * can't be, the desk shows no note, as it keeps the approved wording elsewhere (QM-138).
+ */
+export function walkInAlertsNote(status: ReviewStatus): string | null {
+  return visitorAccess(status) === "visible" ? null : WALK_IN_ALERTS_NOTE;
+}

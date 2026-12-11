@@ -366,6 +366,42 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
       expect((await db.queueEntry.findUniqueOrThrow({ where: { id: id("ticket2") } })).status).toBe("WAITING");
       await db.queueEntry.deleteMany({ where: { id: { in: [id("ticket"), id("ticket2")] } } });
     });
+
+    // QM-133: the desk's consent switch stays enabled under review, so the consent must be kept
+    // and used once the clinic is approved.
+    it("keeps a walk-in's consent taken under review and texts them once the clinic is approved", async () => {
+      const ok = { ok: true, providerMessageId: "sent" };
+      const sms = vi.spyOn(defaultNotificationProviders, "sendSms").mockResolvedValue(ok);
+      const whatsApp = vi.spyOn(defaultNotificationProviders, "sendWhatsApp").mockResolvedValue(ok);
+      try {
+        const res = await walkInPost(
+          new Request("http://localhost/api/v1/queue/walk-in", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: await bearer("owner") },
+            body: JSON.stringify({ locationId: id("rejected_a"), patientName: "Walk-in", phoneNumber: "+919833333333", smsConsent: true }),
+          }),
+        );
+        expect(res.status).toBe(201);
+        const { entry } = (await res.json()) as { entry: { id: string } };
+        await runAfterTasks();
+
+        const held = await db.queueEntry.findUniqueOrThrow({ where: { id: entry.id } });
+        expect(held).toMatchObject({ smsConsent: true, status: "WAITING", notifiedAt: null });
+        expect(sms).not.toHaveBeenCalled();
+        expect(whatsApp).not.toHaveBeenCalled();
+
+        // Approved: the next dispatch (any later queue change) texts the consent given under review.
+        await db.organization.update({ where: { id: orgs.rejected }, data: { reviewStatus: "APPROVED" } });
+        const approaching = await dispatchTurnApproachingNotifications(db, id("rejected_a"), held.queueDate);
+        expect(approaching.entryIds).toEqual([entry.id]);
+        expect(sms).toHaveBeenCalledWith(expect.objectContaining({ queueEntryId: entry.id, phoneNumber: "+919833333333" }));
+        expect(whatsApp).toHaveBeenCalledWith(expect.objectContaining({ queueEntryId: entry.id }));
+      } finally {
+        await db.organization.update({ where: { id: orgs.rejected }, data: { reviewStatus: "REJECTED" } });
+        await db.notificationLog.deleteMany({ where: { queueEntry: { locationId: id("rejected_a") } } });
+        await db.queueEntry.deleteMany({ where: { locationId: id("rejected_a") } });
+      }
+    });
   });
 
   describe("location changes", () => {

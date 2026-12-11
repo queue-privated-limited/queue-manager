@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **The walk-in form says turn alerts wait for approval (`QM-133`)**: a clinic under review sends no turn alerts (QM-81), yet staff ticking the desk's SMS and WhatsApp switch believed the visitor would get them. While the clinic's review status is pending, rejected or suspended, the switch now has the note "Text alerts start once your clinic is approved." beside it, read with the switch by screen readers. The switch stays enabled: the consent is recorded with the ticket and used for the visitor's later alerts once the clinic is approved (a new database test covers this). An approved clinic, or a desk that hasn't read the status, shows no note. Status from `GET /auth/me`, as since QM-138. App text only; no API or database change.
+
 ### Changed
 - **Phone testing tools for QA (`QM-147`)**: the QA skill now says which tool fits which phone check: mobile-mcp for live, exploratory checks on a ticket (accessibility tree, taps, screenshots), Maestro for repeatable flows (`maestro test`, `.maestro/` YAML, the base for `QM-145`), and `adb` only for device settings (read and restored), `logcat` and what neither covers. The `QM-143` password rule now names both tools: no element list, hierarchy dump or screenshot while a password field holds text, and Maestro types it with `inputText: ${PASSWORD}` from `maestro test -e`, never written into a flow. One-time setup with telemetry off: ADLC-Workflow.md section 4. Docs only.
 
