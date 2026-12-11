@@ -7,11 +7,12 @@ import { readRunSecrets } from "./runSecrets";
  * QM-142 / QM-143: Playwright titles a fill step `Fill "<the value>"`, and a failed locator
  * assertion attaches a page snapshot (error-context.md) that reads back every field's value, so the
  * HTML report would hold every password the suite types (both found by the scan while building the
- * suite). Listed before the HTML reporter, this reporter replaces the suite's secrets in step
- * titles, error texts and text attachments as each step and test ends; the HTML reporter builds its
- * report from the same objects and files at the end of the run. That relies on Playwright handing
- * every reporter the same objects, so it is not the guarantee: the artifact scan, which fails the
- * run and blocks the upload if any secret is left, is.
+ * suite). A goto step's subtitle is its URL, so a confirmation link's token too (QM-165, found by
+ * the scan on dev). Listed before the HTML reporter, this reporter replaces the suite's secrets in
+ * step titles and subtitles, error texts and text attachments as each step and test ends; the HTML
+ * reporter builds its report from the same objects and files at the end of the run. That relies on
+ * Playwright handing every reporter the same objects, so it is not the guarantee: the artifact
+ * scan, which fails the run and blocks the upload if any secret is left, is.
  */
 export const REDACTED = "[redacted]";
 
@@ -38,18 +39,22 @@ export default class RedactingReporter implements Reporter {
     }
   }
 
-  onStepEnd(_test: TestCase, _result: TestResult, step: TestStep): void {
-    const secrets = this.secrets();
-    (step as { title: string }).title = redact(step.title, secrets);
+  private redactStep(step: TestStep, secrets: string[]): void {
+    const editable = step as { title: string; subtitle?: string };
+    editable.title = redact(step.title, secrets);
+    if (typeof step.subtitle === "string") editable.subtitle = redact(step.subtitle, secrets);
     if (step.error) this.redactError(step.error, secrets);
+  }
+
+  onStepEnd(_test: TestCase, _result: TestResult, step: TestStep): void {
+    this.redactStep(step, this.secrets());
   }
 
   onTestEnd(_test: TestCase, result: TestResult): void {
     const secrets = this.secrets();
     const walk = (steps: TestStep[]) => {
       for (const step of steps) {
-        (step as { title: string }).title = redact(step.title, secrets);
-        if (step.error) this.redactError(step.error, secrets);
+        this.redactStep(step, secrets);
         walk(step.steps);
       }
     };
