@@ -189,14 +189,16 @@ describe("workflow secrets are scoped to their environments (QM-134)", () => {
     );
   });
 
-  it("lets the e2e workflow write nothing but the deployed commit's status, from a job with no secret (QM-142)", () => {
+  it("lets the e2e workflow write nothing but the tested commit's status, from a job with no secret (QM-142, QM-154)", () => {
     const text = WORKFLOWS.find((workflow) => workflow.name === "e2e-dev.yml")!.text;
     // Workflow-wide: read only. The e2e job, which runs Playwright and holds the secrets, adds nothing.
     expect(text).toMatch(/^permissions:\n {2}contents: read\n/m);
     const job = () => /^ {2}([A-Za-z0-9_-]+):\n((?: {4}.*\n|\s*\n)*)/gm;
     const jobs = new Map([...text.slice(text.indexOf("\njobs:\n")).matchAll(job())].map((match) => [match[1]!, match[2]!]));
-    expect([...jobs.keys()]).toEqual(["e2e", "report"]);
+    expect([...jobs.keys()]).toEqual(["changes", "e2e", "report"]);
     expect(jobs.get("e2e")).not.toMatch(/^ {4}permissions:/m);
+    // QM-154: the push run's path check and web wait hold no secret and add no permission.
+    expect(jobs.get("changes")).not.toMatch(/^ {4}permissions:|environment:|secrets\./m);
     expect(jobs.get("report")).toMatch(/^ {4}permissions:\n {6}statuses: write\n {4}steps:/m);
     expect(jobs.get("report")).not.toMatch(/environment:|secrets\.|\buses:|actions\/checkout|npm |npx /);
     // Only from a push to main in this repository; never a pull request.
