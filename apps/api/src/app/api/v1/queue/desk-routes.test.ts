@@ -123,6 +123,7 @@ describe("SERVICE_PROVIDER / OPERATOR desk & fallback routes", () => {
         }),
       },
     } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    const moveEntry = vi.spyOn(lifecycleModule, "moveEntry");
 
     const res = await statusPatch(
       new Request("http://localhost/api/v1/queue/qe_1/status", {
@@ -137,6 +138,7 @@ describe("SERVICE_PROVIDER / OPERATOR desk & fallback routes", () => {
     );
     expect(res.status).toBe(404); // QM-130: like an unknown entry
     expect((await res.json()).error.code).toBe("ENTRY_NOT_FOUND");
+    expect(moveEntry).not.toHaveBeenCalled();
   });
 
   it("blocks cross-org SERVICE_PROVIDER and unassigned OPERATOR on POST /call-next", async () => {
