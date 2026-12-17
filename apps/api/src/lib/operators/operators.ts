@@ -369,81 +369,92 @@ export async function inviteOperator(
 ): Promise<InviteResult> {
   const { actorId, organizationId, locationId, name, email } = input;
 
-  // Only to decide whether a password hash may be needed (a new address, or a lapsed invite that
-  // is replaced); hashing is slow by design, so it stays outside the transaction. Nobody ever
-  // learns this password.
-  const seen = await prisma.user.findUnique({ where: { email }, select: { id: true, pendingInviteAt: true } });
-  const unusablePasswordHash = seen && seen.pendingInviteAt === null ? null : await hashPassword(generateOpaqueToken(32));
+  // The account to lock, and whether a new one will need a password hash. Hashing is slow by
+  // design (scrypt), so it stays outside the transaction, and it runs only when an account is
+  // created (QM-185): up front for a new address, and for another clinic's lapsed invite only once
+  // the transaction has found one. A refused invite or a fresh link for an existing account hashes
+  // nothing. Nobody ever learns this password.
+  const seen = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+  let unusablePasswordHash = seen ? null : await hashPassword(generateOpaqueToken(32));
 
-  let committed: { refusal: InviteRefusal } | { operator: OperatorDto; rawToken: string | null };
+  type Committed = { refusal: InviteRefusal } | { operator: OperatorDto; rawToken: string | null };
+  let committed: Committed | { needsPasswordHash: true };
   try {
-    committed = await prisma.$transaction(async (tx) => {
-      if (seen) await lockUserRow(tx, seen.id);
-      let existing = await tx.user.findUnique({ where: { email } });
-      // Not the account that was looked at and locked (it appeared, went away or was replaced
-      // since): let the owner try again.
-      if (existing?.id !== seen?.id) return { refusal: IN_PROGRESS };
-      // QM-104: another clinic's invite that lapsed no longer holds the address. Its own clinic
-      // just invites again below (fresh link, same account).
-      if (
-        existing &&
-        (await isLapsedInvite(tx, existing, now)) &&
-        (await operatorOwner(tx, existing)) !== organizationId
-      ) {
-        await cancelInvite(tx, existing, "LAPSED", now);
-        existing = null;
-      }
-      if (existing) {
-        const refused = await refusalForExisting(tx, existing, organizationId, locationId);
-        if (refused) return { refusal: refused };
-      }
+    // At most twice: a run that would replace a lapsed invite without a hash stops before changing
+    // anything but the account's owner (`operatorOwner`, recorded either way), and the next run has one.
+    for (;;) {
+      const newAccountHash = unusablePasswordHash;
+      committed = await prisma.$transaction(async (tx): Promise<Committed | { needsPasswordHash: true }> => {
+        if (seen) await lockUserRow(tx, seen.id);
+        let existing = await tx.user.findUnique({ where: { email } });
+        // Not the account that was looked at and locked (it appeared, went away or was replaced
+        // since): let the owner try again.
+        if (existing?.id !== seen?.id) return { refusal: IN_PROGRESS };
+        // QM-104: another clinic's invite that lapsed no longer holds the address. Its own clinic
+        // just invites again below (fresh link, same account).
+        if (
+          existing &&
+          (await isLapsedInvite(tx, existing, now)) &&
+          (await operatorOwner(tx, existing)) !== organizationId
+        ) {
+          if (newAccountHash === null) return { needsPasswordHash: true };
+          await cancelInvite(tx, existing, "LAPSED", now);
+          existing = null;
+        }
+        if (existing) {
+          const refused = await refusalForExisting(tx, existing, organizationId, locationId);
+          if (refused) return { refusal: refused };
+        }
 
-      const user =
-        existing ??
-        (await tx.user.create({
+        const user =
+          existing ??
+          (await tx.user.create({
+            data: {
+              name,
+              email,
+              ...unknownPassword(newAccountHash!, now),
+              role: "OPERATOR",
+              operatorOrganizationId: organizationId,
+            },
+          }));
+
+        await tx.locationOperator.upsert({
+          where: { locationId_userId: { locationId, userId: user.id } },
+          update: { isActive: true },
+          create: { locationId, userId: user.id, isActive: true },
+        });
+
+        let rawToken: string | null = null;
+        if (user.pendingInviteAt !== null) {
+          // The invite's 72 hours (QM-104) start again with the new link.
+          if (existing) await tx.user.update({ where: { id: user.id }, data: renewedInvite(now) });
+          await retirePasswordTokens(tx, user.id, now);
+          rawToken = await issuePasswordToken(tx, user.id, INVITE_TTL_MS, now);
+        }
+
+        await tx.auditLog.create({
           data: {
-            name,
-            email,
-            ...unknownPassword(unusablePasswordHash!, now),
-            role: "OPERATOR",
-            operatorOrganizationId: organizationId,
+            actorId,
+            action: "OPERATOR_INVITED",
+            entityType: "LocationOperator",
+            entityId: `${locationId}:${user.id}`,
+            metadata: { email, locationId },
           },
-        }));
+        });
 
-      await tx.locationOperator.upsert({
-        where: { locationId_userId: { locationId, userId: user.id } },
-        update: { isActive: true },
-        create: { locationId, userId: user.id, isActive: true },
+        return {
+          operator: {
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            status: operatorStatus(user.pendingInviteAt, rawToken !== null),
+          },
+          rawToken,
+        };
       });
-
-      let rawToken: string | null = null;
-      if (user.pendingInviteAt !== null) {
-        // The invite's 72 hours (QM-104) start again with the new link.
-        if (existing) await tx.user.update({ where: { id: user.id }, data: renewedInvite(now) });
-        await retirePasswordTokens(tx, user.id, now);
-        rawToken = await issuePasswordToken(tx, user.id, INVITE_TTL_MS, now);
-      }
-
-      await tx.auditLog.create({
-        data: {
-          actorId,
-          action: "OPERATOR_INVITED",
-          entityType: "LocationOperator",
-          entityId: `${locationId}:${user.id}`,
-          metadata: { email, locationId },
-        },
-      });
-
-      return {
-        operator: {
-          id: user.id,
-          name: user.name,
-          email: user.email,
-          status: operatorStatus(user.pendingInviteAt, rawToken !== null),
-        },
-        rawToken,
-      };
-    });
+      if (!("needsPasswordHash" in committed)) break;
+      unusablePasswordHash = await hashPassword(generateOpaqueToken(32));
+    }
   } catch (err) {
     // Two invites for the same new address at once: the other one created the account.
     if (isUniqueConstraintError(err)) return { ok: false, refusal: IN_PROGRESS };
