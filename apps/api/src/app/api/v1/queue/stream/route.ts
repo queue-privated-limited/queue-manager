@@ -1,11 +1,11 @@
 import { QUEUE_STREAM_MAX_LOCATIONS } from "@qm/shared";
-import { requireRole } from "@/lib/auth/rbac";
+import type { AccessTokenPayload } from "@/lib/auth/jwt";
 import { apiError } from "@/lib/http";
 import { VISITOR_VISIBLE_LOCATION } from "@/lib/locations/visibility";
 import { getPrisma } from "@/lib/prisma";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { subscribeQueueUpdates, subscribeStaffAccessRevoked } from "@/lib/queue/events";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { defineRoute, type RouteInput } from "@/lib/route/pipeline";
 
 const HEARTBEAT_INTERVAL_MS = 25_000;
 /**
@@ -27,20 +27,24 @@ const STREAM_PADDING = `: ${" ".repeat(STREAM_PADDING_BYTES)}\n\n`;
  */
 const ACCESS_RECHECK_INTERVAL_MS = HEARTBEAT_INTERVAL_MS;
 
-export async function GET(request: Request) {
-  const auth = await requireRole(request, [
-    "USER",
-    "OPERATOR",
-    "SERVICE_PROVIDER",
-  ]);
-  if (!auth.ok) return auth.response;
+/** The locations a stream may follow; `locationId` is the first, a staff stream's only one. */
+interface StreamLocations {
+  locationIds: string[];
+  locationId: string;
+}
 
-  const ip = getClientIp(request);
-  const limit = checkRateLimit(`queue-stream:${auth.user.sub}:${ip}`, 30, 60_000);
-  if (!limit.allowed) {
-    return apiError(429, "RATE_LIMITED", "Too many stream connections");
-  }
+export const GET = defineRoute({
+  roles: ["USER", "OPERATOR", "SERVICE_PROVIDER"],
+  rateLimit: { by: "user+ip", prefix: "queue-stream", limit: 30, windowMs: 60_000, message: "Too many stream connections" },
+  access: {
+    // A location the caller can't see answers like an unknown one (QM-81, QM-130).
+    notFound: "LOCATION_NOT_FOUND",
+    load: ({ user, request }) => streamLocations(user, request),
+  },
+  handler: openStream,
+});
 
+async function streamLocations(user: AccessTokenPayload, request: Request): Promise<StreamLocations | Response | null> {
   const url = new URL(request.url);
   const requested = [
     ...new Set(
@@ -59,7 +63,6 @@ export async function GET(request: Request) {
     );
   }
 
-  const user = auth.user;
   const isStaff = user.role !== "USER";
   // A visitor may hold tickets at several clinics, so their one stream may name each (QM-90).
   // The desk runs one location at a time, and the staff checks below are for that one.
@@ -74,9 +77,6 @@ export async function GET(request: Request) {
   }
 
   const prisma = getPrisma();
-  let locationIds: string[];
-  /** The first location: a staff stream's only one. */
-  let locationId: string;
   if (!isStaff) {
     // Each location gets the check a single one always got, in one query. One that is gone has
     // no updates to send, so it is left out instead of costing the visitor the updates of the
@@ -88,19 +88,17 @@ export async function GET(request: Request) {
       select: { id: true },
     });
     const existing = new Set(found.map((location) => location.id));
-    locationIds = requested.filter((id) => existing.has(id));
+    const locationIds = requested.filter((id) => existing.has(id));
     const firstFound = locationIds[0];
-    if (firstFound === undefined) {
-      return apiError(404, "LOCATION_NOT_FOUND", "Service location not found");
-    }
-    locationId = firstFound;
-  } else {
-    const access = await verifyLocationStaffAccess(prisma, user, firstRequested);
-    if (!access.ok) return access.response;
-    locationIds = [firstRequested];
-    locationId = firstRequested;
+    return firstFound === undefined ? null : { locationIds, locationId: firstFound };
   }
+  const access = await verifyLocationStaffAccess(prisma, user, firstRequested);
+  return access.ok ? { locationIds: [firstRequested], locationId: firstRequested } : null;
+}
 
+async function openStream({ user, request, resource: { locationIds, locationId } }: RouteInput<unknown, StreamLocations>) {
+  const prisma = getPrisma();
+  const isStaff = user.role !== "USER";
   const encoder = new TextEncoder();
   let cleanup: (() => void) | null = null;
 

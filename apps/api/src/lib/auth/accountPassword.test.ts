@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { knownPassword, renewedInvite, setKnownPassword, unknownPassword } from "./accountPassword";
+import { hashPassword, verifyPassword } from "./password";
 
 const API_ROOT = join(__dirname, "../../..");
 
@@ -22,7 +23,20 @@ describe("account passwords", () => {
 
   it("an invited account's unknown password always marks the invite pending", () => {
     const now = new Date("2026-12-07T06:00:00.000Z");
-    expect(unknownPassword("salt:hash", now)).toEqual({ passwordHash: "salt:hash", pendingInviteAt: now });
+    expect(unknownPassword(now)).toEqual({ passwordHash: expect.stringMatching(/^[0-9a-f]{32}:[0-9a-f]{128}$/), pendingInviteAt: now });
+  });
+
+  // QM-195: an invited account's password is made without scrypt, yet nothing signs in with it.
+  it("an invited account's unknown password is random, matches no password and still costs a scrypt to check", async () => {
+    const now = new Date("2026-12-07T06:00:00.000Z");
+    const { passwordHash } = unknownPassword(now);
+    expect(unknownPassword(now).passwordHash).not.toBe(passwordHash);
+    for (const guess of ["", "password", passwordHash, passwordHash.split(":")[1]!]) {
+      expect(await verifyPassword(guess, passwordHash)).toBe(false);
+    }
+    // The same shape as a real hash, so a sign-in against it runs the whole check.
+    const real = await hashPassword("MyOwnPassword1");
+    expect(passwordHash.split(":").map((part) => part.length)).toEqual(real.split(":").map((part) => part.length));
   });
 
   it("a repeated invite keeps the invite pending and restarts its 72 hours (QM-104)", () => {

@@ -1,4 +1,4 @@
-import { useRef, useState, type ComponentRef } from "react";
+import { useState } from "react";
 import { Link } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { CLINIC_REVIEW_NOTICE, RegisterRequestSchema, type SelfRegisterRole } from "@qm/shared";
@@ -8,9 +8,8 @@ import { registerErrorMessage } from "../src/auth/registerError";
 import { newPasswordMessage } from "../src/auth/resetPassword";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Button, Screen, TextField } from "../src/ui/components";
-import { fieldErrors } from "../src/ui/fieldErrors";
-import { firstShownError, withoutFieldError } from "../src/ui/formErrors";
 import { RevealFirstError } from "../src/ui/RevealFirstError";
+import { checkWith, NO_CONNECTION_MESSAGE, useFormSubmission } from "../src/ui/useFormSubmission";
 import { layout } from "../src/ui/layout";
 import { colors, fonts, radius, space, type } from "../src/ui/theme";
 
@@ -21,7 +20,6 @@ const ROLE_OPTIONS: Array<{ value: SelfRegisterRole; label: string; hint: string
 
 /** Error keys top to bottom as the form shows them; the form error sits right above the button (QM-96). */
 const ERROR_ORDER = ["name", "email", "phone", "password", "organizationName", "_form"] as const;
-type ErrorKey = (typeof ERROR_ORDER)[number];
 
 export default function RegisterScreen() {
   const [role, setRole] = useState<SelfRegisterRole>("USER");
@@ -30,73 +28,41 @@ export default function RegisterScreen() {
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [organizationName, setOrganizationName] = useState("");
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [submitting, setSubmitting] = useState(false);
-  // Counts failed submits: each one scrolls its first error into view and announces it (QM-96).
-  const [failure, setFailure] = useState(0);
+  const form = useFormSubmission(ERROR_ORDER);
+  const { errors, failure, refs } = form;
   // QM-112: sign-up creates no account until the emailed link is used; show "check your email".
   const [sent, setSent] = useState<{ email: string; password: string } | null>(null);
   useDocumentTitle(sent ? "Check your email" : "Create account");
 
-  // Each error's block: the whole field (label, input and error), or the form error above the button.
-  const refs = {
-    name: useRef<ComponentRef<typeof View>>(null),
-    email: useRef<ComponentRef<typeof View>>(null),
-    phone: useRef<ComponentRef<typeof View>>(null),
-    password: useRef<ComponentRef<typeof View>>(null),
-    organizationName: useRef<ComponentRef<typeof View>>(null),
-    _form: useRef<ComponentRef<typeof View>>(null),
-  } satisfies Record<ErrorKey, unknown>;
-
-  function fail(next: Record<string, string>) {
-    setErrors(next);
-    setFailure((n) => n + 1);
-  }
-
-  // Enter (onSubmitEditing) bypasses the disabled button, so guard against double submits.
-  const inFlight = useRef(false);
-
-  async function handleSubmit() {
-    if (inFlight.current) return;
-    setErrors({});
-    const parsed = RegisterRequestSchema.safeParse({
-      name,
-      email,
-      password,
-      role,
-      ...(role === "USER" && phone.trim() ? { phone } : {}),
-      ...(role === "SERVICE_PROVIDER" ? { organizationName } : {}),
+  function handleSubmit() {
+    return form.submit({
+      check: () =>
+        checkWith(
+          RegisterRequestSchema,
+          {
+            name,
+            email,
+            password,
+            role,
+            ...(role === "USER" && phone.trim() ? { phone } : {}),
+            ...(role === "SERVICE_PROVIDER" ? { organizationName } : {}),
+          },
+          // Show app copy, not raw schema messages (the phone message is already written for users).
+          (byField, issues) => ({
+            ...(byField.name ? { name: "Enter your full name (at least 2 characters)." } : {}),
+            ...(byField.email ? { email: "Enter a valid email address, like name@example.com." } : {}),
+            ...(byField.phone ? { phone: byField.phone } : {}),
+            ...(byField.password ? { password: newPasswordMessage(issues.filter((i) => i.path[0] === "password")) } : {}),
+            ...(byField.organizationName ? { organizationName: "Enter your clinic or organization name." } : {}),
+          }),
+        ),
+      send: (body) => publicApi.auth.register(body),
+      refused: (res) => ({ _form: registerErrorMessage(res.status, res.code ?? undefined) }),
+      succeeded: (_res, body) => {
+        setSent({ email: body.email, password: body.password });
+      },
+      offline: () => ({ _form: NO_CONNECTION_MESSAGE }),
     });
-    if (!parsed.success) {
-      // Show app copy, not raw schema messages (the phone message is already written for users).
-      const byField = fieldErrors(parsed.error.issues);
-      fail({
-        ...(byField.name ? { name: "Enter your full name (at least 2 characters)." } : {}),
-        ...(byField.email ? { email: "Enter a valid email address, like name@example.com." } : {}),
-        ...(byField.phone ? { phone: byField.phone } : {}),
-        ...(byField.password ? { password: newPasswordMessage(parsed.error.issues.filter((i) => i.path[0] === "password")) } : {}),
-        ...(byField.organizationName ? { organizationName: "Enter your clinic or organization name." } : {}),
-      });
-      return;
-    }
-
-    inFlight.current = true;
-    setSubmitting(true);
-    try {
-      const res = await publicApi.auth.register(parsed.data);
-      if (!res.ok) {
-        // Read before any JSON parse of a success body: a proxy's error page isn't JSON, and
-        // that must not be reported as "No connection".
-        fail({ _form: registerErrorMessage(res.status, res.code ?? undefined) });
-        return;
-      }
-      setSent({ email: parsed.data.email, password: parsed.data.password });
-    } catch {
-      fail({ _form: "No connection. Check your internet and try again." });
-    } finally {
-      inFlight.current = false;
-      setSubmitting(false);
-    }
   }
 
   if (sent) {
@@ -111,13 +77,7 @@ export default function RegisterScreen() {
 
   return (
     <Screen>
-      <RevealFirstError
-        failure={failure}
-        target={() => {
-          const key = firstShownError(errors, ERROR_ORDER);
-          return key ? { node: refs[key].current, message: errors[key] ?? "" } : null;
-        }}
-      />
+      <RevealFirstError failure={failure} target={form.revealTarget} />
       <View style={[layout.formColumn, styles.form]}>
         <Text style={styles.title} accessibilityRole="header">
           Create account
@@ -145,7 +105,7 @@ export default function RegisterScreen() {
 
         <TextField containerRef={refs.name} errorKey={failure} label="Full name" value={name} onChangeText={(v) => {
           setName(v);
-          setErrors((e) => withoutFieldError(e, "name"));
+          form.clearError("name");
         }} error={errors.name} autoComplete="name" onSubmitEditing={handleSubmit} />
         <TextField
           containerRef={refs.email} errorKey={failure}
@@ -153,7 +113,7 @@ export default function RegisterScreen() {
           value={email}
           onChangeText={(v) => {
             setEmail(v);
-            setErrors((e) => withoutFieldError(e, "email"));
+            form.clearError("email");
           }}
           error={errors.email}
           autoCapitalize="none"
@@ -169,7 +129,7 @@ export default function RegisterScreen() {
             value={phone}
             onChangeText={(v) => {
               setPhone(v);
-              setErrors((e) => withoutFieldError(e, "phone"));
+              form.clearError("phone");
             }}
             error={errors.phone}
             autoComplete="tel"
@@ -184,7 +144,7 @@ export default function RegisterScreen() {
           value={password}
           onChangeText={(v) => {
             setPassword(v);
-            setErrors((e) => withoutFieldError(e, "password"));
+            form.clearError("password");
           }}
           error={errors.password}
           secureTextEntry
@@ -198,7 +158,7 @@ export default function RegisterScreen() {
             value={organizationName}
             onChangeText={(v) => {
               setOrganizationName(v);
-              setErrors((e) => withoutFieldError(e, "organizationName"));
+              form.clearError("organizationName");
             }}
             error={errors.organizationName}
             onSubmitEditing={handleSubmit}
@@ -220,7 +180,7 @@ export default function RegisterScreen() {
             </Text>
           </View>
         ) : null}
-        <Button label="Create account" loadingLabel="Creating account..." loading={submitting} onPress={handleSubmit} />
+        <Button label="Create account" loadingLabel="Creating account..." loading={form.submitting} onPress={handleSubmit} />
         <Text style={styles.note}>
           By creating an account, you agree to how we handle your data as described in our{" "}
           <Link href="/privacy" style={styles.inlineLink}>

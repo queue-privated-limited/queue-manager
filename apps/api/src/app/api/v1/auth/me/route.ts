@@ -1,13 +1,19 @@
 import { NextResponse } from "next/server";
-import { DeleteAccountRequestSchema, ReviewReasonCodeSchema, UpdateProfileRequestSchema, type ProfileDto } from "@qm/shared";
+import {
+  type DeleteAccountRequest,
+  DeleteAccountRequestSchema,
+  ReviewReasonCodeSchema,
+  type UpdateProfileRequest,
+  UpdateProfileRequestSchema,
+  type ProfileDto,
+} from "@qm/shared";
 import { deleteAccountData } from "@/lib/account/deleteAccount";
 import { verifyPassword } from "@/lib/auth/password";
 import { notifyTurnApproachingAfterResponse } from "@/lib/notifications/after-response";
 import { publishQueueUpdate } from "@/lib/queue/events";
-import { requireAuth } from "@/lib/auth/rbac";
-import { apiError, parseJsonBody } from "@/lib/http";
+import { apiError } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { defineRoute, type RouteInput } from "@/lib/route/pipeline";
 import type { Prisma } from "../../../../../../generated/prisma/client";
 
 const PROFILE_SELECT = {
@@ -53,12 +59,11 @@ function toProfile(user: ProfileRow): ProfileDto {
 }
 
 /** The caller's own profile, read from the database (the token carries no name or phone). */
-export async function GET(request: Request) {
-  const auth = await requireAuth(request);
-  if (!auth.ok) return auth.response;
+export const GET = defineRoute({ roles: "any", handler: readProfile });
 
+async function readProfile({ user: caller }: RouteInput) {
   const user = await getPrisma().user.findUnique({
-    where: { id: auth.user.sub },
+    where: { id: caller.sub },
     select: PROFILE_SELECT,
   });
   if (!user || user.deletedAt) {
@@ -69,23 +74,19 @@ export async function GET(request: Request) {
 }
 
 /** Self-service profile update (QM-31). Only the caller's own phone is editable. */
-export async function PATCH(request: Request) {
-  const auth = await requireAuth(request);
-  if (!auth.ok) return auth.response;
-
+export const PATCH = defineRoute({
+  roles: "any",
   // /auth/* writes are rate limited (System-Architecture.md). Keyed on the verified user,
   // so the limit follows the account rather than the network (QM-34).
-  const limit = checkRateLimit(`auth:me:patch:${auth.user.sub}`, 10, 60_000);
-  if (!limit.allowed) {
-    return apiError(429, "RATE_LIMITED", "Too many profile updates. Try again in a minute.");
-  }
+  rateLimit: { by: "user", prefix: "auth:me:patch", limit: 10, windowMs: 60_000, message: "Too many profile updates. Try again in a minute." },
+  body: UpdateProfileRequestSchema,
+  handler: updateProfile,
+});
 
-  const body = await parseJsonBody(request, UpdateProfileRequestSchema);
-  if (!body.ok) return body.response;
-
+async function updateProfile({ user: caller, body }: RouteInput<UpdateProfileRequest>) {
   const prisma = getPrisma();
   const existing = await prisma.user.findUnique({
-    where: { id: auth.user.sub },
+    where: { id: caller.sub },
     select: { id: true, deletedAt: true },
   });
   if (!existing || existing.deletedAt) {
@@ -94,17 +95,17 @@ export async function PATCH(request: Request) {
 
   const updated = await prisma.$transaction(async (tx) => {
     const user = await tx.user.update({
-      where: { id: auth.user.sub },
-      data: { phone: body.data.phone },
+      where: { id: caller.sub },
+      data: { phone: body.phone },
       select: PROFILE_SELECT,
     });
     // Never log the phone itself (PII); the audit trail records that it changed.
     await tx.auditLog.create({
       data: {
-        actorId: auth.user.sub,
+        actorId: caller.sub,
         action: "PROFILE_PHONE_UPDATED",
         entityType: "User",
-        entityId: auth.user.sub,
+        entityId: caller.sub,
       },
     });
     return user;
@@ -118,29 +119,25 @@ export async function PATCH(request: Request) {
  * password. Visitors and front-desk staff can delete themselves; clinic owners are asked to
  * email, because deleting an owner would orphan their clinic, its locations and staff.
  */
-export async function DELETE(request: Request) {
-  const auth = await requireAuth(request);
-  if (!auth.ok) return auth.response;
-
+export const DELETE = defineRoute({
+  roles: "any",
   // Keyed on the verified user (QM-34): caps password guesses on a stolen access token.
-  const limit = checkRateLimit(`auth:me:delete:${auth.user.sub}`, 5, 15 * 60_000);
-  if (!limit.allowed) {
-    return apiError(429, "RATE_LIMITED", "Too many attempts. Try again in 15 minutes.");
-  }
+  rateLimit: { by: "user", prefix: "auth:me:delete", limit: 5, windowMs: 15 * 60_000, message: "Too many attempts. Try again in 15 minutes." },
+  body: DeleteAccountRequestSchema,
+  handler: deleteAccount,
+});
 
-  const body = await parseJsonBody(request, DeleteAccountRequestSchema);
-  if (!body.ok) return body.response;
-
+async function deleteAccount({ user: caller, body }: RouteInput<DeleteAccountRequest>) {
   const prisma = getPrisma();
   const user = await prisma.user.findUnique({
-    where: { id: auth.user.sub },
+    where: { id: caller.sub },
     select: { id: true, role: true, passwordHash: true, deletedAt: true },
   });
   if (!user || user.deletedAt) {
     return apiError(401, "UNAUTHORIZED", "User account not found");
   }
 
-  if (!(await verifyPassword(body.data.password, user.passwordHash))) {
+  if (!(await verifyPassword(body.password, user.passwordHash))) {
     return apiError(403, "PASSWORD_INCORRECT", "That password isn't right.");
   }
 

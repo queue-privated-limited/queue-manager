@@ -12,9 +12,9 @@ import {
 } from "../src/auth/resetPassword";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Button, Screen, TextField } from "../src/ui/components";
-import { firstShownError, withoutFieldError } from "../src/ui/formErrors";
 import { layout } from "../src/ui/layout";
 import { RevealFirstError } from "../src/ui/RevealFirstError";
+import { NO_CONNECTION_MESSAGE, useFormSubmission } from "../src/ui/useFormSubmission";
 import { colors, fonts, space, type } from "../src/ui/theme";
 
 /** Error keys top to bottom as the form shows them; the form error sits right above the button (QM-96). */
@@ -30,74 +30,47 @@ export default function ResetPasswordScreen() {
   const copy = setPasswordCopy(invite);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [errors, setErrors] = useState<ResetErrors>({});
+  const form = useFormSubmission(ERROR_ORDER);
+  const { errors, failure, refs } = form;
   // Offer "Request a new link" only when the link itself is the problem.
   const [linkUnusable, setLinkUnusable] = useState(false);
   const [done, setDone] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  // Counts failed submits: each one scrolls its first error into view and announces it (QM-96).
-  const [failure, setFailure] = useState(0);
   useDocumentTitle(copy.title);
 
-  // Enter (onSubmitEditing) bypasses the disabled button, so guard against double submits.
-  const inFlight = useRef(false);
   const confirmRef = useRef<ComponentRef<typeof TextInput>>(null);
-  // Each error's block: the whole field (label, input and error), or the form error above the button.
-  const errorRefs = {
-    password: useRef<ComponentRef<typeof View>>(null),
-    confirm: useRef<ComponentRef<typeof View>>(null),
-    form: useRef<ComponentRef<typeof View>>(null),
-  } satisfies Record<(typeof ERROR_ORDER)[number], unknown>;
 
-  async function handleSubmit() {
-    if (inFlight.current) return;
-    const invalid = validateNewPassword(token, password, confirm);
-    setErrors(invalid);
-    setLinkUnusable(Boolean(invalid.form));
-    if (Object.keys(invalid).length > 0) {
-      setFailure((n) => n + 1);
-      return;
-    }
-
-    inFlight.current = true;
-    setSubmitting(true);
-    try {
-      // validateNewPassword refused a missing token above.
-      const res = await publicApi.auth.resetPassword({ token: token ?? "", newPassword: password });
-      if (!res.ok) {
-        setErrors({ form: resetPasswordError(res.status, res.code ?? undefined, invite) });
+  function handleSubmit() {
+    return form.submit({
+      check: () => {
+        const invalid = validateNewPassword(token, password, confirm);
+        setLinkUnusable(Boolean(invalid.form));
+        // validateNewPassword refused a missing token.
+        return Object.keys(invalid).length > 0 ? { ok: false, errors: invalid } : { ok: true, input: { token: token ?? "", newPassword: password } };
+      },
+      send: (body) => publicApi.auth.resetPassword(body),
+      refused: (res) => {
         setLinkUnusable(res.code === "INVALID_RESET_TOKEN");
-        setFailure((n) => n + 1);
-        return;
-      }
-      setDone(true);
-      // The token is spent; keep it out of the address bar and browser history.
-      // The mobile tsconfig has no DOM lib, so reach the browser history via globalThis.
-      if (Platform.OS === "web") {
-        (globalThis as { history?: { replaceState(data: null, unused: string, url: string): void } }).history?.replaceState(
-          null,
-          "",
-          "/reset-password",
-        );
-      }
-    } catch {
-      setErrors({ form: "No connection. Check your internet and try again." });
-      setFailure((n) => n + 1);
-    } finally {
-      inFlight.current = false;
-      setSubmitting(false);
-    }
+        return { form: resetPasswordError(res.status, res.code ?? undefined, invite) };
+      },
+      succeeded: () => {
+        setDone(true);
+        // The token is spent; keep it out of the address bar and browser history.
+        // The mobile tsconfig has no DOM lib, so reach the browser history via globalThis.
+        if (Platform.OS === "web") {
+          (globalThis as { history?: { replaceState(data: null, unused: string, url: string): void } }).history?.replaceState(
+            null,
+            "",
+            "/reset-password",
+          );
+        }
+      },
+      offline: () => ({ form: NO_CONNECTION_MESSAGE }),
+    });
   }
 
   return (
     <Screen style={styles.screen}>
-      <RevealFirstError
-        failure={failure}
-        target={() => {
-          const key = firstShownError(errors, ERROR_ORDER);
-          return key ? { node: errorRefs[key].current, message: errors[key] ?? "" } : null;
-        }}
-      />
+      <RevealFirstError failure={failure} target={form.revealTarget} />
       <View style={[layout.formColumn, styles.form]}>
         <Text style={styles.title} accessibilityRole="header">
           {copy.title}
@@ -114,14 +87,14 @@ export default function ResetPasswordScreen() {
         ) : (
           <>
             <TextField
-              containerRef={errorRefs.password}
+              containerRef={refs.password}
               errorKey={failure}
               label={copy.passwordLabel}
               hint="At least 8 characters, and not a common password"
               value={password}
               onChangeText={(v) => {
                 setPassword(v);
-                setErrors((e) => withoutFieldError(e, "password"));
+                form.clearError("password");
               }}
               error={errors.password}
               secureTextEntry
@@ -131,13 +104,13 @@ export default function ResetPasswordScreen() {
             />
             <TextField
               ref={confirmRef}
-              containerRef={errorRefs.confirm}
+              containerRef={refs.confirm}
               errorKey={failure}
               label={copy.confirmLabel}
               value={confirm}
               onChangeText={(v) => {
                 setConfirm(v);
-                setErrors((e) => withoutFieldError(e, "confirm"));
+                form.clearError("confirm");
               }}
               error={errors.confirm}
               secureTextEntry
@@ -148,7 +121,7 @@ export default function ResetPasswordScreen() {
             {errors.form ? (
               // Next to the button the person just tapped (QM-96). Keyed by the failed submit, so
               // the same message after another tap is announced again.
-              <View key={failure} ref={errorRefs.form} style={styles.formErrorBox}>
+              <View key={failure} ref={refs.form} style={styles.formErrorBox}>
                 <Text style={styles.formError} accessibilityRole="alert" accessibilityLiveRegion="polite">
                   {errors.form}
                 </Text>
@@ -162,7 +135,7 @@ export default function ResetPasswordScreen() {
             <Button
               label={copy.submit}
               loadingLabel="Saving..."
-              loading={submitting}
+              loading={form.submitting}
               onPress={() => void handleSubmit()}
             />
           </>

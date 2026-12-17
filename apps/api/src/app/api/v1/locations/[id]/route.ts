@@ -1,71 +1,74 @@
 import { NextResponse } from "next/server";
 import { expireLocationEntries } from "@/lib/queue/expire";
 import { publishQueueUpdate } from "@/lib/queue/events";
-import { UpdateLocationRequestSchema } from "@qm/shared";
-import { requireRole } from "@/lib/auth/rbac";
+import { type UpdateLocationRequest, UpdateLocationRequestSchema } from "@qm/shared";
 import { notifyFounderOfLocationChangeAfterResponse } from "@/lib/email/founderReview";
-import { apiError, parseJsonBody } from "@/lib/http";
 import { LOCATION_CHANGE_ACTIONS, monitoredChanges } from "@/lib/locations/monitoredChanges";
 import { VISITOR_VISIBLE_LOCATION } from "@/lib/locations/visibility";
 import { getPrisma } from "@/lib/prisma";
-import { verifyLocationOwner } from "@/lib/queue/access";
+import { ownedLocationAccess } from "@/lib/route/declarations";
 import { LOCATION_SELECT, toLocationDto } from "@/lib/queue/dayClose";
+import { defineRoute, type PublicRouteInput, type RouteInput } from "@/lib/route/pipeline";
+import type { ServiceLocation } from "../../../../../../generated/prisma/client";
 
-interface RouteContext {
-  params: Promise<{ id: string }>;
+type VisibleLocation = NonNullable<Awaited<ReturnType<typeof findVisibleLocation>>>;
+
+function findVisibleLocation(id: string) {
+  return getPrisma().serviceLocation.findFirst({
+    where: { id, ...VISITOR_VISIBLE_LOCATION },
+    select: LOCATION_SELECT,
+  });
 }
 
 /**
  * Public (no sign-in). QM-81: a location of a clinic that isn't approved answers exactly like an
  * unknown id. Staff read their own locations through `/queue/locations` and `mine=true`.
  */
-export async function GET(_request: Request, context: RouteContext) {
-  const { id } = await context.params;
-  const prisma = getPrisma();
+export const GET = defineRoute({
+  roles: "public",
+  params: ["id"],
+  access: { notFound: "LOCATION_NOT_FOUND", load: ({ params }) => findVisibleLocation(params.id) },
+  handler: readLocation,
+});
 
-  const location = await prisma.serviceLocation.findFirst({
-    where: { id, ...VISITOR_VISIBLE_LOCATION },
-    select: LOCATION_SELECT,
-  });
-
-  if (!location) {
-    return apiError(404, "LOCATION_NOT_FOUND", "Service location not found");
-  }
-
+function readLocation({ resource: location }: PublicRouteInput<undefined, VisibleLocation>) {
   return NextResponse.json({ location: toLocationDto(location) }, { status: 200 });
 }
 
-export async function PATCH(request: Request, context: RouteContext) {
-  const auth = await requireRole(request, ["SERVICE_PROVIDER"]);
-  if (!auth.ok) return auth.response;
-
-  const { id } = await context.params;
-  const body = await parseJsonBody(request, UpdateLocationRequestSchema);
-  if (!body.ok) return body.response;
-
-  const prisma = getPrisma();
+export const PATCH = defineRoute({
+  roles: ["SERVICE_PROVIDER"],
+  params: ["id"],
+  body: UpdateLocationRequestSchema,
   // QM-130: another clinic's location answers like an unknown one.
-  const access = await verifyLocationOwner(prisma, auth.user, id);
-  if (!access.ok) return access.response;
-  const existing = access.location;
+  access: ownedLocationAccess,
+  handler: updateLocation,
+});
 
-  const changes = monitoredChanges(existing, body.data);
+async function updateLocation({
+  user,
+  params: { id },
+  body,
+  resource: existing,
+}: RouteInput<UpdateLocationRequest, ServiceLocation, "id">) {
+  const prisma = getPrisma();
+
+  const changes = monitoredChanges(existing, body);
   const location = await prisma.$transaction(async (tx) => {
     const updated = await tx.serviceLocation.update({
       where: { id },
       data: {
-        ...(body.data.name !== undefined ? { name: body.data.name } : {}),
-        ...(body.data.address !== undefined
-          ? { address: body.data.address }
+        ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.address !== undefined
+          ? { address: body.address }
           : {}),
-        ...(body.data.timezone !== undefined
-          ? { timezone: body.data.timezone }
+        ...(body.timezone !== undefined
+          ? { timezone: body.timezone }
           : {}),
-        ...(body.data.isQueueOpen !== undefined
-          ? { isQueueOpen: body.data.isQueueOpen }
+        ...(body.isQueueOpen !== undefined
+          ? { isQueueOpen: body.isQueueOpen }
           : {}),
-        ...(body.data.notifyThreshold !== undefined
-          ? { notifyThreshold: body.data.notifyThreshold }
+        ...(body.notifyThreshold !== undefined
+          ? { notifyThreshold: body.notifyThreshold }
           : {}),
       },
       select: LOCATION_SELECT,
@@ -73,11 +76,11 @@ export async function PATCH(request: Request, context: RouteContext) {
 
     await tx.auditLog.create({
       data: {
-        actorId: auth.user.sub,
+        actorId: user.sub,
         action: "LOCATION_UPDATED",
         entityType: "ServiceLocation",
         entityId: updated.id,
-        metadata: body.data,
+        metadata: body,
       },
     });
     // QM-81: each change to what describes the location to visitors gets its own row, with the
@@ -85,7 +88,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     for (const change of changes) {
       await tx.auditLog.create({
         data: {
-          actorId: auth.user.sub,
+          actorId: user.sub,
           action: LOCATION_CHANGE_ACTIONS[change.field],
           entityType: "ServiceLocation",
           entityId: updated.id,
@@ -105,16 +108,16 @@ export async function PATCH(request: Request, context: RouteContext) {
   return NextResponse.json({ location: toLocationDto(location) }, { status: 200 });
 }
 
-export async function DELETE(request: Request, context: RouteContext) {
-  const auth = await requireRole(request, ["SERVICE_PROVIDER"]);
-  if (!auth.ok) return auth.response;
-
-  const { id } = await context.params;
-  const prisma = getPrisma();
-
+export const DELETE = defineRoute({
+  roles: ["SERVICE_PROVIDER"],
+  params: ["id"],
   // QM-130: another clinic's location answers like an unknown one.
-  const access = await verifyLocationOwner(prisma, auth.user, id);
-  if (!access.ok) return access.response;
+  access: ownedLocationAccess,
+  handler: deleteLocation,
+});
+
+async function deleteLocation({ user, params: { id } }: RouteInput<unknown, ServiceLocation, "id">) {
+  const prisma = getPrisma();
 
   const { expired } = await prisma.$transaction(async (tx) => {
     await tx.serviceLocation.update({
@@ -123,7 +126,7 @@ export async function DELETE(request: Request, context: RouteContext) {
     });
     await tx.auditLog.create({
       data: {
-        actorId: auth.user.sub,
+        actorId: user.sub,
         action: "LOCATION_DELETED",
         entityType: "ServiceLocation",
         entityId: id,

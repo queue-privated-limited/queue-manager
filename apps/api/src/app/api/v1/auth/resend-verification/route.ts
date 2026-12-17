@@ -1,16 +1,16 @@
 import * as Sentry from "@sentry/nextjs";
 import { after, NextResponse } from "next/server";
-import { ResendVerificationRequestSchema } from "@qm/shared";
+import { type ResendVerificationRequest, ResendVerificationRequestSchema } from "@qm/shared";
 import {
   findOwnPendingSignup,
   renewPendingSignupLink,
   reserveResend,
   sendSignupConfirmation,
 } from "@/lib/auth/pendingSignup";
-import { apiError, parseJsonBody } from "@/lib/http";
 import { isUnacceptedInvite } from "@/lib/operators/operators";
 import { getPrisma } from "@/lib/prisma";
-import { checkRateLimit, getClientIp, refundRateLimit } from "@/lib/rate-limit";
+import { checkRateLimit, refundRateLimit } from "@/lib/rate-limit";
+import { defineRoute, type PublicRouteInput } from "@/lib/route/pipeline";
 
 /**
  * Wrong passwords one network's resends for one address take in 15 minutes before they stop
@@ -31,15 +31,15 @@ export const RESEND_FAILURES_PER_ADDRESS_IP = 10;
  * account exists, or the sign-up's own resend budget (3 an hour) is spent. Only someone with the
  * sign-up's password can spend that budget, so strangers can't use it up.
  */
-export async function POST(request: Request) {
-  const ip = getClientIp(request);
-  if (!checkRateLimit(`auth:resend-verification:${ip}`, 10, 60_000).allowed) {
-    return apiError(429, "RATE_LIMITED", "Too many requests");
-  }
+export const POST = defineRoute({
+  roles: "public",
+  rateLimit: { by: "ip", prefix: "auth:resend-verification", limit: 10, windowMs: 60_000, message: "Too many requests" },
+  body: ResendVerificationRequestSchema,
+  handler: resendVerification,
+});
 
-  const body = await parseJsonBody(request, ResendVerificationRequestSchema);
-  if (!body.ok) return body.response;
-  const { email, password } = body.data;
+async function resendVerification({ body, ip }: PublicRouteInput<ResendVerificationRequest>) {
+  const { email, password } = body;
 
   const prisma = getPrisma();
   const now = new Date();

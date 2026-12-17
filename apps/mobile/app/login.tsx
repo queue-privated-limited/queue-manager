@@ -9,77 +9,48 @@ import { goHomeAfterAuth } from "../src/auth/goHomeAfterAuth";
 import { EMAIL_NOT_VERIFIED, loginErrorMessage } from "../src/auth/verifyEmail";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Button, Screen, TextField } from "../src/ui/components";
-import { fieldErrors } from "../src/ui/fieldErrors";
-import { firstShownError, withoutFieldError } from "../src/ui/formErrors";
 import { RevealFirstError } from "../src/ui/RevealFirstError";
+import { checkWith, NO_CONNECTION_MESSAGE, useFormSubmission } from "../src/ui/useFormSubmission";
 import { layout } from "../src/ui/layout";
 import { colors, fonts, space, type } from "../src/ui/theme";
 
 /** Error keys top to bottom as the form shows them; the form error sits right above the button (QM-96). */
 const ERROR_ORDER = ["email", "password", "_form"] as const;
-type ErrorKey = (typeof ERROR_ORDER)[number];
 
 export default function LoginScreen() {
   const router = useRouter();
   const { signIn } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [submitting, setSubmitting] = useState(false);
-  // Counts failed submits: each one scrolls its first error into view and announces it (QM-96).
-  const [failure, setFailure] = useState(0);
+  const form = useFormSubmission(ERROR_ORDER);
+  const { errors, failure, refs } = form;
   // QM-112: the sign-up behind this email and password is waiting for its confirmation link.
   const [unconfirmed, setUnconfirmed] = useState<{ email: string; password: string } | null>(null);
   useDocumentTitle(unconfirmed ? "Check your email" : "Sign in");
 
-  // Enter (onSubmitEditing) bypasses the disabled button, so guard against double submits.
-  const inFlight = useRef(false);
   const passwordRef = useRef<ComponentRef<typeof TextInput>>(null);
-  // Each error's block: the whole field (label, input and error), or the form error above the button.
-  const errorRefs = {
-    email: useRef<ComponentRef<typeof View>>(null),
-    password: useRef<ComponentRef<typeof View>>(null),
-    _form: useRef<ComponentRef<typeof View>>(null),
-  } satisfies Record<ErrorKey, unknown>;
 
-  function fail(next: Record<string, string>) {
-    setErrors(next);
-    setFailure((n) => n + 1);
-  }
-
-  async function handleSubmit() {
-    if (inFlight.current) return;
-    setErrors({});
-    const parsed = LoginRequestSchema.safeParse({ email, password });
-    if (!parsed.success) {
-      const byField = fieldErrors(parsed.error.issues);
-      fail({
-        ...(byField.email ? { email: "Enter the email you signed up with." } : {}),
-        ...(byField.password ? { password: "Enter your password." } : {}),
-      });
-      return;
-    }
-
-    inFlight.current = true;
-    setSubmitting(true);
-    try {
-      const res = await publicApi.auth.login(parsed.data);
-      if (!res.ok) {
+  function handleSubmit() {
+    return form.submit({
+      check: () =>
+        checkWith(LoginRequestSchema, { email, password }, (byField) => ({
+          ...(byField.email ? { email: "Enter the email you signed up with." } : {}),
+          ...(byField.password ? { password: "Enter your password." } : {}),
+        })),
+      send: (body) => publicApi.auth.login(body),
+      refused: (res, body) => {
         if (res.status === 403 && res.code === EMAIL_NOT_VERIFIED) {
-          setUnconfirmed({ email: parsed.data.email, password: parsed.data.password });
+          setUnconfirmed({ email: body.email, password: body.password });
           return;
         }
-        fail({ _form: loginErrorMessage(res.status) });
-        return;
-      }
-      await signIn(res.data);
-      goHomeAfterAuth(router);
-    } catch {
-      fail({ _form: "No connection. Check your internet and try again." });
-    } finally {
-      inFlight.current = false;
-      setSubmitting(false);
-    }
+        return { _form: loginErrorMessage(res.status) };
+      },
+      succeeded: async (res) => {
+        await signIn(res.data);
+        goHomeAfterAuth(router);
+      },
+      offline: () => ({ _form: NO_CONNECTION_MESSAGE }),
+    });
   }
 
   if (unconfirmed) {
@@ -94,25 +65,19 @@ export default function LoginScreen() {
 
   return (
     <Screen style={styles.screen}>
-      <RevealFirstError
-        failure={failure}
-        target={() => {
-          const key = firstShownError(errors, ERROR_ORDER);
-          return key ? { node: errorRefs[key].current, message: errors[key] ?? "" } : null;
-        }}
-      />
+      <RevealFirstError failure={failure} target={form.revealTarget} />
       <View style={[layout.formColumn, styles.form]}>
         <Text style={styles.title} accessibilityRole="header">
           Sign in
         </Text>
         <TextField
-          containerRef={errorRefs.email}
+          containerRef={refs.email}
           errorKey={failure}
           label="Email"
           value={email}
           onChangeText={(v) => {
             setEmail(v);
-            setErrors((e) => withoutFieldError(e, "email"));
+            form.clearError("email");
           }}
           error={errors.email}
           autoCapitalize="none"
@@ -124,13 +89,13 @@ export default function LoginScreen() {
         />
         <TextField
           ref={passwordRef}
-          containerRef={errorRefs.password}
+          containerRef={refs.password}
           errorKey={failure}
           label="Password"
           value={password}
           onChangeText={(v) => {
             setPassword(v);
-            setErrors((e) => withoutFieldError(e, "password"));
+            form.clearError("password");
           }}
           error={errors.password}
           secureTextEntry
@@ -141,13 +106,13 @@ export default function LoginScreen() {
         {errors._form ? (
           // Next to the button the person just tapped (QM-96). Keyed by the failed submit, so
           // the same message after another tap is announced again.
-          <View key={failure} ref={errorRefs._form}>
+          <View key={failure} ref={refs._form}>
             <Text style={styles.formError} accessibilityRole="alert" accessibilityLiveRegion="polite">
               {errors._form}
             </Text>
           </View>
         ) : null}
-        <Button label="Sign in" loadingLabel="Signing in..." loading={submitting} onPress={handleSubmit} />
+        <Button label="Sign in" loadingLabel="Signing in..." loading={form.submitting} onPress={handleSubmit} />
         <Link href="/forgot-password" style={styles.link}>
           Forgot your password?
         </Link>

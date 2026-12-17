@@ -24,7 +24,15 @@ export const TextInput = forwardRef<unknown, Props>(function TextInput(props, re
   useImperativeHandle(ref, () => ({ focus: () => undefined, blur: () => undefined, clear: () => undefined, isFocused: () => false }), []);
   return createElement("TextInput", props);
 });
-export const ScrollView = host("RCTScrollView");
+/**
+ * ScrollView: its ref has the methods a form's reveal of its first error calls (QM-96). There is no
+ * layout to measure here, so the reveal stops at the missing content view; tests check the
+ * announcement that goes with it instead.
+ */
+export const ScrollView = forwardRef<unknown, Props>(function ScrollView(props, ref) {
+  useImperativeHandle(ref, () => ({ getInnerViewRef: () => null, scrollTo: () => undefined }), []);
+  return createElement("RCTScrollView", props);
+});
 export const KeyboardAvoidingView = host("View");
 export const Image = host("Image");
 /** Modal: like React Native's, renders nothing until visible. */
