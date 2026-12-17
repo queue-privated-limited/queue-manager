@@ -4,10 +4,11 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { AccessibilityInfo, Dimensions, StyleSheet, type ViewStyle } from "react-native";
+import { AccessibilityInfo, Dimensions, Platform, StyleSheet, type ViewStyle } from "react-native";
 import type { QueueEntryDto, ServiceLocationDto } from "@qm/shared";
 import { apiError, createFakeApi, deferred, json, offline, type FakeApi } from "../test/fakeApi";
 import { boxesSortedWith, nativeParent } from "../test/nativeFocusGroup";
+import { colors, contrastRatio } from "../ui/theme";
 import { OperatorQueueView } from "./OperatorQueueView";
 
 // One stable user and authFetch, as AuthProvider gives: the desk's loads depend on their identity.
@@ -77,6 +78,26 @@ afterEach(() => {
 });
 
 const button = (name: string) => screen.getByRole("button", { name });
+
+type Instance = ReturnType<typeof screen.getByRole>;
+const flatStyle = (element: Instance): ViewStyle => StyleSheet.flatten(element.props.style as ViewStyle) ?? {};
+
+/** The colour painted behind a control: the nearest ancestor's background, else the Screen's paper. */
+function surfaceBehind(control: Instance): string {
+  for (let node = control.parent; node; node = node.parent) {
+    const background = flatStyle(node).backgroundColor;
+    if (background) return String(background);
+  }
+  return colors.paper;
+}
+
+/** Focuses the control and returns its focus ring's contrast with the surface behind it (QM-209). */
+async function ringContrast(control: Instance): Promise<number> {
+  await fireEvent(control, "focus");
+  const { outlineWidth, outlineColor } = flatStyle(control);
+  expect(outlineWidth).toBe(2);
+  return contrastRatio(String(outlineColor), surfaceBehind(control));
+}
 
 describe("operator desk", () => {
   it("shows loading until the desk's locations arrive, then the live queue", async () => {
@@ -252,6 +273,37 @@ describe("operator desk", () => {
     } finally {
       screenSize.width = phoneWidth;
     }
+  });
+
+  // QM-209: the ink focus ring was drawn on the ink board and Undo bar, where it couldn't be seen.
+  describe("on Android, the controls on the dark board and Undo bar", () => {
+    const os = Platform.OS;
+    beforeEach(() => {
+      Platform.OS = "android";
+    });
+    afterEach(() => {
+      Platform.OS = os;
+    });
+
+    it("draw a focus ring with at least 3:1 against the dark surface behind them", async () => {
+      api.on(
+        "GET",
+        "/queue/live",
+        live([entry({ id: "e1", tokenNumber: 1, patientName: "Asha" })]),
+        live([entry({ id: "e1", tokenNumber: 1, patientName: "Asha", status: "IN_PROGRESS" })]),
+      );
+      api.on("PATCH", "/queue/e1/status", json({ entry: entry({ id: "e1", tokenNumber: 1 }) }));
+      await render(<OperatorQueueView />);
+      await screen.findByText("1 waiting");
+
+      expect(surfaceBehind(button("Call next"))).not.toBe(surfaceBehind(button("Refresh")));
+      expect(await ringContrast(button("Call next"))).toBeGreaterThanOrEqual(3);
+      expect(await ringContrast(button("Refresh"))).toBeGreaterThanOrEqual(3); // on the light page
+
+      await fireEvent.press(button("Start token 1"));
+      await screen.findByText("Token 1 started.");
+      expect(await ringContrast(button("Undo: Token 1 started."))).toBeGreaterThanOrEqual(3);
+    });
   });
 
   it("starts a token, then undoes it", async () => {
