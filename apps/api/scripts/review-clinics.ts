@@ -46,6 +46,7 @@ import { createInterface } from "node:readline/promises";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { parse as parseConnectionString } from "pg-connection-string";
 import {
+  ACTIVE_QUEUE_STATUSES,
   OrganizationReviewStatusSchema,
   REVIEW_NOTE_MAX_LENGTH,
   REVIEW_REASON_CODES,
@@ -56,7 +57,6 @@ import {
 import { PrismaClient } from "../generated/prisma/client";
 import { LOCATION_CREATED_ACTION, MONITORED_LOCATION_ACTIONS } from "../src/lib/locations/monitoredChanges";
 import { getLocationQueueDate } from "../src/lib/queue/date";
-import { ACTIVE_QUEUE_STATUSES } from "../src/lib/queue/token";
 
 export const SCRIPT_VERSION = "1";
 /** How far back `list` shows location changes by default. */

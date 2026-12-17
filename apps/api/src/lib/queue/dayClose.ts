@@ -1,5 +1,5 @@
 import type { PrismaClient, ServiceLocation } from "../../../generated/prisma/client";
-import type { ServiceLocationDto } from "@qm/shared";
+import { WAITING_QUEUE_STATUSES, type ServiceLocationDto } from "@qm/shared";
 import { getLocationQueueDate } from "./date";
 
 /** The location columns the API returns; `closedOn` becomes `closedForToday` in the DTO. */
@@ -64,7 +64,7 @@ export async function closeQueueDay(
     // or sees the closed day and is refused.
     await tx.$queryRaw`SELECT id FROM "ServiceLocation" WHERE id = ${location.id} FOR UPDATE`;
     const { count } = await tx.queueEntry.updateMany({
-      where: { locationId: location.id, queueDate: today, status: { in: ["WAITING", "NOTIFIED"] } },
+      where: { locationId: location.id, queueDate: today, status: { in: WAITING_QUEUE_STATUSES } },
       data: { status: "EXPIRED" },
     });
     const updated = await tx.serviceLocation.update({

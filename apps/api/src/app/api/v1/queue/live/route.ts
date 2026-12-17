@@ -6,7 +6,7 @@ import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { getLocationQueueDate } from "@/lib/queue/date";
 import { toLocationDto } from "@/lib/queue/dayClose";
 import { expireStaleEntries } from "@/lib/queue/expire";
-import { ACTIVE_QUEUE_STATUSES } from "@/lib/queue/token";
+import { ACTIVE_QUEUE_STATUSES } from "@qm/shared";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export async function GET(request: Request) {

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { CallNextRequestSchema } from "@qm/shared";
+import { CallNextRequestSchema, WAITING_QUEUE_STATUSES } from "@qm/shared";
 import { requireRole } from "@/lib/auth/rbac";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
@@ -46,7 +46,7 @@ export async function POST(request: Request) {
       where: {
         locationId: access.location.id,
         queueDate,
-        status: { in: ["WAITING", "NOTIFIED"] },
+        status: { in: WAITING_QUEUE_STATUSES },
       },
       orderBy: { tokenNumber: "asc" },
       select: {
@@ -62,7 +62,7 @@ export async function POST(request: Request) {
     const claimed = await tx.queueEntry.updateMany({
       where: {
         id: nextEntry.id,
-        status: { in: ["WAITING", "NOTIFIED"] },
+        status: { in: WAITING_QUEUE_STATUSES },
       },
       // QM-68: each call gets its own time, so the visitor is signalled once per call.
       data: { status: "IN_PROGRESS", calledAt },

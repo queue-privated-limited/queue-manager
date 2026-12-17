@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
 import { ActivityIndicator, StyleSheet, Switch, Text, TextInput, View } from "react-native";
-import { LOCATION_SEARCH_MAX_LENGTH, MAX_ACTIVE_TICKETS, type QueueEntryDto } from "@qm/shared";
+import { isActiveStatus, LOCATION_SEARCH_MAX_LENGTH, MAX_ACTIVE_TICKETS, type QueueEntryDto } from "@qm/shared";
 import { apiFetch } from "../api/client";
 import { API_BASE_URL, useAuth } from "../auth/AuthContext";
 import { Button, Numeral, StatusPill, TextField, useRevealInScreen } from "../ui/components";
@@ -29,8 +29,6 @@ import { eventTouchesClinicList, watchedLocationIds } from "./watchedLocations";
 import { useCalledSignal } from "./useCalledSignal";
 import { BrowserAlertsControl } from "./BrowserAlertsControl";
 import { aheadCountLabel, aheadOfYouText, joinAlertsLabel, leaveQueueLabel, stayInQueueLabel } from "./ticketLabels";
-
-const ACTIVE = ["WAITING", "NOTIFIED", "IN_PROGRESS"];
 
 function createIdempotencyKey(locationId: string): string {
   return `qm-${locationId}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -229,7 +227,7 @@ export function QueueUserView() {
   // QM-68: vibrate, title the tab and notify once per call.
   const { alertState, askForAlerts } = useCalledSignal(entries, !loading);
 
-  const activeEntries = entries.filter((e) => ACTIVE.includes(e.status));
+  const activeEntries = entries.filter((e) => isActiveStatus(e.status));
   // The cap note goes once a ticket ends, however it ends (a leave, the desk, Close day).
   const belowCap = activeEntries.length < MAX_ACTIVE_TICKETS;
   useEffect(() => {
