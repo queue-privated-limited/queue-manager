@@ -1,7 +1,7 @@
 /**
  * React Native for screen tests under vitest (QM-184). The real `react-native` package ships Flow
  * source and native modules that only Jest's react-native preset can load, so vitest aliases the
- * package to this file (vitest.config.ts). Components render as the host elements React Native
+ * package to this file (vitest.config.mts). Components render as the host elements React Native
  * Testing Library looks for (`View`, `Text`, `TextInput`, `RCTSwitch`, `RCTScrollView`) with their
  * props passed through, so queries by role, label and text and fireEvent work as they do on a device.
  * Native-only APIs are inert stubs; tests spy on them where a screen's behaviour depends on a call.
@@ -27,10 +27,16 @@ export const TextInput = forwardRef<unknown, Props>(function TextInput(props, re
 export const ScrollView = host("RCTScrollView");
 export const KeyboardAvoidingView = host("View");
 export const Image = host("Image");
-export const Modal = host("Modal");
-export const ActivityIndicator = host("View", { accessibilityRole: "progressbar" });
+/** Modal: like React Native's, renders nothing until visible. */
+export const Modal = forwardRef<unknown, Props>(function Modal(props, ref) {
+  return props.visible === true ? createElement("Modal", { ...props, ref }) : null;
+});
+export const ActivityIndicator = host("View");
 
-/** Pressable: like React Native's, accessible by default, with the disabled state on the host. */
+/**
+ * Pressable: like React Native's, accessible by default and a touch responder that refuses touches
+ * while disabled, so RNTL drops a press on a disabled button there instead of passing it up the tree.
+ */
 export const Pressable = forwardRef<unknown, Props>(function Pressable(props, ref) {
   const { style, children, disabled, accessibilityState, accessible, ...rest } = props;
   // Never held down in a test: a press is one event.
@@ -46,7 +52,7 @@ export const Pressable = forwardRef<unknown, Props>(function Pressable(props, re
       accessible: accessible !== false,
       accessibilityState: { ...(accessibilityState as object | undefined), ...(disabled ? { disabled: true } : {}) },
       style: resolvedStyle,
-      onPress: disabled ? undefined : rest.onPress,
+      onStartShouldSetResponder: () => !disabled,
     },
     resolvedChildren,
   );

@@ -167,6 +167,9 @@ describe("operator desk", () => {
 
     await fireEvent.press(button("Call next"));
     expect(button("Calling...").props.accessibilityState).toEqual({ disabled: true, busy: true });
+    // A second press while the first is in flight calls nobody else.
+    await fireEvent.press(button("Calling..."));
+    expect(api.callsTo("POST", "/queue/call-next")).toHaveLength(1);
     expect(api.call("POST", "/queue/call-next").body).toEqual({ locationId: "loc-1" });
 
     called.resolve(json({ entry: entry({ id: "e1", tokenNumber: 1, status: "NOTIFIED" }) }));
@@ -273,6 +276,9 @@ describe("walk-in intake", () => {
     await fireEvent.press(screen.getByRole("radio", { name: "Female" }));
     await fireEvent.press(button("Issue token"));
     expect(button("Issuing token...").props.accessibilityState).toEqual({ disabled: true, busy: true });
+    // A second press while the first is in flight issues no second token.
+    await fireEvent.press(button("Issuing token..."));
+    expect(api.callsTo("POST", "/queue/walk-in")).toHaveLength(1);
 
     const body = api.call("POST", "/queue/walk-in").body as Record<string, unknown>;
     expect(body).toMatchObject({ locationId: "loc-1", patientName: "Asha", age: 34, gender: "FEMALE", smsConsent: false });

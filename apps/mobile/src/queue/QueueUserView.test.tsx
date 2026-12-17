@@ -4,7 +4,7 @@
  * the test.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { ACTIVE_TICKET_LIMIT_MESSAGE, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
 import { apiError, createFakeApi, deferred, json, offline, type FakeApi } from "../test/fakeApi";
 import { QueueUserView } from "./QueueUserView";
@@ -87,6 +87,7 @@ beforeEach(() => {
 
 afterEach(() => {
   expect(api.unrouted).toEqual([]);
+  vi.restoreAllMocks();
 });
 
 const button = (name: string) => screen.getByRole("button", { name });
@@ -127,6 +128,9 @@ describe("visitor queue", () => {
     await fireEvent(await screen.findByRole("switch"), "valueChange", true);
     await fireEvent.press(screen.getByRole("button", { name: "Join queue at Main Street Clinic" }));
     expect(screen.getByText("Joining...")).toBeTruthy();
+    // A second press while the first is in flight sends no second join.
+    await fireEvent.press(button("Join queue at Main Street Clinic"));
+    expect(api.callsTo("POST", "/queue/join")).toHaveLength(1);
     const body = api.call("POST", "/queue/join").body as Record<string, unknown>;
     expect(body).toMatchObject({ locationId: "loc-1", smsConsent: true });
     expect(body.idempotencyKey).toEqual(expect.any(String));
@@ -230,9 +234,13 @@ describe("visitor queue", () => {
     expect(await screen.findByText("Clinics are unavailable.")).toBeTruthy();
 
     // The tickets' Try again comes first, at the top; the clinics' is in the list.
-    for (const retry of screen.getAllByRole("button", { name: "Try again" })) await fireEvent.press(retry);
+    await fireEvent.press(screen.getAllByRole("button", { name: "Try again" })[0]!);
+    await waitFor(() => expect(screen.queryByText("Couldn't load your queue. Try again in a moment.")).toBeNull());
+    expect(screen.getByText("Clinics are unavailable.")).toBeTruthy();
+
+    await fireEvent.press(button("Try again"));
     expect(await screen.findByRole("button", { name: "Join queue at Main Street Clinic" })).toBeTruthy();
-    expect(screen.queryByText("Couldn't load your queue. Try again in a moment.")).toBeNull();
+    expect(screen.queryByText("Clinics are unavailable.")).toBeNull();
   });
 });
 

@@ -1,4 +1,4 @@
-/** react-native-svg for screen tests (QM-184): plain host elements, aliased in vitest.config.ts. */
+/** react-native-svg for screen tests (QM-184): plain host elements, aliased in vitest.config.mts. */
 import { createElement, type ReactNode } from "react";
 
 type Props = Record<string, unknown> & { children?: ReactNode };
