@@ -214,6 +214,21 @@ describe("desk controller: answers after a location switch (QM-153)", () => {
       expect(desk.getState().queueError).toBe("Down.");
       expect(desk.getState().missed).toEqual([]);
     });
+
+    it("isn't refilled by the last location's answer landing after the switch", async () => {
+      api.queue.staffLocations.mockResolvedValue(ok({ locations: [MAIN, HILL] }));
+      const desk = await openDesk();
+      const mainReload = later<ApiResult<LiveQueueResponse>>();
+      api.queue.live.mockImplementationOnce(() => mainReload.promise);
+      const refreshing = desk.refresh();
+
+      desk.pickLocation(HILL.id);
+      mainReload.resolve(live(MAIN, [], [mainMissed]));
+      await refreshing;
+      await settle();
+      expect(desk.getState().selectedLocationId).toBe(HILL.id);
+      expect(desk.getState().missed).toEqual([]);
+    });
   });
 
   it("shows a refused Call next only at the location it was made at", async () => {
