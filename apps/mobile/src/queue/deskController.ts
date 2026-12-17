@@ -211,7 +211,8 @@ export function createDeskController(initialDeps: DeskDeps) {
   /**
    * The selection moves (the operator's pick, the first load, or a reload replacing a lost
    * location). A different location starts unloaded, so it shows "loading", not "empty"; answers
-   * still in flight for the last one are dropped; what the desk saw there is forgotten (QM-73); and
+   * still in flight for the last one are dropped; what the desk saw there is forgotten (QM-73); its
+   * queue and today's no-shows go, so no Bring back acts on another location's token (QM-199); and
    * the Undo offer, a pending removal, the issued card and the walk-in's key belong to the last one.
    */
   function select(id: string | null) {
@@ -229,6 +230,7 @@ export function createDeskController(initialDeps: DeskDeps) {
       queueLoaded: false,
       queueError: null,
       entries: [],
+      missed: [],
       undo: null,
       confirmRemoveId: null,
     });

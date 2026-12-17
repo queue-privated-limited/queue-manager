@@ -4,7 +4,7 @@
  * production (QM-153, QM-149, QM-95, QM-98).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LiveQueueResponse, QueueEntryDto, ServiceLocationDto } from "@qm/shared";
+import type { LiveQueueResponse, MissedEntry, QueueEntryDto, ServiceLocationDto } from "@qm/shared";
 import type { ApiRefusal, ApiResult } from "../api/qmApi";
 import {
   accessLostNote,
@@ -49,8 +49,12 @@ const refused = (status: number, code: string, message = "", details?: unknown):
   message,
   ...(details === undefined ? {} : { details }),
 });
-const live = (location: ServiceLocationDto, entries: QueueEntryDto[]): ApiResult<LiveQueueResponse> =>
-  ok({ location, queueDate: "2026-12-18", entries, missed: [], serverTime: "2026-12-18T05:00:00.000Z" });
+const live = (
+  location: ServiceLocationDto,
+  entries: QueueEntryDto[],
+  missed: MissedEntry[] = [],
+): ApiResult<LiveQueueResponse> =>
+  ok({ location, queueDate: "2026-12-18", entries, missed, serverTime: "2026-12-18T05:00:00.000Z" });
 
 /** An answer the test releases when it wants. */
 function later<T>() {
@@ -172,6 +176,59 @@ describe("desk controller: answers after a location switch (QM-153)", () => {
     await settle();
     expect(desk.getState().entries).toEqual([]);
     expect(desk.getState().locations.find((l) => l.id === MAIN.id)).toEqual(MAIN);
+  });
+
+  describe("today's no-shows (QM-199)", () => {
+    const mainMissed: MissedEntry = {
+      id: "main-missed-4",
+      tokenNumber: 4,
+      patientName: "Patient 4",
+      entryType: "WALK_IN",
+      missedAt: "2026-12-18T04:30:00.000Z",
+    };
+
+    /** A desk at Main Street with one no-show to bring back, and Hill Road's load held back. */
+    async function deskWithMainNoShow() {
+      api.queue.staffLocations.mockResolvedValue(ok({ locations: [MAIN, HILL] }));
+      api.queue.live.mockResolvedValueOnce(live(MAIN, [], [mainMissed]));
+      const hill = later<ApiResult<LiveQueueResponse>>();
+      api.queue.live.mockImplementationOnce(() => hill.promise);
+      const desk = await openDesk();
+      expect(desk.getState().missed).toEqual([mainMissed]);
+      return { desk, hill };
+    }
+
+    it("goes with a switch, while the new location's queue is loading", async () => {
+      const { desk } = await deskWithMainNoShow();
+      desk.pickLocation(HILL.id);
+      await settle();
+      expect(desk.getState().selectedLocationId).toBe(HILL.id);
+      expect(desk.getState().missed).toEqual([]);
+    });
+
+    it("stays gone when the new location's queue can't load", async () => {
+      const { desk, hill } = await deskWithMainNoShow();
+      desk.pickLocation(HILL.id);
+      hill.resolve(refused(503, "UNAVAILABLE", "Down."));
+      await settle();
+      expect(desk.getState().queueError).toBe("Down.");
+      expect(desk.getState().missed).toEqual([]);
+    });
+
+    it("isn't refilled by the last location's answer landing after the switch", async () => {
+      api.queue.staffLocations.mockResolvedValue(ok({ locations: [MAIN, HILL] }));
+      const desk = await openDesk();
+      const mainReload = later<ApiResult<LiveQueueResponse>>();
+      api.queue.live.mockImplementationOnce(() => mainReload.promise);
+      const refreshing = desk.refresh();
+
+      desk.pickLocation(HILL.id);
+      mainReload.resolve(live(MAIN, [], [mainMissed]));
+      await refreshing;
+      await settle();
+      expect(desk.getState().selectedLocationId).toBe(HILL.id);
+      expect(desk.getState().missed).toEqual([]);
+    });
   });
 
   it("shows a refused Call next only at the location it was made at", async () => {
