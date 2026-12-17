@@ -13,12 +13,12 @@
  * It is the subset of the rule these screens use, not all of it: it knows only the props below, and
  * it can't see siblings that overlap without one holding the other, which takes layout.
  */
-import { StyleSheet } from "react-native";
+import { StyleSheet, type StyleProp, type ViewStyle } from "react-native";
 
 type Node = { type: unknown; props: Record<string, unknown>; parent: Node | null };
 
 type Style = Record<string, unknown>;
-const flatten = (style: unknown): Style => (StyleSheet.flatten(style) ?? {}) as Style;
+const flatten = (style: unknown): Style => (StyleSheet.flatten(style as StyleProp<ViewStyle>) ?? {}) as Style;
 
 const BORDERS = ["borderWidth", "borderTopWidth", "borderBottomWidth", "borderLeftWidth", "borderRightWidth", "borderStartWidth", "borderEndWidth"];
 
