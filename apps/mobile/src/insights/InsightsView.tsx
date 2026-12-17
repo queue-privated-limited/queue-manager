@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import type {
   InsightsRange,
   InsightsSummaryDto,
@@ -8,7 +8,7 @@ import type {
 import { refusalMessage } from "../api/qmApi";
 import { useApi } from "../api/useApi";
 import { useAuth } from "../auth/AuthContext";
-import { Button, Numeral } from "../ui/components";
+import { Button, Chip, FocusGroup, Numeral } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { entryMix } from "./entryMix";
 import { insightsNote, insightStats } from "./insightStats";
@@ -99,7 +99,7 @@ export function InsightsView() {
       <View style={styles.filters}>
         <View style={styles.choices} accessibilityRole="radiogroup" accessibilityLabel="Period">
           {ranges.map((r) => (
-            <Choice key={r.value} label={r.label} selected={range === r.value} onPress={() => setRange(r.value)} />
+            <Chip key={r.value} label={r.label} selected={range === r.value} onPress={() => setRange(r.value)} />
           ))}
         </View>
         <Button
@@ -114,7 +114,7 @@ export function InsightsView() {
       {locations.length > 1 ? (
         <View style={styles.choices} accessibilityRole="radiogroup" accessibilityLabel="Location">
           {locationOptions.map((opt) => (
-            <Choice
+            <Chip
               key={opt.id ?? "all"}
               label={opt.label}
               selected={selectedLocationId === opt.id}
@@ -154,32 +154,19 @@ export function InsightsView() {
   );
 }
 
-function Choice({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
-  return (
-    <Pressable
-      style={[styles.choice, selected && styles.choiceSelected]}
-      onPress={onPress}
-      accessibilityRole="radio"
-      aria-checked={selected}
-    >
-      <Text style={[styles.choiceLabel, selected && styles.choiceLabelSelected]}>{label}</Text>
-    </Pressable>
-  );
-}
-
 function Stat({ value, label }: { value: number | string; label: string }) {
   return (
-    <View style={styles.stat} accessible accessibilityLabel={`${value} ${label}`}>
+    <FocusGroup style={styles.stat} accessibilityLabel={`${value} ${label}`}>
       <Numeral size={type.display.s}>{value}</Numeral>
       <Text style={styles.statLabel}>{label}</Text>
-    </View>
+    </FocusGroup>
   );
 }
 
 function MixBar({ online, walkIn }: { online: number; walkIn: number }) {
   const mix = entryMix(online, walkIn);
   return (
-    <View accessible accessibilityLabel={`${online} online, ${walkIn} walk-in`} style={styles.mixBody}>
+    <FocusGroup accessibilityLabel={`${online} online, ${walkIn} walk-in`} style={styles.mixBody}>
       <View style={styles.bar}>
         {mix.online > 0 ? <View style={[styles.barOnline, { flex: mix.online }]} /> : null}
         {mix.walkIn > 0 ? <View style={[styles.barWalkIn, { flex: mix.walkIn }]} /> : null}
@@ -192,7 +179,7 @@ function MixBar({ online, walkIn }: { online: number; walkIn: number }) {
           <Text style={styles.legendStrong}>{walkIn}</Text> walk-in
         </Text>
       </View>
-    </View>
+    </FocusGroup>
   );
 }
 
@@ -201,18 +188,6 @@ const styles = StyleSheet.create({
   center: { alignItems: "center", gap: space.m, paddingVertical: space.xl },
   filters: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: space.m },
   choices: { flexDirection: "row", flexWrap: "wrap", gap: space.s },
-  choice: {
-    minHeight: 44,
-    paddingHorizontal: space.l,
-    justifyContent: "center",
-    borderRadius: radius.control,
-    borderWidth: 1,
-    borderColor: colors.controlBorder,
-    backgroundColor: colors.surface,
-  },
-  choiceSelected: { backgroundColor: colors.ink, borderColor: colors.ink },
-  choiceLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink },
-  choiceLabelSelected: { color: colors.onInk },
   band: {
     flexDirection: "row",
     flexWrap: "wrap",

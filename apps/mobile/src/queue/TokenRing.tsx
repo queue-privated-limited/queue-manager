@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, StyleSheet, Text, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
-import { Numeral } from "../ui/components";
+import { FocusGroup, Numeral } from "../ui/components";
 import { colors, fonts, type } from "../ui/theme";
 import { tokenRingLabel } from "./ticketLabels";
 
@@ -60,9 +60,9 @@ export function TokenRing({
   const spoken = tokenRingLabel({ tokenNumber, aheadNow, percent });
 
   return (
-    <View
-      style={[styles.wrap, { width: size, height: size }]}
-      accessible
+    <FocusGroup
+      // Round, so the keyboard focus ring (QM-206) follows the circle.
+      style={[styles.wrap, { width: size, height: size, borderRadius: size / 2 }]}
       accessibilityRole="progressbar"
       accessibilityLabel={spoken}
       accessibilityValue={{ min: 0, max: 100, now: percent }}
@@ -84,7 +84,7 @@ export function TokenRing({
       </Svg>
       <Text style={styles.label}>Token</Text>
       <Numeral size={Math.round(size * 0.42)}>{tokenNumber}</Numeral>
-    </View>
+    </FocusGroup>
   );
 }
 

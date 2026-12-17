@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { Link } from "expo-router";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { CLINIC_REVIEW_NOTICE, RegisterRequestSchema, type SelfRegisterRole } from "@qm/shared";
 import { publicApi } from "../src/api/useApi";
 import { CheckEmail } from "../src/auth/CheckEmail";
 import { registerErrorMessage } from "../src/auth/registerError";
 import { newPasswordMessage } from "../src/auth/resetPassword";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
-import { Button, Screen, TextField } from "../src/ui/components";
+import { Button, FocusPressable, Screen, TextField } from "../src/ui/components";
 import { RevealFirstError } from "../src/ui/RevealFirstError";
 import { checkWith, NO_CONNECTION_MESSAGE, useFormSubmission } from "../src/ui/useFormSubmission";
 import { layout } from "../src/ui/layout";
@@ -87,7 +87,7 @@ export default function RegisterScreen() {
           {ROLE_OPTIONS.map((option) => {
             const selected = role === option.value;
             return (
-              <Pressable
+              <FocusPressable
                 key={option.value}
                 style={[styles.role, selected && styles.roleSelected]}
                 onPress={() => setRole(option.value)}
@@ -98,7 +98,7 @@ export default function RegisterScreen() {
               >
                 <Text style={styles.roleLabel}>{option.label}</Text>
                 <Text style={styles.roleHint}>{option.hint}</Text>
-              </Pressable>
+              </FocusPressable>
             );
           })}
         </View>

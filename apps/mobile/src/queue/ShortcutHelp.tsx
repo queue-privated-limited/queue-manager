@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ComponentRef } from "react";
-import { Pressable, StyleSheet, Switch, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { FocusPressable, SwitchRow } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { DESK_SHORTCUTS } from "./deskShortcuts";
 
@@ -33,7 +34,7 @@ export function ShortcutHelp({
         <Text style={styles.title} accessibilityRole="header">
           Keyboard shortcuts
         </Text>
-        <Pressable
+        <FocusPressable
           ref={closeRef}
           onPress={onClose}
           accessibilityRole="button"
@@ -41,7 +42,7 @@ export function ShortcutHelp({
           style={({ pressed }) => [styles.close, pressed && styles.pressed]}
         >
           <Text style={styles.closeLabel}>Close (Esc)</Text>
-        </Pressable>
+        </FocusPressable>
       </View>
       <Text style={styles.note}>
         Keys work when you are not typing in a field. Removing a token has no key, so it always asks first.
@@ -56,24 +57,24 @@ export function ShortcutHelp({
           </View>
         ))}
       </View>
-      <View style={styles.switchRow}>
+      <SwitchRow
+        style={styles.switchRow}
+        value={shortcutsOn}
+        onValueChange={onShortcutsOnChange}
+        accessibilityLabel="Keyboard shortcuts on"
+        trackColor={{ true: colors.ink, false: colors.controlBorder }}
+      >
         <Text style={styles.label}>Keyboard shortcuts on</Text>
-        <Switch
-          value={shortcutsOn}
-          onValueChange={onShortcutsOnChange}
-          accessibilityLabel="Keyboard shortcuts on"
-          trackColor={{ true: colors.ink, false: colors.controlBorder }}
-        />
-      </View>
-      <View style={styles.switchRow}>
+      </SwitchRow>
+      <SwitchRow
+        style={styles.switchRow}
+        value={chimeOn}
+        onValueChange={onChimeOnChange}
+        accessibilityLabel="Chime when a visitor joins"
+        trackColor={{ true: colors.ink, false: colors.controlBorder }}
+      >
         <Text style={styles.label}>Chime when a visitor joins</Text>
-        <Switch
-          value={chimeOn}
-          onValueChange={onChimeOnChange}
-          accessibilityLabel="Chime when a visitor joins"
-          trackColor={{ true: colors.ink, false: colors.controlBorder }}
-        />
-      </View>
+      </SwitchRow>
     </View>
   );
 }

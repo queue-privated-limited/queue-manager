@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, StyleSheet, Switch, Text, View } from "react-native";
+import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { type ProfileDto, type ServiceLocationDto } from "@qm/shared";
 import { refusalMessage } from "../api/qmApi";
 import { useApi } from "../api/useApi";
 import { useAuth } from "../auth/AuthContext";
 import { QueueDayControls } from "../queue/QueueDayControls";
-import { Button } from "../ui/components";
+import { Button, SwitchRow } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { useAnnouncer } from "../ui/useAnnouncer";
 import { loadClinicProfile } from "./clinicProfile";
@@ -205,15 +205,15 @@ export function ClinicView() {
                   />
                 </View>
 
-                <View style={styles.switchRow}>
+                <SwitchRow
+                  style={styles.switchRow}
+                  value={location.isQueueOpen}
+                  disabled={togglingId !== null}
+                  onValueChange={(value) => void handleToggle(location, value)}
+                  accessibilityLabel={`Accepting patients at ${location.name}`}
+                >
                   <Text style={styles.switchLabel}>Accepting patients</Text>
-                  <Switch
-                    value={location.isQueueOpen}
-                    disabled={togglingId !== null}
-                    onValueChange={(value) => void handleToggle(location, value)}
-                    accessibilityLabel={`Accepting patients at ${location.name}`}
-                  />
-                </View>
+                </SwitchRow>
                 {rowError?.id === location.id ? (
                   <Text style={styles.error} accessibilityRole="alert">
                     {rowError.message}

@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { Link } from "expo-router";
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Image, StyleSheet, Text, View } from "react-native";
 import type { AuthUser, Role } from "@qm/shared";
 import { useAuth } from "../src/auth/AuthContext";
 import { getTabsForRole, type HomeTab } from "../src/auth/roles";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
-import { Button, Screen } from "../src/ui/components";
+import { Button, FocusPressable, Screen } from "../src/ui/components";
 import { colors, fonts, radius, space, type } from "../src/ui/theme";
 import { QueueUserView } from "../src/queue/QueueUserView";
 import { OperatorQueueView } from "../src/queue/OperatorQueueView";
@@ -67,14 +67,14 @@ function SignedOutHome({ restoring, sessionEnded }: { restoring: boolean; sessio
       <View style={styles.welcomeActions}>
         {/* Link asChild merges styles onto the DOM element on web; pass a flat object, not an array. */}
         <Link href="/login" asChild>
-          <Pressable style={StyleSheet.flatten([styles.linkButton, styles.linkPrimary])} accessibilityRole="link">
+          <FocusPressable style={StyleSheet.flatten([styles.linkButton, styles.linkPrimary])} accessibilityRole="link">
             <Text style={[styles.linkLabel, styles.linkPrimaryLabel]}>Sign in</Text>
-          </Pressable>
+          </FocusPressable>
         </Link>
         <Link href="/register" asChild>
-          <Pressable style={StyleSheet.flatten([styles.linkButton, styles.linkSecondary])} accessibilityRole="link">
+          <FocusPressable style={StyleSheet.flatten([styles.linkButton, styles.linkSecondary])} accessibilityRole="link">
             <Text style={styles.linkLabel}>Create account</Text>
-          </Pressable>
+          </FocusPressable>
         </Link>
       </View>
     </Screen>
@@ -102,7 +102,7 @@ function SignedInHome({ user, signOut }: { user: AuthUser; signOut: () => Promis
         {tabs.map((tab) => {
           const selected = activeTab === tab;
           return (
-            <Pressable
+            <FocusPressable
               key={tab}
               style={[styles.tab, selected && styles.tabSelected]}
               onPress={() => setActiveTab(tab)}
@@ -110,7 +110,7 @@ function SignedInHome({ user, signOut }: { user: AuthUser; signOut: () => Promis
               aria-selected={selected}
             >
               <Text style={[styles.tabLabel, selected && styles.tabLabelSelected]}>{tab}</Text>
-            </Pressable>
+            </FocusPressable>
           );
         })}
       </View>

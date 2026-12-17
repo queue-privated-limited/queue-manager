@@ -4,7 +4,6 @@ import {
   Platform,
   Pressable,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
@@ -13,7 +12,17 @@ import {
 import { bringBackPlacement, isWaitingStatus, type Gender } from "@qm/shared";
 import { useAuth } from "../auth/AuthContext";
 import { walkInAlertsNote } from "../clinic/reviewBanner";
-import { Button, Numeral, StatusPill, TextField, useRevealInScreen } from "../ui/components";
+import {
+  Button,
+  Chip,
+  FocusGroup,
+  FocusPressable,
+  Numeral,
+  StatusPill,
+  SwitchRow,
+  TextField,
+  useRevealInScreen,
+} from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { statusPill } from "../ui/statusPill";
 import { tokenRowLabel, WALK_IN_ALERTS_SWITCH_TEXT, walkInAlertsLabel } from "./ticketLabels";
@@ -255,7 +264,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         </Text>
         <View style={styles.headerActions}>
           {isWeb ? (
-            <Pressable
+            <FocusPressable
               ref={helpButton}
               onPress={() => (helpOpen ? closeHelp() : setHelpOpen(true))}
               accessibilityRole="button"
@@ -263,7 +272,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
               style={({ pressed }) => [styles.textButton, pressed && styles.textButtonPressed]}
             >
               <Text style={styles.textButtonLabel}>Keyboard shortcuts (?)</Text>
-            </Pressable>
+            </FocusPressable>
           ) : null}
           <Button
             label="Refresh"
@@ -328,9 +337,8 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
               ...(undoAt === i ? [undoBar] : []),
               <View key={entry.id} style={[styles.row, i > 0 && styles.rowDivider]} collapsable={false}>
                 {/* One screen-reader item, not the bare token number then each Text (QM-141). */}
-                <View
+                <FocusGroup
                   style={styles.rowTop}
-                  accessible
                   accessibilityLabel={tokenRowLabel(entry.tokenNumber, [
                     entry.patientName,
                     details,
@@ -349,7 +357,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                       <StatusPill status={entry.status} />
                     </View>
                   </View>
-                </View>
+                </FocusGroup>
                 {entry.status === "IN_PROGRESS" ? (
                   <TextField
                     label="Visit notes (optional, non-clinical)"
@@ -439,7 +447,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
               return (
                 <View key={m.id} style={[styles.row, i > 0 && styles.rowDivider]} collapsable={false}>
                   {/* One screen-reader item, not the bare token number then each Text (QM-141). */}
-                  <View style={styles.rowTop} accessible accessibilityLabel={tokenRowLabel(m.tokenNumber, [m.patientName, note])}>
+                  <FocusGroup style={styles.rowTop} accessibilityLabel={tokenRowLabel(m.tokenNumber, [m.patientName, note])}>
                     <Numeral size={28} style={styles.rowToken}>
                       {m.tokenNumber}
                     </Numeral>
@@ -447,7 +455,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                       <Text style={styles.rowName}>{m.patientName}</Text>
                       <Text style={styles.rowMeta}>{note}</Text>
                     </View>
-                  </View>
+                  </FocusGroup>
                   {/* Below the name, like the queue rows' actions, so the name keeps the full row width. */}
                   <View style={styles.actions}>
                     <Button
@@ -508,20 +516,23 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           {GENDERS.map((g) => {
             const selected = walkIn.gender === g;
             return (
-              <Pressable
+              <Chip
                 key={g}
-                style={[styles.choice, selected && styles.choiceSelected]}
+                label={GENDER_LABELS[g]}
+                selected={selected}
                 onPress={() => desk.editWalkIn({ gender: selected ? null : g })}
-                accessibilityRole="radio"
-                aria-checked={selected}
-              >
-                <Text style={[styles.choiceLabel, selected && styles.choiceLabelSelected]}>{GENDER_LABELS[g]}</Text>
-              </Pressable>
+              />
             );
           })}
         </View>
       </View>
-      <View style={styles.switchRow}>
+      <SwitchRow
+        style={styles.switchRow}
+        value={walkIn.smsConsent}
+        onValueChange={(smsConsent) => desk.editWalkIn({ smsConsent })}
+        accessibilityLabel={walkInAlertsLabel(alertsNote)}
+        trackColor={{ true: colors.ink, false: colors.controlBorder }}
+      >
         <View style={styles.switchText}>
           <Text style={styles.switchLabel}>{WALK_IN_ALERTS_SWITCH_TEXT}</Text>
           {alertsNote ? (
@@ -536,13 +547,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
             </Text>
           ) : null}
         </View>
-        <Switch
-          value={walkIn.smsConsent}
-          onValueChange={(smsConsent) => desk.editWalkIn({ smsConsent })}
-          accessibilityLabel={walkInAlertsLabel(alertsNote)}
-          trackColor={{ true: colors.ink, false: colors.controlBorder }}
-        />
-      </View>
+      </SwitchRow>
       {intakeError ? (
         <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
           {intakeError}
@@ -594,15 +599,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           {locations.map((loc) => {
             const selected = selectedLocationId === loc.id;
             return (
-              <Pressable
-                key={loc.id}
-                style={[styles.choice, selected && styles.choiceSelected]}
-                onPress={() => desk.pickLocation(loc.id)}
-                accessibilityRole="radio"
-                aria-checked={selected}
-              >
-                <Text style={[styles.choiceLabel, selected && styles.choiceLabelSelected]}>{loc.name}</Text>
-              </Pressable>
+              <Chip key={loc.id} label={loc.name} selected={selected} onPress={() => desk.pickLocation(loc.id)} />
             );
           })}
         </View>
@@ -724,18 +721,6 @@ const styles = StyleSheet.create({
   fieldLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink },
   choiceGroup: { gap: space.xs },
   choices: { flexDirection: "row", flexWrap: "wrap", gap: space.s },
-  choice: {
-    minHeight: 44,
-    paddingHorizontal: space.l,
-    justifyContent: "center",
-    borderRadius: radius.control,
-    borderWidth: 1,
-    borderColor: colors.controlBorder,
-    backgroundColor: colors.surface,
-  },
-  choiceSelected: { backgroundColor: colors.ink, borderColor: colors.ink },
-  choiceLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink },
-  choiceLabelSelected: { color: colors.onInk },
   switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.m, minHeight: 44 },
   switchText: { flex: 1, gap: space.xs },
   switchLabel: { fontFamily: fonts.body, fontSize: type.small, color: colors.ink },

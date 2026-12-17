@@ -4,6 +4,7 @@ import {
   useContext,
   useRef,
   useState,
+  type ComponentProps,
   type ComponentRef,
   type ReactNode,
   type Ref,
@@ -15,12 +16,15 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
   type StyleProp,
+  type SwitchProps,
   type TextInputProps,
   type TextStyle,
+  type ViewProps,
   type ViewStyle,
 } from "react-native";
 import { HeaderHeightContext } from "expo-router/react-navigation";
@@ -117,6 +121,87 @@ export function Screen({
   );
 }
 
+/**
+ * QM-206: keyboard focus, drawn. Android draws no focus highlight for React Native views, so with a
+ * hardware keyboard or switch access (TalkBack off) focus moved with nothing on screen to show it.
+ * A control that takes focus reports it (onFocus/onBlur) and draws this ring while it has it. Android
+ * moves focus only for keys, the D-pad and switch access: React Native's views aren't focusable in
+ * touch mode, so a tap never shows the ring. The web keeps the browser's own :focus-visible ring,
+ * which already stays off for mouse clicks; drawing one there too would draw two, and show on clicks.
+ * iOS draws its own for Full Keyboard Access.
+ */
+function useFocusRing<E>(own: { onFocus?: ((e: E) => void) | null; onBlur?: ((e: E) => void) | null }) {
+  const [focused, setFocused] = useState(false);
+  return {
+    ring: focused && Platform.OS === "android" ? styles.focusRing : null,
+    onFocus: (e: E) => {
+      setFocused(true);
+      own.onFocus?.(e);
+    },
+    onBlur: (e: E) => {
+      setFocused(false);
+      own.onBlur?.(e);
+    },
+  };
+}
+
+/** A Pressable that shows the focus ring while it has keyboard focus (QM-206). Every pressable control uses it. */
+export function FocusPressable({ style, onFocus, onBlur, ...props }: ComponentProps<typeof Pressable>) {
+  const { ring, ...handlers } = useFocusRing({ onFocus, onBlur });
+  return (
+    <Pressable
+      {...props}
+      {...handlers}
+      // Without a ring the style passes through as given: expo-router's Link asChild needs a flat object on web.
+      style={typeof style === "function" ? (state) => [style(state), ring] : ring ? [style, ring] : style}
+    />
+  );
+}
+
+/**
+ * One keyboard and screen-reader stop for content that reads as one item, such as a queue row's token
+ * and name (QM-141). Android gives an accessible View keyboard focus, so it shows the focus ring too (QM-206).
+ */
+export function FocusGroup({ style, onFocus, onBlur, ...props }: ViewProps) {
+  const { ring, ...handlers } = useFocusRing({ onFocus, onBlur });
+  return <View {...props} {...handlers} accessible style={[style, ring]} />;
+}
+
+/** One option of a radio group shown as a chip, such as a gender, a location or a date range. */
+export function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  return (
+    <FocusPressable
+      style={[styles.chip, selected && styles.chipSelected]}
+      onPress={onPress}
+      accessibilityRole="radio"
+      aria-checked={selected}
+    >
+      <Text style={[styles.chipLabel, selected && styles.chipLabelSelected]}>{label}</Text>
+    </FocusPressable>
+  );
+}
+
+/**
+ * A switch with its visible text before it. The switch takes keyboard focus; the whole row, text
+ * included, shows the focus ring (QM-206). collapsable={false} keeps the row one native view whether
+ * or not it draws the ring, so the switch never moves to another native parent while it has focus.
+ */
+export function SwitchRow({
+  style,
+  children,
+  onFocus,
+  onBlur,
+  ...switchProps
+}: Omit<SwitchProps, "style" | "children"> & { style?: StyleProp<ViewStyle>; children: ReactNode }) {
+  const { ring, ...handlers } = useFocusRing({ onFocus, onBlur });
+  return (
+    <View style={[style, ring]} collapsable={false}>
+      {children}
+      <Switch {...switchProps} {...handlers} />
+    </View>
+  );
+}
+
 type ButtonVariant = "primary" | "secondary" | "danger";
 
 export function Button({
@@ -145,7 +230,7 @@ export function Button({
   // description when loading ends instead of keeping a stale "busy" (see buttonA11y).
   const a11y = buttonA11y({ label, accessibilityLabel, loading, loadingLabel, disabled });
   return (
-    <Pressable
+    <FocusPressable
       onPress={onPress}
       disabled={inactive}
       accessibilityRole="button"
@@ -167,7 +252,7 @@ export function Button({
       <Text style={[styles.buttonLabel, buttonLabelVariants[variant]]}>
         {loading ? (loadingLabel ?? label) : label}
       </Text>
-    </Pressable>
+    </FocusPressable>
   );
 }
 
@@ -287,6 +372,21 @@ const styles = StyleSheet.create({
   buttonPressed: { opacity: 0.85 },
   buttonInactive: { opacity: 0.55 },
   buttonLabel: { fontFamily: fonts.semibold, fontSize: type.body },
+  // QM-206: 2px ink, as the text field's focus border, drawn outside the control so it never shifts the
+  // layout. Ink is at least 3:1 on paper and surface (theme NON_TEXT_PAIRS, WCAG 1.4.11).
+  focusRing: { outlineWidth: 2, outlineStyle: "solid", outlineColor: colors.ink, outlineOffset: 2 },
+  chip: {
+    minHeight: 44,
+    paddingHorizontal: space.l,
+    justifyContent: "center",
+    borderRadius: radius.control,
+    borderWidth: 1,
+    borderColor: colors.controlBorder,
+    backgroundColor: colors.surface,
+  },
+  chipSelected: { backgroundColor: colors.ink, borderColor: colors.ink },
+  chipLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink },
+  chipLabelSelected: { color: colors.onInk },
   field: { gap: space.xs },
   fieldLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink },
   input: {

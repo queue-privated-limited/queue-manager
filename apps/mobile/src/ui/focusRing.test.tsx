@@ -27,7 +27,9 @@ function expectNoRing(element: { props: { style?: unknown } }) {
 }
 
 /** Each shared control, rendered alone, with the element that should draw the ring. */
-const controls: { name: string; render: () => Promise<unknown>; target: () => { props: { style?: unknown } }; focusOn?: () => object }[] = [
+type Instance = ReturnType<typeof screen.getByRole>;
+
+const controls: { name: string; render: () => Promise<unknown>; target: () => Instance; focusOn?: () => Instance }[] = [
   {
     name: "Button",
     render: () => render(<Button label="Leave queue" onPress={() => undefined} />),
