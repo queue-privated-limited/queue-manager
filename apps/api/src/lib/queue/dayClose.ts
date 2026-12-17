@@ -1,6 +1,7 @@
 import type { PrismaClient, ServiceLocation } from "../../../generated/prisma/client";
 import { WAITING_QUEUE_STATUSES, type ServiceLocationDto } from "@qm/shared";
 import { getLocationQueueDate } from "./date";
+import { lockLocationRow } from "./locks";
 
 /** The location columns the API returns; `closedOn` becomes `closedForToday` in the DTO. */
 export const LOCATION_SELECT = {
@@ -50,7 +51,8 @@ type RootClient = Pick<PrismaClient, "$transaction">;
  * End today's queue at a location: the tickets still waiting (WAITING, NOTIFIED) become EXPIRED
  * and no new ones are issued for the rest of the queue day. The patient being served is left
  * alone so the desk can finish the visit. The manual open switch (`isQueueOpen`) is not touched.
- * The caller publishes the live update after this returns.
+ * Callers go through `closeDay` (`lib/queue/lifecycle.ts`), which publishes the live update after
+ * this returns.
  */
 export async function closeQueueDay(
   prisma: RootClient,
@@ -62,7 +64,7 @@ export async function closeQueueDay(
   return prisma.$transaction(async (tx) => {
     // Same lock as token allocation: a join either lands before the close (and is expired by it)
     // or sees the closed day and is refused.
-    await tx.$queryRaw`SELECT id FROM "ServiceLocation" WHERE id = ${location.id} FOR UPDATE`;
+    await lockLocationRow(tx, location.id);
     const { count } = await tx.queueEntry.updateMany({
       where: { locationId: location.id, queueDate: today, status: { in: WAITING_QUEUE_STATUSES } },
       data: { status: "EXPIRED" },
