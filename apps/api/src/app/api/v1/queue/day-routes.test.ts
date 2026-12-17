@@ -2,16 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { signAccessToken } from "@/lib/auth/jwt";
 import * as prismaModule from "@/lib/prisma";
 import * as events from "@/lib/queue/events";
-import { getLocationQueueDate } from "@/lib/queue/date";
+import * as lifecycleModule from "@/lib/queue/lifecycle";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { POST as closeDayPost } from "./close-day/route";
 import { POST as reopenPost } from "./reopen/route";
 
-// Earlier-day expiry (QM-62) has its own tests (lib/queue/expire.test.ts); stub it here.
-vi.mock("@/lib/queue/expire", () => ({
-  expireStaleEntries: vi.fn(async () => ({ expired: 0 })),
-  expireLocationEntries: vi.fn(async () => ({ expired: 0 })),
-}));
+// QM-188: closing the day (expiry, lock, audit, live update) is the lifecycle module's `closeDay`,
+// tested against Postgres in lib/queue/lifecycle.db.test.ts and lib/queue/dayClose.test.ts. The
+// close-day route only authorizes and maps, so it is stubbed here.
 
 const LOCATION = {
   id: "loc_1",
@@ -31,7 +29,6 @@ function mockDb({ assigned = true, expired = 3, location = LOCATION as typeof LO
   const update = vi.fn(async ({ data }: { data: { closedOn: Date | null } }) => ({ ...LOCATION, ...data }));
   const auditCreate = vi.fn(async (_args: unknown) => ({}));
   const db = {
-    $queryRaw: vi.fn(async () => [{ id: "loc_1" }]),
     serviceLocation: { findFirst: vi.fn(async () => location), update },
     // The assignment query brings its location along (QM-130).
     locationOperator: { findFirst: vi.fn(async () => (assigned && location ? { id: "lo_1", location } : null)) },
@@ -40,7 +37,10 @@ function mockDb({ assigned = true, expired = 3, location = LOCATION as typeof LO
     $transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) => work(db)),
   };
   vi.spyOn(prismaModule, "getPrisma").mockReturnValue(db as unknown as ReturnType<typeof prismaModule.getPrisma>);
-  return { updateMany, update, auditCreate };
+  const closeDay = vi
+    .spyOn(lifecycleModule, "closeDay")
+    .mockImplementation(async () => ({ location: { ...LOCATION, closedOn: new Date("2999-01-01T00:00:00.000Z") }, expired }));
+  return { db, updateMany, update, auditCreate, closeDay };
 }
 
 async function tokenFor(role: "USER" | "OPERATOR" | "SERVICE_PROVIDER", organizationId?: string) {
@@ -67,7 +67,7 @@ describe("POST /queue/close-day and /queue/reopen", () => {
     ["close-day", closeDayPost],
     ["reopen", reopenPost],
   ] as const)("%s: needs a signed-in staff member with access to the location", async (path, handler) => {
-    const { updateMany, update } = mockDb({ assigned: false });
+    const { updateMany, update, closeDay } = mockDb({ assigned: false });
 
     expect((await handler(post(path, null))).status).toBe(401);
     expect((await handler(post(path, await tokenFor("USER")))).status).toBe(403);
@@ -79,6 +79,7 @@ describe("POST /queue/close-day and /queue/reopen", () => {
 
     expect(updateMany).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
+    expect(closeDay).not.toHaveBeenCalled();
   });
 
   it("close-day: 404 for a location that doesn't exist", async () => {
@@ -88,27 +89,28 @@ describe("POST /queue/close-day and /queue/reopen", () => {
     expect((await res.json()).error.code).toBe("LOCATION_NOT_FOUND");
   });
 
-  it("close-day: an assigned operator closes today, expiring the tickets still waiting", async () => {
-    const publish = vi.spyOn(events, "publishQueueUpdate").mockImplementation(() => undefined);
-    const { updateMany, update, auditCreate } = mockDb({ expired: 3 });
-    const today = getLocationQueueDate("Asia/Kolkata");
+  it("close-day: an assigned operator closes today and gets the closed location and the expired count", async () => {
+    const { db, closeDay } = mockDb({ expired: 3 });
 
     const res = await closeDayPost(post("close-day", await tokenFor("OPERATOR")));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.expired).toBe(3);
-    // The manual open flag keeps its meaning; the day is what closed.
-    expect(body.location).toMatchObject({ id: "loc_1", isQueueOpen: true, closedForToday: true });
-
-    expect(updateMany).toHaveBeenCalledWith({
-      where: { locationId: "loc_1", queueDate: today, status: { in: ["WAITING", "NOTIFIED"] } },
-      data: { status: "EXPIRED" },
+    expect(body).toEqual({
+      expired: 3,
+      // The manual open flag keeps its meaning; the day is what closed.
+      location: {
+        id: "loc_1",
+        organizationId: "org_1",
+        name: "Andheri West OPD",
+        address: null,
+        timezone: "Asia/Kolkata",
+        isQueueOpen: true,
+        closedForToday: true,
+        notifyThreshold: 2,
+        createdAt: "2026-12-01T00:00:00.000Z",
+      },
     });
-    expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: { closedOn: today } }));
-    expect(auditCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({ actorId: "OPERATOR_1", action: "QUEUE_DAY_CLOSED", entityId: "loc_1" }),
-    });
-    expect(publish).toHaveBeenCalledWith("loc_1", "status");
+    expect(closeDay).toHaveBeenCalledWith(db, expect.objectContaining({ id: "loc_1", timezone: "Asia/Kolkata" }), "OPERATOR_1");
   });
 
   it("reopen: the owning provider reopens the same day", async () => {

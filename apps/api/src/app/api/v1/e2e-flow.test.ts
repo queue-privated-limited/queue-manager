@@ -242,6 +242,12 @@ function createInMemoryPrisma() {
           },
         };
       }),
+      // The queue lifecycle (QM-188) re-reads the row it just claimed, which must exist.
+      findUniqueOrThrow: vi.fn(async (args) => {
+        const found = await db.queueEntry.findUnique(args);
+        if (!found) throw new Error("No QueueEntry found");
+        return found;
+      }),
       findFirst: vi.fn(async ({ where }) => {
         const filtered = entries
           .filter((e) => {

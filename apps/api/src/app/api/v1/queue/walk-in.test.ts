@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { signAccessToken } from "@/lib/auth/jwt";
 import * as prismaModule from "@/lib/prisma";
-import { publishQueueUpdate } from "@/lib/queue/events";
+import { admitEntry } from "@/lib/queue/lifecycle";
+import type { AllocateResult } from "@/lib/queue/token";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { POST } from "./walk-in/route";
 
@@ -11,46 +12,32 @@ vi.mock("@/lib/queue/access", () => ({
     location: { id: "loc_1", name: "Andheri West OPD", timezone: "Asia/Kolkata" },
   })),
 }));
-vi.mock("@/lib/queue/expire", () => ({ expireStaleEntries: vi.fn(async () => ({ expired: 0 })) }));
-vi.mock("@/lib/notifications/dispatcher", () => ({ dispatchTurnApproachingNotifications: vi.fn(async () => undefined) }));
-vi.mock("@/lib/queue/events", () => ({ publishQueueUpdate: vi.fn() }));
+// QM-188: issuing the token (locks, idempotency replay, duplicate phone, audit, events) is the
+// lifecycle module's, covered by lib/queue/token.test.ts and the database suites. This route only
+// authorizes, parses and maps, so the module is stubbed here.
+vi.mock("@/lib/queue/lifecycle", () => ({ admitEntry: vi.fn() }));
 
-type Row = Record<string, unknown> & { id: string; tokenNumber: number; phoneNumber: string; idempotencyKey: string | null };
+const db = { marker: "db" };
 
-/** A tiny stateful stand-in for the queue table, so a retry really sees the first request's row. */
-function fakeDb(seed: Array<Partial<Row>> = []) {
-  const rows: Row[] = seed.map((r, i) => ({
-    id: `seed_${i}`,
-    tokenNumber: i + 1,
-    phoneNumber: "",
-    idempotencyKey: null,
+const admitted = (replayed: boolean): AllocateResult => ({
+  ok: true,
+  replayed,
+  positionAhead: 2,
+  entry: {
+    id: "qe_5",
+    locationId: "loc_1",
+    locationName: "Andheri West OPD",
+    patientName: "Meera",
+    gender: null,
+    age: null,
+    tokenNumber: 5,
+    queueDate: new Date("2026-12-04T00:00:00.000Z"),
+    entryType: "WALK_IN",
     status: "WAITING",
-    ...r,
-  })) as Row[];
-  const tx = {
-    $queryRaw: vi.fn(async () => [{ id: "loc_1", name: "Andheri West OPD", timezone: "Asia/Kolkata", isQueueOpen: true, closedOn: null, deletedAt: null }]),
-    queueEntry: {
-      findUnique: vi.fn(async ({ where }: { where: { idempotencyKey: string } }) =>
-        rows.find((r) => r.idempotencyKey === where.idempotencyKey) ?? null,
-      ),
-      findFirst: vi.fn(async ({ where }: { where: { phoneNumber?: string } }) =>
-        rows.find((r) => where.phoneNumber !== undefined && r.phoneNumber === where.phoneNumber) ?? null,
-      ),
-      aggregate: vi.fn(async () => ({ _max: { tokenNumber: rows.length ? Math.max(...rows.map((r) => r.tokenNumber)) : null } })),
-      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
-        const row = { id: `qe_${rows.length + 1}`, createdAt: new Date(), notifiedAt: null, ...data } as unknown as Row;
-        rows.push(row);
-        return row;
-      }),
-      count: vi.fn(async () => 0),
-    },
-    auditLog: { create: vi.fn(async () => ({})) },
-  };
-  vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
-    $transaction: vi.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
-  } as never);
-  return { rows, tx };
-}
+    notifiedAt: null,
+    createdAt: new Date("2026-12-04T10:00:00.000Z"),
+  },
+});
 
 async function walkIn(body: Record<string, unknown>, staff = "op_1") {
   const { token } = await signAccessToken({ sub: staff, email: "desk@example.com", role: "OPERATOR" });
@@ -63,78 +50,115 @@ async function walkIn(body: Record<string, unknown>, staff = "op_1") {
   );
 }
 
+const admitInput = (call = 0) => vi.mocked(admitEntry).mock.calls[call]![1];
+
 // QM-65: walk-in intake is safe to retry, works without a phone, and flags a reused phone.
 describe("POST /queue/walk-in", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetRateLimiterForTests();
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue(db as never);
+    vi.mocked(admitEntry).mockResolvedValue(admitted(false));
   });
 
-  it("returns the same token when a timed-out submission is retried", async () => {
-    const { rows } = fakeDb();
-    const first = await walkIn({ phoneNumber: "9876543210", idempotencyKey: "intake-abc-123" });
-    const retry = await walkIn({ phoneNumber: "9876543210", idempotencyKey: "intake-abc-123" });
+  it("admits a walk-in for the desk's patient, with the key scoped to the staff member", async () => {
+    const res = await walkIn({ phoneNumber: "9876543210", smsConsent: true, gender: "FEMALE", age: 29, idempotencyKey: "intake-abc-123" });
+    expect(res.status).toBe(201);
+    expect(admitEntry).toHaveBeenCalledWith(db, {
+      locationId: "loc_1",
+      userId: null,
+      patientName: "Meera",
+      gender: "FEMALE",
+      age: 29,
+      phoneNumber: "+919876543210",
+      smsConsent: true,
+      entryType: "WALK_IN",
+      actorId: "op_1",
+      idempotencyKey: "walkin:op_1:intake-abc-123",
+      checkDuplicatePhone: true,
+    });
+  });
+
+  it("answers the new entry with 201 and a replayed retry with 200, without the patient's phone", async () => {
+    const first = await walkIn({ idempotencyKey: "intake-abc-123" });
     expect(first.status).toBe(201);
-    expect(retry.status).toBe(200);
-    const [a, b] = [(await first.json()).entry, (await retry.json()).entry];
-    expect(b.tokenNumber).toBe(a.tokenNumber);
-    expect(b.id).toBe(a.id);
-    expect(rows).toHaveLength(1);
-    // The retry changed nothing, so nothing is published again.
-    expect(publishQueueUpdate).toHaveBeenCalledTimes(1);
-  });
+    expect((await first.json()).entry).toEqual({
+      id: "qe_5",
+      locationId: "loc_1",
+      locationName: "Andheri West OPD",
+      patientName: "Meera",
+      gender: null,
+      age: null,
+      tokenNumber: 5,
+      queueDate: "2026-12-04",
+      entryType: "WALK_IN",
+      status: "WAITING",
+      positionAhead: 2,
+      notifiedAt: null,
+      createdAt: "2026-12-04T10:00:00.000Z",
+    });
 
-  it("refuses a reused key for a different patient instead of returning their token", async () => {
-    const { rows } = fakeDb();
-    await walkIn({ idempotencyKey: "intake-reused-1" });
-    const other = await walkIn({ idempotencyKey: "intake-reused-1", patientName: "Someone Else" });
-    expect(other.status).toBe(409);
-    expect((await other.json()).error.code).toBe("IDEMPOTENCY_KEY_CONFLICT");
-    expect(rows).toHaveLength(1);
+    vi.mocked(admitEntry).mockResolvedValueOnce(admitted(true));
+    const retry = await walkIn({ idempotencyKey: "intake-abc-123" });
+    expect(retry.status).toBe(200);
   });
 
   it("scopes keys to the staff member, so two desks never share a token", async () => {
-    const { rows } = fakeDb();
-    const a = await walkIn({ idempotencyKey: "intake-same-key" }, "op_1");
-    const b = await walkIn({ idempotencyKey: "intake-same-key" }, "op_2");
-    expect([a.status, b.status]).toEqual([201, 201]);
-    expect(rows.map((r) => r.idempotencyKey)).toEqual(["walkin:op_1:intake-same-key", "walkin:op_2:intake-same-key"]);
+    await walkIn({ idempotencyKey: "intake-same-key" }, "op_1");
+    await walkIn({ idempotencyKey: "intake-same-key" }, "op_2");
+    expect([admitInput(0).idempotencyKey, admitInput(1).idempotencyKey]).toEqual([
+      "walkin:op_1:intake-same-key",
+      "walkin:op_2:intake-same-key",
+    ]);
   });
 
-  it("keeps older desks (no key) working with a shared phone", async () => {
-    fakeDb([{ phoneNumber: "+919876543210", tokenNumber: 4 }]);
+  it("keeps older desks (no key) working: no key and no duplicate-phone check", async () => {
     const res = await walkIn({ phoneNumber: "9876543210" });
     expect(res.status).toBe(201);
+    expect(admitInput()).toMatchObject({ idempotencyKey: null, checkDuplicatePhone: false });
   });
 
-  it("accepts a walk-in without a phone when alerts are off", async () => {
-    const { rows } = fakeDb();
+  it("accepts a walk-in without a phone when alerts are off, stored as an empty phone", async () => {
     const res = await walkIn({ idempotencyKey: "intake-no-phone" });
     expect(res.status).toBe(201);
-    expect(rows[0]).toMatchObject({ phoneNumber: "", smsConsent: false });
+    expect(admitInput()).toMatchObject({ phoneNumber: "", smsConsent: false, gender: null, age: null });
   });
 
   it("needs a phone to send turn alerts", async () => {
-    fakeDb();
     const res = await walkIn({ smsConsent: true });
     expect(res.status).toBe(400);
+    expect(admitEntry).not.toHaveBeenCalled();
   });
 
-  it("flags a phone that already has an active token today, and issues anyway when asked", async () => {
-    const { rows } = fakeDb([{ phoneNumber: "+919876543210", tokenNumber: 4 }]);
+  it("flags a phone that already has an active token today, and skips the check when asked", async () => {
+    vi.mocked(admitEntry).mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      code: "DUPLICATE_PHONE",
+      message: "Token 4 already has this phone number today",
+      details: { tokenNumber: 4 },
+    });
     const warned = await walkIn({ phoneNumber: "9876543210", idempotencyKey: "intake-dup-1" });
     expect(warned.status).toBe(409);
-    expect((await warned.json()).error).toMatchObject({ code: "DUPLICATE_PHONE", details: { tokenNumber: 4 } });
-    expect(rows).toHaveLength(1);
+    expect(await warned.json()).toEqual({
+      error: { code: "DUPLICATE_PHONE", message: "Token 4 already has this phone number today", details: { tokenNumber: 4 } },
+    });
+    expect(admitInput(0).checkDuplicatePhone).toBe(true);
 
     const issued = await walkIn({ phoneNumber: "9876543210", idempotencyKey: "intake-dup-1", allowDuplicatePhone: true });
     expect(issued.status).toBe(201);
-    expect((await issued.json()).entry.tokenNumber).toBe(5);
+    expect(admitInput(1).checkDuplicatePhone).toBe(false);
   });
 
-  it("never treats two phoneless walk-ins as the same phone", async () => {
-    fakeDb([{ phoneNumber: "", tokenNumber: 1 }]);
-    const res = await walkIn({ idempotencyKey: "intake-phoneless-2" });
-    expect(res.status).toBe(201);
+  it("answers a key reused for a different patient with the lifecycle's 409", async () => {
+    vi.mocked(admitEntry).mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      code: "IDEMPOTENCY_KEY_CONFLICT",
+      message: "Idempotency key already used for a different request",
+    });
+    const other = await walkIn({ idempotencyKey: "intake-reused-1", patientName: "Someone Else" });
+    expect(other.status).toBe(409);
+    expect((await other.json()).error.code).toBe("IDEMPOTENCY_KEY_CONFLICT");
   });
 });
