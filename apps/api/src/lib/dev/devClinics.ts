@@ -77,7 +77,6 @@ export const devLocationId = (clinic: DevClinic) => `dev-loc-${clinic.slug}`;
 export const devOwnerEmail = (clinic: DevClinic) => `owner@${clinic.slug}.example`;
 export const devDeskEmail = (clinic: DevClinic) => `desk@${clinic.slug}.example`;
 
-/** Demo walk-ins waiting at each clinic on a fresh day. Not real people. */
 export type DevVisitor = { name: string; email: string; phone?: string };
 
 /** One demo visitor, so joining a queue can be tested without registering. Not a real person. */
@@ -93,6 +92,7 @@ export const DEV_E2E_VISITOR: DevVisitor = { name: "E2E Visitor (automated suite
 /** Every visitor account the dev seed keeps. */
 export const DEV_VISITORS: readonly DevVisitor[] = [DEV_VISITOR, DEV_E2E_VISITOR];
 
+/** Demo walk-ins waiting at each clinic on a fresh day. Not real people. */
 export const DEV_WALK_INS: readonly { patientName: string; phoneNumber: string }[] = [
   { patientName: "Meera (demo walk-in)", phoneNumber: "+919800000101" },
   { patientName: "Imran (demo walk-in)", phoneNumber: "+919800000102" },

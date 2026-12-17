@@ -55,6 +55,9 @@ E2E_API_URL=https://api.dev.shubham-yadav.in/api/v1 \
 npm run e2e
 ```
 
+The suite signs in as its own visitor (`QM-200`), which exists on dev once a dev deploy has run
+`db:seed:dev` with it; a branch run before that fails at the visitor's sign-in.
+
 `npm run e2e` runs Playwright, then `scan-artifacts`. Only dev or `localhost` URLs are accepted. The
 clinic sign-up spec is skipped locally: it needs the dev database, which only the workflow holds,
 and people and agents never use it. The script uses POSIX shell syntax: run it on macOS or Linux

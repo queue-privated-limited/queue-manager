@@ -168,8 +168,8 @@ jobs:
             echo "::error::DEV_SEED_DEMO_PASSWORD secret is required to seed dev (QM-175)."
             exit 1
           fi
-          # Dev holds only the Goregaon East clinics, their demo staff and one demo visitor
-          # (QM-85). Safe to repeat on any day; it does not run the production demo seed.
+          # Dev holds only the Goregaon East clinics, their demo staff, one demo visitor and the e2e suite's visitor
+          # (QM-85, QM-200). Safe to repeat on any day; it does not run the production demo seed.
           npm run db:seed:dev --workspace=@qm/api
 
       - name: Deploy this exact commit to dev
