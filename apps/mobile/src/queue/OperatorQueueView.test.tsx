@@ -4,10 +4,10 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, Dimensions, StyleSheet, type ViewStyle } from "react-native";
 import type { QueueEntryDto, ServiceLocationDto } from "@qm/shared";
 import { apiError, createFakeApi, deferred, json, offline, type FakeApi } from "../test/fakeApi";
-import { boxesSortedWith } from "../test/nativeFocusGroup";
+import { boxesSortedWith, nativeParent } from "../test/nativeFocusGroup";
 import { OperatorQueueView } from "./OperatorQueueView";
 
 // One stable user and authFetch, as AuthProvider gives: the desk's loads depend on their identity.
@@ -225,6 +225,30 @@ describe("operator desk", () => {
     await fireEvent.press(button("Remove token 2"));
     expect(boxesSortedWith(button("Confirm removing token 2"))).toEqual([]);
     expect(boxesSortedWith(button("Keep token 2"))).toEqual([]);
+  });
+
+  it("keeps the queue column's controls apart from the walk-in panel in Android's focus order on a wide screen (QM-204)", async () => {
+    // The stand-in's window is one object, so a wide tablet is set on it for this test only.
+    const window = Dimensions.get("window");
+    const phoneWidth = window.width;
+    window.width = 1024;
+    try {
+      api.on("GET", "/queue/live", live([entry({ id: "e2", tokenNumber: 2, patientName: "Ravi" })]));
+      await render(<OperatorQueueView />);
+      await screen.findByRole("button", { name: "Start token 2" });
+
+      // Side by side, the tall walk-in panel overlaps the whole queue column. Mounted beside it, the
+      // column's content was sorted into one row with it by left edge: the panel, then the list at
+      // the column's left edge, and only then the right-aligned Refresh in the column's header.
+      const panel = nativeParent(screen.getByText("Add a walk-in"));
+      expect(StyleSheet.flatten(panel?.props.style as ViewStyle)).toMatchObject({ flex: 1 }); // the side-by-side column
+      const besideThePanel = nativeParent(panel!);
+      for (const control of [button("Refresh"), button("Start token 2")]) {
+        expect(nativeParent(control)).not.toBe(besideThePanel);
+      }
+    } finally {
+      window.width = phoneWidth;
+    }
   });
 
   it("starts a token, then undoes it", async () => {
