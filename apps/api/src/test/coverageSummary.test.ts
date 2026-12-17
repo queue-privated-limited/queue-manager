@@ -98,11 +98,17 @@ describe("coverage wiring (QM-183)", () => {
     expect(pkg.devDependencies["@vitest/coverage-v8"]).toBe(pkg.devDependencies.vitest);
   });
 
+  it("has Dependabot move a vitest major bump together with @vitest/coverage-v8", () => {
+    const config = readFileSync(join(ROOT, ".github/dependabot.yml"), "utf8");
+    expect(config).toMatch(/^ {6}vitest:\n {8}patterns: \["vitest", "@vitest\/\*"\]$/m);
+  });
+
   it.each(WORKSPACES)("%s commits a line and branch floor", async (workspace) => {
     const config = (await import(pathToFileURL(join(ROOT, workspace, "vitest.config.ts")).href)).default;
     const coverage = config.test.coverage;
     expect(coverage.provider).toBe("v8");
     expect(coverage.reporter).toContain("json-summary");
+    expect(coverage.reportOnFailure).toBe(true);
     expect(coverage.thresholds.lines).toBeGreaterThan(0);
     expect(coverage.thresholds.branches).toBeGreaterThan(0);
   });

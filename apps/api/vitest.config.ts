@@ -10,13 +10,16 @@ export default defineConfig({
       include: ["src/**/*.ts", "scripts/**/*.ts"],
       exclude: ["src/test/**", "**/*.test.ts"],
       reporter: ["text-summary", "json-summary"],
+      // Keeps CI's coverage table when a test fails.
+      reportOnFailure: true,
       // QM-183: floors from the measured coverage with the database suites on (as in CI), each
       // rounded down to a whole percent with at least half a point to spare. They only go up:
       // raise one when a change lifts its coverage (docs/00-overview/SDLC-OPC-Playbook.md, Definition of Done).
       thresholds: {
         lines: 95,
         branches: 90,
-        // Auth and sessions (incl. RBAC), queue and tokens, operators.
+        // Auth and sessions (incl. RBAC), queue and tokens, operators. Auth measures below the API's
+        // total, so its floor holds auth itself from dropping; tests lifting it raise it.
         "src/lib/auth/**": { lines: 94, branches: 84 },
         "src/lib/queue/**": { lines: 98, branches: 95 },
         "src/lib/operators/**": { lines: 98, branches: 93 },
