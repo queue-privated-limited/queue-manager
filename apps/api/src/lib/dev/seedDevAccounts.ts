@@ -43,7 +43,7 @@ export async function signOutUnlessDemoAccount(
 export async function seedDevVisitors(
   prisma: PrismaClient,
   visitors: readonly DevVisitor[],
-  /** `hash` is the demo password's hash, named so callers stay clear of the one-writer test. */
+  /** `hash` is the demo password's hash, handed to `upsertWithKnownPassword` (its own argument name). */
   { demoPassword, hash }: { demoPassword: string; hash: string },
 ) {
   for (const visitor of visitors) {

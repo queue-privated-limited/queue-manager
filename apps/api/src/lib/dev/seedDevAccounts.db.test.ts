@@ -33,8 +33,9 @@ describe.skipIf(!url)("dev seed visitors against Postgres (QM-205)", () => {
   });
 
   afterAll(async () => {
-    await db.user.deleteMany({ where: { email: { endsWith: `@${run}.example` } } });
-    await db.$disconnect();
+    // If beforeAll failed, db is unset: don't hide its error behind a second one.
+    await db?.user.deleteMany({ where: { email: { endsWith: `@${run}.example` } } });
+    await db?.$disconnect();
   });
 
   it("gives a visitor account that already exists without a phone the seeded phone", async () => {
@@ -51,6 +52,21 @@ describe.skipIf(!url)("dev seed visitors against Postgres (QM-205)", () => {
 
     const row = await db.user.findUniqueOrThrow({ where: { email: existing.email }, select: { phone: true } });
     expect(row.phone).toBe(existing.phone);
+  });
+
+  it("puts the seeded phone back on a visitor account whose phone a tester changed", async () => {
+    const changed = visitor("changed", "+919800000903");
+    await upsertWithKnownPassword(db, {
+      email: changed.email,
+      hash: passwordHash,
+      update: {},
+      create: { name: changed.name, phone: "+919800000999", role: "USER", isVerified: true },
+    });
+
+    await seedDevVisitors(db, [changed], { demoPassword, hash: passwordHash });
+
+    const row = await db.user.findUniqueOrThrow({ where: { email: changed.email }, select: { phone: true } });
+    expect(row.phone).toBe(changed.phone);
   });
 
   it("creates a new visitor account with the seeded phone", async () => {
