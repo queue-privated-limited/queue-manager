@@ -1,25 +1,23 @@
 import { NextResponse } from "next/server";
-import { ResetPasswordRequestSchema } from "@qm/shared";
+import { type ResetPasswordRequest, ResetPasswordRequestSchema } from "@qm/shared";
 import { hashPassword, hashToken } from "@/lib/auth/password";
 import { setKnownPassword } from "@/lib/auth/accountPassword";
 import { lockUserRow } from "@/lib/account/lockUser";
 import { PASSWORD_BREACHED_MESSAGE, isBreachedPassword } from "@/lib/auth/breachedPassword";
-import { apiError, parseJsonBody } from "@/lib/http";
+import { apiError } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { defineRoute, type PublicRouteInput } from "@/lib/route/pipeline";
 
-export async function POST(request: Request) {
-  const ip = getClientIp(request);
-  const rl = checkRateLimit(`auth:reset:${ip}`, 10, 60_000);
-  if (!rl.allowed) {
-    return apiError(429, "RATE_LIMITED", "Too many reset attempts");
-  }
+export const POST = defineRoute({
+  roles: "public",
+  rateLimit: { by: "ip", prefix: "auth:reset", limit: 10, windowMs: 60_000, message: "Too many reset attempts" },
+  body: ResetPasswordRequestSchema,
+  handler: resetPassword,
+});
 
-  const body = await parseJsonBody(request, ResetPasswordRequestSchema);
-  if (!body.ok) return body.response;
-
+async function resetPassword({ body }: PublicRouteInput<ResetPasswordRequest>) {
   const prisma = getPrisma();
-  const tokenHash = hashToken(body.data.token);
+  const tokenHash = hashToken(body.token);
 
   const resetRecord = await prisma.passwordResetToken.findUnique({
     where: { tokenHash },
@@ -40,11 +38,11 @@ export async function POST(request: Request) {
   }
 
   // QM-100: after the token check, so a request without a valid link never reaches the service.
-  if (await isBreachedPassword(body.data.newPassword)) {
+  if (await isBreachedPassword(body.newPassword)) {
     return apiError(400, "PASSWORD_BREACHED", PASSWORD_BREACHED_MESSAGE);
   }
 
-  const newHash = await hashPassword(body.data.newPassword);
+  const newHash = await hashPassword(body.newPassword);
   const now = new Date();
 
   const updated = await prisma.$transaction(async (tx) => {

@@ -1,59 +1,44 @@
 import { NextResponse } from "next/server";
-import { requireRole } from "@/lib/auth/rbac";
-import { apiError } from "@/lib/http";
 import { toNotificationErrorCode } from "@/lib/notifications/errorCodes";
 import { getPrisma } from "@/lib/prisma";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
+import { defineRoute, type RouteInput } from "@/lib/route/pipeline";
 
-interface RouteContext {
-  params: Promise<{ id: string }>;
-}
+export const GET = defineRoute({
+  roles: ["USER", "OPERATOR", "SERVICE_PROVIDER"],
+  params: ["id"],
+  access: {
+    notFound: "ENTRY_NOT_FOUND",
+    load: async ({ user, params }) => {
+      const prisma = getPrisma();
+      const entry = await prisma.queueEntry.findUnique({
+        where: { id: params.id },
+        select: {
+          id: true,
+          userId: true,
+          locationId: true,
+        },
+      });
+      if (!entry) return null;
 
-export async function GET(request: Request, context: RouteContext) {
-  const auth = await requireRole(request, [
-    "USER",
-    "OPERATOR",
-    "SERVICE_PROVIDER",
-  ]);
-  if (!auth.ok) return auth.response;
-
-  const { id } = await context.params;
-  const prisma = getPrisma();
-
-  const entry = await prisma.queueEntry.findUnique({
-    where: { id },
-    select: {
-      id: true,
-      userId: true,
-      locationId: true,
+      if (user.role === "USER") {
+        // QM-150: another visitor's entry answers exactly like an unknown one, after the same
+        // single query, so a visitor can't tell which entry ids exist.
+        return entry.userId === user.sub ? entry : null;
+      }
+      // QM-130: an entry at a location the caller can't manage answers like an unknown entry.
+      // Accepted residual risk: an unknown entry takes one query fewer. Entry ids are unguessable
+      // cuids, so the timing difference isn't worth closing. Unlike the status route, this route
+      // has no rate limit of its own.
+      const access = await verifyLocationStaffAccess(prisma, user, entry.locationId);
+      return access.ok ? entry : null;
     },
-  });
+  },
+  handler: listNotifications,
+});
 
-  if (!entry) {
-    return apiError(404, "ENTRY_NOT_FOUND", "Queue entry not found");
-  }
-
-  if (auth.user.role === "USER") {
-    // QM-150: another visitor's entry answers exactly like an unknown one, after the same single
-    // query, so a visitor can't tell which entry ids exist.
-    if (entry.userId !== auth.user.sub) {
-      return apiError(404, "ENTRY_NOT_FOUND", "Queue entry not found");
-    }
-  } else {
-    const access = await verifyLocationStaffAccess(
-      prisma,
-      auth.user,
-      entry.locationId,
-    );
-    // QM-130: an entry at a location the caller can't manage answers like an unknown entry.
-    // Accepted residual risk: an unknown entry takes one query fewer. Entry ids are unguessable
-    // cuids, so the timing difference isn't worth closing. Unlike the status route, this route
-    // has no rate limit of its own.
-    if (!access.ok) {
-      return apiError(404, "ENTRY_NOT_FOUND", "Queue entry not found");
-    }
-  }
-
+async function listNotifications({ params: { id } }: RouteInput<unknown, { id: string }, "id">) {
+  const prisma = getPrisma();
   const logs = await prisma.notificationLog.findMany({
     where: { queueEntryId: id },
     select: {

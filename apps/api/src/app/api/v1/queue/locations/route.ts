@@ -1,22 +1,21 @@
 import { NextResponse } from "next/server";
-import { requireRole } from "@/lib/auth/rbac";
 import { getPrisma } from "@/lib/prisma";
 import { workingAssignmentWhere } from "@/lib/queue/access";
 import { LOCATION_SELECT, toLocationDto } from "@/lib/queue/dayClose";
+import { defineRoute, type RouteInput } from "@/lib/route/pipeline";
 
-export async function GET(request: Request) {
-  const auth = await requireRole(request, ["OPERATOR", "SERVICE_PROVIDER"]);
-  if (!auth.ok) return auth.response;
+export const GET = defineRoute({ roles: ["OPERATOR", "SERVICE_PROVIDER"], handler: staffLocations });
 
+async function staffLocations({ user }: RouteInput) {
   const prisma = getPrisma();
 
-  if (auth.user.role === "SERVICE_PROVIDER") {
-    if (!auth.user.organizationId) {
+  if (user.role === "SERVICE_PROVIDER") {
+    if (!user.organizationId) {
       return NextResponse.json({ locations: [] }, { status: 200 });
     }
     const locations = await prisma.serviceLocation.findMany({
       where: {
-        organizationId: auth.user.organizationId,
+        organizationId: user.organizationId,
         deletedAt: null,
       },
       select: LOCATION_SELECT,
@@ -26,7 +25,7 @@ export async function GET(request: Request) {
   }
 
   const assignments = await prisma.locationOperator.findMany({
-    where: workingAssignmentWhere(auth.user.sub),
+    where: workingAssignmentWhere(user.sub),
     select: {
       location: {
         select: LOCATION_SELECT,

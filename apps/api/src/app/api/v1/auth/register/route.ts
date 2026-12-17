@@ -3,10 +3,11 @@ import { RegisterRequestSchema, type RegisterRequest, type RegisterResponse } fr
 import { sendSignupConfirmation, storePendingSignup } from "@/lib/auth/pendingSignup";
 import { hashPassword } from "@/lib/auth/password";
 import { PASSWORD_BREACHED_MESSAGE, isBreachedPassword } from "@/lib/auth/breachedPassword";
-import { apiError, parseJsonBody } from "@/lib/http";
+import { apiError } from "@/lib/http";
 import { isUnacceptedInvite, sweepLapsedInvitesAfterResponse } from "@/lib/operators/operators";
 import { getPrisma } from "@/lib/prisma";
-import { checkRateLimit, getClientIp, refundRateLimit } from "@/lib/rate-limit";
+import { checkRateLimit, refundRateLimit } from "@/lib/rate-limit";
+import { defineRoute, type PublicRouteInput } from "@/lib/route/pipeline";
 
 /**
  * QM-76: sign-up answers 409 for an email that already has an account, which tells the caller the
@@ -20,18 +21,16 @@ import { checkRateLimit, getClientIp, refundRateLimit } from "@/lib/rate-limit";
  */
 const EMAIL_EXISTS_ANSWERS_PER_HOUR = 20;
 
-export async function POST(request: Request) {
-  const ip = getClientIp(request);
-  const rl = checkRateLimit(`auth:register:${ip}`, 10, 60_000);
-  if (!rl.allowed) {
-    return apiError(429, "RATE_LIMITED", "Too many registration attempts");
-  }
+export const POST = defineRoute({
+  roles: "public",
+  rateLimit: { by: "ip", prefix: "auth:register", limit: 10, windowMs: 60_000, message: "Too many registration attempts" },
+  body: RegisterRequestSchema,
+  handler: signUp,
+});
 
-  const body = await parseJsonBody(request, RegisterRequestSchema);
-  if (!body.ok) return body.response;
-
+async function signUp({ body, ip }: PublicRouteInput<RegisterRequest>) {
   // QM-100: before the email lookup, so this answer says nothing about whether the email exists.
-  if (await isBreachedPassword(body.data.password)) {
+  if (await isBreachedPassword(body.password)) {
     return apiError(400, "PASSWORD_BREACHED", PASSWORD_BREACHED_MESSAGE);
   }
 
@@ -45,7 +44,7 @@ export async function POST(request: Request) {
   }
   let answeredEmailExists = false;
   try {
-    const response = await register(body.data, ip);
+    const response = await register(body, ip);
     answeredEmailExists = response.status === 409;
     return response;
   } finally {
