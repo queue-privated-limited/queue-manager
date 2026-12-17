@@ -207,6 +207,8 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
     );
     expect(res.status).toBe(201);
     const body = await res.json();
+    // QM-189: the exact JSON, key order included, so the shared entry mapper changes nothing.
+    expect(JSON.stringify(body.entry)).toMatchInlineSnapshot(`"{"id":"qe_walkin","locationId":"loc_1","locationName":"OPD Counter 1","patientName":"Meera","gender":"FEMALE","age":29,"tokenNumber":2,"queueDate":"2026-12-04","entryType":"WALK_IN","status":"WAITING","positionAhead":1,"notifiedAt":null,"createdAt":"2026-12-04T12:10:00.000Z"}"`);
     expect(body.entry).toMatchObject({
       tokenNumber: 2,
       entryType: "WALK_IN",
@@ -292,6 +294,8 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
     );
     expect(ok.status).toBe(200);
     const body = await ok.json();
+    // QM-189: the exact JSON, key order included, so the shared entry mapper changes nothing.
+    expect(JSON.stringify({ ...body, queueDate: "<today>", serverTime: "<serverTime>" })).toMatchInlineSnapshot(`"{"location":{"id":"loc_1","organizationId":"org_1","name":"OPD Counter 1","address":null,"timezone":"Asia/Kolkata","isQueueOpen":true,"closedForToday":false,"notifyThreshold":2,"createdAt":"2026-12-04T09:00:00.000Z"},"queueDate":"<today>","entries":[{"id":"qe_1","locationId":"loc_1","locationName":"OPD Counter 1","patientName":"Rohit","gender":null,"age":null,"tokenNumber":1,"queueDate":"2026-12-04","entryType":"ONLINE","status":"IN_PROGRESS","positionAhead":0,"notifiedAt":null,"createdAt":"2026-12-04T11:00:00.000Z"},{"id":"qe_2","locationId":"loc_1","locationName":"OPD Counter 1","patientName":"Meera","gender":"FEMALE","age":29,"tokenNumber":2,"queueDate":"2026-12-04","entryType":"WALK_IN","status":"WAITING","positionAhead":1,"notifiedAt":null,"createdAt":"2026-12-04T12:10:00.000Z"}],"missed":[{"id":"qe_9","tokenNumber":5,"patientName":"Asha","entryType":"ONLINE","missedAt":"2026-12-04T12:20:00.000Z"}],"serverTime":"<serverTime>"}"`);
     // QM-73: the server's time of the read, for the desk's new-arrival chime.
     expect(Date.parse(body.serverTime)).toBeGreaterThanOrEqual(before);
     expect(Date.parse(body.serverTime)).toBeLessThanOrEqual(Date.now());
