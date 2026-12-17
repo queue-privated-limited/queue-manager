@@ -43,6 +43,22 @@ const matches = (pattern: string, name: string) =>
 /** Typings that follow react rather than the SDK list. */
 const REACT_TYPES = ["@types/react", "@types/react-dom"];
 
+/** QM-162: typings that follow the Node runtime (CI Node 24), so only their major bumps are ignored. */
+const NODE_TYPES = "@types/node";
+const MAJOR_ONLY = '["version-update:semver-major"]';
+
+/** The npm ignore rules that hold back an Expo- or React-pinned package (every rule but @types/node's). */
+const pinnedRules = () => ignoreRules().filter((rule) => rule.name !== NODE_TYPES);
+
+/** The github-actions entry's groups: group name and the rest of the group's lines. */
+function actionGroups(): { name: string; body: string }[] {
+  const groups = ecosystem("github-actions").split(/^ {4}groups:\n/m)[1] ?? "";
+  return groups
+    .split(/^ {6}(?=[\w-]+:\n)/m)
+    .slice(1)
+    .map((group) => ({ name: /^([\w-]+):/.exec(group)?.[1] ?? "", body: group }));
+}
+
 /** The dependencies an ignore rule matches that are neither `expo`, SDK-pinned nor react's typings. */
 function ignoredButNotPinned(deps: string[]): string[] {
   const rules = ignoreRules();
@@ -85,7 +101,7 @@ describe("Dependabot config (QM-158)", () => {
   });
 
   it("ignores only version updates, so security updates for the pinned packages still open", () => {
-    const rules = ignoreRules();
+    const rules = pinnedRules();
     expect(rules.length).toBeGreaterThan(0);
     for (const rule of rules) {
       expect(rule.name).not.toBe("");
@@ -100,5 +116,36 @@ describe("Dependabot config (QM-158)", () => {
     const rules = ignoreRules();
     for (const dep of ["next", "jose", "@expo-google-fonts/instrument-sans", "typescript"])
       expect(rules.some((rule) => matches(rule.name, dep)), dep).toBe(false);
+  });
+
+  it("ignores only semver-major updates of @types/node, so the typings follow the Node runtime (QM-162)", () => {
+    const rules = ignoreRules().filter((rule) => matches(rule.name, NODE_TYPES));
+    expect(rules.map((rule) => rule.name)).toEqual([NODE_TYPES]);
+    const [rule] = rules;
+    expect(rule.body).toContain(`update-types: ${MAJOR_ONLY}`);
+    // Minor and patch bumps, and every security update, still open.
+    expect(rule.body).not.toMatch(/semver-(minor|patch)|versions:/);
+    // No other Node typings or tooling are caught by it.
+    for (const dep of ["@types/react", "@types/nodemailer", "typescript"]) expect(matches(rule.name, dep), dep).toBe(false);
+  });
+
+  it("moves every github/codeql-action step together in one group (QM-162)", () => {
+    const groups = actionGroups();
+    const codeql = groups.filter((group) => group.name !== "actions-minor-patch");
+    expect(codeql.map((group) => group.name)).toEqual(["codeql-action"]);
+    const [group] = codeql;
+    const patterns = JSON.parse(/^ {8}patterns: (\[.*\])$/m.exec(group.body)?.[1] ?? "[]") as string[];
+    // init, analyze and any other step (upload-sarif, autobuild) match, and nothing else does.
+    for (const step of ["init", "analyze", "upload-sarif", "autobuild"])
+      expect(patterns.some((p) => matches(p, `github/codeql-action/${step}`)), step).toBe(true);
+    expect(patterns.some((p) => matches(p, "github/codeql-action")), "the action itself").toBe(true);
+    expect(patterns.some((p) => matches(p, "actions/checkout"))).toBe(false);
+    // Every update type, majors included: PR 211 moved only init to v4 and broke CodeQL.
+    expect(group.body).not.toContain("update-types");
+    // Every workflow step of the action is covered by the group.
+    const workflow = read("../../../../.github/workflows/codeql.yml");
+    const steps = [...workflow.matchAll(/uses: (github\/codeql-action\/[\w-]+)@/g)].map((m) => m[1]);
+    expect(steps.length).toBeGreaterThanOrEqual(2);
+    for (const step of steps) expect(patterns.some((p) => matches(p, step)), step).toBe(true);
   });
 });
