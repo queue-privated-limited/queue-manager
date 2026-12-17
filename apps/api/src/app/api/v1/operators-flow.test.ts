@@ -7,7 +7,10 @@ import { verifyPassword } from "@/lib/auth/password";
 import { INVITE_LINK_HOURS } from "@/lib/email/operatorInvite";
 import * as resendModule from "@/lib/email/resend";
 import * as prismaModule from "@/lib/prisma";
-import { resetRateLimiterForTests } from "@/lib/rate-limit";
+import * as rateLimitModule from "@/lib/rate-limit";
+
+// The real limiter, kept before any spy replaces the module's exports (QM-195).
+const { checkRateLimit, refundRateLimit, resetRateLimiterForTests } = rateLimitModule;
 import { deleteAccountData } from "@/lib/account/deleteAccount";
 import { inviteAddressHash } from "@/lib/audit/inviteRefusal";
 import { resetInviteSweepForTests } from "@/lib/operators/operators";
@@ -33,14 +36,19 @@ const START = new Date("2026-12-07T06:00:00.000Z");
  * failed or timed out), and work started from it, however late it runs, carries that signal, so
  * `whileTestRuns` refuses it before it can touch the next test's database, email spy or rate
  * limits. (A `test.extend` fixture can't carry it: the test body doesn't run in its async context.)
+ * Hooks run outside any test body, so `whileTestRuns` lets their setup through.
  */
 const testRun = new AsyncLocalStorage<AbortSignal>();
-const it = (name: string, fn: (context: TestContext) => unknown) =>
-  test(name, (context) => {
-    const ended = new AbortController();
-    context.onTestFinished(() => ended.abort(new Error("This request outlived its test, which has ended")));
-    return testRun.run(ended.signal, () => fn(context));
-  });
+const it = (name: string, fn: (context: TestContext) => unknown, timeout?: number) =>
+  test(
+    name,
+    (context) => {
+      const ended = new AbortController();
+      context.onTestFinished(() => ended.abort(new Error("This request outlived its test, which has ended")));
+      return testRun.run(ended.signal, () => fn(context));
+    },
+    timeout,
+  );
 const whileTestRuns = () => testRun.getStore()?.throwIfAborted();
 /** A route that refuses a request from a test that has ended, before any rate limit counts it. */
 const guarded =
@@ -135,10 +143,13 @@ describe("operator management", () => {
     state.addLocation("loc_1", "org_1");
     state.addLocation("loc_2", "org_1");
     state.addLocation("loc_other", "org_2");
-    // A request already under way when its test ended stops at its next database or email call.
+    // A request already under way when its test ended stops at its next database, email or rate
+    // limit call.
     const db = state.db as unknown as ReturnType<typeof prismaModule.getPrisma>;
     vi.spyOn(prismaModule, "getPrisma").mockImplementation(() => (whileTestRuns(), db));
     send = vi.spyOn(resendModule, "sendEmail").mockImplementation(async () => (whileTestRuns(), { ok: true, id: "email_1" }));
+    vi.spyOn(rateLimitModule, "checkRateLimit").mockImplementation((...args) => (whileTestRuns(), checkRateLimit(...args)));
+    vi.spyOn(rateLimitModule, "refundRateLimit").mockImplementation((...args) => (whileTestRuns(), refundRateLimit(...args)));
   });
 
   afterEach(() => {
@@ -1107,6 +1118,7 @@ describe("operator management", () => {
 
   // QM-195: vitest doesn't stop a test that times out. Its remaining requests ran on into the next
   // tests' fresh database, email spy and rate limits, so one timeout failed eight later tests.
+  // The two tests run together and in this order: the second releases what the first left behind.
   describe("a test that runs on past its end", () => {
     let releaseLeftover!: () => void;
     let leftover: Promise<Response>;
@@ -1118,6 +1130,7 @@ describe("operator management", () => {
     });
 
     it("can't reach the next test's database or email", async () => {
+      expect(leftover).toBeDefined();
       releaseLeftover();
       await expect(leftover).rejects.toThrow(/ended/);
       expect(state.users).toHaveLength(0);

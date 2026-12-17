@@ -21,8 +21,8 @@ export async function hashPassword(password: string): Promise<string> {
 /**
  * A stored password no password matches (QM-195): a random salt and a random 64-byte key, in
  * `hashPassword`'s `salt:hash` shape. Matching it means finding a scrypt output equal to 512 random
- * bits, as hard as guessing a hashed random secret, but it costs no scrypt to make. Signing in
- * against it still runs a full scrypt, so it answers no faster than a real password.
+ * bits, as hard as guessing a hashed random secret, but it costs no scrypt to make. Checking a
+ * password against it still runs a full scrypt, so it answers no faster than a real hash.
  */
 export function unusablePasswordHash(): string {
   return `${randomBytes(16).toString("hex")}:${randomBytes(KEY_LEN).toString("hex")}`;
