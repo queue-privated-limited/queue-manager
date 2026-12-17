@@ -10,12 +10,15 @@
  * box's left edge comes before the content centred above it, and is skipped going on from there.
  *
  * The stand-in renders every View as a host "View" with its props, so the rule can be read off them.
+ * It is the subset of the rule these screens use, not all of it: it knows only the props below, and
+ * it can't see siblings that overlap without one holding the other, which takes layout.
  */
+import { StyleSheet } from "react-native";
+
 type Node = { type: unknown; props: Record<string, unknown>; parent: Node | null };
 
 type Style = Record<string, unknown>;
-const flatten = (style: unknown): Style =>
-  Array.isArray(style) ? style.reduce<Style>((all, s) => ({ ...all, ...flatten(s) }), {}) : ((style || {}) as Style);
+const flatten = (style: unknown): Style => (StyleSheet.flatten(style) ?? {}) as Style;
 
 const BORDERS = ["borderWidth", "borderTopWidth", "borderBottomWidth", "borderLeftWidth", "borderRightWidth", "borderStartWidth", "borderEndWidth"];
 
@@ -25,7 +28,7 @@ function formsStackingContext(props: Style, style: Style): boolean {
     props.collapsable === false ||
     props.accessible === true ||
     props.nativeID !== undefined ||
-    props.importantForAccessibility !== undefined ||
+    (props.importantForAccessibility !== undefined && props.importantForAccessibility !== "auto") ||
     props.accessibilityElementsHidden === true ||
     props.accessibilityViewIsModal === true ||
     (style.opacity !== undefined && style.opacity !== 1) ||

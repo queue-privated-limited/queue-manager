@@ -472,7 +472,8 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   // QM-133: alerts don't go out until the clinic is approved, so the consent switch says so.
   const alertsNote = walkInAlertsNote(reviewStatus);
   const intake = (
-    <View style={[styles.column, wide && styles.columnWide, styles.panel]}>
+    // QM-201: one native view holding the form, as the queue list (see there).
+    <View style={[styles.column, wide && styles.columnWide, styles.panel]} collapsable={false}>
       <Text style={styles.sectionTitle} accessibilityRole="header">
         Add a walk-in
       </Text>
