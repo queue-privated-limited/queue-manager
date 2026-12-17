@@ -1,18 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
 import { ActivityIndicator, StyleSheet, Switch, Text, TextInput, View } from "react-native";
-import { isActiveStatus, LOCATION_SEARCH_MAX_LENGTH, MAX_ACTIVE_TICKETS, type QueueEntryDto } from "@qm/shared";
+import { LOCATION_SEARCH_MAX_LENGTH } from "@qm/shared";
 import { refusalMessage } from "../api/qmApi";
-import { publicApi, useApi } from "../api/useApi";
+import { publicApi } from "../api/useApi";
 import { useAuth } from "../auth/AuthContext";
 import { Button, Numeral, StatusPill, TextField, useRevealInScreen } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
-import { useQueueLiveSync, type LiveRefresh } from "./useQueueLiveSync";
 import { LiveSyncBanner } from "./LiveSyncBanner";
 import { ringProgress } from "./ringProgress";
 import { TokenRing } from "./TokenRing";
-import { alertNote, buildJoinRequest, DEFAULT_ALERTS_ON, joinFailure } from "./joinRequest";
+import { alertNote } from "./joinRequest";
 import { useAnnouncer } from "../ui/useAnnouncer";
-import { announcement, formatVisitDate, recentVisits, visitOutcome } from "./outcome";
+import { formatVisitDate, recentVisits, visitOutcome } from "./outcome";
 import { statusPill } from "../ui/statusPill";
 import {
   CLINIC_SEARCH_DEBOUNCE_MS,
@@ -25,21 +24,10 @@ import {
 } from "./clinicList";
 import { clinicListRereadRequests, createClinicListRefresher } from "./clinicListRefresh";
 import { createClinicListStore, type FetchClinicPage } from "./clinicListStore";
-import { createLatestRequestGuard } from "./latestRequest";
-import { eventTouchesClinicList, watchedLocationIds } from "./watchedLocations";
-import { useCalledSignal } from "./useCalledSignal";
 import { BrowserAlertsControl } from "./BrowserAlertsControl";
 import { aheadCountLabel, aheadOfYouText, joinAlertsLabel, leaveQueueLabel, stayInQueueLabel } from "./ticketLabels";
-
-function createIdempotencyKey(locationId: string): string {
-  return `qm-${locationId}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-/**
- * First "people ahead" seen per entry: the ring's starting point (see ringProgress). Kept at
- * module level so it survives tab switches (the view unmounts); it resets on a full reload.
- */
-const firstSeenAhead = new Map<string, number>();
+import { activeTickets, firstSeenAheadOf, visitorLoadErrorShown } from "./visitorController";
+import { useVisitorController } from "./useVisitorController";
 
 const CLINIC_LOAD_FAILED = {
   first: "Couldn't load clinics. Try again in a moment.",
@@ -60,38 +48,34 @@ const fetchClinicPage: FetchClinicPage = async ({ search, cursor, limit, purpose
 
 /**
  * Visitor's queue (QM-53): the token ring for an active entry, then open clinics as rows, with
- * search and "Show more" (QM-86).
+ * search and "Show more" (QM-86). The tickets, joining and leaving live in the visitor controller
+ * (QM-191, visitorController); this screen renders its state.
  */
 export function QueueUserView() {
-  const { user, authFetch } = useAuth();
-  const api = useApi();
+  const { user } = useAuth();
   const signedIn = Boolean(user);
-  const [entries, setEntries] = useState<QueueEntryDto[]>([]);
-  const [loading, setLoading] = useState(true);
-  // `from` says who may clear it: a failed load is cleared by the next load that works, and a
-  // failed join or leave stays until the visitor acts again, whatever re-reads run meanwhile.
-  const [error, setError] = useState<{ from: "load" | "action"; message: string } | null>(null);
-  const [joiningId, setJoiningId] = useState<string | null>(null);
-  const [cancellingId, setCancellingId] = useState<string | null>(null);
-  // QM-64: leaving loses your place, so it asks first.
-  const [confirmLeaveId, setConfirmLeaveId] = useState<string | null>(null);
-  // QM-111: a failed leave is reported inside the confirmation, where the visitor is looking. The
-  // screen's error box is at the top, which on a phone is scrolled out of view by then.
-  const [leaveError, setLeaveError] = useState<{ entryId: string; message: string } | null>(null);
-  // QM-74: holding the most tickets allowed is reported beside the Join button that was tapped.
-  const [joinError, setJoinError] = useState<{ locationId: string; message: string } | null>(null);
-  // Read when a leave fails: the visitor may have tapped Stay while it was still running.
-  const confirmLeaveIdRef = useRef(confirmLeaveId);
-  confirmLeaveIdRef.current = confirmLeaveId;
-  /**
-   * A failed leave shows in its confirmation if that is still on screen, otherwise at the top. The
-   * box can be gone with confirmLeaveId still set: a refresh that moved the ticket on (called, say)
-   * no longer renders it, and its ref is then empty.
-   */
-  const reportLeaveFailure = (entryId: string, message: string) => {
-    if (confirmLeaveIdRef.current === entryId && confirmLeaveRef.current) setLeaveError({ entryId, message });
-    else setError({ from: "action", message });
-  };
+  // QM-86: what is typed, and the search actually sent once typing pauses.
+  const [searchText, setSearchText] = useState("");
+  const [search, setSearch] = useState("");
+  // The list's state and its loads live in a store, so a search, "Show more" and a quiet
+  // refresh can never overtake one another between renders (see clinicListStore).
+  const [clinicStore] = useState(() => createClinicListStore(fetchClinicPage));
+  const clinics = useSyncExternalStore(clinicStore.subscribe, clinicStore.getState, clinicStore.getState);
+  // QM-102: a busy queue re-reads the list at most once every 15 s per page, not on every update.
+  const [clinicRefresher] = useState(() =>
+    createClinicListRefresher(clinicStore.refresh, () => clinicListRereadRequests(clinicStore.getState())),
+  );
+  useEffect(() => () => clinicRefresher.stop(), [clinicRefresher]);
+  const searchInput = useRef<ComponentRef<typeof TextInput>>(null);
+
+  // QM-63: being called, and how a visit ended, are read out when a load shows the change.
+  const { announce, region: announcer } = useAnnouncer("assertive");
+  const { visitor, state, liveStatus, alertState, askForAlerts } = useVisitorController({
+    announce,
+    clinics: clinicRefresher,
+  });
+  const { loading, entries, error, joiningId, cancellingId, confirmLeaveId, leaveError, joinError, alertsOn } = state;
+
   const confirmLeaveRef = useRef<ComponentRef<typeof View>>(null);
   const reveal = useRevealInScreen();
   /**
@@ -110,87 +94,11 @@ export function QueueUserView() {
     revealedLeave.current = shown;
     reveal(confirmLeaveRef.current);
   };
-  const [alertsOn, setAlertsOn] = useState(DEFAULT_ALERTS_ON);
-  // QM-86: what is typed, and the search actually sent once typing pauses.
-  const [searchText, setSearchText] = useState("");
-  const [search, setSearch] = useState("");
-  // The list's state and its loads live in a store, so a search, "Show more" and a quiet
-  // refresh can never overtake one another between renders (see clinicListStore).
-  const [clinicStore] = useState(() => createClinicListStore(fetchClinicPage));
-  const clinics = useSyncExternalStore(clinicStore.subscribe, clinicStore.getState, clinicStore.getState);
-  // QM-102: a busy queue re-reads the list at most once every 15 s per page, not on every update.
-  const [clinicRefresher] = useState(() =>
-    createClinicListRefresher(clinicStore.refresh, () => clinicListRereadRequests(clinicStore.getState())),
-  );
-  useEffect(() => () => clinicRefresher.stop(), [clinicRefresher]);
-  const searchInput = useRef<ComponentRef<typeof TextInput>>(null);
-
-  // A join, a leave and the live sync can each start a load; only the newest one's answer is shown.
-  const [ticketRequests] = useState(createLatestRequestGuard);
-
-  /** The visitor's own tickets. Also run by the live sync. */
-  const loadData = useCallback(async () => {
-    if (!signedIn) {
-      setLoading(false);
-      return;
-    }
-    const request = ticketRequests.start();
-    try {
-      const myRes = await api.queue.my();
-      if (!ticketRequests.isCurrent(request)) return;
-      if (!myRes.ok) {
-        setError({ from: "load", message: "Couldn't load your queue. Try again in a moment." });
-        return;
-      }
-      for (const e of myRes.data.entries) {
-        if (!firstSeenAhead.has(e.id)) firstSeenAhead.set(e.id, e.positionAhead);
-      }
-      setEntries(myRes.data.entries);
-      // Cleared only here, so a load that keeps failing in the background does not blink the
-      // message away and announce it again on every re-read.
-      setError((shown) => (shown?.from === "load" ? null : shown));
-    } catch {
-      if (ticketRequests.isCurrent(request)) {
-        setError({ from: "load", message: "No connection. Check your internet and try again." });
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [signedIn, ticketRequests, api]);
-
-  useEffect(() => {
-    void loadData();
-  }, [loadData]);
 
   // First page of open clinics for the search. A newer search drops this one's answer.
   useEffect(() => {
     if (signedIn) void clinicStore.load(search);
   }, [signedIn, search, clinicStore]);
-
-  /**
-   * After a join or a leave: the visitor's tickets, and the clinics on screen re-read in place, so
-   * one that closed drops out without losing the search or the rows loaded.
-   */
-  const refresh = useCallback(async () => {
-    await Promise.all([loadData(), clinicRefresher.now()]);
-  }, [loadData, clinicRefresher]);
-
-  /**
-   * What the live sync re-reads: always the visitor's tickets. The public clinic list is re-read
-   * as well only for a queue update at a clinic where they hold an active ticket, as before
-   * QM-90. Catch-ups, periodic checks and updates from clinics listened to only because a visit
-   * ended there (QM-91) leave the list alone, so they add no requests to it. A burst of updates
-   * re-reads it at most once every 15 s per page shown (QM-102).
-   */
-  const entriesRef = useRef(entries);
-  entriesRef.current = entries;
-  const syncRefresh = useCallback(
-    async (request: LiveRefresh) => {
-      if (!eventTouchesClinicList(request, entriesRef.current)) return loadData();
-      await Promise.all([loadData(), clinicRefresher.afterQueueUpdate()]);
-    },
-    [loadData, clinicRefresher],
-  );
 
   // Wait for a pause in typing before searching.
   useEffect(() => {
@@ -206,24 +114,7 @@ export function QueueUserView() {
     searchInput.current?.focus();
   }
 
-  // QM-63: announce being called, and how a visit ended, when a refresh shows the change.
-  const announcedFrom = useRef<QueueEntryDto[] | null>(null);
-  const { announce, region: announcer } = useAnnouncer("assertive");
-  useEffect(() => {
-    if (loading) return;
-    const message = announcement(announcedFrom.current ?? [], entries);
-    announcedFrom.current = entries;
-    if (message) announce(message);
-  }, [entries, loading, announce]);
-  // QM-68: vibrate, title the tab and notify once per call.
-  const { alertState, askForAlerts } = useCalledSignal(entries, !loading);
-
-  const activeEntries = entries.filter((e) => isActiveStatus(e.status));
-  // The cap note goes once a ticket ends, however it ends (a leave, the desk, Close day).
-  const belowCap = activeEntries.length < MAX_ACTIVE_TICKETS;
-  useEffect(() => {
-    if (belowCap) setJoinError(null);
-  }, [belowCap]);
+  const activeEntries = activeTickets(entries);
   // Joining where you already hold a ticket can only fail, so don't offer it.
   const isJoinable = (loc: { id: string }) => !activeEntries.some((e) => e.locationId === loc.id);
   const joinable = clinics.rows.filter(isJoinable);
@@ -247,54 +138,6 @@ export function QueueUserView() {
     announceClinics(clinicCountMessage({ count: joinable.length, hasMore, search: clinics.search, added: addedShown, hidden }));
   }, [loading, clinics, joinable.length, addedShown, hidden, hasMore, announceClinics]);
 
-  // QM-90, QM-91: every clinic whose desk can change what is shown here, not one active ticket's.
-  const watchedIds = useMemo(() => watchedLocationIds(entries), [entries]);
-  const liveStatus = useQueueLiveSync({
-    enabled: signedIn,
-    authFetch,
-    locationIds: watchedIds,
-    onRefresh: syncRefresh,
-  });
-
-  async function handleJoin(locationId: string) {
-    if (!signedIn) return;
-    setError(null);
-    setJoinError(null);
-    setJoiningId(locationId);
-    try {
-      const res = await api.queue.join(buildJoinRequest(locationId, alertsOn, createIdempotencyKey(locationId)));
-      if (!res.ok) {
-        const failure = joinFailure(res, "Couldn't join the queue. You may already have an active token.");
-        if (failure.atClinic) setJoinError({ locationId, message: failure.message });
-        else setError({ from: "action", message: failure.message });
-        return;
-      }
-      await refresh();
-    } catch {
-      setError({ from: "action", message: "No connection. Check your internet and try joining again." });
-    } finally {
-      setJoiningId(null);
-    }
-  }
-
-  async function handleCancel(entryId: string) {
-    if (!signedIn) return;
-    setLeaveError(null);
-    setCancellingId(entryId);
-    try {
-      const res = await api.queue.cancel(entryId);
-      if (!res.ok) {
-        reportLeaveFailure(entryId, refusalMessage(res, "Couldn't leave the queue."));
-        return;
-      }
-      await refresh();
-    } catch {
-      reportLeaveFailure(entryId, "No connection. Check your internet and try again.");
-    } finally {
-      setCancellingId(null);
-    }
-  }
-
   if (loading) {
     return (
       <View style={styles.center}>
@@ -311,7 +154,7 @@ export function QueueUserView() {
     <View style={styles.container}>
       {announcer}
       {clinicAnnouncer}
-      <LiveSyncBanner status={liveStatus} loadErrorShown={error?.from === "load"} />
+      <LiveSyncBanner status={liveStatus} loadErrorShown={visitorLoadErrorShown(state)} />
       {error ? (
         <View style={styles.errorBox}>
           <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
@@ -320,11 +163,7 @@ export function QueueUserView() {
           <Button
             label="Try again"
             variant="secondary"
-            onPress={() => {
-              // A failed join or leave is not cleared by a load, so the tap clears it.
-              setError(null);
-              void loadData();
-            }}
+            onPress={() => void visitor.retry()}
           />
         </View>
       ) : null}
@@ -364,7 +203,7 @@ export function QueueUserView() {
             tokenNumber={entry.tokenNumber}
             aheadNow={entry.positionAhead}
             progress={ringProgress({
-              firstSeenAhead: firstSeenAhead.get(entry.id) ?? entry.positionAhead,
+              firstSeenAhead: firstSeenAheadOf(entry),
               aheadNow: entry.positionAhead,
               status: entry.status,
             })}
@@ -405,17 +244,14 @@ export function QueueUserView() {
                 loadingLabel="Leaving..."
                 variant="danger"
                 loading={cancellingId === entry.id}
-                onPress={() => void handleCancel(entry.id)}
+                onPress={() => void visitor.leave(entry.id)}
                 style={styles.leave}
               />
               <Button
                 label="Stay in the queue"
                 accessibilityLabel={stayInQueueLabel(entry)}
                 variant="secondary"
-                onPress={() => {
-                  setConfirmLeaveId(null);
-                  setLeaveError(null);
-                }}
+                onPress={visitor.stay}
                 style={styles.leave}
               />
             </View>
@@ -424,10 +260,7 @@ export function QueueUserView() {
               label="Leave queue"
               accessibilityLabel={leaveQueueLabel(entry)}
               variant="secondary"
-              onPress={() => {
-                setLeaveError(null);
-                setConfirmLeaveId(entry.id);
-              }}
+              onPress={() => visitor.askLeave(entry.id)}
               style={styles.leave}
             />
           )}
@@ -483,7 +316,7 @@ export function QueueUserView() {
                 </View>
                 <Switch
                   value={alertsOn}
-                  onValueChange={setAlertsOn}
+                  onValueChange={visitor.setAlertsOn}
                   accessibilityLabel={joinAlertsLabel(joinable.map((loc) => loc.name), hasMore)}
                   trackColor={{ true: colors.ink, false: colors.controlBorder }}
                 />
@@ -505,7 +338,7 @@ export function QueueUserView() {
                       accessibilityLabel={`Join queue at ${loc.name}`}
                       loadingLabel="Joining..."
                       loading={joiningId === loc.id}
-                      onPress={() => void handleJoin(loc.id)}
+                      onPress={() => void visitor.join(loc.id)}
                     />
                   </View>
                 ))}

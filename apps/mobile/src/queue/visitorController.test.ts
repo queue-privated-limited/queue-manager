@@ -1,0 +1,298 @@
+/**
+ * The visitor controller (QM-191) on its own, with no screen: the typed client is stubbed, and each
+ * answer is released when the test says.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ACTIVE_TICKET_LIMIT_MESSAGE, MAX_ACTIVE_TICKETS, type MyQueueResponse, type QueueEntryDto } from "@qm/shared";
+import type { ApiRefusal, ApiResult } from "../api/qmApi";
+import {
+  activeTickets,
+  createVisitorController,
+  firstSeenAheadOf,
+  visitorLoadErrorShown,
+  type VisitorDeps,
+} from "./visitorController";
+
+let nextId = 0;
+function ticket(overrides: Partial<QueueEntryDto> = {}): QueueEntryDto {
+  nextId += 1;
+  return {
+    id: `t${nextId}`,
+    locationId: "loc-1",
+    locationName: "Main Street Clinic",
+    patientName: "Asha",
+    queueDate: "2026-12-18",
+    entryType: "ONLINE",
+    status: "WAITING",
+    tokenNumber: 4,
+    positionAhead: 3,
+    createdAt: "2026-12-18T04:00:00.000Z",
+    ...overrides,
+  };
+}
+
+const ok = <T>(data: T): ApiResult<T> => ({ ok: true, status: 200, data });
+const refused = (status: number, code: string, message = ""): ApiRefusal => ({ ok: false, status, code, message });
+const mine = (entries: QueueEntryDto[]): ApiResult<MyQueueResponse> => ok({ entries });
+
+function later<T>() {
+  let resolve: (value: T) => void = () => undefined;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+function stubApi() {
+  return {
+    queue: {
+      my: vi.fn(async () => mine([])),
+      join: vi.fn(async () => ok({ entry: ticket() })),
+      cancel: vi.fn(async () => ok({ entry: ticket({ status: "CANCELLED" }) })),
+    },
+  };
+}
+
+let api: ReturnType<typeof stubApi>;
+let announce: ReturnType<typeof vi.fn<(message: string) => void>>;
+let clinics: { now: ReturnType<typeof vi.fn<() => Promise<void>>>; afterQueueUpdate: ReturnType<typeof vi.fn<() => Promise<void>>> };
+
+beforeEach(() => {
+  api = stubApi();
+  announce = vi.fn<(message: string) => void>();
+  clinics = { now: vi.fn(async () => undefined), afterQueueUpdate: vi.fn(async () => undefined) };
+});
+
+async function openQueue(extra: Partial<VisitorDeps> = {}) {
+  const visitor = createVisitorController({
+    api: api as unknown as VisitorDeps["api"],
+    signedIn: true,
+    announce,
+    clinics,
+    ...extra,
+  });
+  await visitor.load();
+  return visitor;
+}
+
+describe("visitor controller: tickets", () => {
+  it("loads the visitor's tickets and remembers where each one's ring started", async () => {
+    const t = ticket({ positionAhead: 3 });
+    api.queue.my.mockResolvedValueOnce(mine([t])).mockResolvedValue(mine([{ ...t, positionAhead: 1 }]));
+    const visitor = await openQueue();
+    expect(visitor.getState().loading).toBe(false);
+    expect(activeTickets(visitor.getState().entries)).toHaveLength(1);
+
+    await visitor.load();
+    expect(visitor.getState().entries[0]?.positionAhead).toBe(1);
+    expect(firstSeenAheadOf(visitor.getState().entries[0]!)).toBe(3);
+  });
+
+  it("signed out, loads nothing", async () => {
+    const visitor = await openQueue({ signedIn: false });
+    expect(visitor.getState().loading).toBe(false);
+    expect(api.queue.my).not.toHaveBeenCalled();
+  });
+
+  it("shows only the newest load's answer when loads overlap", async () => {
+    const older = later<ApiResult<MyQueueResponse>>();
+    const visitor = await openQueue();
+    api.queue.my.mockImplementationOnce(() => older.promise).mockResolvedValueOnce(mine([ticket()]));
+
+    const first = visitor.load();
+    await visitor.load();
+    older.resolve(mine([]));
+    await first;
+    expect(visitor.getState().entries).toHaveLength(1);
+  });
+
+  it("announces being called once, when a load shows it (QM-63)", async () => {
+    const t = ticket({ tokenNumber: 7 });
+    api.queue.my.mockResolvedValueOnce(mine([t])).mockResolvedValue(mine([{ ...t, status: "IN_PROGRESS", positionAhead: 0 }]));
+    const visitor = await openQueue();
+    expect(announce).not.toHaveBeenCalled();
+
+    await visitor.load();
+    await visitor.load();
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect(announce).toHaveBeenCalledWith("It's your turn. Token 7. Go to the counter now.");
+  });
+
+  it("announces how a visit ended, and nothing for the same tickets read again", async () => {
+    const t = ticket({ tokenNumber: 5 });
+    api.queue.my
+      .mockResolvedValueOnce(mine([t]))
+      .mockResolvedValueOnce(mine([{ ...t }]))
+      .mockResolvedValue(mine([{ ...t, status: "NO_SHOW", positionAhead: 0 }]));
+    const visitor = await openQueue();
+    await visitor.load();
+    expect(announce).not.toHaveBeenCalled();
+
+    await visitor.load();
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect(announce.mock.calls[0]?.[0]).toMatch(/token 5/i);
+  });
+
+  it("reads nothing out once the screen has gone", async () => {
+    const t = ticket();
+    const called = later<ApiResult<MyQueueResponse>>();
+    api.queue.my.mockResolvedValueOnce(mine([t])).mockImplementationOnce(() => called.promise);
+    const visitor = await openQueue();
+    const loading = visitor.load();
+    visitor.dispose();
+    called.resolve(mine([{ ...t, status: "IN_PROGRESS" }]));
+    await loading;
+    expect(visitor.getState().entries[0]?.status).toBe("IN_PROGRESS");
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it("QM-98: a failed load says so once, and the next load that works clears it", async () => {
+    api.queue.my.mockResolvedValueOnce(refused(500, "INTERNAL")).mockRejectedValueOnce(new TypeError("offline"));
+    const visitor = await openQueue();
+    expect(visitor.getState().error).toEqual({ from: "load", message: "Couldn't load your queue. Try again in a moment." });
+    expect(visitorLoadErrorShown(visitor.getState())).toBe(true);
+
+    await visitor.load();
+    expect(visitor.getState().error?.message).toBe("No connection. Check your internet and try again.");
+
+    await visitor.load();
+    expect(visitor.getState().error).toBeNull();
+    expect(visitorLoadErrorShown(visitor.getState())).toBe(false);
+  });
+
+  it("keeps a failed join's error through re-reads, and the banner isn't told it is a load error", async () => {
+    api.queue.join.mockResolvedValue(refused(409, "QUEUE_CLOSED", "This queue has closed for today."));
+    const visitor = await openQueue();
+
+    await visitor.join("loc-1");
+    await visitor.syncRefresh({ cause: "resync" });
+    expect(visitor.getState().error).toEqual({ from: "action", message: "This queue has closed for today." });
+    expect(visitorLoadErrorShown(visitor.getState())).toBe(false);
+
+    // Try again clears it.
+    await visitor.retry();
+    expect(visitor.getState().error).toBeNull();
+  });
+});
+
+describe("visitor controller: joining", () => {
+  it("joins with the alerts choice, then re-reads the tickets and the clinics", async () => {
+    const answer = later<ApiResult<{ entry: QueueEntryDto }>>();
+    api.queue.join.mockImplementationOnce(() => answer.promise);
+    const visitor = await openQueue();
+    visitor.setAlertsOn(true);
+
+    const joining = visitor.join("loc-1");
+    expect(visitor.getState().joiningId).toBe("loc-1");
+    answer.resolve(ok({ entry: ticket() }));
+    await joining;
+    expect(api.queue.join).toHaveBeenCalledWith(
+      expect.objectContaining({ locationId: "loc-1", smsConsent: true, idempotencyKey: expect.any(String) }),
+    );
+    expect(clinics.now).toHaveBeenCalledTimes(1);
+    expect(api.queue.my).toHaveBeenCalledTimes(2);
+    expect(visitor.getState().joiningId).toBeNull();
+  });
+
+  it("QM-74: shows the ticket limit beside the clinic, until a ticket ends", async () => {
+    const held = Array.from({ length: MAX_ACTIVE_TICKETS }, (_, i) => ticket({ locationId: `held-${i}` }));
+    api.queue.my.mockResolvedValueOnce(mine(held));
+    api.queue.join.mockResolvedValue(refused(409, "ACTIVE_TICKET_LIMIT", "Limit reached."));
+    const visitor = await openQueue();
+
+    await visitor.join("loc-9");
+    expect(visitor.getState().joinError).toEqual({ locationId: "loc-9", message: ACTIVE_TICKET_LIMIT_MESSAGE });
+    expect(visitor.getState().error).toBeNull();
+
+    // Still at the cap: a re-read keeps the note.
+    api.queue.my.mockResolvedValueOnce(mine(held));
+    await visitor.load();
+    expect(visitor.getState().joinError).not.toBeNull();
+
+    api.queue.my.mockResolvedValueOnce(mine([{ ...held[0]!, status: "COMPLETED" }, ...held.slice(1)]));
+    await visitor.load();
+    expect(visitor.getState().joinError).toBeNull();
+  });
+
+  it("reports a join lost to the network at the top", async () => {
+    api.queue.join.mockRejectedValue(new TypeError("offline"));
+    const visitor = await openQueue();
+    await visitor.join("loc-1");
+    expect(visitor.getState().error).toEqual({
+      from: "action",
+      message: "No connection. Check your internet and try joining again.",
+    });
+  });
+});
+
+describe("visitor controller: leaving (QM-64, QM-111)", () => {
+  it("asks first, and leaves", async () => {
+    const t = ticket();
+    api.queue.my.mockResolvedValueOnce(mine([t])).mockResolvedValue(mine([{ ...t, status: "CANCELLED" }]));
+    const visitor = await openQueue();
+
+    visitor.askLeave(t.id);
+    expect(visitor.getState().confirmLeaveId).toBe(t.id);
+    visitor.stay();
+    expect(visitor.getState().confirmLeaveId).toBeNull();
+
+    visitor.askLeave(t.id);
+    await visitor.leave(t.id);
+    expect(api.queue.cancel).toHaveBeenCalledWith(t.id);
+    expect(activeTickets(visitor.getState().entries)).toEqual([]);
+    expect(clinics.now).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a failed leave in its confirmation while it is open", async () => {
+    const t = ticket();
+    api.queue.my.mockResolvedValue(mine([t]));
+    api.queue.cancel.mockResolvedValue(refused(409, "ALREADY_CALLED", "You've already been called."));
+    const visitor = await openQueue();
+
+    visitor.askLeave(t.id);
+    await visitor.leave(t.id);
+    expect(visitor.getState().leaveError).toEqual({ entryId: t.id, message: "You've already been called." });
+    expect(visitor.getState().error).toBeNull();
+    expect(visitor.getState().cancellingId).toBeNull();
+  });
+
+  it("shows it at the top once the visitor tapped Stay, or the ticket was called meanwhile", async () => {
+    const t = ticket();
+    api.queue.my.mockResolvedValueOnce(mine([t]));
+    const stayed = later<ApiResult<{ entry: QueueEntryDto }>>();
+    api.queue.cancel.mockImplementationOnce(() => stayed.promise);
+    const visitor = await openQueue();
+
+    visitor.askLeave(t.id);
+    const leaving = visitor.leave(t.id);
+    visitor.stay();
+    stayed.resolve(refused(409, "ALREADY_CALLED", "You've already been called."));
+    await leaving;
+    expect(visitor.getState().leaveError).toBeNull();
+    expect(visitor.getState().error).toEqual({ from: "action", message: "You've already been called." });
+
+    // Called while the leave was running: the confirmation is no longer shown.
+    api.queue.my.mockResolvedValueOnce(mine([{ ...t, status: "IN_PROGRESS" }]));
+    api.queue.cancel.mockRejectedValueOnce(new TypeError("offline"));
+    visitor.askLeave(t.id);
+    await visitor.load();
+    await visitor.leave(t.id);
+    expect(visitor.getState().leaveError).toBeNull();
+    expect(visitor.getState().error?.message).toBe("No connection. Check your internet and try again.");
+  });
+});
+
+describe("visitor controller: live sync (QM-90, QM-102)", () => {
+  it("re-reads the clinics only for an update at a clinic where the visitor holds a ticket", async () => {
+    api.queue.my.mockResolvedValue(mine([ticket({ locationId: "loc-1" })]));
+    const visitor = await openQueue();
+
+    await visitor.syncRefresh({ cause: "resync" });
+    await visitor.syncRefresh({ cause: "event", locationIds: ["loc-2"] });
+    expect(clinics.afterQueueUpdate).not.toHaveBeenCalled();
+
+    await visitor.syncRefresh({ cause: "event", locationIds: ["loc-1"] });
+    expect(clinics.afterQueueUpdate).toHaveBeenCalledTimes(1);
+    expect(api.queue.my).toHaveBeenCalledTimes(4);
+  });
+});
