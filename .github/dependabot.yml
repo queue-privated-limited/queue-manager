@@ -49,6 +49,11 @@ updates:
         update-types: ["version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"]
       - dependency-name: "@types/react-dom"
         update-types: ["version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"]
+      # QM-162: the Node typings follow the Node runtime (CI runs Node 24; engines allow
+      # ^22.18.0 || >=24), not the newest Node, so only their major bumps are held back. Move the
+      # major by hand together with the runtime.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -62,3 +67,8 @@ updates:
       actions-minor-patch:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+      # QM-162: every github/codeql-action step (init, analyze and any other) must stay on one
+      # version; PR 211 moved only init to v4 and broke CodeQL. Minor and patch bumps already share
+      # actions-minor-patch (the first match wins); this group takes the majors, all together.
+      codeql-action:
+        patterns: ["github/codeql-action", "github/codeql-action/*"]

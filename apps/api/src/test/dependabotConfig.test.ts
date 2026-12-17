@@ -122,6 +122,7 @@ describe("Dependabot config (QM-158)", () => {
     const rules = ignoreRules().filter((rule) => matches(rule.name, NODE_TYPES));
     expect(rules.map((rule) => rule.name)).toEqual([NODE_TYPES]);
     const [rule] = rules;
+    if (!rule) throw new Error("no @types/node rule");
     expect(rule.body).toContain(`update-types: ${MAJOR_ONLY}`);
     // Minor and patch bumps, and every security update, still open.
     expect(rule.body).not.toMatch(/semver-(minor|patch)|versions:/);
@@ -134,6 +135,7 @@ describe("Dependabot config (QM-158)", () => {
     const codeql = groups.filter((group) => group.name !== "actions-minor-patch");
     expect(codeql.map((group) => group.name)).toEqual(["codeql-action"]);
     const [group] = codeql;
+    if (!group) throw new Error("no codeql-action group");
     const patterns = JSON.parse(/^ {8}patterns: (\[.*\])$/m.exec(group.body)?.[1] ?? "[]") as string[];
     // init, analyze and any other step (upload-sarif, autobuild) match, and nothing else does.
     for (const step of ["init", "analyze", "upload-sarif", "autobuild"])
@@ -144,7 +146,7 @@ describe("Dependabot config (QM-158)", () => {
     expect(group.body).not.toContain("update-types");
     // Every workflow step of the action is covered by the group.
     const workflow = read("../../../../.github/workflows/codeql.yml");
-    const steps = [...workflow.matchAll(/uses: (github\/codeql-action\/[\w-]+)@/g)].map((m) => m[1]);
+    const steps = [...workflow.matchAll(/uses: (github\/codeql-action\/[\w-]+)@/g)].map((m) => m[1] ?? "");
     expect(steps.length).toBeGreaterThanOrEqual(2);
     for (const step of steps) expect(patterns.some((p) => matches(p, step)), step).toBe(true);
   });
