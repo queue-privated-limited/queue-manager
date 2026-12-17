@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "expo-router";
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from "react-native";
-import type { Role } from "@qm/shared";
+import type { AuthUser, Role } from "@qm/shared";
 import { useAuth } from "../src/auth/AuthContext";
 import { getTabsForRole, type HomeTab } from "../src/auth/roles";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
@@ -21,8 +21,17 @@ const ROLE_NAMES: Record<Role, string> = {
 
 export default function HomeScreen() {
   const { user, signOut, restoring, sessionEnded } = useAuth();
-  const [activeTab, setActiveTab] = useState<HomeTab>("Queue");
-  useDocumentTitle(user ? activeTab : null);
+
+  if (restoring) return <SignedOutHome restoring sessionEnded={false} />;
+  if (!user) return <SignedOutHome restoring={false} sessionEnded={sessionEnded} />;
+  // The selected tab lives in SignedInHome, which sign-out unmounts, and the key remounts it if the
+  // account or its role changes without one: every sign-in opens on its role's first tab, and a
+  // tab the role doesn't have is never left selected (QM-202).
+  return <SignedInHome key={`${user.id}:${user.role}`} user={user} signOut={signOut} />;
+}
+
+function SignedOutHome({ restoring, sessionEnded }: { restoring: boolean; sessionEnded: boolean }) {
+  useDocumentTitle(null);
 
   if (restoring) {
     // Resuming a saved session (QM-60): don't flash the welcome screen at signed-in users.
@@ -36,44 +45,46 @@ export default function HomeScreen() {
     );
   }
 
-  if (!user) {
-    return (
-      <Screen style={styles.welcome}>
-        <Image
-          source={require("../assets/icon.png")}
-          style={styles.mark}
-          accessibilityIgnoresInvertColors
-          accessible={false}
-        />
-        <Text style={styles.welcomeTitle} accessibilityRole="header">
-          Queue Manager
+  return (
+    <Screen style={styles.welcome}>
+      <Image
+        source={require("../assets/icon.png")}
+        style={styles.mark}
+        accessibilityIgnoresInvertColors
+        accessible={false}
+      />
+      <Text style={styles.welcomeTitle} accessibilityRole="header">
+        Queue Manager
+      </Text>
+      <Text style={styles.welcomeLead}>
+        Join a queue from your phone and see your place in line, live.
+      </Text>
+      {sessionEnded ? (
+        <Text style={styles.welcomeLead} accessibilityRole="alert">
+          Your session ended. Sign in again to continue.
         </Text>
-        <Text style={styles.welcomeLead}>
-          Join a queue from your phone and see your place in line, live.
-        </Text>
-        {sessionEnded ? (
-          <Text style={styles.welcomeLead} accessibilityRole="alert">
-            Your session ended. Sign in again to continue.
-          </Text>
-        ) : null}
-        <View style={styles.welcomeActions}>
-          {/* Link asChild merges styles onto the DOM element on web; pass a flat object, not an array. */}
-          <Link href="/login" asChild>
-            <Pressable style={StyleSheet.flatten([styles.linkButton, styles.linkPrimary])} accessibilityRole="link">
-              <Text style={[styles.linkLabel, styles.linkPrimaryLabel]}>Sign in</Text>
-            </Pressable>
-          </Link>
-          <Link href="/register" asChild>
-            <Pressable style={StyleSheet.flatten([styles.linkButton, styles.linkSecondary])} accessibilityRole="link">
-              <Text style={styles.linkLabel}>Create account</Text>
-            </Pressable>
-          </Link>
-        </View>
-      </Screen>
+      ) : null}
+      <View style={styles.welcomeActions}>
+        {/* Link asChild merges styles onto the DOM element on web; pass a flat object, not an array. */}
+        <Link href="/login" asChild>
+          <Pressable style={StyleSheet.flatten([styles.linkButton, styles.linkPrimary])} accessibilityRole="link">
+            <Text style={[styles.linkLabel, styles.linkPrimaryLabel]}>Sign in</Text>
+          </Pressable>
+        </Link>
+        <Link href="/register" asChild>
+          <Pressable style={StyleSheet.flatten([styles.linkButton, styles.linkSecondary])} accessibilityRole="link">
+            <Text style={styles.linkLabel}>Create account</Text>
+          </Pressable>
+        </Link>
+      </View>
+    </Screen>
     );
-  }
+}
 
+function SignedInHome({ user, signOut }: { user: AuthUser; signOut: () => Promise<void> }) {
   const tabs = getTabsForRole(user.role);
+  const [activeTab, setActiveTab] = useState<HomeTab>(tabs[0] ?? "Queue");
+  useDocumentTitle(activeTab);
   const isStaff = user.role === "OPERATOR" || user.role === "SERVICE_PROVIDER";
 
   return (
