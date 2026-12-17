@@ -4,9 +4,7 @@ import { requireRole } from "@/lib/auth/rbac";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
-import { allocateQueueEntry } from "@/lib/queue/token";
-import { publishQueueUpdate } from "@/lib/queue/events";
-import { notifyTurnApproachingAfterResponse } from "@/lib/notifications/after-response";
+import { admitEntry } from "@/lib/queue/lifecycle";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export async function POST(request: Request) {
@@ -30,7 +28,7 @@ export async function POST(request: Request) {
   );
   if (!access.ok) return access.response;
 
-  const result = await allocateQueueEntry(prisma, {
+  const result = await admitEntry(prisma, {
     locationId: body.data.locationId,
     userId: null,
     patientName: body.data.patientName,
@@ -50,16 +48,6 @@ export async function POST(request: Request) {
 
   if (!result.ok) {
     return apiError(result.status, result.code, result.message, result.details);
-  }
-
-  // A replayed retry changed nothing, so there's nothing to publish or dispatch.
-  if (!result.replayed) {
-    publishQueueUpdate(result.entry.locationId, "walkin");
-    notifyTurnApproachingAfterResponse(
-      prisma,
-      result.entry.locationId,
-      result.entry.queueDate,
-    );
   }
 
   return NextResponse.json(
