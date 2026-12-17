@@ -8,8 +8,8 @@ import {
   deskRefusalMessage,
   isRevocation,
   nextSelectedLocationId,
-  readErrorCode,
 } from "./accessLost";
+import { readRefusal } from "../api/qmApi";
 
 describe("isRevocation", () => {
   it("is a 403 whose error code is FORBIDDEN", () => {
@@ -113,8 +113,10 @@ describe("accessLostMessage", () => {
   });
 });
 
-describe("readErrorCode", () => {
+// The stream's refusal is read with the client's readRefusal (QM-189).
+describe("the error code of a refused stream", () => {
   const response = (body: string) => new Response(body, { status: 403 });
+  const readErrorCode = async (res: Response) => (await readRefusal(res)).code;
 
   it("reads the API's error code", async () => {
     expect(await readErrorCode(response('{"error":{"code":"FORBIDDEN","message":"No access"}}'))).toBe("FORBIDDEN");

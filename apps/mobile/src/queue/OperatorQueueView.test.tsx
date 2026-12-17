@@ -18,6 +18,7 @@ const auth = vi.hoisted(() => {
   return { state, value: { user: state.user, authFetch: (path: string, init?: object) => state.api.fetch(path, init) } };
 });
 vi.mock("../auth/AuthContext", () => ({ API_BASE_URL: "https://api.test/api/v1", useAuth: () => auth.value }));
+vi.mock("../api/client", () => ({ apiFetch: auth.value.authFetch }));
 // The live stream is the network too; the desk's own loads are what these tests drive.
 vi.mock("./useQueueLiveSync", () => ({ useQueueLiveSync: () => "live" }));
 vi.mock("expo-router/react-navigation", async () => ({ HeaderHeightContext: (await import("react")).createContext(0) }));
@@ -53,7 +54,8 @@ function entry(overrides: Partial<QueueEntryDto> & Pick<QueueEntryDto, "id" | "t
   };
 }
 
-const live = (entries: QueueEntryDto[]) => json({ entries, missed: [] });
+const live = (entries: QueueEntryDto[]) =>
+  json({ location: MAIN, queueDate: "2026-12-18", entries, missed: [], serverTime: "2026-12-18T05:00:00.000Z" });
 
 let api: FakeApi;
 let announce: ReturnType<typeof vi.spyOn>;
@@ -69,6 +71,7 @@ beforeEach(() => {
 
 afterEach(() => {
   expect(api.unrouted).toEqual([]);
+  expect(api.contractErrors).toEqual([]);
   vi.restoreAllMocks();
 });
 
@@ -196,7 +199,7 @@ describe("operator desk", () => {
       live([entry({ id: "e1", tokenNumber: 1, patientName: "Asha", status: "IN_PROGRESS" })]),
       live([entry({ id: "e1", tokenNumber: 1, patientName: "Asha" })]),
     );
-    api.on("PATCH", "/queue/e1/status", json({ entry: {} }));
+    api.on("PATCH", "/queue/e1/status", json({ entry: entry({ id: "e1", tokenNumber: 1 }) }));
     await render(<OperatorQueueView />);
 
     await fireEvent.press(await screen.findByRole("button", { name: "Start token 1" }));
@@ -222,8 +225,8 @@ describe("operator desk", () => {
         entry({ id: "e2", tokenNumber: 2, patientName: "Ravi" }),
       ]),
     );
-    api.on("PATCH", "/queue/e1/status", json({ entry: {} }));
-    api.on("PATCH", "/queue/e2/status", json({ entry: {} }));
+    api.on("PATCH", "/queue/e1/status", json({ entry: entry({ id: "e1", tokenNumber: 1 }) }));
+    api.on("PATCH", "/queue/e2/status", json({ entry: entry({ id: "e2", tokenNumber: 2 }) }));
     await render(<OperatorQueueView />);
 
     await fireEvent.changeText(await screen.findByLabelText("Visit notes for token 1"), "Follow up next week");

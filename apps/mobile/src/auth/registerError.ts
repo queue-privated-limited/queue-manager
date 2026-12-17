@@ -19,13 +19,3 @@ export function registerErrorMessage(status: number, code: string | undefined): 
   }
   return "Couldn't create the account because of a problem on our side. Try again in a minute.";
 }
-
-/** The error code from an API error body, or undefined when the body isn't one (e.g. a proxy's HTML page). */
-export async function readApiErrorCode(res: Response): Promise<string | undefined> {
-  try {
-    const body = (await res.json()) as { error?: { code?: unknown } };
-    return typeof body?.error?.code === "string" ? body.error.code : undefined;
-  } catch {
-    return undefined;
-  }
-}

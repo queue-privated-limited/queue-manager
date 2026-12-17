@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import type { ServiceLocationDto } from "@qm/shared";
-import { useAuth } from "../auth/AuthContext";
-import { readApiErrorMessage } from "../ui/apiError";
+import { refusalMessage } from "../api/qmApi";
+import { useApi } from "../api/useApi";
 import { Button, TextField } from "../ui/components";
 import { colors, fonts, space, type } from "../ui/theme";
 import { buildLocationRequest, emptyLocationForm, locationFormFrom, type LocationField } from "./clinicForms";
@@ -27,7 +27,7 @@ export function LocationForm({
   onSaved: (location: ServiceLocationDto, created: boolean) => void;
   onCancel?: () => void;
 }) {
-  const { authFetch } = useAuth();
+  const api = useApi();
   const [form, setForm] = useState(location ? locationFormFrom(location) : emptyLocationForm);
   const [errors, setErrors] = useState<Partial<Record<LocationField | "_form", string>>>({});
   const [saving, setSaving] = useState(false);
@@ -46,17 +46,12 @@ export function LocationForm({
     inFlight.current = true;
     setSaving(true);
     try {
-      const res = await authFetch(location ? `/locations/${encodeURIComponent(location.id)}` : `/locations`, {
-        method: location ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(request.body),
-      });
+      const res = await api.locations.save(location?.id, request.body);
       if (!res.ok) {
-        setErrors({ _form: await readApiErrorMessage(res, "Couldn't save the location. Try again.") });
+        setErrors({ _form: refusalMessage(res, "Couldn't save the location. Try again.") });
         return;
       }
-      const data = (await res.json()) as { location: ServiceLocationDto };
-      onSaved(data.location, !location);
+      onSaved(res.data.location, !location);
     } catch {
       setErrors({ _form: "No connection. Check your internet and try again." });
     } finally {
