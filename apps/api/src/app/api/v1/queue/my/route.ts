@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/auth/rbac";
 import { getPrisma } from "@/lib/prisma";
+import { toQueueEntryDto } from "@/lib/queue/entryDto";
 import { getLocationQueueDate } from "@/lib/queue/date";
 import { expireStaleEntries } from "@/lib/queue/expire";
 import { ACTIVE_QUEUE_STATUSES } from "@qm/shared";
@@ -50,22 +51,7 @@ export async function GET(request: Request) {
           })
         : 0;
 
-      return {
-        id: entry.id,
-        locationId: entry.locationId,
-        locationName: entry.location.name,
-        patientName: entry.patientName,
-        tokenNumber: entry.tokenNumber,
-        queueDate: entry.queueDate.toISOString().slice(0, 10),
-        entryType: entry.entryType,
-        status: entry.status,
-        positionAhead,
-        smsConsent: entry.smsConsent,
-        notifiedAt: entry.notifiedAt?.toISOString() ?? null,
-        calledAt: entry.calledAt?.toISOString() ?? null,
-        createdAt: entry.createdAt.toISOString(),
-        updatedAt: entry.updatedAt.toISOString(),
-      };
+      return toQueueEntryDto("mine", entry, { locationName: entry.location.name, positionAhead });
     }),
   );
 

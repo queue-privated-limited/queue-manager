@@ -48,7 +48,7 @@ function check(author: string, title: string): number | null {
   }).status;
 }
 
-describe("PR title workflow (QM-164)", () => {
+describe("PR title workflow (QM-164, QM-197)", () => {
   it("exempts Dependabot by the PR's author, never by who triggered the run", () => {
     expect(WORKFLOW).not.toMatch(/github\.actor|github\.triggering_actor/);
     expect(WORKFLOW).toMatch(/^ {10}PR_AUTHOR: \$\{\{ github\.event\.pull_request\.user\.login \}\}$/m);
@@ -77,6 +77,18 @@ describe("PR title workflow (QM-164)", () => {
     expect(check("dependabot[bot]", "Bump vitest from 3.2.3 to 3.2.4")).toBe(1);
     expect(check("octocat", "fix(QM-164): exempt Dependabot PR titles by author")).toBe(0);
     expect(check("octocat", "fix: no key")).toBe(1);
+  });
+
+  /**
+   * QM-197: Dependabot titles dev-dependency updates `chore(deps-dev): ...` (PRs 213 and 219), and
+   * the exemption matched only `chore(deps):`, so those PRs failed a required check.
+   */
+  it("accepts a Dependabot PR's chore(deps-dev) title, from Dependabot only", () => {
+    expect(check("dependabot[bot]", "chore(deps-dev): bump x from 1.0.0 to 1.0.1")).toBe(0);
+    expect(check("octocat", "chore(deps-dev): bump x from 1.0.0 to 1.0.1")).toBe(1);
+    expect(check("dependabot[bot]", "chore(deps): bump x from 1.0.0 to 1.0.1")).toBe(0);
+    expect(check("dependabot[bot]", "chore(deps-devx): bump x from 1.0.0 to 1.0.1")).toBe(1);
+    expect(check("dependabot[bot]", "chore(deps-): bump x from 1.0.0 to 1.0.1")).toBe(1);
   });
 });
 

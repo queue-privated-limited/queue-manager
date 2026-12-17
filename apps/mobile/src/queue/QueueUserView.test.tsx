@@ -87,6 +87,7 @@ beforeEach(() => {
 
 afterEach(() => {
   expect(api.unrouted).toEqual([]);
+  expect(api.contractErrors).toEqual([]);
   vi.restoreAllMocks();
 });
 

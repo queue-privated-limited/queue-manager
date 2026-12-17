@@ -1,8 +1,7 @@
 import { useRef, useState, type ComponentRef } from "react";
 import { Link, useLocalSearchParams } from "expo-router";
 import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
-import { apiFetch } from "../src/api/client";
-import { API_BASE_URL } from "../src/auth/AuthContext";
+import { publicApi } from "../src/api/useApi";
 import {
   firstParam,
   resetPasswordError,
@@ -63,15 +62,11 @@ export default function ResetPasswordScreen() {
     inFlight.current = true;
     setSubmitting(true);
     try {
-      const res = await apiFetch(`${API_BASE_URL}/auth/reset-password`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token, newPassword: password }),
-      });
+      // validateNewPassword refused a missing token above.
+      const res = await publicApi.auth.resetPassword({ token: token ?? "", newPassword: password });
       if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { error?: { code?: string } } | null;
-        setErrors({ form: resetPasswordError(res.status, body?.error?.code, invite) });
-        setLinkUnusable(body?.error?.code === "INVALID_RESET_TOKEN");
+        setErrors({ form: resetPasswordError(res.status, res.code ?? undefined, invite) });
+        setLinkUnusable(res.code === "INVALID_RESET_TOKEN");
         setFailure((n) => n + 1);
         return;
       }

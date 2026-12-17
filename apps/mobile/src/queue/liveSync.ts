@@ -1,5 +1,6 @@
 import { API_FETCH_DEFAULTS, type ApiRequestInit } from "../api/apiFetch";
-import { askAccessLost, isRevocation, readErrorCode, type AccessLostOutcome } from "./accessLost";
+import { readRefusal } from "../api/qmApi";
+import { askAccessLost, isRevocation, type AccessLostOutcome } from "./accessLost";
 import { openTextStream } from "./streamReader";
 
 /**
@@ -358,7 +359,7 @@ export function createLiveSync(options: LiveSyncOptions): LiveSync {
       // QM-130: the desk hears of a location it lost as an unknown one (404), so a screen that can
       // check (`onAccessLost`) is asked about that too. Without one, a 404 stays "nothing to listen to".
       const mayBeLost = res.status === 403 || (res.status === 404 && onAccessLost !== undefined);
-      if (mayBeLost && isRevocation(res.status, await readErrorCode(res))) {
+      if (mayBeLost && isRevocation(res.status, (await readRefusal(res)).code)) {
         await handleLostAccess(own);
         return;
       }
