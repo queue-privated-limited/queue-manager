@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { ACTIVE_TICKET_LIMIT_MESSAGE, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
 import { apiError, createFakeApi, deferred, json, offline, type FakeApi } from "../test/fakeApi";
+import { boxesSortedWith } from "../test/nativeFocusGroup";
 import { QueueUserView } from "./QueueUserView";
 
 const BASE_URL = "https://api.test/api/v1";
@@ -204,6 +205,19 @@ describe("visitor queue", () => {
     expect(await screen.findByRole("header", { name: "Join a queue" })).toBeTruthy();
     expect(screen.queryByLabelText(/ahead of you$/)).toBeNull();
     expect(api.callsTo("POST", `/queue/${t.id}/cancel`)).toHaveLength(1);
+  });
+
+  it("keeps the ticket card's buttons in the card's own keyboard focus order on Android (QM-201)", async () => {
+    const t = ticket({ tokenNumber: 4 });
+    api.on("GET", "/queue/my", mine([t]));
+    await render(<QueueUserView />);
+    const leave = "Leave queue at Main Street Clinic, token 4";
+
+    // Sorted with the painted card around it, Leave queue came before the ring and Tab skipped it.
+    expect(boxesSortedWith(await screen.findByRole("button", { name: leave }))).toEqual([]);
+    await fireEvent.press(button(leave));
+    expect(boxesSortedWith(button(leave))).toEqual([]);
+    expect(boxesSortedWith(button("Stay in the queue at Main Street Clinic, token 4"))).toEqual([]);
   });
 
   it("reports a failed leave and keeps the ticket", async () => {

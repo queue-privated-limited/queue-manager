@@ -7,6 +7,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react-nativ
 import { AccessibilityInfo } from "react-native";
 import type { QueueEntryDto, ServiceLocationDto } from "@qm/shared";
 import { apiError, createFakeApi, deferred, json, offline, type FakeApi } from "../test/fakeApi";
+import { boxesSortedWith } from "../test/nativeFocusGroup";
 import { OperatorQueueView } from "./OperatorQueueView";
 
 // One stable user and authFetch, as AuthProvider gives: the desk's loads depend on their identity.
@@ -191,6 +192,41 @@ describe("operator desk", () => {
     expect(await screen.findByText("No one is waiting.")).toBeTruthy();
   });
 
+  it("keeps each row's controls in the row's own keyboard focus order on Android (QM-201)", async () => {
+    api.on(
+      "GET",
+      "/queue/live",
+      json({
+        location: MAIN,
+        queueDate: "2026-12-18",
+        entries: [
+          entry({ id: "e1", tokenNumber: 1, patientName: "Asha", status: "IN_PROGRESS" }),
+          entry({ id: "e2", tokenNumber: 2, patientName: "Ravi" }),
+        ],
+        missed: [{ id: "m1", tokenNumber: 5, patientName: "Kiran", entryType: "WALK_IN", missedAt: "2026-12-18T04:55:00.000Z" }],
+        serverTime: "2026-12-18T05:00:00.000Z",
+      }),
+    );
+    await render(<OperatorQueueView />);
+    await screen.findByRole("button", { name: "Start token 2" });
+
+    // Sorted with the painted list or row around them, a row's buttons came before its token, and
+    // every row's first button before any row's second.
+    const controls = [
+      button("Complete token 1"),
+      screen.getByLabelText("Visit notes for token 1"),
+      button("Start token 2"),
+      button("Mark token 2 as no-show"),
+      button("Remove token 2"),
+      button("Bring back: token 5"),
+    ];
+    for (const control of controls) expect(boxesSortedWith(control)).toEqual([]);
+
+    await fireEvent.press(button("Remove token 2"));
+    expect(boxesSortedWith(button("Confirm removing token 2"))).toEqual([]);
+    expect(boxesSortedWith(button("Keep token 2"))).toEqual([]);
+  });
+
   it("starts a token, then undoes it", async () => {
     api.on(
       "GET",
@@ -206,6 +242,7 @@ describe("operator desk", () => {
     expect(await screen.findByText("Token 1 started.")).toBeTruthy();
     expect(announce).toHaveBeenCalledWith("Token 1 started. Undo available for 10 seconds.");
     expect(button("Complete token 1")).toBeTruthy();
+    expect(boxesSortedWith(button("Undo: Token 1 started."))).toEqual([]); // QM-201
 
     await fireEvent.press(button("Undo: Token 1 started."));
     await waitFor(() => expect(screen.queryByText("Token 1 started.")).toBeNull());
