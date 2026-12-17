@@ -20,7 +20,9 @@ export function undoFor(
   tokenNumber: number,
 ): { target: DeskTargetStatus; message: string } | null {
   const target = deskUndoTarget(from, to);
-  return target ? { target, message: `Token ${tokenNumber} ${DONE[to]}.` } : null;
+  const done = DONE[to];
+  // No wording, no bar: an Undo is never offered with a message that doesn't say what it undoes.
+  return target && done ? { target, message: `Token ${tokenNumber} ${done}.` } : null;
 }
 
 /**
