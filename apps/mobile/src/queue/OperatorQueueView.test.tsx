@@ -305,6 +305,22 @@ describe("walk-in intake", () => {
   const issuedEntry = (tokenNumber: number, positionAhead: number) =>
     json({ entry: entry({ id: `w${tokenNumber}`, tokenNumber, patientName: "Asha", positionAhead }) }, 201);
 
+  it("keeps the form's controls in the panel's own keyboard focus order on Android (QM-201)", async () => {
+    api.on("GET", "/queue/live", live([]));
+    await render(<OperatorQueueView />);
+
+    // Sorted with the painted panel around them, the narrow Male chip came before the Name field,
+    // and the other chips and the alerts switch after Issue token.
+    const controls = [
+      await screen.findByLabelText("Name"),
+      screen.getByRole("radio", { name: "Male" }),
+      screen.getByRole("radio", { name: "Female" }),
+      screen.getByRole("switch"),
+      button("Issue token"),
+    ];
+    for (const control of controls) expect(boxesSortedWith(control)).toEqual([]);
+  });
+
   it("issues a token and shows it, with the form cleared", async () => {
     api.on("GET", "/queue/live", live([]), live([entry({ id: "w7", tokenNumber: 7, patientName: "Asha" })]));
     const issued = deferred();
