@@ -229,9 +229,9 @@ describe("operator desk", () => {
 
   it("keeps the queue column's controls apart from the walk-in panel in Android's focus order on a wide screen (QM-204)", async () => {
     // The stand-in's window is one object, so a wide tablet is set on it for this test only.
-    const window = Dimensions.get("window");
-    const phoneWidth = window.width;
-    window.width = 1024;
+    const screenSize = Dimensions.get("window");
+    const phoneWidth = screenSize.width;
+    screenSize.width = 1024;
     try {
       api.on("GET", "/queue/live", live([entry({ id: "e2", tokenNumber: 2, patientName: "Ravi" })]));
       await render(<OperatorQueueView />);
@@ -243,11 +243,14 @@ describe("operator desk", () => {
       const panel = nativeParent(screen.getByText("Add a walk-in"));
       expect(StyleSheet.flatten(panel?.props.style as ViewStyle)).toMatchObject({ flex: 1 }); // the side-by-side column
       const besideThePanel = nativeParent(panel!);
-      for (const control of [button("Refresh"), button("Start token 2")]) {
-        expect(nativeParent(control)).not.toBe(besideThePanel);
+      // The list holds its rows (QM-201), so it stands for them: a row's button is mounted in its row,
+      // the row in the list.
+      const list = nativeParent(nativeParent(button("Start token 2"))!)!;
+      for (const view of [button("Refresh"), list]) {
+        expect(nativeParent(view)).not.toBe(besideThePanel);
       }
     } finally {
-      window.width = phoneWidth;
+      screenSize.width = phoneWidth;
     }
   });
 
