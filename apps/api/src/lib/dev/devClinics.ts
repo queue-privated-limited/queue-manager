@@ -78,8 +78,20 @@ export const devOwnerEmail = (clinic: DevClinic) => `owner@${clinic.slug}.exampl
 export const devDeskEmail = (clinic: DevClinic) => `desk@${clinic.slug}.example`;
 
 /** Demo walk-ins waiting at each clinic on a fresh day. Not real people. */
+export type DevVisitor = { name: string; email: string; phone?: string };
+
 /** One demo visitor, so joining a queue can be tested without registering. Not a real person. */
-export const DEV_VISITOR = { name: "Demo Visitor", email: "visitor@queue-manager-dev.example", phone: "+919800000100" };
+export const DEV_VISITOR: DevVisitor = { name: "Demo Visitor", email: "visitor@queue-manager-dev.example", phone: "+919800000100" };
+
+/**
+ * QM-200: the web e2e suite's own visitor (e2e/src/env.ts). The visitor journey expects no ticket
+ * but its own, and testers hold tickets on the shared demo visitor, so the suite signs in as this
+ * account and people and other agents don't. Same demo password: no new secret.
+ */
+export const DEV_E2E_VISITOR: DevVisitor = { name: "E2E Visitor (automated suite)", email: "e2e-visitor@queue-manager-dev.example" };
+
+/** Every visitor account the dev seed keeps. */
+export const DEV_VISITORS: readonly DevVisitor[] = [DEV_VISITOR, DEV_E2E_VISITOR];
 
 export const DEV_WALK_INS: readonly { patientName: string; phoneNumber: string }[] = [
   { patientName: "Meera (demo walk-in)", phoneNumber: "+919800000101" },

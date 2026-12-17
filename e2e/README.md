@@ -9,10 +9,10 @@ workspace's offline unit tests (`src/**/*.test.ts`); nothing here reaches dev un
 
 | Spec | Journey | Accounts |
 | --- | --- | --- |
-| `visitor.spec.ts` | A visitor searches for a clinic, joins, sees their ticket (token, people ahead) and leaves | demo visitor |
+| `visitor.spec.ts` | A visitor searches for a clinic, joins, sees their ticket (token, people ahead) and leaves | the suite's own visitor (`QM-200`) |
 | `staff.spec.ts` | The desk issues three walk-ins, then Call next and Complete, Start and Complete, and No-show; the API agrees. Run twice: as the owner and as the front desk (`QM-155`) | demo owner and demo front desk (OPERATOR) of Aarey Hospital |
 | `owner.spec.ts` | The owner adds a location in the Clinic tab, edits it, and turns Accepting patients off and on (it leaves and rejoins the public list) | demo owner |
-| `rbac.spec.ts` | A visitor sees only the Queue and Profile tabs; every staff API refuses a visitor's token (403) and no token (401). The front desk sees only the Queue and Profile tabs (no Clinic or Insights) and works its queue, and every owner-only API (insights, a location's operators, inviting and removing one, adding, editing and deleting a location) refuses its token (403), while the owner can read insights and the location's operators (`QM-155`) | demo visitor, demo front desk, demo owner |
+| `rbac.spec.ts` | A visitor sees only the Queue and Profile tabs; every staff API refuses a visitor's token (403) and no token (401). The front desk sees only the Queue and Profile tabs (no Clinic or Insights) and works its queue, and every owner-only API (insights, a location's operators, inviting and removing one, adding, editing and deleting a location) refuses its token (403), while the owner can read insights and the location's operators (`QM-155`) | the suite's own visitor, demo front desk, demo owner |
 | `clinic-signup.spec.ts` | A clinic signed up in the web form (Resend test address) is confirmed, adds a location, stays hidden (not listed; joining answers 404) until approved, then is listed; then it is suspended again | a new owner per run. **CI only** |
 
 Each run works on its own data, named `E2E <run id> ...`: two locations the global setup adds to
@@ -24,8 +24,16 @@ password, so that only assigns it (`ASSIGNED`: no email, its sessions kept), and
 other answer. The global teardown deletes this run's `E2E` locations (the desk's assignment goes
 with its location), and a later run's setup deletes any a failed run left once they are 45 minutes
 old. The CI clinic is suspended at the end of its spec; its owner account stays (owners can't
-delete their own account), hidden and at a `@resend.dev` address. The demo visitor, owner and front
-desk are only signed in to; the dev seed resets their passwords and roles on every deploy.
+delete their own account), hidden and at a `@resend.dev` address. The demo owner and front desk
+and the suite's visitor are only signed in to; the dev seed resets their passwords and roles on
+every deploy.
+
+The visitor is the suite's own (`QM-200`): `e2e-visitor@queue-manager-dev.example`, seeded by
+`db:seed:dev` with the demo password (`DEV_E2E_VISITOR` in `apps/api/src/lib/dev/devClinics.ts`),
+so no new secret. Testers use the demo visitor `visitor@queue-manager-dev.example`, never this
+one: the visitor journey expects no ticket but its own, and a ticket anywhere else turns its last
+screen into "Other open queues". Setup cancels every active ticket the suite's visitor holds,
+except at another run's recent `E2E ` locations.
 
 Each CI run also sends dev's founder-review email about three times (a new clinic, and locations
 added to an approved clinic), within its rate budgets (Production-Deployment.md section 3d).
@@ -54,7 +62,7 @@ and people and agents never use it. The script uses POSIX shell syntax: run it o
 
 A local run and a CI run can go on at the same time (`QM-155`): each run's setup deletes only the
 demo owner's `E2E ` locations created at least 45 minutes ago (longer than the `e2e` job's
-30-minute timeout), and leaves younger ones, and the demo visitor's tickets there, to the run that
+30-minute timeout), and leaves younger ones, and the suite visitor's tickets there, to the run that
 made them. A location with no readable creation time is kept too. A run's teardown deletes only its
 own. The two runs still share the demo accounts, so a failure from both at once is worth a re-run
 before it is treated as a product defect. The 45 minutes rest on the CI job's 30-minute timeout and
@@ -100,9 +108,11 @@ front desk see its `E2E <run id> desk` location in their Queue tab.
 
 Failures that aren't the product:
 
-- **"You can hold up to N tickets at once"** in the visitor spec: the shared demo visitor holds the
-  most active tickets allowed, at clinics other than the suite's (setup cancels only tickets at
-  `E2E ` locations). Leave those queues as the demo visitor, then re-run.
+- **"You can hold up to N tickets at once"**, or **"Other open queues"** where the visitor spec
+  expects "Join a queue": the suite's visitor holds tickets at another run's recent `E2E `
+  locations (a local and a CI run at the same time), which setup leaves alone. Re-run once the
+  other run ends. If the tickets are elsewhere, someone signed in as the suite's visitor
+  (`QM-200`): the next run's setup cancels them.
 - **Dev did not answer within 10 minutes**: the free dev API or web app didn't come up; check
   Render, then re-run.
 - **"Couldn't check that the deploy run deployed this commit; re-run it"**: the `deployed` job

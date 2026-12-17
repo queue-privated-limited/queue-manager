@@ -56,7 +56,9 @@ export function config() {
     demoPassword,
     runId,
     // Seeded by apps/api/prisma/seed-dev.ts on every dev deploy (QM-85): passwords and roles reset.
-    visitorEmail: "visitor@queue-manager-dev.example",
+    // QM-200: the suite's own visitor (DEV_E2E_VISITOR), not the testers' shared demo visitor,
+    // whose tickets elsewhere would change the visitor journey's screens.
+    visitorEmail: "e2e-visitor@queue-manager-dev.example",
     ownerEmail: "owner@aarey-hospital.example",
     // QM-155: Aarey Hospital's front desk (OPERATOR); setup assigns it to the run's desk location.
     deskEmail: "desk@aarey-hospital.example",
