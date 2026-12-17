@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { LoginRequestSchema } from "@qm/shared";
+import { type LoginRequest, LoginRequestSchema } from "@qm/shared";
 import { verifyPassword } from "@/lib/auth/password";
 import { findOwnPendingSignup, MAX_LIVE_SIGNUPS_PER_ADDRESS, padPasswordChecks } from "@/lib/auth/pendingSignup";
 
@@ -10,22 +10,21 @@ import { findOwnPendingSignup, MAX_LIVE_SIGNUPS_PER_ADDRESS, padPasswordChecks }
  */
 export const LOGIN_PASSWORD_CHECKS = MAX_LIVE_SIGNUPS_PER_ADDRESS;
 import { issueAuthSession } from "@/lib/auth/session";
-import { apiError, parseJsonBody } from "@/lib/http";
+import { apiError } from "@/lib/http";
 import { isUnacceptedInvite } from "@/lib/operators/operators";
 import { getPrisma } from "@/lib/prisma";
-import { checkRateLimit, getClientIp, refundRateLimit } from "@/lib/rate-limit";
+import { checkRateLimit, refundRateLimit } from "@/lib/rate-limit";
+import { defineRoute, type PublicRouteInput } from "@/lib/route/pipeline";
 
-export async function POST(request: Request) {
-  const ip = getClientIp(request);
-  const rl = checkRateLimit(`auth:login:${ip}`, 20, 60_000);
-  if (!rl.allowed) {
-    return apiError(429, "RATE_LIMITED", "Too many login attempts");
-  }
+export const POST = defineRoute({
+  roles: "public",
+  rateLimit: { by: "ip", prefix: "auth:login", limit: 20, windowMs: 60_000, message: "Too many login attempts" },
+  body: LoginRequestSchema,
+  handler: logIn,
+});
 
-  const body = await parseJsonBody(request, LoginRequestSchema);
-  if (!body.ok) return body.response;
-
-  const { email, password } = body.data;
+async function logIn({ body, ip }: PublicRouteInput<LoginRequest>) {
+  const { email, password } = body;
   // Per-account limits (QM-34). The strict cap is per (account, client IP): it stops brute
   // force without letting an attacker lock the owner out. The account-wide backstop slows
   // guessing spread across many IPs. A slot is reserved up front (atomically, so concurrent

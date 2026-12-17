@@ -1,28 +1,20 @@
 import { NextResponse } from "next/server";
-import { requireRole } from "@/lib/auth/rbac";
 import { apiError } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
 import { cancelOwnEntry } from "@/lib/queue/lifecycle";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { defineRoute, type RouteInput } from "@/lib/route/pipeline";
 
-interface RouteContext {
-  params: Promise<{ id: string }>;
-}
+export const POST = defineRoute({
+  roles: ["USER"],
+  rateLimit: { by: "user+ip", prefix: "queue-cancel", limit: 20, windowMs: 60_000, message: "Too many cancel requests" },
+  params: ["id"],
+  handler: cancelEntry,
+});
 
-export async function POST(request: Request, context: RouteContext) {
-  const auth = await requireRole(request, ["USER"]);
-  if (!auth.ok) return auth.response;
-
-  const ip = getClientIp(request);
-  const limit = checkRateLimit(`queue-cancel:${auth.user.sub}:${ip}`, 20, 60_000);
-  if (!limit.allowed) {
-    return apiError(429, "RATE_LIMITED", "Too many cancel requests");
-  }
-
-  const { id } = await context.params;
-
-  // QM-150: another visitor's entry answers like an unknown one (the module checks ownership).
-  const cancelled = await cancelOwnEntry(getPrisma(), id, auth.user.sub);
+async function cancelEntry({ user, params }: RouteInput<unknown, undefined, "id">) {
+  // QM-150: another visitor's entry answers like an unknown one. The lifecycle module checks
+  // ownership in the cancel's own transaction, so this route declares no access step.
+  const cancelled = await cancelOwnEntry(getPrisma(), params.id, user.sub);
   if (!cancelled.ok) return apiError(cancelled.status, cancelled.code, cancelled.message);
 
   const updated = cancelled.entry;

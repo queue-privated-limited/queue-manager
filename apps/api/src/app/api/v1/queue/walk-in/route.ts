@@ -1,49 +1,38 @@
 import { NextResponse } from "next/server";
-import { WalkInRequestSchema } from "@qm/shared";
-import { requireRole } from "@/lib/auth/rbac";
-import { apiError, parseJsonBody } from "@/lib/http";
+import { type WalkInRequest, WalkInRequestSchema } from "@qm/shared";
+import { apiError } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
-import { verifyLocationStaffAccess } from "@/lib/queue/access";
+import { staffLocationAccess } from "@/lib/route/declarations";
 import { admitEntry } from "@/lib/queue/lifecycle";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { defineRoute, type RouteInput } from "@/lib/route/pipeline";
+import type { ServiceLocation } from "../../../../../../generated/prisma/client";
 
-export async function POST(request: Request) {
-  const auth = await requireRole(request, ["OPERATOR", "SERVICE_PROVIDER"]);
-  if (!auth.ok) return auth.response;
+export const POST = defineRoute({
+  roles: ["OPERATOR", "SERVICE_PROVIDER"],
+  rateLimit: { by: "user+ip", prefix: "queue-walkin", limit: 60, windowMs: 60_000, message: "Too many walk-in intake requests" },
+  body: WalkInRequestSchema,
+  access: staffLocationAccess,
+  handler: addWalkIn,
+});
 
-  const ip = getClientIp(request);
-  const limit = checkRateLimit(`queue-walkin:${auth.user.sub}:${ip}`, 60, 60_000);
-  if (!limit.allowed) {
-    return apiError(429, "RATE_LIMITED", "Too many walk-in intake requests");
-  }
-
-  const body = await parseJsonBody(request, WalkInRequestSchema);
-  if (!body.ok) return body.response;
-
+async function addWalkIn({ user, body }: RouteInput<WalkInRequest, ServiceLocation>) {
   const prisma = getPrisma();
-  const access = await verifyLocationStaffAccess(
-    prisma,
-    auth.user,
-    body.data.locationId,
-  );
-  if (!access.ok) return access.response;
-
   const result = await admitEntry(prisma, {
-    locationId: body.data.locationId,
+    locationId: body.locationId,
     userId: null,
-    patientName: body.data.patientName,
-    gender: body.data.gender ?? null,
-    age: body.data.age ?? null,
+    patientName: body.patientName,
+    gender: body.gender ?? null,
+    age: body.age ?? null,
     // No phone: stored as "" (the column is required; account deletion uses the same convention).
-    phoneNumber: body.data.phoneNumber ?? "",
-    smsConsent: body.data.smsConsent,
+    phoneNumber: body.phoneNumber ?? "",
+    smsConsent: body.smsConsent,
     entryType: "WALK_IN",
-    actorId: auth.user.sub,
+    actorId: user.sub,
     // Scoped to the staff member, so two desks can't collide on a key.
-    idempotencyKey: body.data.idempotencyKey ? `walkin:${auth.user.sub}:${body.data.idempotencyKey}` : null,
+    idempotencyKey: body.idempotencyKey ? `walkin:${user.sub}:${body.idempotencyKey}` : null,
     // Only clients that send a key (QM-65 and later) can show the warning and its override; older
     // desks keep working as before.
-    checkDuplicatePhone: Boolean(body.data.idempotencyKey) && !body.data.allowDuplicatePhone,
+    checkDuplicatePhone: Boolean(body.idempotencyKey) && !body.allowDuplicatePhone,
   });
 
   if (!result.ok) {

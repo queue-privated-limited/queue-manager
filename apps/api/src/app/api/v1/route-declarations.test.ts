@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Role } from "@qm/shared";
 import { signAccessToken } from "@/lib/auth/jwt";
@@ -23,7 +26,7 @@ import * as notifications from "./queue/[id]/notifications/route";
 import * as status from "./queue/[id]/status/route";
 import * as callNext from "./queue/call-next/route";
 import * as closeDay from "./queue/close-day/route";
-import * as join from "./queue/join/route";
+import * as joinQueue from "./queue/join/route";
 import * as live from "./queue/live/route";
 import * as queueLocations from "./queue/locations/route";
 import * as my from "./queue/my/route";
@@ -88,7 +91,7 @@ const cases: RouteCase[] = [
   { name: "GET /locations/:id", method: "GET", handler: h(location.GET), roles: "public" },
 
   // Signed in, limited per IP before sign-in.
-  { name: "POST /queue/join", method: "POST", handler: h(join.POST), roles: ["USER"],
+  { name: "POST /queue/join", method: "POST", handler: h(joinQueue.POST), roles: ["USER"],
     limit: { key: `queue:join:${IP}`, budget: 30, windowMs: MIN, message: "Too many queue join attempts", before: "auth" } },
   { name: "POST /auth/invite-operator", method: "POST", handler: h(inviteOperator.POST), roles: ["SERVICE_PROVIDER"],
     limit: { key: `auth:invite:${IP}`, budget: 20, windowMs: MIN, message: "Too many invite attempts", before: "auth" } },
@@ -164,6 +167,20 @@ async function call(c: RouteCase, authorization?: string): Promise<Response | "t
 const statusOf = (r: Response | "threw") => (r === "threw" ? "threw" : r.status);
 
 describe("route declarations (QM-190)", () => {
+  it("every route but the health checks goes through the pipeline", () => {
+    const root = fileURLToPath(new URL(".", import.meta.url));
+    const routes = readdirSync(root, { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith("route.ts") && !file.startsWith("health"))
+      .sort();
+    // The health checks take no input, sign-in or rate limit, so they have nothing to declare.
+    expect(routes).toHaveLength(27);
+    for (const file of routes) {
+      const source = readFileSync(join(root, file), "utf8");
+      expect({ file, declared: source.includes("defineRoute(") }).toEqual({ file, declared: true });
+      expect({ file, handRolledAuth: /requireRole\(/.test(source) }).toEqual({ file, handRolledAuth: false });
+    }
+  });
+
   beforeEach(() => {
     resetRateLimiterForTests();
     vi.spyOn(prismaModule, "getPrisma").mockImplementation(() => {

@@ -1,7 +1,7 @@
 import type { NextResponse } from "next/server";
 import type { Prisma, PrismaClient, ServiceLocation } from "../../../generated/prisma/client";
 import type { AccessTokenPayload } from "@/lib/auth/jwt";
-import { apiError } from "@/lib/http";
+import { notFound } from "@/lib/route/pipeline";
 
 export type LocationAccessResult =
   | { ok: true; location: ServiceLocation }
@@ -21,7 +21,7 @@ export type LocationOwnerResult =
  * paths answer a clinic that isn't approved the same way (QM-81).
  */
 export function locationNotFound(): NextResponse {
-  return apiError(404, "LOCATION_NOT_FOUND", "Service location not found");
+  return notFound("LOCATION_NOT_FOUND");
 }
 
 const refused = (): LocationAccessResult => ({ ok: false, response: locationNotFound() });

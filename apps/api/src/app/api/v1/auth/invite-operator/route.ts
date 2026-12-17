@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server";
 import * as Sentry from "@sentry/nextjs";
-import { InviteOperatorRequestSchema, type InviteOperatorResponse } from "@qm/shared";
-import { requireRole } from "@/lib/auth/rbac";
-import { apiError, parseJsonBody } from "@/lib/http";
+import { type InviteOperatorRequest, InviteOperatorRequestSchema, type InviteOperatorResponse } from "@qm/shared";
+import type { AccessTokenPayload } from "@/lib/auth/jwt";
+import { apiError } from "@/lib/http";
 import { inviteOperator, recordInviteRefusal, sweepLapsedInvitesAfterResponse, type InviteRefusalReason } from "@/lib/operators/operators";
 import { getPrisma } from "@/lib/prisma";
 import { verifyLocationOwner } from "@/lib/queue/access";
-import { checkRateLimit, getClientIp, refundRateLimit } from "@/lib/rate-limit";
+import { checkRateLimit, refundRateLimit } from "@/lib/rate-limit";
+import { defineRoute, type RouteInput } from "@/lib/route/pipeline";
+import type { PrismaClient, ServiceLocation } from "../../../../../../generated/prisma/client";
 
 /** At most this many refused invites per owner an hour get an audit row (QM-104). */
 const REFUSALS_AUDITED_PER_HOUR = 100;
@@ -22,48 +24,61 @@ const UNREVIEWED_INVITES_PER_DAY = 5;
  * QM-104: every invite refused once the caller is known to be a clinic owner is audited
  * (`recordInviteRefusal`) with the reason; the answers themselves are unchanged.
  */
-export async function POST(request: Request) {
-  const ip = getClientIp(request);
-  const rl = checkRateLimit(`auth:invite:${ip}`, 20, 60_000);
-  if (!rl.allowed) {
-    return apiError(429, "RATE_LIMITED", "Too many invite attempts");
+export const POST = defineRoute({
+  roles: ["SERVICE_PROVIDER"],
+  // Per IP, before sign-in.
+  rateLimit: { by: "ip", prefix: "auth:invite", limit: 20, windowMs: 60_000, message: "Too many invite attempts" },
+  body: InviteOperatorRequestSchema,
+  access: {
+    // QM-130: both refusals answer alike; only the audit row says which it was.
+    notFound: "LOCATION_NOT_FOUND",
+    load: async ({ user, body }) => {
+      const prisma = getPrisma();
+      sweepLapsedInvitesAfterResponse(prisma);
+      const access = await verifyLocationOwner(prisma, user, body.locationId);
+      if (access.ok) return access.location;
+      await auditRefusal(prisma, user, body, user.organizationId ?? null, access.refusal);
+      return null;
+    },
+  },
+  handler: invite,
+});
+
+/**
+ * Audits a refused invite. The answer never depends on the audit write. Past
+ * REFUSALS_AUDITED_PER_HOUR rows an owner's further refusals are only counted in the log, so
+ * retries can't fill the audit table.
+ */
+async function auditRefusal(
+  prisma: PrismaClient,
+  user: AccessTokenPayload,
+  { locationId, email }: InviteOperatorRequest,
+  organizationId: string | null,
+  reason: InviteRefusalReason,
+): Promise<void> {
+  const auditKey = `audit:invite-refused:${user.sub}`;
+  if (!checkRateLimit(auditKey, REFUSALS_AUDITED_PER_HOUR, 60 * 60_000).allowed) {
+    console.warn(`[invite-operator] refused invite not audited: over ${REFUSALS_AUDITED_PER_HOUR} an hour for one owner (${reason})`);
+    return;
   }
+  try {
+    await recordInviteRefusal(prisma, { actorId: user.sub, organizationId, locationId, email, reason });
+  } catch (err) {
+    Sentry.captureException(err);
+  }
+}
 
-  const auth = await requireRole(request, ["SERVICE_PROVIDER"]);
-  if (!auth.ok) return auth.response;
-
-  const body = await parseJsonBody(request, InviteOperatorRequestSchema);
-  if (!body.ok) return body.response;
-
-  const { locationId, name, email } = body.data;
+async function invite({ user, body, resource: location }: RouteInput<InviteOperatorRequest, ServiceLocation>) {
+  const { locationId, name, email } = body;
   const prisma = getPrisma();
-  sweepLapsedInvitesAfterResponse(prisma);
-
-  // The answer never depends on the audit write. Past REFUSALS_AUDITED_PER_HOUR rows an owner's
-  // further refusals are only counted in the log, so retries can't fill the audit table.
-  const refused = async (organizationId: string | null, reason: InviteRefusalReason, response: Response) => {
-    const auditKey = `audit:invite-refused:${auth.user.sub}`;
-    if (!checkRateLimit(auditKey, REFUSALS_AUDITED_PER_HOUR, 60 * 60_000).allowed) {
-      console.warn(`[invite-operator] refused invite not audited: over ${REFUSALS_AUDITED_PER_HOUR} an hour for one owner (${reason})`);
-      return response;
-    }
-    try {
-      await recordInviteRefusal(prisma, { actorId: auth.user.sub, organizationId, locationId, email, reason });
-    } catch (err) {
-      Sentry.captureException(err);
-    }
+  const refused = async (organizationId: string, reason: InviteRefusalReason, response: Response) => {
+    await auditRefusal(prisma, user, body, organizationId, reason);
     return response;
   };
-
-  const access = await verifyLocationOwner(prisma, auth.user, locationId);
-  if (!access.ok) {
-    // QM-130: both refusals answer alike; only the audit row says which it was.
-    return refused(auth.user.organizationId ?? null, access.refusal, access.response);
-  }
-  const { organizationId } = access.location;
+  const { organizationId } = location;
 
   // Per-owner cap: invites create accounts and send email, so one owner can't do either in bulk.
-  if (!checkRateLimit(`auth:invite:actor:${auth.user.sub}`, 30, 60 * 60_000).allowed) {
+  if (!checkRateLimit(`auth:invite:actor:${user.sub}`, 30, 60 * 60_000).allowed) {
     return refused(organizationId, "RATE_LIMITED_OWNER", apiError(429, "RATE_LIMITED", "Too many invites. Try again in an hour."));
   }
   // Per-address caps, like forgot-password (QM-34): invites can't be used to flood one inbox.
@@ -112,7 +127,7 @@ export async function POST(request: Request) {
   let emailed = false;
   try {
     const result = await inviteOperator(prisma, {
-      actorId: auth.user.sub,
+      actorId: user.sub,
       organizationId,
       locationId,
       name,

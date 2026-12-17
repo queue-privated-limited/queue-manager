@@ -1,17 +1,16 @@
 import { NextResponse } from "next/server";
-import { requireRole } from "@/lib/auth/rbac";
 import { getPrisma } from "@/lib/prisma";
 import { getLocationQueueDate } from "@/lib/queue/date";
 import { expireStaleEntries } from "@/lib/queue/expire";
 import { ACTIVE_QUEUE_STATUSES } from "@qm/shared";
+import { defineRoute, type RouteInput } from "@/lib/route/pipeline";
 
-export async function GET(request: Request) {
-  const auth = await requireRole(request, ["USER"]);
-  if (!auth.ok) return auth.response;
+export const GET = defineRoute({ roles: ["USER"], handler: myEntries });
 
+async function myEntries({ user }: RouteInput) {
   const prisma = getPrisma();
   const entries = await prisma.queueEntry.findMany({
-    where: { userId: auth.user.sub },
+    where: { userId: user.sub },
     orderBy: { createdAt: "desc" },
     take: 20,
     include: {

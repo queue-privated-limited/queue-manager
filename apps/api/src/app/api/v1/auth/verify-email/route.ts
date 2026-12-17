@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { VerifyEmailRequestSchema, type VerifyEmailErrorCode } from "@qm/shared";
+import { type VerifyEmailErrorCode, type VerifyEmailRequest, VerifyEmailRequestSchema } from "@qm/shared";
 import { confirmPendingSignup } from "@/lib/auth/pendingSignup";
 import { notifyFounderOfNewClinicAfterResponse } from "@/lib/email/founderReview";
-import { apiError, parseJsonBody } from "@/lib/http";
+import { apiError } from "@/lib/http";
 import { sweepLapsedInvitesAfterResponse } from "@/lib/operators/operators";
 import { getPrisma } from "@/lib/prisma";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { defineRoute, type PublicRouteInput } from "@/lib/route/pipeline";
 
 /** What each refusal says; the web app's confirmation screen words its own next step. */
 const REFUSALS: Record<VerifyEmailErrorCode, { status: number; message: string }> = {
@@ -22,19 +22,18 @@ const REFUSALS: Record<VerifyEmailErrorCode, { status: number; message: string }
  * signed up with another person's address can't get an account from that person's click. No
  * session is issued here.
  */
-export async function POST(request: Request) {
-  const ip = getClientIp(request);
-  if (!checkRateLimit(`auth:verify-email:${ip}`, 10, 60_000).allowed) {
-    return apiError(429, "RATE_LIMITED", "Too many attempts");
-  }
+export const POST = defineRoute({
+  roles: "public",
+  rateLimit: { by: "ip", prefix: "auth:verify-email", limit: 10, windowMs: 60_000, message: "Too many attempts" },
+  body: VerifyEmailRequestSchema,
+  handler: verifyEmail,
+});
 
-  const body = await parseJsonBody(request, VerifyEmailRequestSchema);
-  if (!body.ok) return body.response;
-
+async function verifyEmail({ body }: PublicRouteInput<VerifyEmailRequest>) {
   const prisma = getPrisma();
   sweepLapsedInvitesAfterResponse(prisma);
 
-  const result = await confirmPendingSignup(prisma, body.data.token, body.data.password);
+  const result = await confirmPendingSignup(prisma, body.token, body.password);
   if (!result.ok) {
     // Wrong passwords for one sign-up's link, past the cap (`CONFIRM_FAILURES_PER_SIGNUP`).
     if (result.code === "RATE_LIMITED") {

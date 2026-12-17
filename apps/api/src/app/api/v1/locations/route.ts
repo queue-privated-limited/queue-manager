@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
-import { CreateLocationRequestSchema, LocationListQuerySchema } from "@qm/shared";
-import { requireAuth, requireRole } from "@/lib/auth/rbac";
+import { type CreateLocationRequest, CreateLocationRequestSchema, LocationListQuerySchema } from "@qm/shared";
+import type { AccessTokenPayload } from "@/lib/auth/jwt";
+import { requireAuth } from "@/lib/auth/rbac";
 import { notifyFounderOfLocationChangeAfterResponse } from "@/lib/email/founderReview";
 import { LOCATION_CREATED_ACTION, MONITORED_LOCATION_FIELDS } from "@/lib/locations/monitoredChanges";
-import { apiError, parseJsonBody } from "@/lib/http";
+import { apiError } from "@/lib/http";
 import { decodeLocationCursor, listLocations } from "@/lib/locations/list";
 import { getPrisma } from "@/lib/prisma";
 import { LOCATION_SELECT, toLocationDto } from "@/lib/queue/dayClose";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { defineRoute, type PublicRouteInput, type RouteInput } from "@/lib/route/pipeline";
 
 /**
  * The list is public, so it is limited per IP address (QM-86). One visitor's debounced search box
@@ -17,11 +18,14 @@ import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
  */
 const LIST_LIMIT_PER_MINUTE = 600;
 
-export async function GET(request: Request) {
-  if (!checkRateLimit(`locations-list:${getClientIp(request)}`, LIST_LIMIT_PER_MINUTE, 60_000).allowed) {
-    return apiError(429, "RATE_LIMITED", "Too many requests. Try again in a minute.");
-  }
+export const GET = defineRoute({
+  // Public, except that `mine=true` asks for the caller's own locations and needs a session.
+  roles: "public",
+  rateLimit: { by: "ip", prefix: "locations-list", limit: LIST_LIMIT_PER_MINUTE, windowMs: 60_000, message: "Too many requests. Try again in a minute." },
+  handler: listLocationsRoute,
+});
 
+async function listLocationsRoute({ request }: PublicRouteInput) {
   const url = new URL(request.url);
   // Who is asking comes before what they asked: `mine` without a session is 401 whatever else
   // the query holds.
@@ -56,40 +60,36 @@ export async function GET(request: Request) {
   return NextResponse.json(page, { status: 200 });
 }
 
-export async function POST(request: Request) {
-  const auth = await requireRole(request, ["SERVICE_PROVIDER"]);
-  if (!auth.ok) return auth.response;
+export const POST = defineRoute({
+  roles: ["SERVICE_PROVIDER"],
+  organization: { forbidden: "Service provider must belong to an organization" },
+  body: CreateLocationRequestSchema,
+  handler: createLocation,
+});
 
-  if (!auth.user.organizationId) {
-    return apiError(
-      403,
-      "FORBIDDEN",
-      "Service provider must belong to an organization",
-    );
-  }
-
-  const body = await parseJsonBody(request, CreateLocationRequestSchema);
-  if (!body.ok) return body.response;
-
+async function createLocation({
+  user,
+  body,
+  organizationId,
+}: RouteInput<CreateLocationRequest, undefined, never, AccessTokenPayload, string>) {
   const prisma = getPrisma();
-  const organizationId = auth.user.organizationId;
 
   const location = await prisma.$transaction(async (tx) => {
     const created = await tx.serviceLocation.create({
       data: {
         organizationId,
-        name: body.data.name,
-        address: body.data.address ?? null,
-        timezone: body.data.timezone,
-        isQueueOpen: body.data.isQueueOpen,
-        notifyThreshold: body.data.notifyThreshold,
+        name: body.name,
+        address: body.address ?? null,
+        timezone: body.timezone,
+        isQueueOpen: body.isQueueOpen,
+        notifyThreshold: body.notifyThreshold,
       },
       select: LOCATION_SELECT,
     });
 
     await tx.auditLog.create({
       data: {
-        actorId: auth.user.sub,
+        actorId: user.sub,
         action: LOCATION_CREATED_ACTION,
         entityType: "ServiceLocation",
         entityId: created.id,
