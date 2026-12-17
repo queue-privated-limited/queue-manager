@@ -27,6 +27,8 @@
          [ PostgreSQL (Prisma) ] + [ Expo Push / SMS / WhatsApp Provider ]
 ```
 
+**The contract between the app and the API (QM-189).** `@qm/shared` holds the request schemas, the response envelopes the app reads (`QueueEntryResponseSchema`, `MyQueueResponseSchema`, `LiveQueueResponseSchema` with `missed[]` (`MissedEntrySchema`) and `serverTime`, `QueueDayResponseSchema`, `StaffLocationsResponseSchema`, `LocationResponseSchema`, `OperatorListResponseSchema`, `InviteOperatorResponseSchema`, `InsightsResponseSchema`, `ProfileResponseSchema`, `AuthResponseSchema`) and the error envelope `{ error: { code, message, details? } }` (`ApiErrorSchema`, which the API's `apiError` builds). In the API, every route that returns a queue entry (join, walk-in, live, my, cancel, status, call-next) builds it with `toQueueEntryDto` (`apps/api/src/lib/queue/entryDto.ts`); each route names a view that lists the fields it sends. In the app, `apps/mobile/src/api/qmApi.ts` has one function per endpoint, on top of `authFetch` ([ADR-003](ADR-003-Persistent-Sessions.md)) and `apiFetch` with its version headers ([ADR-005](ADR-005-Minimum-App-Version.md)). Each returns the body parsed by its schema or the API's refusal (status, code, message, details); a dropped connection still throws, and so does a successful answer that breaks the contract. The screen tests' fake API checks its canned bodies against the same schemas.
+
 ---
 
 ## 2. Security, RBAC & Onboarding Guardrails
