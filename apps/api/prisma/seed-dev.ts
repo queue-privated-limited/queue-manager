@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { upsertWithKnownPassword } from "../src/lib/auth/accountPassword";
-import { hashPassword, verifyPassword } from "../src/lib/auth/password";
+import { hashPassword } from "../src/lib/auth/password";
 import {
   DEV_CLINICS,
   DEV_VISITORS,
@@ -10,6 +10,7 @@ import {
   devLocationId,
   devOwnerEmail,
 } from "../src/lib/dev/devClinics";
+import { seedDevVisitors, signOutUnlessDemoAccount } from "../src/lib/dev/seedDevAccounts";
 import { getPrisma } from "../src/lib/prisma";
 import { getLocationQueueDate } from "../src/lib/queue/date";
 import { seedDemoPassword } from "../src/lib/seed/demoPassword";
@@ -19,35 +20,6 @@ import { seedDemoPassword } from "../src/lib/seed/demoPassword";
  * demo visitor and the e2e suite's own visitor (QM-200). This is the only seed the dev environment gets.
  * Runs on every dev deploy, so it must be safe to repeat on any day and on a queue in use.
  */
-type Prisma = ReturnType<typeof getPrisma>;
-
-/**
- * The demo addresses are guessable, so someone may have registered one. The seed is about to give
- * that row a staff role and the demo password. A row that does not already hold the demo role and
- * the demo password is not ours yet: sign out whoever holds it first, so a session opened before
- * the takeover can't ride along (QM-88). Accounts already on the demo password keep their
- * sessions, so a deploy does not sign testers out.
- */
-async function signOutUnlessDemoAccount(
-  prisma: Prisma,
-  email: string,
-  role: "USER" | "OPERATOR" | "SERVICE_PROVIDER",
-  demoPassword: string,
-) {
-  const existing = await prisma.user.findUnique({
-    where: { email },
-    select: { id: true, role: true, passwordHash: true },
-  });
-  if (!existing) return;
-  const isDemoAccount = existing.role === role && (await verifyPassword(demoPassword, existing.passwordHash));
-  if (!isDemoAccount) {
-    await prisma.refreshToken.updateMany({
-      where: { userId: existing.id, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
-  }
-}
-
 async function main() {
   // Explicit opt-in, set only by the dev job: this data must never reach production.
   if (process.env.SEED_DEV_DATA !== "true") {
@@ -59,21 +31,7 @@ async function main() {
   const prisma = getPrisma();
   const passwordHash = await hashPassword(demoPassword);
 
-  // The testers' demo visitor, and the e2e suite's own (QM-200).
-  for (const visitor of DEV_VISITORS) {
-    await signOutUnlessDemoAccount(prisma, visitor.email, "USER", demoPassword);
-    await upsertWithKnownPassword(prisma, {
-      email: visitor.email,
-      hash: passwordHash,
-      update: { role: "USER", isVerified: true, deletedAt: null },
-      create: {
-        name: visitor.name,
-        phone: visitor.phone,
-        role: "USER",
-        isVerified: true,
-      },
-    });
-  }
+  await seedDevVisitors(prisma, DEV_VISITORS, demoPassword, passwordHash);
 
   for (const clinic of DEV_CLINICS) {
     const org = await prisma.organization.upsert({
