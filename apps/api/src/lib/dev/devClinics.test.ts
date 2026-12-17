@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEV_CLINICS,
+  DEV_VISITORS,
   DEV_WALK_INS,
   devDeskEmail,
   devListingAddress,
@@ -45,5 +46,13 @@ describe("dev clinics (QM-85)", () => {
 
   it("uses distinct demo walk-in phone numbers", () => {
     expect(new Set(DEV_WALK_INS.map((w) => w.phoneNumber)).size).toBe(DEV_WALK_INS.length);
+  });
+
+  it("seeds the e2e suite a visitor of its own, apart from the testers' demo visitor (QM-200)", () => {
+    const emails = DEV_VISITORS.map((visitor) => visitor.email);
+    expect(emails).toEqual(["visitor@queue-manager-dev.example", "e2e-visitor@queue-manager-dev.example"]);
+    for (const email of emails) expect(email).toMatch(/\.example$/);
+    const phones = DEV_VISITORS.flatMap((visitor) => (visitor.phone ? [visitor.phone] : []));
+    expect(new Set([...phones, ...DEV_WALK_INS.map((w) => w.phoneNumber)]).size).toBe(phones.length + DEV_WALK_INS.length);
   });
 });

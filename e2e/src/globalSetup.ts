@@ -5,8 +5,8 @@ import { E2E_PREFIX, config } from "./env";
  * QM-142: before the specs, as the demo owner (seeded each deploy), delete leftover `E2E ` locations
  * from earlier runs, then create this run's own locations: a fresh queue each, so no spec depends on
  * a demo queue, the seed's walk-ins or what a tester left. Their ids reach the workers through the
- * environment. As the demo visitor, cancel only tickets at `E2E ` locations (this suite's leftovers);
- * a tester's tickets elsewhere are left alone.
+ * environment. Then cancel every active ticket of the suite's own visitor (QM-200: an account no
+ * tester uses), so the visitor journey starts with none.
  *
  * QM-155: a leftover younger than LEFTOVER_MIN_AGE_MS may belong to a run going on at the same time
  * (CI and a local run), so setup leaves it, and the visitor's tickets there, alone. Setup also
@@ -32,11 +32,13 @@ export function isRecent(location: Location, now = Date.now()): boolean {
 
 const ACTIVE = ["WAITING", "CALLED", "IN_PROGRESS"];
 
-/** The visitor's active tickets at `E2E ` locations, except at the names in `inUse` (another run's). */
+/**
+ * The suite visitor's active tickets, except at the names in `inUse` (another run's `E2E `
+ * locations). The visitor is the suite's own (QM-200), so a ticket anywhere else is a leftover: left
+ * in place, the visitor journey would end on "Other open queues" instead of "Join a queue".
+ */
 export function ticketsToCancel<T extends { status: string; locationName: string }>(entries: T[], inUse: ReadonlySet<string>): T[] {
-  return entries.filter(
-    (entry) => entry.locationName.startsWith(E2E_PREFIX) && !inUse.has(entry.locationName) && ACTIVE.includes(entry.status),
-  );
+  return entries.filter((entry) => !inUse.has(entry.locationName) && ACTIVE.includes(entry.status));
 }
 
 export async function deleteLeftoverLocations(api: Api, keep: (location: Location) => boolean = () => false): Promise<number> {

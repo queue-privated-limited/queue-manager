@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { checkTargetUrl, runPassword } from "./env";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { checkTargetUrl, config, runPassword } from "./env";
 
 describe("e2e targets (QM-142)", () => {
   it("accepts the dev hosts and localhost", () => {
@@ -31,5 +31,19 @@ describe("e2e targets (QM-142)", () => {
     expect(a).not.toBe(runPassword("other-secret", "100-1"));
     expect(a).not.toContain("demo-secret");
     expect(a.length).toBeGreaterThanOrEqual(12);
+  });
+});
+
+describe("the suite's own visitor (QM-200)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("signs in as a visitor only the suite uses, never the shared demo visitor", () => {
+    vi.stubEnv("E2E_DEMO_PASSWORD", "demo-secret");
+    vi.stubEnv("E2E_BASE_URL", "https://app.dev.shubham-yadav.in");
+    vi.stubEnv("E2E_API_URL", "https://api.dev.shubham-yadav.in/api/v1");
+    // Testers hold tickets on the shared demo visitor, so a journey that expects no other ticket
+    // can't run as it: the dev seed gives the suite its own (apps/api/src/lib/dev/devClinics.ts).
+    expect(config().visitorEmail).toBe("e2e-visitor@queue-manager-dev.example");
+    expect(config().visitorEmail).not.toBe("visitor@queue-manager-dev.example");
   });
 });

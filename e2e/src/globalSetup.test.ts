@@ -47,14 +47,17 @@ describe("setup keeps a concurrent run's data (QM-155)", () => {
     expect([...inUse]).toEqual(["E2E 200-1 desk", "E2E local-ab12cd34 visit"]);
   });
 
-  it("cancels the visitor's active tickets at E2E locations, except at another run's", () => {
+  it("cancels every active ticket of the suite's visitor, except at another run's E2E locations (QM-200)", () => {
     const entries = [
       { id: "1", status: "WAITING", locationName: "E2E 100-1 visit" },
       { id: "2", status: "CALLED", locationName: "E2E 200-1 visit" },
       { id: "3", status: "IN_PROGRESS", locationName: "E2E 300-1 visit" },
       { id: "4", status: "COMPLETED", locationName: "E2E 100-1 visit" },
-      { id: "5", status: "WAITING", locationName: "Aarey Hospital" },
+      // The suite owns its visitor: a ticket elsewhere would turn the visitor journey's last
+      // screen into "Other open queues", so it goes too.
+      { id: "5", status: "WAITING", locationName: "Sai Prakash Clinic" },
+      { id: "6", status: "CANCELLED", locationName: "Aarey Hospital" },
     ];
-    expect(ticketsToCancel(entries, new Set(["E2E 200-1 visit"])).map((entry) => entry.id)).toEqual(["1", "3"]);
+    expect(ticketsToCancel(entries, new Set(["E2E 200-1 visit"])).map((entry) => entry.id)).toEqual(["1", "3", "5"]);
   });
 });

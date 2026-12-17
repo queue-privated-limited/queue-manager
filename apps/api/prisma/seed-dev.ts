@@ -3,7 +3,7 @@ import { upsertWithKnownPassword } from "../src/lib/auth/accountPassword";
 import { hashPassword, verifyPassword } from "../src/lib/auth/password";
 import {
   DEV_CLINICS,
-  DEV_VISITOR,
+  DEV_VISITORS,
   DEV_WALK_INS,
   devDeskEmail,
   devListingAddress,
@@ -15,8 +15,8 @@ import { getLocationQueueDate } from "../src/lib/queue/date";
 import { seedDemoPassword } from "../src/lib/seed/demoPassword";
 
 /**
- * Development database only (QM-85): real Goregaon East clinics with demo staff accounts and one
- * demo visitor. This is the only seed the dev environment gets.
+ * Development database only (QM-85): real Goregaon East clinics with demo staff accounts, one
+ * demo visitor and the e2e suite's own visitor (QM-200). This is the only seed the dev environment gets.
  * Runs on every dev deploy, so it must be safe to repeat on any day and on a queue in use.
  */
 type Prisma = ReturnType<typeof getPrisma>;
@@ -59,18 +59,21 @@ async function main() {
   const prisma = getPrisma();
   const passwordHash = await hashPassword(demoPassword);
 
-  await signOutUnlessDemoAccount(prisma, DEV_VISITOR.email, "USER", demoPassword);
-  await upsertWithKnownPassword(prisma, {
-    email: DEV_VISITOR.email,
-    hash: passwordHash,
-    update: { role: "USER", isVerified: true, deletedAt: null },
-    create: {
-      name: DEV_VISITOR.name,
-      phone: DEV_VISITOR.phone,
-      role: "USER",
-      isVerified: true,
-    },
-  });
+  // The testers' demo visitor, and the e2e suite's own (QM-200).
+  for (const visitor of DEV_VISITORS) {
+    await signOutUnlessDemoAccount(prisma, visitor.email, "USER", demoPassword);
+    await upsertWithKnownPassword(prisma, {
+      email: visitor.email,
+      hash: passwordHash,
+      update: { role: "USER", isVerified: true, deletedAt: null },
+      create: {
+        name: visitor.name,
+        phone: visitor.phone,
+        role: "USER",
+        isVerified: true,
+      },
+    });
+  }
 
   for (const clinic of DEV_CLINICS) {
     const org = await prisma.organization.upsert({
