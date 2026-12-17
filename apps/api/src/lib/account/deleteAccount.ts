@@ -1,7 +1,7 @@
 import { Prisma } from "../../../generated/prisma/client";
 import { ERASED_ADDRESS, INVITE_ADDRESS_ENTITY, INVITE_REFUSED_ACTION, inviteAddressHash } from "../audit/inviteRefusal";
 import { escapeLike } from "../escapeLike";
-import { ACTIVE_QUEUE_STATUSES } from "../queue/token";
+import { ACTIVE_QUEUE_STATUSES } from "@qm/shared";
 import { lockUserRow } from "./lockUser";
 
 /** Shown on anonymised queue history after an account is deleted (QM-50). */

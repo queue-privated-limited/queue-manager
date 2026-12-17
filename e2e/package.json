@@ -8,13 +8,15 @@
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "e2e": "playwright test; status=$?; tsx src/scanArtifactsCli.ts || exit 1; exit $status",
     "scan-artifacts": "tsx src/scanArtifactsCli.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
     "@types/node": "^22.13.10",
-    "tsx": "^4.19.3",
+    "@vitest/coverage-v8": "^5.1.2",
+    "tsx": "^4.23.16",
     "typescript": "~6.0.3",
     "vitest": "^5.1.2"
   }

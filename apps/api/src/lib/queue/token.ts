@@ -1,15 +1,9 @@
-import { ACTIVE_TICKET_LIMIT_MESSAGE, MAX_ACTIVE_TICKETS } from "@qm/shared";
+import { ACTIVE_QUEUE_STATUSES, ACTIVE_TICKET_LIMIT_MESSAGE, MAX_ACTIVE_TICKETS } from "@qm/shared";
 import type { EntryType, Gender, Prisma, PrismaClient, QueueStatus } from "../../../generated/prisma/client";
 import { isVisibleToVisitors } from "../locations/visibility";
 import { getLocationQueueDate } from "./date";
 import { isClosedForToday } from "./dayClose";
 import { expireStaleEntries } from "./expire";
-
-export const ACTIVE_QUEUE_STATUSES: QueueStatus[] = [
-  "WAITING",
-  "NOTIFIED",
-  "IN_PROGRESS",
-];
 
 export interface CreateQueueEntryInput {
   locationId: string;

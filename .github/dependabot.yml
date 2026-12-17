@@ -16,6 +16,10 @@ updates:
       npm-minor-patch:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+      # QM-183: @vitest/coverage-v8 needs exactly its own vitest version, so a major bump moves
+      # them together. Minor and patch bumps already share npm-minor-patch (the first match wins).
+      vitest:
+        patterns: ["vitest", "@vitest/*"]
     # Packages the Expo SDK pins (`npx expo install --check` in apps/mobile checks them against
     # expo/bundledNativeModules.json): they move only with an Expo SDK upgrade or SDK patch, all
     # together, through `npx expo install --fix` in apps/mobile, never one at a time. react and

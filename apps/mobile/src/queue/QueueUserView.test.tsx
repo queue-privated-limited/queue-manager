@@ -1,0 +1,252 @@
+/**
+ * Screen tests for the visitor's queue: joining, their place in line and leaving (QM-184), rendered
+ * with React Native Testing Library against a fake API (src/test/fakeApi.ts): no request leaves
+ * the test.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { ACTIVE_TICKET_LIMIT_MESSAGE, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
+import { apiError, createFakeApi, deferred, json, offline, type FakeApi } from "../test/fakeApi";
+import { QueueUserView } from "./QueueUserView";
+
+const BASE_URL = "https://api.test/api/v1";
+
+// One stable user and authFetch, as AuthProvider gives: the screen's loads depend on their identity.
+const auth = vi.hoisted(() => {
+  const state = {
+    api: null as unknown as { fetch: (path: string, init?: object) => Promise<Response> },
+    user: { id: "user-1", email: "visitor@example.test", role: "USER" },
+  };
+  const fetch = (path: string, init?: object) => state.api.fetch(path, init);
+  return { state, fetch, value: { user: state.user, authFetch: fetch } };
+});
+vi.mock("../auth/AuthContext", () => ({ API_BASE_URL: "https://api.test/api/v1", useAuth: () => auth.value }));
+vi.mock("../api/client", () => ({ apiFetch: auth.fetch }));
+// The live stream is the network too. The stand-in keeps the screen's refresh callback, so a test
+// can deliver a queue update as the stream would.
+type Refresh = (refresh: { cause: "resync" }) => Promise<void> | void;
+const liveSync = vi.hoisted(() => ({ onRefresh: null as null | Refresh }));
+vi.mock("./useQueueLiveSync", () => ({
+  useQueueLiveSync: (options: { onRefresh: Refresh }) => {
+    liveSync.onRefresh = options.onRefresh;
+    return "live";
+  },
+}));
+vi.mock("expo-router/react-navigation", async () => ({ HeaderHeightContext: (await import("react")).createContext(0) }));
+vi.mock("expo-secure-store", () => ({
+  getItemAsync: async () => null,
+  setItemAsync: async () => undefined,
+  deleteItemAsync: async () => undefined,
+}));
+
+const MAIN: ServiceLocationDto = {
+  id: "loc-1",
+  organizationId: "org-1",
+  name: "Main Street Clinic",
+  address: "1 Main Street",
+  timezone: "Asia/Kolkata",
+  isQueueOpen: true,
+  closedForToday: false,
+  notifyThreshold: 2,
+  createdAt: "2026-12-01T00:00:00.000Z",
+};
+const HILL: ServiceLocationDto = { ...MAIN, id: "loc-2", name: "Hill Road Clinic", address: "2 Hill Road" };
+
+// Each test's tickets get their own ids: the screen keeps each ticket's first place in line.
+let ticketSeq = 0;
+function ticket(overrides: Partial<QueueEntryDto> = {}): QueueEntryDto {
+  ticketSeq += 1;
+  return {
+    id: `t${ticketSeq}`,
+    locationId: MAIN.id,
+    locationName: MAIN.name,
+    patientName: "Visitor",
+    tokenNumber: 4,
+    queueDate: "2026-12-18",
+    entryType: "ONLINE",
+    status: "WAITING",
+    positionAhead: 3,
+    smsConsent: false,
+    createdAt: "2026-12-18T04:00:00.000Z",
+    updatedAt: "2026-12-18T04:00:00.000Z",
+    ...overrides,
+  };
+}
+
+const mine = (entries: QueueEntryDto[]) => json({ entries });
+const clinics = (locations: ServiceLocationDto[]) => json({ locations, hasMore: false, nextCursor: null });
+
+let api: FakeApi;
+
+beforeEach(() => {
+  api = createFakeApi(BASE_URL);
+  auth.state.api = api;
+  api.on("GET", "/queue/my", mine([]));
+  api.on("GET", "/locations", clinics([MAIN, HILL]));
+});
+
+afterEach(() => {
+  expect(api.unrouted).toEqual([]);
+  vi.restoreAllMocks();
+});
+
+const button = (name: string) => screen.getByRole("button", { name });
+
+describe("visitor queue", () => {
+  it("shows loading until the visitor's tickets arrive, then while clinics load", async () => {
+    const my = deferred();
+    const list = deferred();
+    api.on("GET", "/queue/my", my.reply);
+    api.on("GET", "/locations", list.reply);
+    await render(<QueueUserView />);
+    expect(screen.getByText("Loading your queue...")).toBeTruthy();
+
+    my.resolve(mine([]));
+    expect(await screen.findByText("Loading clinics...")).toBeTruthy();
+
+    list.resolve(clinics([MAIN]));
+    expect(await screen.findByRole("button", { name: "Join queue at Main Street Clinic" })).toBeTruthy();
+    expect(api.call("GET", "/locations").query).toBe("openOnly=true");
+  });
+
+  it("lists open clinics to join", async () => {
+    await render(<QueueUserView />);
+    expect(await screen.findByRole("header", { name: "Join a queue" })).toBeTruthy();
+    expect(screen.getByText("Main Street Clinic")).toBeTruthy();
+    expect(screen.getByText("2 Hill Road")).toBeTruthy();
+    expect(button("Join queue at Main Street Clinic")).toBeTruthy();
+    expect(button("Join queue at Hill Road Clinic")).toBeTruthy();
+  });
+
+  it("joins a queue and shows the ticket with the visitor's place in line", async () => {
+    const joined = deferred();
+    api.on("POST", "/queue/join", joined.reply);
+    api.on("GET", "/queue/my", mine([]), mine([ticket({ tokenNumber: 4, positionAhead: 3 })]));
+    await render(<QueueUserView />);
+
+    // Turn alerts are off until the visitor turns them on for this join.
+    await fireEvent(await screen.findByRole("switch"), "valueChange", true);
+    await fireEvent.press(screen.getByRole("button", { name: "Join queue at Main Street Clinic" }));
+    expect(screen.getByText("Joining...")).toBeTruthy();
+    // A second press while the first is in flight sends no second join.
+    await fireEvent.press(button("Join queue at Main Street Clinic"));
+    expect(api.callsTo("POST", "/queue/join")).toHaveLength(1);
+    const body = api.call("POST", "/queue/join").body as Record<string, unknown>;
+    expect(body).toMatchObject({ locationId: "loc-1", smsConsent: true });
+    expect(body.idempotencyKey).toEqual(expect.any(String));
+
+    joined.resolve(json({ entry: ticket() }, 201));
+    expect(await screen.findByLabelText("3 people ahead of you")).toBeTruthy();
+    expect(screen.getByRole("header", { name: "Main Street Clinic" })).toBeTruthy();
+    expect(screen.getByText("Waiting")).toBeTruthy();
+    expect(screen.getByRole("header", { name: "Other open queues" })).toBeTruthy();
+    // Joining where the visitor already holds a ticket can only fail, so it isn't offered.
+    expect(screen.queryByRole("button", { name: "Join queue at Main Street Clinic" })).toBeNull();
+    expect(button("Join queue at Hill Road Clinic")).toBeTruthy();
+  });
+
+  it("shows the visitor's place as it changes, and when they are called", async () => {
+    const t = ticket({ positionAhead: 1 });
+    api.on(
+      "GET",
+      "/queue/my",
+      mine([t]),
+      mine([{ ...t, positionAhead: 0, status: "NOTIFIED" }]),
+      mine([{ ...t, positionAhead: 0, status: "IN_PROGRESS" }]),
+    );
+    api.on("GET", "/locations", clinics([HILL]));
+    await render(<QueueUserView />);
+    expect(await screen.findByLabelText("1 person ahead of you")).toBeTruthy();
+
+    await liveUpdate();
+    expect(await screen.findByLabelText("0 people ahead of you")).toBeTruthy();
+    expect(screen.getByText("Turn is near")).toBeTruthy();
+
+    await liveUpdate();
+    expect(await screen.findByLabelText(`It's your turn. Token ${t.tokenNumber}. Go to the counter now.`)).toBeTruthy();
+  });
+
+  it("shows a refused join beside the clinic when the visitor holds the most tickets", async () => {
+    api.on("POST", "/queue/join", apiError(409, "ACTIVE_TICKET_LIMIT", "Limit reached."));
+    await render(<QueueUserView />);
+
+    await fireEvent.press(await screen.findByRole("button", { name: "Join queue at Hill Road Clinic" }));
+    expect(await screen.findByText(ACTIVE_TICKET_LIMIT_MESSAGE)).toBeTruthy();
+  });
+
+  it("shows any other refused join, and a join lost to the network, at the top", async () => {
+    api.on("POST", "/queue/join", apiError(409, "QUEUE_CLOSED", "This queue has closed for today."), offline);
+    await render(<QueueUserView />);
+
+    await fireEvent.press(await screen.findByRole("button", { name: "Join queue at Main Street Clinic" }));
+    expect(await screen.findByText("This queue has closed for today.")).toBeTruthy();
+
+    await fireEvent.press(button("Join queue at Main Street Clinic"));
+    expect(await screen.findByText("No connection. Check your internet and try joining again.")).toBeTruthy();
+  });
+
+  it("asks before leaving, and leaves", async () => {
+    const t = ticket({ tokenNumber: 9 });
+    api.on("GET", "/queue/my", mine([t]), mine([{ ...t, status: "CANCELLED", positionAhead: 0 }]));
+    api.on("POST", `/queue/${t.id}/cancel`, json({ entry: { ...t, status: "CANCELLED" } }));
+    await render(<QueueUserView />);
+    const leave = "Leave queue at Main Street Clinic, token 9";
+
+    await fireEvent.press(await screen.findByRole("button", { name: leave }));
+    expect(screen.getByText("Leave the queue? You'll lose token 9 and your place in line.")).toBeTruthy();
+    await fireEvent.press(button("Stay in the queue at Main Street Clinic, token 9"));
+    expect(screen.queryByText(/^Leave the queue\?/)).toBeNull();
+    expect(api.callsTo("POST", `/queue/${t.id}/cancel`)).toEqual([]);
+
+    await fireEvent.press(button(leave));
+    await fireEvent.press(button(leave));
+    expect(await screen.findByRole("header", { name: "Join a queue" })).toBeTruthy();
+    expect(screen.queryByLabelText(/ahead of you$/)).toBeNull();
+    expect(api.callsTo("POST", `/queue/${t.id}/cancel`)).toHaveLength(1);
+  });
+
+  it("reports a failed leave and keeps the ticket", async () => {
+    const t = ticket({ tokenNumber: 5 });
+    api.on("GET", "/queue/my", mine([t]));
+    api.on("POST", `/queue/${t.id}/cancel`, apiError(409, "ALREADY_CALLED", "You've already been called."));
+    await render(<QueueUserView />);
+    const leave = "Leave queue at Main Street Clinic, token 5";
+
+    await fireEvent.press(await screen.findByRole("button", { name: leave }));
+    await fireEvent.press(button(leave));
+    expect(await screen.findByText("You've already been called.")).toBeTruthy();
+    expect(screen.getByLabelText("3 people ahead of you")).toBeTruthy();
+  });
+
+  it("says when no queues are open", async () => {
+    api.on("GET", "/locations", clinics([]));
+    await render(<QueueUserView />);
+    expect(await screen.findByText("No queues are open right now. Check back later.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Join queue/ })).toBeNull();
+  });
+
+  it("shows why the tickets or the clinics couldn't load, and tries again", async () => {
+    api.on("GET", "/queue/my", apiError(500, "INTERNAL", "Server error."), mine([]));
+    api.on("GET", "/locations", apiError(503, "UNAVAILABLE", "Clinics are unavailable."), clinics([MAIN]));
+    await render(<QueueUserView />);
+
+    expect(await screen.findByText("Couldn't load your queue. Try again in a moment.")).toBeTruthy();
+    expect(await screen.findByText("Clinics are unavailable.")).toBeTruthy();
+
+    // The tickets' Try again comes first, at the top; the clinics' is in the list.
+    await fireEvent.press(screen.getAllByRole("button", { name: "Try again" })[0]!);
+    await waitFor(() => expect(screen.queryByText("Couldn't load your queue. Try again in a moment.")).toBeNull());
+    expect(screen.getByText("Clinics are unavailable.")).toBeTruthy();
+
+    await fireEvent.press(button("Try again"));
+    expect(await screen.findByRole("button", { name: "Join queue at Main Street Clinic" })).toBeTruthy();
+    expect(screen.queryByText("Clinics are unavailable.")).toBeNull();
+  });
+});
+
+/** A queue update arriving on the live stream: the screen re-reads the visitor's tickets. */
+async function liveUpdate() {
+  await act(async () => {
+    await liveSync.onRefresh?.({ cause: "resync" });
+  });
+}

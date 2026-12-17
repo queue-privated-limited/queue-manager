@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/auth/rbac";
 import { apiError } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
-import { ACTIVE_QUEUE_STATUSES } from "@/lib/queue/token";
+import { ACTIVE_QUEUE_STATUSES } from "@qm/shared";
 import { publishQueueUpdate } from "@/lib/queue/events";
 import { notifyTurnApproachingAfterResponse } from "@/lib/notifications/after-response";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";

@@ -10,7 +10,15 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { type Gender, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
+import {
+  bringBackPlacement,
+  isWaitingStatus,
+  type DeskTargetStatus,
+  type Gender,
+  type Placement,
+  type QueueEntryDto,
+  type ServiceLocationDto,
+} from "@qm/shared";
 import { useAuth } from "../auth/AuthContext";
 import { loadClinicProfile } from "../clinic/clinicProfile";
 import { walkInAlertsNote, type ReviewStatus } from "../clinic/reviewBanner";
@@ -35,15 +43,7 @@ import { createDeskSelection } from "./deskSelection";
 import { liveQueueState } from "./liveQueueState";
 import { boardEntry } from "./boardEntry";
 import { boardNameProps, boardNameStyle } from "./boardName";
-import {
-  bringBackPlacement,
-  revealUndoNow,
-  undoAnchor,
-  undoFor,
-  undoSlot,
-  UNDO_SECONDS,
-  type UndoAnchor,
-} from "./deskUndo";
+import { revealUndoNow, undoAnchor, undoFor, undoSlot, UNDO_SECONDS, type UndoAnchor } from "./deskUndo";
 import { buildWalkInRequest, createWalkInKey, walkInConfirmation } from "./walkIn";
 import { useAnnouncer } from "../ui/useAnnouncer";
 import type { LiveRefresh } from "./liveSync";
@@ -54,7 +54,6 @@ import { useChimeUnlock, useDeskShortcuts } from "./useDeskShortcuts";
 import { ShortcutHelp } from "./ShortcutHelp";
 
 type MissedEntry = { id: string; tokenNumber: number; patientName: string; entryType: string; missedAt: string };
-type DeskTarget = "WAITING" | "IN_PROGRESS" | "COMPLETED" | "NO_SHOW" | "CANCELLED";
 
 const GENDERS: Gender[] = ["MALE", "FEMALE", "OTHER"];
 
@@ -91,7 +90,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     entryId: string;
     tokenNumber: number;
     status: QueueEntryDto["status"];
-    target: DeskTarget;
+    target: DeskTargetStatus;
     message: string;
     /** QM-95: where in the list the action was taken; the bar is drawn there (see undoSlot). */
     anchor: UndoAnchor;
@@ -509,8 +508,8 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
 
   async function handleStatusUpdate(
     entry: { id: string; tokenNumber: number; status: QueueEntryDto["status"] },
-    status: DeskTarget,
-    options: { reason?: string; isUndo?: boolean; placement?: "original" | "end" } = {},
+    status: DeskTargetStatus,
+    options: { reason?: string; isUndo?: boolean; placement?: Placement } = {},
   ) {
     if (!signedIn || !selectedLocationId) return;
     const entryId = entry.id;
@@ -641,7 +640,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     const { entry: onBoard, serving } = boardEntry(entries);
     switch (shortcut) {
       case "start": {
-        const next = entries.filter((e) => e.status === "WAITING" || e.status === "NOTIFIED").sort(byToken)[0];
+        const next = entries.filter((e) => isWaitingStatus(e.status)).sort(byToken)[0];
         if (next) void handleStatusUpdate(next, "IN_PROGRESS");
         else announce("No one is waiting.");
         return true;
@@ -696,7 +695,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   }
 
   const { entry: shown, serving } = boardEntry(entries);
-  const waitingCount = entries.filter((e) => e.status === "WAITING" || e.status === "NOTIFIED").length;
+  const waitingCount = entries.filter((e) => isWaitingStatus(e.status)).length;
   const selectedLocation = locations.find((l) => l.id === selectedLocationId);
 
   const board = (
@@ -866,7 +865,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                   />
                 ) : null}
                 <View style={styles.actions}>
-                  {entry.status === "WAITING" || entry.status === "NOTIFIED" ? (
+                  {isWaitingStatus(entry.status) ? (
                     <Button
                       label="Start"
                       accessibilityLabel={`Start token ${entry.tokenNumber}`}
