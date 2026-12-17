@@ -184,24 +184,58 @@ export function Chip({ label, selected, onPress }: { label: string; selected: bo
   );
 }
 
+type SwitchRowProps = {
+  value: boolean;
+  onValueChange: (value: boolean) => void;
+  accessibilityLabel: string;
+  disabled?: boolean;
+  trackColor?: SwitchProps["trackColor"];
+  style?: StyleProp<ViewStyle>;
+  children: ReactNode;
+};
+
 /**
- * A switch with its visible text before it. The switch takes keyboard focus; the whole row, text
- * included, shows the focus ring (QM-206). collapsable={false} keeps the row one native view whether
- * or not it draws the ring, so the switch never moves to another native parent while it has focus.
+ * A switch with its visible text before it. While it has keyboard focus the whole row, text included,
+ * shows the focus ring (QM-206).
+ *
+ * On Android the row itself is the switch (QM-208). React Native's native Android Switch takes keyboard
+ * focus but never reports it (ReactSwitchManager.addEventEmitters doesn't call BaseViewManager's, which
+ * attaches the focus listener), and JS can't make it unfocusable. So the row is one FocusPressable with
+ * the switch role and state, Enter, Space or a tap anywhere on it toggles, and the switch is drawn.
+ * Elsewhere the native Switch takes focus: iOS draws its own ring, and the web its :focus-visible one.
+ * collapsable={false} keeps the row one native view, so its place in the focus order never moves.
  */
-export function SwitchRow({
-  style,
-  children,
-  onFocus,
-  onBlur,
-  ...switchProps
-}: Omit<SwitchProps, "style" | "children"> & { style?: StyleProp<ViewStyle>; children: ReactNode }) {
-  const { ring, ...handlers } = useFocusRing({ onFocus, onBlur });
+export function SwitchRow({ style, children, value, onValueChange, disabled, accessibilityLabel, trackColor }: SwitchRowProps) {
+  if (Platform.OS !== "android") {
+    return (
+      <View style={style} collapsable={false}>
+        {children}
+        <Switch
+          value={value}
+          onValueChange={onValueChange}
+          disabled={disabled}
+          accessibilityLabel={accessibilityLabel}
+          trackColor={trackColor}
+        />
+      </View>
+    );
+  }
+  const track = (value ? trackColor?.true : trackColor?.false) ?? (value ? colors.ink : colors.controlBorder);
   return (
-    <View style={[style, ring]} collapsable={false}>
+    <FocusPressable
+      style={style}
+      collapsable={false}
+      onPress={() => onValueChange(!value)}
+      disabled={disabled}
+      accessibilityRole="switch"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ checked: value, disabled }}
+    >
       {children}
-      <Switch {...switchProps} {...handlers} />
-    </View>
+      <View style={[styles.switchTrack, { backgroundColor: track }, value && styles.switchTrackOn, disabled && styles.buttonInactive]}>
+        <View style={styles.switchThumb} />
+      </View>
+    </FocusPressable>
   );
 }
 
@@ -390,6 +424,11 @@ const styles = StyleSheet.create({
   chipSelected: { backgroundColor: colors.ink, borderColor: colors.ink },
   chipLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink },
   chipLabelSelected: { color: colors.onInk },
+  // QM-208: Android's SwitchRow draws its switch, since the native one hides its keyboard focus from JS.
+  // The track takes the row's trackColor, by default ink when on and the control border when off.
+  switchTrack: { width: 44, height: 24, borderRadius: 12, padding: 2, justifyContent: "center" },
+  switchTrackOn: { alignItems: "flex-end" },
+  switchThumb: { width: 20, height: 20, borderRadius: 10, backgroundColor: colors.surface },
   field: { gap: space.xs },
   fieldLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink },
   input: {
