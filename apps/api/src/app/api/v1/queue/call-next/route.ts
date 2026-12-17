@@ -3,6 +3,7 @@ import { CallNextRequestSchema, WAITING_QUEUE_STATUSES } from "@qm/shared";
 import { requireRole } from "@/lib/auth/rbac";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
+import { toQueueEntryDto } from "@/lib/queue/entryDto";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { getLocationQueueDate } from "@/lib/queue/date";
 import { expireStaleEntries } from "@/lib/queue/expire";
@@ -129,23 +130,7 @@ export async function POST(request: Request) {
 
   return NextResponse.json(
     {
-      entry: {
-        id: entry.id,
-        locationId: entry.locationId,
-        locationName: access.location.name,
-        patientName: entry.patientName,
-        gender: entry.gender,
-        age: entry.age,
-        tokenNumber: entry.tokenNumber,
-        queueDate: entry.queueDate.toISOString().slice(0, 10),
-        entryType: entry.entryType,
-        status: entry.status,
-        positionAhead: 0,
-        notes: entry.notes,
-        notifiedAt: entry.notifiedAt ? entry.notifiedAt.toISOString() : null,
-        completedAt: entry.completedAt ? entry.completedAt.toISOString() : null,
-        createdAt: entry.createdAt.toISOString(),
-      },
+      entry: toQueueEntryDto("deskAction", entry, { locationName: access.location.name, positionAhead: 0 }),
     },
     { status: 200 },
   );

@@ -3,6 +3,7 @@ import { ACTIVE_QUEUE_STATUSES, isDeskCall, isDeskReversal, QueueStatusUpdateReq
 import { requireRole } from "@/lib/auth/rbac";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
+import { toQueueEntryDto } from "@/lib/queue/entryDto";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { getLocationQueueDate } from "@/lib/queue/date";
 import { checkDeskTransition } from "@/lib/queue/transitions";
@@ -224,23 +225,7 @@ export async function PATCH(request: Request, context: RouteContext) {
 
   return NextResponse.json(
     {
-      entry: {
-        id: updated.id,
-        locationId: updated.locationId,
-        locationName: access.location.name,
-        patientName: updated.patientName,
-        gender: updated.gender,
-        age: updated.age,
-        tokenNumber: updated.tokenNumber,
-        queueDate: updated.queueDate.toISOString().slice(0, 10),
-        entryType: updated.entryType,
-        status: updated.status,
-        positionAhead: 0,
-        notes: updated.notes,
-        notifiedAt: updated.notifiedAt ? updated.notifiedAt.toISOString() : null,
-        completedAt: updated.completedAt ? updated.completedAt.toISOString() : null,
-        createdAt: updated.createdAt.toISOString(),
-      },
+      entry: toQueueEntryDto("deskAction", updated, { locationName: access.location.name, positionAhead: 0 }),
     },
     { status: 200 },
   );

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ACTIVE_TICKET_LIMIT_MESSAGE, MAX_ACTIVE_TICKETS } from "@qm/shared";
+import { ACTIVE_TICKET_LIMIT_MESSAGE, MAX_ACTIVE_TICKETS, MyQueueResponseSchema } from "@qm/shared";
 import { getLocationQueueDate } from "@/lib/queue/date";
 import { signAccessToken } from "@/lib/auth/jwt";
 import * as prismaModule from "@/lib/prisma";
@@ -223,6 +223,7 @@ describe("USER Queue API routes", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     // QM-189: the exact JSON, key order included, so the shared entry mapper changes nothing.
+    expect(MyQueueResponseSchema.safeParse(body).success).toBe(true);
     expect(JSON.stringify(body.entries.map((e: object) => ({ ...e, queueDate: "<today>" })))).toMatchInlineSnapshot(`"[{"id":"qe_1","locationId":"loc_1","locationName":"Andheri West OPD","patientName":"Rohit","tokenNumber":5,"queueDate":"<today>","entryType":"ONLINE","status":"WAITING","positionAhead":2,"smsConsent":false,"notifiedAt":null,"calledAt":null,"createdAt":"2026-12-04T12:00:00.000Z","updatedAt":"2026-12-04T12:30:00.000Z"}]"`);
     expect(body.entries[0].positionAhead).toBe(2);
     expect(body.entries[0].locationName).toBe("Andheri West OPD");
