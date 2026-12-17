@@ -48,7 +48,7 @@ function check(author: string, title: string): number | null {
   }).status;
 }
 
-describe("PR title workflow (QM-164)", () => {
+describe("PR title workflow (QM-164, QM-197)", () => {
   it("exempts Dependabot by the PR's author, never by who triggered the run", () => {
     expect(WORKFLOW).not.toMatch(/github\.actor|github\.triggering_actor/);
     expect(WORKFLOW).toMatch(/^ {10}PR_AUTHOR: \$\{\{ github\.event\.pull_request\.user\.login \}\}$/m);
