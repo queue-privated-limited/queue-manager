@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { apiError } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
+import { toQueueEntryDto } from "@/lib/queue/entryDto";
 import { cancelOwnEntry } from "@/lib/queue/lifecycle";
 import { defineRoute, type RouteInput } from "@/lib/route/pipeline";
 
@@ -20,18 +21,7 @@ async function cancelEntry({ user, params }: RouteInput<unknown, undefined, "id"
   const updated = cancelled.entry;
   return NextResponse.json(
     {
-      entry: {
-        id: updated.id,
-        locationId: updated.locationId,
-        locationName: updated.location.name,
-        queueDate: updated.queueDate.toISOString().slice(0, 10),
-        tokenNumber: updated.tokenNumber,
-        patientName: updated.patientName,
-        entryType: updated.entryType,
-        status: updated.status,
-        positionAhead: 0,
-        createdAt: updated.createdAt.toISOString(),
-      },
+      entry: toQueueEntryDto("cancelled", updated, { locationName: updated.location.name, positionAhead: 0 }),
     },
     { status: 200 },
   );

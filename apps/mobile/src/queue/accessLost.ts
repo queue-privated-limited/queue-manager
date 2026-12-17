@@ -41,16 +41,6 @@ export function accessLostBannerVisible(
   return banner !== null && banner.shownFor === selectedId && !assignedIds.includes(banner.lostId);
 }
 
-/** The API's error code from a failed response; null when the body isn't the API's. */
-export async function readErrorCode(res: Pick<Response, "json">): Promise<string | null> {
-  try {
-    const body = (await res.json()) as { error?: { code?: unknown } } | null;
-    return typeof body?.error?.code === "string" ? body.error.code : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Asks the screen whether the location is really gone. With no screen to ask, or one that fails
  * to answer, nothing confirmed the loss, so the answer is "retry".

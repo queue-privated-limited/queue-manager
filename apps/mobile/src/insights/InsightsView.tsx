@@ -5,23 +5,17 @@ import type {
   InsightsSummaryDto,
   ServiceLocationDto,
 } from "@qm/shared";
+import { refusalMessage } from "../api/qmApi";
+import { useApi } from "../api/useApi";
 import { useAuth } from "../auth/AuthContext";
 import { Button, Numeral } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { entryMix } from "./entryMix";
 import { insightsNote, insightStats } from "./insightStats";
 
-async function readApiErrorMessage(res: Response, fallback: string): Promise<string> {
-  try {
-    const body = (await res.json()) as { error?: { message?: string } };
-    return body?.error?.message || fallback;
-  } catch {
-    return fallback;
-  }
-}
-
 export function InsightsView() {
-  const { user, authFetch } = useAuth();
+  const { user } = useAuth();
+  const api = useApi();
   const signedIn = Boolean(user);
   const [range, setRange] = useState<InsightsRange>("7d");
   const [locations, setLocations] = useState<ServiceLocationDto[]>([]);
@@ -34,11 +28,8 @@ export function InsightsView() {
   const loadLocations = useCallback(async () => {
     if (!signedIn) return;
     try {
-      const res = await authFetch(`/queue/locations`);
-      if (res.ok) {
-        const data = (await res.json()) as { locations: ServiceLocationDto[] };
-        setLocations(data.locations ?? []);
-      }
+      const res = await api.queue.staffLocations();
+      if (res.ok) setLocations(res.data.locations);
     } catch {
       // Non-fatal: insights can still load for all locations
     }
@@ -55,13 +46,12 @@ export function InsightsView() {
       if (selectedLocationId) {
         params.set("locationId", selectedLocationId);
       }
-      const res = await authFetch(`/insights?${params.toString()}`);
+      const res = await api.insights(`?${params.toString()}`);
       if (!res.ok) {
-        setError(await readApiErrorMessage(res, "Unable to load insights."));
+        setError(refusalMessage(res, "Unable to load insights."));
         return;
       }
-      const data = (await res.json()) as { insights: InsightsSummaryDto };
-      setInsights(data.insights);
+      setInsights(res.data.insights);
     } catch {
       setError("Network error while loading insights.");
     } finally {

@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import type { ZodType } from "zod";
+import type { ApiError } from "@qm/shared";
 
 /**
- * Standardized JSON error response matching `ApiErrorSchema`.
+ * Standardized JSON error response: the `ApiErrorSchema` envelope from @qm/shared.
  */
 export function apiError(
   status: number,
@@ -10,16 +11,14 @@ export function apiError(
   message: string,
   details?: unknown,
 ): NextResponse {
-  return NextResponse.json(
-    {
-      error: {
-        code,
-        message,
-        ...(details !== undefined ? { details } : {}),
-      },
+  const body: ApiError = {
+    error: {
+      code,
+      message,
+      ...(details !== undefined ? { details } : {}),
     },
-    { status },
-  );
+  };
+  return NextResponse.json(body, { status });
 }
 
 /** The answers a refused resource gets (QM-130, QM-150): each says only that nothing was found. */

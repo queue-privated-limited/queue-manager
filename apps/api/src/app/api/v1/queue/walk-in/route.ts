@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { type WalkInRequest, WalkInRequestSchema } from "@qm/shared";
 import { apiError } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
+import { toQueueEntryDto } from "@/lib/queue/entryDto";
 import { staffLocationAccess } from "@/lib/route/declarations";
 import { admitEntry } from "@/lib/queue/lifecycle";
 import { defineRoute, type RouteInput } from "@/lib/route/pipeline";
@@ -41,23 +42,10 @@ async function addWalkIn({ user, body }: RouteInput<WalkInRequest, ServiceLocati
 
   return NextResponse.json(
     {
-      entry: {
-        id: result.entry.id,
-        locationId: result.entry.locationId,
+      entry: toQueueEntryDto("desk", { ...result.entry, gender: result.entry.gender ?? null, age: result.entry.age ?? null }, {
         locationName: result.entry.locationName,
-        patientName: result.entry.patientName,
-        gender: result.entry.gender ?? null,
-        age: result.entry.age ?? null,
-        tokenNumber: result.entry.tokenNumber,
-        queueDate: result.entry.queueDate.toISOString().slice(0, 10),
-        entryType: result.entry.entryType,
-        status: result.entry.status,
         positionAhead: result.positionAhead,
-        notifiedAt: result.entry.notifiedAt
-          ? result.entry.notifiedAt.toISOString()
-          : null,
-        createdAt: result.entry.createdAt.toISOString(),
-      },
+      }),
     },
     { status: result.replayed ? 200 : 201 },
   );

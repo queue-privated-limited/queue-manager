@@ -109,3 +109,21 @@ Checked against each tool's documentation on 2026-12-10 (sources in the QM-122 P
 **Windows checkouts:** `.claude/skills/` holds git symlinks. With `core.symlinks=false` (the Git for Windows default without Developer Mode) they check out as one-line text files and Claude Code finds no skills. Enable Developer Mode, then `git config core.symlinks true` and `git checkout -- .claude/skills`. Otherwise copy `.agents/skills/*` into `.claude/skills/` locally and don't commit the copies. The other tools read `.agents/skills/` directly and aren't affected.
 
 See `docs/00-overview/ADLC-Workflow.md` for the full agent pipeline and human-in-the-loop gates.
+
+---
+
+## Agent skills
+
+Where the engineering skills (`to-tickets`, `triage`, `to-spec`, `improve-codebase-architecture`, `domain-modeling`) read and write: the issue tracker, triage labels and domain docs.
+
+### Issue tracker
+
+Jira project QM (`babe8901-jira.atlassian.net`), through the `twg` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`), used as Jira labels on QM issues. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` at the repo root (created lazily); ADRs in `docs/02-architecture/`. See `docs/agents/domain.md`.

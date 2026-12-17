@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { type QueueStatusUpdateRequest, QueueStatusUpdateRequestSchema } from "@qm/shared";
 import { apiError } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
+import { toQueueEntryDto } from "@/lib/queue/entryDto";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { findEntryToMove, moveEntry } from "@/lib/queue/lifecycle";
 import { defineRoute, type RouteInput } from "@/lib/route/pipeline";
@@ -42,23 +43,7 @@ async function changeStatus({
   const updated = moved.entry;
   return NextResponse.json(
     {
-      entry: {
-        id: updated.id,
-        locationId: updated.locationId,
-        locationName: location.name,
-        patientName: updated.patientName,
-        gender: updated.gender,
-        age: updated.age,
-        tokenNumber: updated.tokenNumber,
-        queueDate: updated.queueDate.toISOString().slice(0, 10),
-        entryType: updated.entryType,
-        status: updated.status,
-        positionAhead: 0,
-        notes: updated.notes,
-        notifiedAt: updated.notifiedAt ? updated.notifiedAt.toISOString() : null,
-        completedAt: updated.completedAt ? updated.completedAt.toISOString() : null,
-        createdAt: updated.createdAt.toISOString(),
-      },
+      entry: toQueueEntryDto("deskAction", updated, { locationName: location.name, positionAhead: 0 }),
     },
     { status: 200 },
   );

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { CallNextRequestSchema } from "@qm/shared";
 import { apiError } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
+import { toQueueEntryDto } from "@/lib/queue/entryDto";
 import { staffLocationAccess } from "@/lib/route/declarations";
 import { callNext } from "@/lib/queue/lifecycle";
 import { defineRoute, type RouteInput } from "@/lib/route/pipeline";
@@ -23,23 +24,7 @@ async function callNextEntry({ user, resource: location }: RouteInput<unknown, S
   const entry = called.entry;
   return NextResponse.json(
     {
-      entry: {
-        id: entry.id,
-        locationId: entry.locationId,
-        locationName: location.name,
-        patientName: entry.patientName,
-        gender: entry.gender,
-        age: entry.age,
-        tokenNumber: entry.tokenNumber,
-        queueDate: entry.queueDate.toISOString().slice(0, 10),
-        entryType: entry.entryType,
-        status: entry.status,
-        positionAhead: 0,
-        notes: entry.notes,
-        notifiedAt: entry.notifiedAt ? entry.notifiedAt.toISOString() : null,
-        completedAt: entry.completedAt ? entry.completedAt.toISOString() : null,
-        createdAt: entry.createdAt.toISOString(),
-      },
+      entry: toQueueEntryDto("deskAction", entry, { locationName: location.name, positionAhead: 0 }),
     },
     { status: 200 },
   );

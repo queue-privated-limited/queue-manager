@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { OrganizationReviewStatus } from "@qm/shared";
+import { createApiClient } from "../api/qmApi";
 import { loadClinicProfile } from "./clinicProfile";
 import { queueDayStatus, reopenedMessage } from "./clinicForms";
 
@@ -23,7 +24,7 @@ function fakeFetch(respond: () => Response | Promise<Response>) {
     paths.push(path);
     return respond();
   };
-  return { authFetch, paths };
+  return { authFetch: createApiClient({ authFetch, publicFetch: authFetch }), paths };
 }
 
 const json = (body: unknown, status = 200) =>
