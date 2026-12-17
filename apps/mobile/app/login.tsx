@@ -1,5 +1,6 @@
 import { useRef, useState, type ComponentRef } from "react";
-import { Link, useRouter } from "expo-router";
+import { useRouter } from "expo-router";
+import { TextLink } from "../src/ui/TextLink";
 import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import { LoginRequestSchema } from "@qm/shared";
 import { publicApi } from "../src/api/useApi";
@@ -113,12 +114,12 @@ export default function LoginScreen() {
           </View>
         ) : null}
         <Button label="Sign in" loadingLabel="Signing in..." loading={form.submitting} onPress={handleSubmit} />
-        <Link href="/forgot-password" style={styles.link}>
+        <TextLink href="/forgot-password" align="center">
           Forgot your password?
-        </Link>
-        <Link href="/privacy" style={styles.link}>
+        </TextLink>
+        <TextLink href="/privacy" align="center">
           Privacy policy
-        </Link>
+        </TextLink>
       </View>
     </Screen>
   );
@@ -130,5 +131,4 @@ const styles = StyleSheet.create({
   title: { fontFamily: fonts.semibold, fontSize: type.heading, color: colors.ink },
   formError: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose },
   // 20px line + 2 × 12px padding = 44px touch target.
-  link: { fontFamily: fonts.medium, fontSize: type.small, lineHeight: 20, color: colors.ink, textDecorationLine: "underline", alignSelf: "center", paddingVertical: space.m, paddingHorizontal: space.s },
 });

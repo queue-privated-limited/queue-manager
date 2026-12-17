@@ -145,7 +145,10 @@ function useFocusRing<E>(own: { onFocus?: ((e: E) => void) | null; onBlur?: ((e:
   };
 }
 
-/** A Pressable that shows the focus ring while it has keyboard focus (QM-206). Every pressable control uses it. */
+/**
+ * A Pressable that shows the focus ring while it has keyboard focus (QM-206). Every pressable control
+ * uses it, directly or through Button, Chip or TextLink (src/ui/TextLink.tsx).
+ */
 export function FocusPressable({ style, onFocus, onBlur, ...props }: ComponentProps<typeof Pressable>) {
   const { ring, ...handlers } = useFocusRing({ onFocus, onBlur });
   return (
@@ -164,7 +167,7 @@ export function FocusPressable({ style, onFocus, onBlur, ...props }: ComponentPr
  */
 export function FocusGroup({ style, onFocus, onBlur, ...props }: ViewProps) {
   const { ring, ...handlers } = useFocusRing({ onFocus, onBlur });
-  return <View {...props} {...handlers} accessible style={[style, ring]} />;
+  return <View {...props} {...handlers} accessible style={ring ? [style, ring] : style} />;
 }
 
 /** One option of a radio group shown as a chip, such as a gender, a location or a date range. */

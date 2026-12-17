@@ -1,4 +1,5 @@
-import { Link, useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
+import { TextLink } from "../src/ui/TextLink";
 import { StyleSheet, Text, View } from "react-native";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Screen } from "../src/ui/components";
@@ -65,20 +66,20 @@ export default function DeleteAccountScreen() {
         </View>
 
         <View style={styles.links}>
-          <Link href={`mailto:${PRIVACY_CONTACT_EMAIL}?subject=Delete%20my%20account`} style={styles.link}>
+          <TextLink href={`mailto:${PRIVACY_CONTACT_EMAIL}?subject=Delete%20my%20account`} size="body">
             Email {PRIVACY_CONTACT_EMAIL}
-          </Link>
-          <Link href="/privacy" style={styles.link}>
+          </TextLink>
+          <TextLink href="/privacy" size="body">
             Privacy policy
-          </Link>
+          </TextLink>
           {done === "1" ? (
-            <Link href="/" style={styles.link}>
+            <TextLink href="/" size="body">
               Back to the start
-            </Link>
+            </TextLink>
           ) : (
-            <Link href="/login" style={styles.link}>
+            <TextLink href="/login" size="body">
               Sign in to delete your account
-            </Link>
+            </TextLink>
           )}
         </View>
       </View>
@@ -117,5 +118,4 @@ const styles = StyleSheet.create({
   itemText: { flex: 1 },
   links: { gap: 0, alignItems: "flex-start" },
   // 20px line + 2 × 12px padding = 44px touch target.
-  link: { fontFamily: fonts.medium, fontSize: type.body, lineHeight: 20, color: colors.ink, textDecorationLine: "underline", paddingVertical: space.m },
 });

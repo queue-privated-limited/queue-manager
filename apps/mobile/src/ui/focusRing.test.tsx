@@ -8,11 +8,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { Platform, StyleSheet, Text, type ViewStyle } from "react-native";
 import { Button, Chip, FocusGroup, SwitchRow } from "./components";
+import { TextLink } from "./TextLink";
 import { colors } from "./theme";
 
 vi.mock("expo-router/react-navigation", async () => ({ HeaderHeightContext: (await import("react")).createContext(0) }));
+// Link asChild: the child is what renders, with the link's press handling merged in.
+vi.mock("expo-router", () => ({ Link: ({ children }: { children?: import("react").ReactNode }) => children }));
 
-const ring = { outlineWidth: 2, outlineStyle: "solid", outlineColor: colors.ink };
+const ring = { outlineWidth: 2, outlineStyle: "solid", outlineColor: colors.ink, outlineOffset: 2 };
 
 function styleOf(element: { props: { style?: unknown } }): ViewStyle {
   return StyleSheet.flatten(element.props.style as ViewStyle) ?? {};
@@ -61,6 +64,11 @@ const controls: { name: string; render: () => Promise<unknown>; target: () => In
         </FocusGroup>,
       ),
     target: () => screen.getByLabelText("Token 4, Asha"),
+  },
+  {
+    name: "TextLink",
+    render: () => render(<TextLink href="/privacy">Privacy policy</TextLink>),
+    target: () => screen.getByRole("link", { name: "Privacy policy" }),
   },
 ];
 

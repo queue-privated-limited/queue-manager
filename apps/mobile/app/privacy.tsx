@@ -1,4 +1,4 @@
-import { Link } from "expo-router";
+import { TextLink } from "../src/ui/TextLink";
 import { StyleSheet, Text, View } from "react-native";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Screen } from "../src/ui/components";
@@ -36,9 +36,9 @@ export default function PrivacyScreen() {
             ))}
           </View>
         ))}
-        <Link href={`mailto:${PRIVACY_CONTACT_EMAIL}`} style={styles.link}>
+        <TextLink href={`mailto:${PRIVACY_CONTACT_EMAIL}`} size="body">
           Email {PRIVACY_CONTACT_EMAIL}
-        </Link>
+        </TextLink>
       </View>
     </Screen>
   );
@@ -54,5 +54,4 @@ const styles = StyleSheet.create({
   bullet: { flexDirection: "row", gap: space.s },
   bulletText: { flex: 1 },
   // 20px line + 2 × 12px padding = 44px touch target.
-  link: { fontFamily: fonts.medium, fontSize: type.body, lineHeight: 20, color: colors.ink, textDecorationLine: "underline", paddingVertical: space.m, alignSelf: "flex-start" },
 });
