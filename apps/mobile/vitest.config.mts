@@ -32,7 +32,7 @@ export default defineConfig({
       reportOnFailure: true,
       // QM-183: floors from the measured coverage, rounded down to a whole percent with at least
       // half a point to spare. They only go up (docs/00-overview/SDLC-OPC-Playbook.md, Definition of Done).
-      // QM-191: measured 64.46% lines, 65.89% branches.
+      // QM-191: measured 64.5% lines, 65.89% branches.
       thresholds: { lines: 63, branches: 65 },
     },
   },
