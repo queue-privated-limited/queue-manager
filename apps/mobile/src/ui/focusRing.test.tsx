@@ -115,6 +115,18 @@ describe("keyboard focus ring (QM-206)", () => {
       }
     });
 
+    it("goes back to the ink ring in a light box inside a dark one", async () => {
+      await render(
+        <DarkSurface>
+          <DarkSurface dark={false}>
+            <Button label="Keep token 2" variant="secondary" onPress={() => undefined} />
+          </DarkSurface>
+        </DarkSurface>,
+      );
+      await fireEvent(screen.getByRole("button", { name: "Keep token 2" }), "focus");
+      expectRing(screen.getByRole("button", { name: "Keep token 2" }));
+    });
+
     it("keeps a caller's own style beside the ring", async () => {
       await render(<Button label="Refresh" variant="secondary" onPress={() => undefined} style={{ marginTop: 8 }} />);
       await fireEvent(screen.getByRole("button", { name: "Refresh" }), "focus");
@@ -129,6 +141,12 @@ describe("keyboard focus ring (QM-206)", () => {
 
     it.each(controls)("$name leaves the ring to the browser's :focus-visible", async (control) => {
       await render(control.element());
+      await fireEvent((control.focusOn ?? control.target)(), "focus");
+      expectNoRing(control.target());
+    });
+
+    it.each(controls)("$name draws no ring on a dark surface either", async (control) => {
+      await render(<DarkSurface>{control.element()}</DarkSurface>);
       await fireEvent((control.focusOn ?? control.target)(), "focus");
       expectNoRing(control.target());
     });

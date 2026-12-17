@@ -126,10 +126,11 @@ const DarkSurfaceContext = createContext(false);
 /**
  * Wraps the content of a box painted ink, such as the desk's Now serving board or its Undo bar, so its
  * focusable controls draw the light focus ring (QM-209). It adds no view, so it never changes layout
- * or Android's focus order. Put it inside the painted View, around everything the View holds.
+ * or Android's focus order. Put it inside the painted View, around everything the View holds. A light
+ * box painted inside a dark one wraps its own content in `<DarkSurface dark={false}>`, back to the ink ring.
  */
-export function DarkSurface({ children }: { children: ReactNode }) {
-  return <DarkSurfaceContext.Provider value>{children}</DarkSurfaceContext.Provider>;
+export function DarkSurface({ dark = true, children }: { dark?: boolean; children: ReactNode }) {
+  return <DarkSurfaceContext.Provider value={dark}>{children}</DarkSurfaceContext.Provider>;
 }
 
 /**
@@ -391,7 +392,7 @@ const styles = StyleSheet.create({
   buttonInactive: { opacity: 0.55 },
   buttonLabel: { fontFamily: fonts.semibold, fontSize: type.body },
   // QM-206: 2px ink, as the text field's focus border, drawn outside the control so it never shifts the
-  // layout. Ink is at least 3:1 on paper and surface (theme NON_TEXT_PAIRS, WCAG 1.4.11).
+  // layout. Ink is at least 3:1 on paper and surface (theme nonTextPairs, WCAG 1.4.11).
   focusRing: { outlineWidth: 2, outlineStyle: "solid", outlineColor: colors.ink, outlineOffset: 2 },
   // QM-209: the same ring inside a DarkSurface, in onInk, which is at least 3:1 on ink (theme nonTextPairs).
   focusRingOnDark: { outlineWidth: 2, outlineStyle: "solid", outlineColor: colors.onInk, outlineOffset: 2 },
