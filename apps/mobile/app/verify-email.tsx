@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Platform, StyleSheet, Text, View } from "react-native";
 import { publicApi } from "../src/api/useApi";
@@ -7,6 +7,7 @@ import { confirmPasswordError, isIncompleteToken, verifyEmailOutcome, type Verif
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Button, Screen, TextField } from "../src/ui/components";
 import { layout } from "../src/ui/layout";
+import { NO_CONNECTION_MESSAGE, useFormSubmission } from "../src/ui/useFormSubmission";
 import { colors, fonts, space, type } from "../src/ui/theme";
 
 /**
@@ -31,42 +32,41 @@ export default function VerifyEmailScreen() {
       : null,
   );
   const [password, setPassword] = useState("");
-  const [passwordError, setPasswordError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  // Counts answers, so the same message after another tap is announced again.
-  const [answers, setAnswers] = useState(0);
-  const inFlight = useRef(false);
+  // The count is of answers here, a success included, so the same message after another tap is
+  // announced again.
+  const form = useFormSubmission(["password"] as const);
+  const answers = form.failure;
   useDocumentTitle(outcome?.ok ? "Email confirmed" : "Confirm your email");
 
-  async function handleConfirm() {
-    if (inFlight.current || !token) return;
-    const missing = confirmPasswordError(password);
-    setPasswordError(missing);
-    if (missing) {
-      setAnswers((n) => n + 1);
-      return;
+  /** Shows the answer; the empty errors count it, so it is announced. */
+  function answer(next: VerifyOutcome): Record<string, never> {
+    setOutcome(next);
+    // The token is spent or useless; keep it out of the address bar and browser history.
+    if (!next.retry && Platform.OS === "web") {
+      (globalThis as { history?: { replaceState(data: null, unused: string, url: string): void } }).history?.replaceState(
+        null,
+        "",
+        "/verify-email",
+      );
     }
-    inFlight.current = true;
-    setSubmitting(true);
-    try {
-      const res = await publicApi.auth.verifyEmail({ token, password });
-      const next = verifyEmailOutcome(res.status, res.ok ? undefined : (res.code ?? undefined));
-      setOutcome(next);
-      // The token is spent or useless; keep it out of the address bar and browser history.
-      if (!next.retry && Platform.OS === "web") {
-        (globalThis as { history?: { replaceState(data: null, unused: string, url: string): void } }).history?.replaceState(
-          null,
-          "",
-          "/verify-email",
-        );
-      }
-    } catch {
-      setOutcome({ ok: false, text: "No connection. Check your internet and try again.", action: null, retry: true });
-    } finally {
-      setAnswers((n) => n + 1);
-      inFlight.current = false;
-      setSubmitting(false);
-    }
+    return {};
+  }
+
+  function handleConfirm() {
+    if (!token) return;
+    return form.submit({
+      check: () => {
+        const missing = confirmPasswordError(password);
+        return missing ? { ok: false, errors: { password: missing } } : { ok: true, input: { token, password } };
+      },
+      send: (body) => publicApi.auth.verifyEmail(body),
+      succeeded: (res) => answer(verifyEmailOutcome(res.status, undefined)),
+      refused: (res) => answer(verifyEmailOutcome(res.status, res.code ?? undefined)),
+      offline: () => {
+        setOutcome({ ok: false, text: NO_CONNECTION_MESSAGE, action: null, retry: true });
+        return {};
+      },
+    });
   }
 
   const canConfirm = outcome === null || outcome.retry;
@@ -101,15 +101,15 @@ export default function VerifyEmailScreen() {
               value={password}
               onChangeText={(v) => {
                 setPassword(v);
-                setPasswordError(null);
+                form.clearError("password");
               }}
-              error={passwordError}
+              error={form.errors.password}
               secureTextEntry
               autoComplete="current-password"
               returnKeyType="go"
               onSubmitEditing={() => void handleConfirm()}
             />
-            <Button label="Confirm my email" loadingLabel="Confirming..." loading={submitting} onPress={() => void handleConfirm()} />
+            <Button label="Confirm my email" loadingLabel="Confirming..." loading={form.submitting} onPress={() => void handleConfirm()} />
           </>
         ) : null}
         {/* A button, not a link: on web the click that ends the tap on "Confirm my email" lands
