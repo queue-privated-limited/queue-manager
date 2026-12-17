@@ -1,6 +1,5 @@
-import type { QueueEntryDto } from "@qm/shared";
+import { isActiveStatus, type QueueEntryDto } from "@qm/shared";
 
-const ACTIVE = new Set(["WAITING", "NOTIFIED", "IN_PROGRESS"]);
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -54,9 +53,9 @@ export function isRecentVisit(visit: Pick<Visit, "queueDate">, now: Date = new D
  * recent visit (see isRecentVisit) that ended last, and only when they aren't in a queue.
  */
 export function visitOutcome(entries: ReadonlyArray<Visit>, now: Date = new Date()): VisitOutcome | null {
-  if (entries.some((e) => ACTIVE.has(e.status))) return null;
+  if (entries.some((e) => isActiveStatus(e.status))) return null;
   const latest = entries
-    .filter((e) => !ACTIVE.has(e.status) && isRecentVisit(e, now))
+    .filter((e) => !isActiveStatus(e.status) && isRecentVisit(e, now))
     .sort((a, b) => endedAt(b).localeCompare(endedAt(a)))[0];
   if (!latest) return null;
   const text = describe(latest);
@@ -66,7 +65,7 @@ export function visitOutcome(entries: ReadonlyArray<Visit>, now: Date = new Date
 /** Finished visits, most recently ended first (QM-63). */
 export function recentVisits<T extends Visit>(entries: ReadonlyArray<T>, limit = 5): T[] {
   return entries
-    .filter((e) => !ACTIVE.has(e.status))
+    .filter((e) => !isActiveStatus(e.status))
     .sort((a, b) => endedAt(b).localeCompare(endedAt(a)))
     .slice(0, limit);
 }
@@ -86,9 +85,9 @@ export function announcement(
   const called = next.find((e) => e.status === "IN_PROGRESS" && before.get(e.id) !== "IN_PROGRESS");
   if (called) return `It's your turn. Token ${called.tokenNumber}. Go to the counter now.`;
   // Brought back by the desk (QM-64), possibly with a new token at the end of the line.
-  const back = next.find((e) => ACTIVE.has(e.status) && before.has(e.id) && !ACTIVE.has(before.get(e.id) ?? ""));
+  const back = next.find((e) => isActiveStatus(e.status) && before.has(e.id) && !isActiveStatus(before.get(e.id) ?? ""));
   if (back) return `You're back in the queue. Token ${back.tokenNumber}.`;
-  const justEnded = next.some((e) => !ACTIVE.has(e.status) && ACTIVE.has(before.get(e.id) ?? ""));
+  const justEnded = next.some((e) => !isActiveStatus(e.status) && isActiveStatus(before.get(e.id) ?? ""));
   if (!justEnded) return null;
   const outcome = visitOutcome(next, now);
   return outcome ? `${outcome.title}. ${outcome.body}` : null;

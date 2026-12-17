@@ -1,4 +1,12 @@
-import type { QueueUpdateEvent } from "@qm/shared";
+import {
+  ACTIVE_QUEUE_STATUSES,
+  isDeskCall,
+  isDeskReversal,
+  WAITING_QUEUE_STATUSES,
+  type DeskTargetStatus,
+  type Placement,
+  type QueueUpdateEvent,
+} from "@qm/shared";
 import type { PrismaClient, QueueStatus } from "../../../generated/prisma/client";
 import { notifyCalledAfterResponse, notifyTurnApproachingAfterResponse } from "../notifications/after-response";
 import { getLocationQueueDate } from "./date";
@@ -6,12 +14,14 @@ import { closeQueueDay } from "./dayClose";
 import { publishQueueUpdate } from "./events";
 import { expireStaleEntries } from "./expire";
 import { lockLocationRow } from "./locks";
-import { ACTIVE_QUEUE_STATUSES, allocateQueueEntry, nextTokenNumber, type AllocateResult, type CreateQueueEntryInput } from "./token";
-import { checkDeskTransition, isDeskCall, isDeskReversal, type DeskTargetStatus, type Placement } from "./transitions";
+import { allocateQueueEntry, nextTokenNumber, type AllocateResult, type CreateQueueEntryInput } from "./token";
+import { checkDeskTransition } from "./transitions";
 
 /**
- * The queue-entry lifecycle (QM-188): every way a ticket is created, called, moved or ended goes
- * through one of these verbs. Each one owns its transaction, its locks (in the one order documented
+ * The queue-entry lifecycle (QM-188): joins, walk-ins, call-next, the desk's status moves, a
+ * visitor's cancel and Close day go through one of these verbs. Other writers of queue entries stay
+ * outside it and need none of its locks: lazy and location-delete expiry (`expire.ts`), the alert
+ * dispatcher's NOTIFIED claim, and account deletion. Each one owns its transaction, its locks (in the one order documented
  * in `lib/queue/locks.ts`), token allocation, the transition rules, the optimistic claim that lets
  * only one concurrent writer win, the audit row, and the events that follow the commit: the live
  * update (`publishQueueUpdate`) and the alerts sent after the response. Routes keep only auth,
@@ -85,14 +95,14 @@ export async function callNext(
     await lockLocationRow(tx, location.id);
 
     const nextEntry = await tx.queueEntry.findFirst({
-      where: { locationId: location.id, queueDate, status: { in: ["WAITING", "NOTIFIED"] } },
+      where: { locationId: location.id, queueDate, status: { in: WAITING_QUEUE_STATUSES } },
       orderBy: { tokenNumber: "asc" },
       select: { id: true, status: true },
     });
     if (!nextEntry) return refuse(404, "NO_WAITING_ENTRIES", "No waiting tokens in queue");
 
     const claimed = await tx.queueEntry.updateMany({
-      where: { id: nextEntry.id, status: { in: ["WAITING", "NOTIFIED"] } },
+      where: { id: nextEntry.id, status: { in: WAITING_QUEUE_STATUSES } },
       // QM-68: each call gets its own time, so the visitor is signalled once per call.
       data: { status: "IN_PROGRESS", calledAt },
     });
@@ -162,7 +172,7 @@ const TRANSITION_MESSAGES = {
 
 /**
  * Move an entry at the desk (start, complete, no-show, undo, bring back, remove; QM-64), under the
- * transition rules in `transitions.ts`. The claim only succeeds while the entry still has the
+ * desk rules in `@qm/shared` (QM-187), applied by `checkDeskTransition`. The claim only succeeds while the entry still has the
  * status it was read with, so of two desks moving one entry only the first wins. Reactivating a
  * finished entry takes the clinic's row lock, like a join, and a no-show sent to the end of the
  * line gets the next token under it.

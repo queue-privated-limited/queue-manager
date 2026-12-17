@@ -3,8 +3,9 @@ import type { Prisma } from "../../../generated/prisma/client";
 type Tx = Pick<Prisma.TransactionClient, "$queryRaw">;
 
 /**
- * The queue's locks (QM-188): every queue-entry write that must not interleave takes them here, and
- * only here, inside its transaction.
+ * The queue's locks (QM-188): the queue-entry lifecycle (`lifecycle.ts`: joins, walk-ins,
+ * call-next, desk moves and Close day) takes them here, and only here, inside its transaction.
+ * Writers outside it (expiry, the alert dispatcher, account deletion) take none of them.
  *
  * **Lock order is always account, then idempotency key, then the clinic's `ServiceLocation` row.**
  * A transaction takes at most one of each, in that order, and nothing else takes these advisory

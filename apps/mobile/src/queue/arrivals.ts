@@ -1,4 +1,4 @@
-import type { QueueStatus } from "@qm/shared";
+import { isWaitingStatus, type QueueStatus } from "@qm/shared";
 
 /**
  * Which visitors just joined the desk's queue (QM-73), for the new-arrival chime. Plain module
@@ -23,7 +23,7 @@ export function newArrivals<T extends { id: string; status: QueueStatus; created
   if (options.cause !== "event" || !options.sameLocation || !seenIds) return [];
   return entries.filter(
     (e) =>
-      (e.status === "WAITING" || e.status === "NOTIFIED") &&
+      isWaitingStatus(e.status) &&
       !seenIds.has(e.id) &&
       !options.ownIds.has(e.id) &&
       !createdBefore(e.createdAt, options.notBefore),

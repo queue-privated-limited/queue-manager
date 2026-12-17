@@ -1,11 +1,9 @@
-import { QUEUE_STREAM_MAX_LOCATIONS, type QueueEntryDto } from "@qm/shared";
+import { isActiveStatus, QUEUE_STREAM_MAX_LOCATIONS, type QueueEntryDto } from "@qm/shared";
 import type { LiveRefresh } from "./liveSync";
 import { endedAt, isRecentVisit } from "./outcome";
 
 type Ticket = Pick<QueueEntryDto, "locationId" | "status" | "queueDate" | "createdAt"> &
   Partial<Pick<QueueEntryDto, "updatedAt">>;
-
-const ACTIVE = new Set(["WAITING", "NOTIFIED", "IN_PROGRESS"]);
 
 /**
  * The clinics whose queue changes can change what the visitor sees, so the ones the live stream
@@ -19,9 +17,9 @@ const ACTIVE = new Set(["WAITING", "NOTIFIED", "IN_PROGRESS"]);
  * left out is still covered by the periodic re-read of the visitor's tickets.
  */
 export function watchedLocationIds(entries: ReadonlyArray<Ticket>, now: Date = new Date()): string[] {
-  const active = entries.filter((e) => ACTIVE.has(e.status));
+  const active = entries.filter((e) => isActiveStatus(e.status));
   const ended = entries
-    .filter((e) => !ACTIVE.has(e.status) && isRecentVisit(e, now))
+    .filter((e) => !isActiveStatus(e.status) && isRecentVisit(e, now))
     .sort((a, b) => endedAt(b).localeCompare(endedAt(a)));
   const ids = new Set([...active, ...ended].map((e) => e.locationId));
   return [...ids].slice(0, QUEUE_STREAM_MAX_LOCATIONS).sort();
@@ -40,5 +38,5 @@ export function eventTouchesClinicList(
 ): boolean {
   if (refresh.cause !== "event") return false;
   if (refresh.locationIds.length === 0) return true;
-  return entries.some((e) => ACTIVE.has(e.status) && refresh.locationIds.includes(e.locationId));
+  return entries.some((e) => isActiveStatus(e.status) && refresh.locationIds.includes(e.locationId));
 }

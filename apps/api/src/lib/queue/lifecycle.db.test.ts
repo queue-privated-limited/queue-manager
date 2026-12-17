@@ -36,7 +36,7 @@ describe.skipIf(!url)("queue-entry lifecycle (QM-188)", () => {
     db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
     await db.organization.create({ data: { id: id("org"), name: "QM-188 Clinic", slug: id("org"), reviewStatus: "APPROVED" } });
     await db.user.createMany({
-      data: ["owner", "rohit", "meera", "asha", "kiran"].map((name) => ({
+      data: ["owner", "rohit", "meera", "asha", "kiran", "dev"].map((name) => ({
         id: id(name),
         name,
         email: `${id(name)}@qm188.example`,
@@ -170,6 +170,49 @@ describe.skipIf(!url)("queue-entry lifecycle (QM-188)", () => {
       expect(refused).toMatchObject({ ok: false, status: 409, code: "ALREADY_IN_QUEUE" });
       expect(publishQueueUpdate).not.toHaveBeenCalled();
       expect(pendingAfterTasks()).toBe(0);
+    });
+
+    it("walk-ins: replays a retried key, refuses it for another patient, and flags a phone already in line unless told to issue anyway", async () => {
+      await newLocation("walk");
+      const walkIn = (patientName: string, phoneNumber: string, key: string | null, checkDuplicatePhone = true) =>
+        admitEntry(db, {
+          locationId: id("walk"),
+          patientName,
+          phoneNumber,
+          smsConsent: false,
+          entryType: "WALK_IN",
+          actorId: id("owner"),
+          idempotencyKey: key ? `walkin:${id("owner")}:${key}` : null,
+          checkDuplicatePhone,
+        });
+
+      const first = await walkIn("Asha", "+919855555555", "w1");
+      expect(first).toMatchObject({ ok: true, replayed: false, entry: { tokenNumber: 1 } });
+      if (!first.ok) throw new Error("walk-in refused");
+
+      // A retried submission gets the same token and writes nothing new.
+      expect(await walkIn("Asha", "+919855555555", "w1")).toMatchObject({ ok: true, replayed: true, entry: { id: first.entry.id } });
+      // The same key for a different patient is a different request.
+      expect(await walkIn("Ravi", "+919855555555", "w1")).toEqual({
+        ok: false,
+        status: 409,
+        code: "IDEMPOTENCY_KEY_CONFLICT",
+        message: "Idempotency key already used for a different request",
+      });
+      // A phone that already holds a token today is flagged, with that token.
+      expect(await walkIn("Ravi", "+919855555555", "w2")).toEqual({
+        ok: false,
+        status: 409,
+        code: "DUPLICATE_PHONE",
+        message: "Token 1 already has this phone number today",
+        details: { tokenNumber: 1 },
+      });
+      // ...unless the desk issues anyway.
+      expect(await walkIn("Ravi", "+919855555555", "w3", false)).toMatchObject({ ok: true, entry: { tokenNumber: 2 } });
+      // Two walk-ins without a phone are never the same phone.
+      expect(await walkIn("Kiran", "", "w4")).toMatchObject({ ok: true, entry: { tokenNumber: 3 } });
+      expect(await walkIn("Meena", "", "w5")).toMatchObject({ ok: true, entry: { tokenNumber: 4 } });
+      expect(await db.queueEntry.count({ where: { locationId: id("walk") } })).toBe(4);
     });
   });
 
@@ -307,6 +350,8 @@ describe.skipIf(!url)("queue-entry lifecycle (QM-188)", () => {
       await addEntry("desk", "undo-start", { status: "IN_PROGRESS", notifiedAt: new Date(), calledAt });
       expect(await move("undo-start", { status: "WAITING" })).toMatchObject({ ok: true, entry: { status: "NOTIFIED" } });
       expect((await row("undo-start")).calledAt).toEqual(calledAt);
+      await runAfterTasks();
+      expect(dispatchCalledNotification).not.toHaveBeenCalled();
     });
 
     it("removes an entry with the reason in its audit row", async () => {
@@ -502,12 +547,12 @@ describe.skipIf(!url)("queue-entry lifecycle (QM-188)", () => {
       const [joined] = await Promise.all([
         admitEntry(db, {
           locationId: id("close-race"),
-          userId: id("meera"),
-          patientName: "Meera",
-          phoneNumber: "+919822222222",
+          userId: id("dev"),
+          patientName: "Dev",
+          phoneNumber: "+919866666666",
           smsConsent: false,
           entryType: "ONLINE",
-          actorId: id("meera"),
+          actorId: id("dev"),
         }),
         closeDay(db, { id: id("close-race"), timezone: TZ }, id("owner")),
       ]);

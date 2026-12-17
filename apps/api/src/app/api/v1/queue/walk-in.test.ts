@@ -13,7 +13,7 @@ vi.mock("@/lib/queue/access", () => ({
   })),
 }));
 // QM-188: issuing the token (locks, idempotency replay, duplicate phone, audit, events) is the
-// lifecycle module's, covered by lib/queue/token.test.ts and the database suites. This route only
+// lifecycle module's, covered by lib/queue/token.test.ts and lib/queue/lifecycle.db.test.ts. This route only
 // authorizes, parses and maps, so the module is stubbed here.
 vi.mock("@/lib/queue/lifecycle", () => ({ admitEntry: vi.fn() }));
 
