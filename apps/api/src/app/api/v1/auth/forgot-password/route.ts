@@ -1,33 +1,31 @@
 import { NextResponse } from "next/server";
-import { ForgotPasswordRequestSchema } from "@qm/shared";
+import { type ForgotPasswordRequest, ForgotPasswordRequestSchema } from "@qm/shared";
 import { lockUserRow } from "@/lib/account/lockUser";
 import { issuePasswordToken } from "@/lib/auth/passwordToken";
 import { buildPasswordResetEmail, RESET_LINK_MINUTES } from "@/lib/email/passwordReset";
 import { sendEmail } from "@/lib/email/resend";
-import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { checkRateLimit } from "@/lib/rate-limit";
+import { defineRoute, type PublicRouteInput } from "@/lib/route/pipeline";
 
 const RESET_TTL_MS = RESET_LINK_MINUTES * 60 * 1000;
 
-export async function POST(request: Request) {
-  const ip = getClientIp(request);
-  const rl = checkRateLimit(`auth:forgot:${ip}`, 10, 60_000);
-  if (!rl.allowed) {
-    return apiError(429, "RATE_LIMITED", "Too many password reset requests");
-  }
+export const POST = defineRoute({
+  roles: "public",
+  rateLimit: { by: "ip", prefix: "auth:forgot", limit: 10, windowMs: 60_000, message: "Too many password reset requests" },
+  body: ForgotPasswordRequestSchema,
+  handler: forgotPassword,
+});
 
-  const body = await parseJsonBody(request, ForgotPasswordRequestSchema);
-  if (!body.ok) return body.response;
-
+async function forgotPassword({ body }: PublicRouteInput<ForgotPasswordRequest>) {
   // Per-account cap (QM-34): stops reset-email/SMS pumping at one address from many IPs.
   // Over the cap we silently skip sending and still return the generic 200, so an attacker
   // can't block the owner's recovery or learn that a limit was hit; earlier links stay valid.
-  const withinAccountCap = checkRateLimit(`auth:forgot:account:${body.data.email}`, 5, 60 * 60_000).allowed;
+  const withinAccountCap = checkRateLimit(`auth:forgot:account:${body.email}`, 5, 60 * 60_000).allowed;
 
   const prisma = getPrisma();
   const user = withinAccountCap
-    ? await prisma.user.findUnique({ where: { email: body.data.email } })
+    ? await prisma.user.findUnique({ where: { email: body.email } })
     : null;
 
   // Under the account's row lock, like every other change to its links (QM-67): an unused invite
