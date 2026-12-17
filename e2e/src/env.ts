@@ -58,6 +58,8 @@ export function config() {
     // Seeded by apps/api/prisma/seed-dev.ts on every dev deploy (QM-85): passwords and roles reset.
     visitorEmail: "visitor@queue-manager-dev.example",
     ownerEmail: "owner@aarey-hospital.example",
+    // QM-155: Aarey Hospital's front desk (OPERATOR); setup assigns it to the run's desk location.
+    deskEmail: "desk@aarey-hospital.example",
   };
 }
 

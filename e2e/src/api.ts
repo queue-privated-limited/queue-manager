@@ -72,7 +72,7 @@ export class Api {
 
 export type SessionUser = { id: string; name: string; email: string; role: string; organizationId?: string | null };
 
-export type Location = { id: string; name: string; isQueueOpen?: boolean };
+export type Location = { id: string; name: string; isQueueOpen?: boolean; createdAt?: string };
 
 export const idempotencyKey = () => `e2e-${randomUUID()}`;
 
