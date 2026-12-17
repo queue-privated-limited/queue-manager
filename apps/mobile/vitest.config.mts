@@ -22,5 +22,17 @@ export default defineConfig({
     // stand-in with Node's own loader, which is why it is a .mts with no JSX: Node strips its types
     // (Node 22.18 and later; CI runs .nvmrc's Node 24).
     deps: { optimizer: { ssr: { enabled: true, include: ["@testing-library/react-native"] } } },
+    coverage: {
+      provider: "v8",
+      include: ["app/**/*.{ts,tsx}", "src/**/*.{ts,tsx}", "scripts/**/*.mts"],
+      // src/test/ holds the tests' stand-ins for react-native and react-native-svg, not app code.
+      exclude: ["**/*.test.{ts,tsx,mts}", "src/test/**"],
+      reporter: ["text-summary", "json-summary"],
+      // Keeps CI's coverage table when a test fails.
+      reportOnFailure: true,
+      // QM-183: floors from the measured coverage, rounded down to a whole percent with at least
+      // half a point to spare. They only go up (docs/00-overview/SDLC-OPC-Playbook.md, Definition of Done).
+      thresholds: { lines: 61, branches: 61 },
+    },
   },
 });
