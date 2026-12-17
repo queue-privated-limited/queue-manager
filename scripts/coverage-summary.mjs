@@ -5,7 +5,7 @@
 //
 // A workspace counts when its package.json has a `test:coverage` script; its numbers come from the
 // `coverage/coverage-summary.json` that vitest's json-summary reporter writes. The floors live in
-// each workspace's vitest.config.ts, which fails the test run itself; this only reports. It exits 1,
+// each workspace's vitest config, which fails the test run itself; this only reports. It exits 1,
 // after printing the table, when a counted workspace has no report, so a workspace that stops
 // measuring can't drop out of the table unnoticed.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -60,7 +60,7 @@ console.log(
     "| :--- | ---: | ---: |",
     ...rows,
     "",
-    "Each workspace's floor is in its `vitest.config.ts` (`coverage.thresholds`); a run below it fails the Test step.",
+    "Each workspace's floor is in its vitest config (`coverage.thresholds`); a run below it fails the Test step.",
   ].join("\n"),
 );
 for (const name of missing) console.error(`coverage-summary: no coverage report for ${name}`);

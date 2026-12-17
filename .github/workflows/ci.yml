@@ -72,7 +72,7 @@ jobs:
         env:
           DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
 
-      # QM-183: `npm test` with coverage; a workspace below the floor in its vitest.config.ts fails here.
+      # QM-183: `npm test` with coverage; a workspace below the floor in its vitest config fails here.
       - name: Test
         id: test
         run: npm run test:coverage

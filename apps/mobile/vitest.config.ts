@@ -5,7 +5,8 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["app/**/*.{ts,tsx}", "src/**/*.{ts,tsx}", "scripts/**/*.mts"],
-      exclude: ["**/*.test.{ts,tsx,mts}"],
+      // src/test/ holds the tests' stand-ins for react-native and react-native-svg (QM-184).
+      exclude: ["**/*.test.{ts,tsx,mts}", "src/test/**"],
       reporter: ["text-summary", "json-summary"],
       // Keeps CI's coverage table when a test fails.
       reportOnFailure: true,

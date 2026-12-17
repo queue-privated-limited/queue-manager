@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -68,7 +68,7 @@ describe("scripts/coverage-summary.mjs (QM-183)", () => {
         "| `@qm/web` | 95.82% (2018/2106) | 90.91% (1572/1729) |",
         "| `@qm/e2e` | 61.96% (189/305) | 60.08% (149/248) |",
         "",
-        "Each workspace's floor is in its `vitest.config.ts` (`coverage.thresholds`); a run below it fails the Test step.",
+        "Each workspace's floor is in its vitest config (`coverage.thresholds`); a run below it fails the Test step.",
         "",
       ].join("\n"),
     );
@@ -103,8 +103,11 @@ describe("coverage wiring (QM-183)", () => {
     expect(config).toMatch(/^ {6}vitest:\n {8}patterns: \["vitest", "@vitest\/\*"\]$/m);
   });
 
-  it.each(WORKSPACES)("%s commits a line and branch floor", async (workspace) => {
-    const config = (await import(pathToFileURL(join(ROOT, workspace, "vitest.config.ts")).href)).default;
+  it.each(WORKSPACES)("%s commits a line and branch floor in its one vitest config", async (workspace) => {
+    // Exactly one config, .ts or .mts: with two, vitest silently reads only one of them.
+    const configs = ["vitest.config.ts", "vitest.config.mts"].filter((name) => existsSync(join(ROOT, workspace, name)));
+    expect(configs).toHaveLength(1);
+    const config = (await import(pathToFileURL(join(ROOT, workspace, configs[0]!)).href)).default;
     const coverage = config.test.coverage;
     expect(coverage.provider).toBe("v8");
     expect(coverage.reporter).toContain("json-summary");
