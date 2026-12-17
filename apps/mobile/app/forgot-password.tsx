@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { ForgotPasswordRequestSchema } from "@qm/shared";
 import { publicApi } from "../src/api/useApi";
@@ -6,39 +6,34 @@ import { forgotPasswordOutcome } from "../src/auth/resetPassword";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Button, Screen, TextField } from "../src/ui/components";
 import { layout } from "../src/ui/layout";
+import { checkWith, NO_CONNECTION_MESSAGE, useFormSubmission } from "../src/ui/useFormSubmission";
 import { colors, fonts, space, type } from "../src/ui/theme";
 
 export default function ForgotPasswordScreen() {
   const [email, setEmail] = useState("");
-  const [emailError, setEmailError] = useState<string | null>(null);
+  const form = useFormSubmission(["email"] as const);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
-  const [submitting, setSubmitting] = useState(false);
   useDocumentTitle("Reset password");
 
-  // Enter (onSubmitEditing) bypasses the disabled button, so guard against double submits.
-  const inFlight = useRef(false);
-
-  async function handleSubmit() {
-    if (inFlight.current) return;
-    setStatus(null);
-    setEmailError(null);
-    const parsed = ForgotPasswordRequestSchema.safeParse({ email });
-    if (!parsed.success) {
-      setEmailError("Enter the email you signed up with.");
-      return;
-    }
-
-    inFlight.current = true;
-    setSubmitting(true);
-    try {
-      const res = await publicApi.auth.forgotPassword(parsed.data);
-      setStatus(forgotPasswordOutcome(res.status));
-    } catch {
-      setStatus({ ok: false, text: "No connection. Check your internet and try again." });
-    } finally {
-      inFlight.current = false;
-      setSubmitting(false);
-    }
+  function handleSubmit() {
+    return form.submit({
+      check: () => {
+        // A new attempt clears the last answer.
+        setStatus(null);
+        return checkWith(ForgotPasswordRequestSchema, { email }, () => ({ email: "Enter the email you signed up with." }));
+      },
+      send: (body) => publicApi.auth.forgotPassword(body),
+      // The answer is the same whether or not the email has an account; only its status is read.
+      succeeded: (res) => {
+        setStatus(forgotPasswordOutcome(res.status));
+      },
+      refused: (res) => {
+        setStatus(forgotPasswordOutcome(res.status));
+      },
+      offline: () => {
+        setStatus({ ok: false, text: NO_CONNECTION_MESSAGE });
+      },
+    });
   }
 
   return (
@@ -62,16 +57,16 @@ export default function ForgotPasswordScreen() {
           value={email}
           onChangeText={(v) => {
             setEmail(v);
-            setEmailError(null);
+            form.clearError("email");
           }}
-          error={emailError}
+          error={form.errors.email}
           autoCapitalize="none"
           autoComplete="email"
           keyboardType="email-address"
           returnKeyType="send"
           onSubmitEditing={handleSubmit}
         />
-        <Button label="Send reset link" loadingLabel="Sending..." loading={submitting} onPress={handleSubmit} />
+        <Button label="Send reset link" loadingLabel="Sending..." loading={form.submitting} onPress={handleSubmit} />
       </View>
     </Screen>
   );
