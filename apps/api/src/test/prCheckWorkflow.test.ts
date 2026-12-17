@@ -78,6 +78,18 @@ describe("PR title workflow (QM-164)", () => {
     expect(check("octocat", "fix(QM-164): exempt Dependabot PR titles by author")).toBe(0);
     expect(check("octocat", "fix: no key")).toBe(1);
   });
+
+  /**
+   * QM-197: Dependabot titles dev-dependency updates `chore(deps-dev): ...` (PRs 213 and 219), and
+   * the exemption matched only `chore(deps):`, so those PRs failed a required check.
+   */
+  it("accepts a Dependabot PR's chore(deps-dev) title, from Dependabot only", () => {
+    expect(check("dependabot[bot]", "chore(deps-dev): bump x from 1.0.0 to 1.0.1")).toBe(0);
+    expect(check("octocat", "chore(deps-dev): bump x from 1.0.0 to 1.0.1")).toBe(1);
+    expect(check("dependabot[bot]", "chore(deps): bump x from 1.0.0 to 1.0.1")).toBe(0);
+    expect(check("dependabot[bot]", "chore(deps-devx): bump x from 1.0.0 to 1.0.1")).toBe(1);
+    expect(check("dependabot[bot]", "chore(deps-): bump x from 1.0.0 to 1.0.1")).toBe(1);
+  });
 });
 
 /**
