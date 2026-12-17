@@ -12,7 +12,7 @@ workspace's offline unit tests (`src/**/*.test.ts`); nothing here reaches dev un
 | `visitor.spec.ts` | A visitor searches for a clinic, joins, sees their ticket (token, people ahead) and leaves | demo visitor |
 | `staff.spec.ts` | The desk issues three walk-ins, then Call next and Complete, Start and Complete, and No-show; the API agrees. Run twice: as the owner and as the front desk (`QM-155`) | demo owner and demo front desk (OPERATOR) of Aarey Hospital |
 | `owner.spec.ts` | The owner adds a location in the Clinic tab, edits it, and turns Accepting patients off and on (it leaves and rejoins the public list) | demo owner |
-| `rbac.spec.ts` | A visitor sees only the Queue and Profile tabs; every staff API refuses a visitor's token (403) and no token (401). The front desk sees only the Queue and Profile tabs (no Clinic or Insights) and works its queue, and every owner-only API (insights, a location's operators, inviting and removing one, adding, editing and deleting a location) refuses its token (403) while the owner can read them (`QM-155`) | demo visitor, demo front desk, demo owner |
+| `rbac.spec.ts` | A visitor sees only the Queue and Profile tabs; every staff API refuses a visitor's token (403) and no token (401). The front desk sees only the Queue and Profile tabs (no Clinic or Insights) and works its queue, and every owner-only API (insights, a location's operators, inviting and removing one, adding, editing and deleting a location) refuses its token (403), while the owner can read insights and the location's operators (`QM-155`) | demo visitor, demo front desk, demo owner |
 | `clinic-signup.spec.ts` | A clinic signed up in the web form (Resend test address) is confirmed, adds a location, stays hidden (not listed; joining answers 404) until approved, then is listed; then it is suspended again | a new owner per run. **CI only** |
 
 Each run works on its own data, named `E2E <run id> ...`: two locations the global setup adds to
@@ -57,7 +57,11 @@ demo owner's `E2E ` locations created at least 45 minutes ago (longer than the `
 30-minute timeout), and leaves younger ones, and the demo visitor's tickets there, to the run that
 made them. A location with no readable creation time is kept too. A run's teardown deletes only its
 own. The two runs still share the demo accounts, so a failure from both at once is worth a re-run
-before it is treated as a product defect.
+before it is treated as a product defect. The 45 minutes rest on the CI job's 30-minute timeout and
+on your clock being close to the server's: a local run paused for longer (`--debug`, `--ui`), or
+run on a clock more than about 15 minutes fast, can still delete or lose another run's data. While
+a run goes on (or after a failed one, until a later setup cleans up), testers signed in as the demo
+front desk see its `E2E <run id> desk` location in their Queue tab.
 
 ## Passwords and artifacts (`QM-143`)
 

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { Api, idempotencyKey } from "../src/api";
-import { config } from "../src/env";
+import { E2E_PREFIX, config } from "../src/env";
 import { RUN_LOCATIONS, runLocationName } from "../src/globalSetup";
 import { signIn } from "../src/ui";
 
@@ -71,14 +71,16 @@ test("an operator's token is refused by every owner-only API, which the owner ca
       expect(`${path}: ${(await owner.api.call("GET", path)).status}`).toBe(`${path}: 200`);
     }
 
-    // Each would change something only if the role check failed: the operator removing itself
-    // signs it out, and inviting itself answers ALREADY_OPERATOR, never an email.
+    // Chosen so that even a broken role check changes as little as it can: inviting the desk again
+    // answers ALREADY_OPERATOR (no email); removing the owner finds no assignment, so nobody is
+    // signed out; a location added would be closed (never listed) and named for this run, so the
+    // teardown deletes it.
     const calls: [string, string, unknown?][] = [
       ["GET", "/insights"],
       ["GET", `/locations/${locationId}/operators`],
       ["POST", "/auth/invite-operator", { locationId, name: "E2E rbac", email: cfg.deskEmail }],
-      ["DELETE", `/locations/${locationId}/operators/${desk.user.id}`],
-      ["POST", "/locations", { name: "E2E rbac location" }],
+      ["DELETE", `/locations/${locationId}/operators/${owner.user.id}`],
+      ["POST", "/locations", { name: `${E2E_PREFIX}${cfg.runId} rbac`, isQueueOpen: false }],
       ["PATCH", `/locations/${locationId}`, { notifyThreshold: 3 }],
       ["DELETE", `/locations/${locationId}`],
     ];
