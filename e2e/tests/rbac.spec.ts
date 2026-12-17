@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { Api, idempotencyKey } from "../src/api";
 import { config } from "../src/env";
-import { RUN_LOCATIONS } from "../src/globalSetup";
+import { RUN_LOCATIONS, runLocationName } from "../src/globalSetup";
 import { signIn } from "../src/ui";
 
 // QM-142: a visitor can't reach staff screens or staff APIs.
@@ -41,5 +41,55 @@ test("a visitor's token is refused by every staff API, and no token is refused t
     expect(answers).toEqual(calls.map(([method, path]) => `${method} ${path.split("?")[0]}: 403 FORBIDDEN, 401 UNAUTHORIZED`));
   } finally {
     await visitor.api.signOut(visitor.refreshToken);
+  }
+});
+
+// QM-155: the front desk (an OPERATOR the global setup assigned to this run's desk location) works
+// that queue, but can't reach the owner's screens (Clinic: locations and operators; Insights) or
+// their APIs.
+test("an operator sees the queue but no owner screens in the web app", async ({ page }) => {
+  const cfg = config();
+  await signIn(page, cfg.deskEmail, cfg.demoPassword);
+  await expect(page.getByRole("tablist").getByRole("tab")).toHaveText(["Queue", "Profile"]);
+  await expect(page.getByRole("tab", { name: "Clinic", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Insights", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add another location", exact: true })).toHaveCount(0);
+  await page.getByRole("radiogroup", { name: "Location" }).getByRole("radio", { name: runLocationName(cfg.runId, "desk"), exact: true }).click();
+  await expect(page.getByRole("button", { name: "Call next", exact: true })).toBeVisible();
+});
+
+test("an operator's token is refused by every owner-only API, which the owner can use", async () => {
+  const cfg = config();
+  const locationId = process.env[RUN_LOCATIONS.desk]!;
+  const desk = await Api.signIn(cfg.apiUrl, cfg.deskEmail, cfg.demoPassword);
+  const owner = await Api.signIn(cfg.apiUrl, cfg.ownerEmail, cfg.demoPassword);
+  try {
+    // The operator does work this location's queue: the refusals below are about the role.
+    expect((await desk.api.call("GET", `/queue/live?locationId=${encodeURIComponent(locationId)}`)).status).toBe(200);
+    // Reads the owner can make, so a refusal can't come from a wrong path.
+    for (const path of [`/locations/${locationId}/operators`, "/insights"]) {
+      expect(`${path}: ${(await owner.api.call("GET", path)).status}`).toBe(`${path}: 200`);
+    }
+
+    // Each would change something only if the role check failed: the operator removing itself
+    // signs it out, and inviting itself answers ALREADY_OPERATOR, never an email.
+    const calls: [string, string, unknown?][] = [
+      ["GET", "/insights"],
+      ["GET", `/locations/${locationId}/operators`],
+      ["POST", "/auth/invite-operator", { locationId, name: "E2E rbac", email: cfg.deskEmail }],
+      ["DELETE", `/locations/${locationId}/operators/${desk.user.id}`],
+      ["POST", "/locations", { name: "E2E rbac location" }],
+      ["PATCH", `/locations/${locationId}`, { notifyThreshold: 3 }],
+      ["DELETE", `/locations/${locationId}`],
+    ];
+    const answers = [];
+    for (const [method, path, body] of calls) {
+      const asOperator = await desk.api.call(method, path, body);
+      answers.push(`${method} ${path.split("?")[0]}: ${asOperator.status} ${asOperator.code}`);
+    }
+    expect(answers).toEqual(calls.map(([method, path]) => `${method} ${path.split("?")[0]}: 403 FORBIDDEN`));
+  } finally {
+    await desk.api.signOut(desk.refreshToken);
+    await owner.api.signOut(owner.refreshToken);
   }
 });

@@ -10,18 +10,22 @@ workspace's offline unit tests (`src/**/*.test.ts`); nothing here reaches dev un
 | Spec | Journey | Accounts |
 | --- | --- | --- |
 | `visitor.spec.ts` | A visitor searches for a clinic, joins, sees their ticket (token, people ahead) and leaves | demo visitor |
-| `staff.spec.ts` | The desk issues three walk-ins, then Call next and Complete, Start and Complete, and No-show; the API agrees | demo owner of Aarey Hospital |
+| `staff.spec.ts` | The desk issues three walk-ins, then Call next and Complete, Start and Complete, and No-show; the API agrees. Run twice: as the owner and as the front desk (`QM-155`) | demo owner and demo front desk (OPERATOR) of Aarey Hospital |
 | `owner.spec.ts` | The owner adds a location in the Clinic tab, edits it, and turns Accepting patients off and on (it leaves and rejoins the public list) | demo owner |
-| `rbac.spec.ts` | A visitor sees only the Queue and Profile tabs; every staff API refuses a visitor's token (403) and no token (401) | demo visitor |
+| `rbac.spec.ts` | A visitor sees only the Queue and Profile tabs; every staff API refuses a visitor's token (403) and no token (401). The front desk sees only the Queue and Profile tabs (no Clinic or Insights) and works its queue, and every owner-only API (insights, a location's operators, inviting and removing one, adding, editing and deleting a location) refuses its token (403) while the owner can read them (`QM-155`) | demo visitor, demo front desk, demo owner |
 | `clinic-signup.spec.ts` | A clinic signed up in the web form (Resend test address) is confirmed, adds a location, stays hidden (not listed; joining answers 404) until approved, then is listed; then it is suspended again | a new owner per run. **CI only** |
 
 Each run works on its own data, named `E2E <run id> ...`: two locations the global setup adds to
 the demo clinic Aarey Hospital (a fresh queue each, so no spec depends on the seed's walk-ins or
-what a tester left), the location `owner.spec.ts` adds, and in CI the new clinic. The global
-teardown deletes the `E2E` locations, and the next run's setup deletes any a failed run left. The
-CI clinic is suspended at the end of its spec; its owner account stays (owners can't delete their
-own account), hidden and at a `@resend.dev` address. The demo visitor and owner are only signed in
-to; the dev seed resets their passwords and roles on every deploy.
+what a tester left), the location `owner.spec.ts` adds, and in CI the new clinic. The setup also
+assigns Aarey Hospital's demo front desk (`desk@aarey-hospital.example`, an OPERATOR of the same
+clinic) to the run's desk location through the owner's invite API; the account already has a
+password, so that only assigns it (`ASSIGNED`: no email, its sessions kept), and setup fails on any
+other answer. The global teardown deletes this run's `E2E` locations (the desk's assignment goes
+with its location), and a later run's setup deletes any a failed run left once they are 45 minutes
+old. The CI clinic is suspended at the end of its spec; its owner account stays (owners can't
+delete their own account), hidden and at a `@resend.dev` address. The demo visitor, owner and front
+desk are only signed in to; the dev seed resets their passwords and roles on every deploy.
 
 Each CI run also sends dev's founder-review email about three times (a new clinic, and locations
 added to an approved clinic), within its rate budgets (Production-Deployment.md section 3d).
@@ -48,9 +52,12 @@ clinic sign-up spec is skipped locally: it needs the dev database, which only th
 and people and agents never use it. The script uses POSIX shell syntax: run it on macOS or Linux
 (or WSL), not from Windows `cmd`.
 
-Don't run it locally while an **E2E (dev)** workflow run is going on: each run's setup deletes
-every `E2E ` location the demo owner has, the other run's included (a run's teardown deletes only
-its own).
+A local run and a CI run can go on at the same time (`QM-155`): each run's setup deletes only the
+demo owner's `E2E ` locations created at least 45 minutes ago (longer than the `e2e` job's
+30-minute timeout), and leaves younger ones, and the demo visitor's tickets there, to the run that
+made them. A location with no readable creation time is kept too. A run's teardown deletes only its
+own. The two runs still share the demo accounts, so a failure from both at once is worth a re-run
+before it is treated as a product defect.
 
 ## Passwords and artifacts (`QM-143`)
 
