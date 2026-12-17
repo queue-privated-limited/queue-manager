@@ -20,7 +20,7 @@ export default defineConfig({
         branches: 90,
         // Auth and sessions (incl. RBAC), queue and tokens, operators. Auth measures below the API's
         // total, so its floor holds auth itself from dropping; tests lifting it raise it.
-        "src/lib/auth/**": { lines: 94, branches: 84 },
+        "src/lib/auth/**": { lines: 94, branches: 85 },
         "src/lib/queue/**": { lines: 98, branches: 95 },
         "src/lib/operators/**": { lines: 98, branches: 93 },
       },
