@@ -2,7 +2,7 @@ import * as Sentry from "@sentry/nextjs";
 import type { NotificationChannel, PrismaClient } from "../../../generated/prisma/client";
 import { isOrganizationVisibleToVisitors, VISITOR_VISIBLE_LOCATION } from "@/lib/locations/visibility";
 import { publishQueueUpdate } from "@/lib/queue/events";
-import { ACTIVE_QUEUE_STATUSES } from "@/lib/queue/token";
+import { ACTIVE_QUEUE_STATUSES } from "@qm/shared";
 import { thrownErrorCode, thrownErrorFacts, toNotificationErrorCode, type ThrownErrorFacts } from "./errorCodes";
 import {
   defaultNotificationProviders,

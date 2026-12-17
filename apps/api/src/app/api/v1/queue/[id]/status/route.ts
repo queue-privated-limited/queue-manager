@@ -1,12 +1,11 @@
 import { NextResponse } from "next/server";
-import { QueueStatusUpdateRequestSchema } from "@qm/shared";
+import { ACTIVE_QUEUE_STATUSES, isDeskCall, isDeskReversal, QueueStatusUpdateRequestSchema } from "@qm/shared";
 import { requireRole } from "@/lib/auth/rbac";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { getLocationQueueDate } from "@/lib/queue/date";
-import { checkDeskTransition, isDeskCall, isDeskReversal } from "@/lib/queue/transitions";
-import { ACTIVE_QUEUE_STATUSES } from "@/lib/queue/token";
+import { checkDeskTransition } from "@/lib/queue/transitions";
 import { publishQueueUpdate } from "@/lib/queue/events";
 import { notifyCalledAfterResponse, notifyTurnApproachingAfterResponse } from "@/lib/notifications/after-response";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";

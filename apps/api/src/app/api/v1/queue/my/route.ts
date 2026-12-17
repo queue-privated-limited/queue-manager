@@ -3,7 +3,7 @@ import { requireRole } from "@/lib/auth/rbac";
 import { getPrisma } from "@/lib/prisma";
 import { getLocationQueueDate } from "@/lib/queue/date";
 import { expireStaleEntries } from "@/lib/queue/expire";
-import { ACTIVE_QUEUE_STATUSES } from "@/lib/queue/token";
+import { ACTIVE_QUEUE_STATUSES } from "@qm/shared";
 
 export async function GET(request: Request) {
   const auth = await requireRole(request, ["USER"]);

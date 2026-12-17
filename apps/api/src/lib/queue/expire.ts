@@ -1,7 +1,7 @@
 import type { Prisma, PrismaClient } from "../../../generated/prisma/client";
 import { getLocationQueueDate } from "./date";
 import { publishQueueUpdate } from "./events";
-import { ACTIVE_QUEUE_STATUSES } from "./token";
+import { ACTIVE_QUEUE_STATUSES } from "@qm/shared";
 
 type Tx = Pick<Prisma.TransactionClient, "queueEntry" | "auditLog">;
 /** The root client (runs its own transaction) or a caller's transaction client. */
