@@ -400,6 +400,10 @@ describe("operator management", () => {
     });
 
     it("stops one owner's invites past 30 an hour, whatever the addresses", async () => {
+      // QM-195: 30 new accounts, and no password hash for any of them. Each hashed a throwaway
+      // password (scrypt, about 50 ms, far more under load), so this test was 30 hashes long and
+      // passed vitest's 5 s limit on a loaded machine.
+      const hashes = vi.spyOn(passwordModule, "hashPassword");
       // From a different IP each time, so the per-IP limit is not what stops it.
       const from = async (i: number) => ({ ...(await owner()), "CF-Connecting-IP": `203.0.113.${i}` });
       for (let i = 0; i < 30; i += 1) {
@@ -409,6 +413,7 @@ describe("operator management", () => {
       expect(res.status).toBe(429);
       expect(state.users).toHaveLength(30);
       expect(state.audit.at(-1)).toMatchObject({ actorId: "sp_1", action: "OPERATOR_INVITE_REFUSED", metadata: { reason: "RATE_LIMITED_OWNER" } });
+      expect(hashes).not.toHaveBeenCalled();
     });
 
     it("stops a fifth-plus invite to one address within the hour", async () => {
@@ -1060,6 +1065,27 @@ describe("operator management", () => {
       expect(next.done).toBe(false);
       expect(new TextDecoder().decode(next.value)).toContain("event: queue.updated");
       await ownerStream.cancel();
+    });
+  });
+
+  // QM-195: vitest doesn't stop a test that times out. Its remaining requests ran on into the next
+  // tests' fresh database, email spy and rate limits, so one timeout failed eight later tests.
+  describe("a test that runs on past its end", () => {
+    let releaseLeftover!: () => void;
+    let leftover: Promise<Response>;
+
+    it("leaves an invite behind", () => {
+      const nextTestStarted = new Promise<void>((resolve) => (releaseLeftover = resolve));
+      leftover = nextTestStarted.then(() => invite("late@clinic.example"));
+      leftover.catch(() => undefined);
+    });
+
+    it("can't reach the next test's database or email", async () => {
+      releaseLeftover();
+      await expect(leftover).rejects.toThrow(/ended/);
+      expect(state.users).toHaveLength(0);
+      expect(state.audit).toHaveLength(0);
+      expect(send).not.toHaveBeenCalled();
     });
   });
 });
