@@ -77,7 +77,11 @@ export const devLocationId = (clinic: DevClinic) => `dev-loc-${clinic.slug}`;
 export const devOwnerEmail = (clinic: DevClinic) => `owner@${clinic.slug}.example`;
 export const devDeskEmail = (clinic: DevClinic) => `desk@${clinic.slug}.example`;
 
-export type DevVisitor = { name: string; email: string; phone?: string };
+/**
+ * A visitor account the dev seed keeps. Joining a queue needs a phone on the account (QM-205), so
+ * every one has a phone, in the demo range the walk-ins use.
+ */
+export type DevVisitor = { name: string; email: string; phone: string };
 
 /** One demo visitor, so joining a queue can be tested without registering. Not a real person. */
 export const DEV_VISITOR: DevVisitor = { name: "Demo Visitor", email: "visitor@queue-manager-dev.example", phone: "+919800000100" };
@@ -87,7 +91,11 @@ export const DEV_VISITOR: DevVisitor = { name: "Demo Visitor", email: "visitor@q
  * but its own, and testers hold tickets on the shared demo visitor, so the suite signs in as this
  * account and people and other agents don't. Same demo password: no new secret.
  */
-export const DEV_E2E_VISITOR: DevVisitor = { name: "E2E Visitor (automated suite)", email: "e2e-visitor@queue-manager-dev.example" };
+export const DEV_E2E_VISITOR: DevVisitor = {
+  name: "E2E Visitor (automated suite)",
+  email: "e2e-visitor@queue-manager-dev.example",
+  phone: "+919800000104",
+};
 
 /** Every visitor account the dev seed keeps. */
 export const DEV_VISITORS: readonly DevVisitor[] = [DEV_VISITOR, DEV_E2E_VISITOR];
