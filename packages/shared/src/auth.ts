@@ -182,6 +182,10 @@ export const OperatorDtoSchema = z.object({
 });
 export type OperatorDto = z.infer<typeof OperatorDtoSchema>;
 
+/** `GET /locations/{id}/operators` (QM-189). */
+export const OperatorListResponseSchema = z.object({ operators: z.array(OperatorDtoSchema) });
+export type OperatorListResponse = z.infer<typeof OperatorListResponseSchema>;
+
 /**
  * What an invite did: emailed a set-password link, could not send it (the operator is added;
  * invite again to resend), or assigned someone who already has a password.
@@ -238,6 +242,10 @@ export const ProfileDtoSchema = z.object({
   reviewNote: z.string().max(REVIEW_NOTE_MAX_LENGTH).nullable().optional(),
 });
 export type ProfileDto = z.infer<typeof ProfileDtoSchema>;
+
+/** `GET` and `PATCH /auth/me` (QM-189). */
+export const ProfileResponseSchema = z.object({ user: ProfileDtoSchema });
+export type ProfileResponse = z.infer<typeof ProfileResponseSchema>;
 
 export const UpdateProfileRequestSchema = z.object({
   phone: PhoneSchema,

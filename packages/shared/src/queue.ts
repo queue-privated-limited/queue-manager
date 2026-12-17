@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GenderSchema, PhoneSchema } from "./common";
+import { ServiceLocationSchema } from "./locations";
 import { DESK_TARGET_STATUSES, PLACEMENTS } from "./queueRules";
 
 export const QueueStatusSchema = z.enum([
@@ -40,6 +41,46 @@ export const QueueEntryDtoSchema = z.object({
   updatedAt: z.string().datetime().optional(),
 });
 export type QueueEntryDto = z.infer<typeof QueueEntryDtoSchema>;
+
+/**
+ * Response envelopes of the queue routes (QM-189). Join, walk-in, cancel, status and call-next
+ * answer with one entry; which optional fields it carries depends on the route (see the API's
+ * `toQueueEntryDto`).
+ */
+export const QueueEntryResponseSchema = z.object({ entry: QueueEntryDtoSchema });
+export type QueueEntryResponse = z.infer<typeof QueueEntryResponseSchema>;
+
+/** `GET /queue/my`: the visitor's latest 20 tickets, newest first. */
+export const MyQueueResponseSchema = z.object({ entries: z.array(QueueEntryDtoSchema) });
+export type MyQueueResponse = z.infer<typeof MyQueueResponseSchema>;
+
+/** A no-show from today the desk can bring back (QM-64), as `GET /queue/live` lists it. */
+export const MissedEntrySchema = z.object({
+  id: z.string(),
+  tokenNumber: z.number().int().positive(),
+  patientName: z.string(),
+  entryType: EntryTypeSchema,
+  /** When the ticket was marked missed. */
+  missedAt: z.string().datetime(),
+});
+export type MissedEntry = z.infer<typeof MissedEntrySchema>;
+
+/** `GET /queue/live`: the desk's view of one location's queue today. */
+export const LiveQueueResponseSchema = z.object({
+  location: ServiceLocationSchema,
+  queueDate: z.string(),
+  /** Active entries in token order; `positionAhead` is the index. */
+  entries: z.array(QueueEntryDtoSchema),
+  /** Today's latest 20 no-shows, most recent first (QM-64). */
+  missed: z.array(MissedEntrySchema),
+  /** The server's clock when the queue was read; tells new arrivals from brought-back ones (QM-73). */
+  serverTime: z.string().datetime(),
+});
+export type LiveQueueResponse = z.infer<typeof LiveQueueResponseSchema>;
+
+/** `GET /queue/locations`: the locations the caller runs a desk at. */
+export const StaffLocationsResponseSchema = z.object({ locations: z.array(ServiceLocationSchema) });
+export type StaffLocationsResponse = z.infer<typeof StaffLocationsResponseSchema>;
 
 export const QueueStatusUpdateRequestSchema = z
   .object({
@@ -141,3 +182,10 @@ export const QueueDayRequestSchema = z.object({
   locationId: z.string().trim().min(1),
 });
 export type QueueDayRequest = z.infer<typeof QueueDayRequestSchema>;
+
+/** Close day and Reopen answer with the location; Close day also says how many tickets it expired. */
+export const QueueDayResponseSchema = z.object({
+  location: ServiceLocationSchema,
+  expired: z.number().int().min(0).optional(),
+});
+export type QueueDayResponse = z.infer<typeof QueueDayResponseSchema>;
