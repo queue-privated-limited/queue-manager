@@ -178,6 +178,13 @@ export function createVisitorController(initialDeps: VisitorDeps) {
     setDeps(next: Partial<VisitorDeps>) {
       deps = { ...deps, ...next };
     },
+    /**
+     * The screen went (a tab switch, say): a load still in flight is no longer read out, as the
+     * announcement effect it replaces never ran after unmount. A remount restores it through setDeps.
+     */
+    dispose() {
+      deps = { ...deps, announce: () => undefined };
+    },
     load,
 
     /**

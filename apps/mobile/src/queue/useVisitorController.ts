@@ -23,6 +23,7 @@ export function useVisitorController({ announce, clinics }: Pick<VisitorDeps, "a
   useEffect(() => {
     void visitor.load();
   }, [visitor, api, signedIn]);
+  useEffect(() => () => visitor.dispose(), [visitor]);
 
   // QM-68: vibrate, title the tab and notify once per call.
   const { alertState, askForAlerts } = useCalledSignal(state.entries, !state.loading);

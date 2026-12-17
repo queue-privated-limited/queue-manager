@@ -539,9 +539,13 @@ export function createDeskController(initialDeps: DeskDeps) {
     setDeps(next: Partial<DeskDeps>) {
       deps = { ...deps, ...next };
     },
-    /** Stops the Undo offer's timer when the screen goes. */
+    /**
+     * The screen went: the Undo offer's timer stops, and an answer still in flight is no longer read
+     * out or chimed. A remount (React's strict mode) restores both through setDeps.
+     */
     dispose() {
       clearUndoTimer();
+      deps = { ...deps, announce: () => undefined, chime: null };
     },
     loadLocations,
     handleAccessLost,

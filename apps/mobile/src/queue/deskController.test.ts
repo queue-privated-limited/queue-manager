@@ -87,11 +87,16 @@ beforeEach(() => {
   announce = vi.fn<(message: string) => void>();
 });
 
+// Every desk a test made, disposed after it so no Undo timer outlives its test.
+let desks: ReturnType<typeof createDeskController>[] = [];
+
 afterEach(() => {
+  for (const desk of desks) desk.dispose();
+  desks = [];
   vi.useRealTimers();
 });
 
-async function openDesk(extra: Partial<DeskDeps> = {}) {
+function newDesk(extra: Partial<DeskDeps> = {}) {
   const desk = createDeskController({
     api: api as unknown as DeskDeps["api"],
     signedIn: true,
@@ -99,6 +104,12 @@ async function openDesk(extra: Partial<DeskDeps> = {}) {
     chime: null,
     ...extra,
   });
+  desks.push(desk);
+  return desk;
+}
+
+async function openDesk(extra: Partial<DeskDeps> = {}) {
+  const desk = newDesk(extra);
   await desk.loadLocations();
   await settle();
   return desk;
@@ -137,6 +148,7 @@ describe("desk controller: loading", () => {
     desk.subscribe(() => seen.push(String(desk.getState().queueError)));
     await desk.refreshFromSync({ cause: "resync" });
     // A failing poll never clears the error, so it doesn't blink or announce again.
+    expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((e) => e === "Down.")).toBe(true);
 
     api.queue.live.mockResolvedValue(live(MAIN, []));
@@ -256,6 +268,32 @@ describe("desk controller: access lost mid-action (QM-149)", () => {
     expect(desk.getState().accessLost).toBeNull();
   });
 
+  it("drops the access-lost line once the lost location is the operator's again", async () => {
+    api.queue.staffLocations.mockResolvedValueOnce(ok({ locations: [MAIN, HILL] })).mockResolvedValueOnce(ok({ locations: [HILL] }));
+    const desk = await openDesk();
+    expect(await desk.handleAccessLost()).toBe("stop");
+    expect(accessLostNote(desk.getState())).not.toBeNull();
+
+    api.queue.staffLocations.mockResolvedValue(ok({ locations: [MAIN, HILL] }));
+    await desk.loadLocations();
+    expect(desk.getState().accessLost).toBeNull();
+  });
+
+  it("reads nothing out once the screen has gone", async () => {
+    const asha = entry({ id: "e1", tokenNumber: 1 });
+    api.queue.live.mockResolvedValue(live(MAIN, [asha]));
+    const answer = later<ApiResult<unknown>>();
+    api.queue.setStatus.mockImplementationOnce(() => answer.promise);
+    const desk = await openDesk();
+    const starting = desk.setStatus(asha, "IN_PROGRESS");
+    desk.dispose();
+    answer.resolve(ok({ entry: asha }));
+    await starting;
+    // The Undo offer is still made (the state is the screen's to drop), but not read out.
+    expect(desk.getState().undo?.message).toBe("Token 1 started.");
+    expect(announce).not.toHaveBeenCalled();
+  });
+
   it("shows the refusal when the reload still lists the location", async () => {
     api.queue.setStatus.mockResolvedValue(refused(404, "ENTRY_NOT_FOUND", "Token not found."));
     api.queue.live.mockResolvedValue(live(MAIN, [entry({ id: "e1", tokenNumber: 1 })]));
@@ -306,7 +344,7 @@ describe("desk controller: Undo (QM-64, QM-95)", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     api.queue.live.mockResolvedValue(live(MAIN, [asha, ravi]));
     api.queue.setStatus.mockResolvedValue(ok({ entry: asha }));
-    const desk = createDeskController({ api: api as unknown as DeskDeps["api"], signedIn: true, announce, chime: null });
+    const desk = newDesk();
     await desk.loadLocations();
     await vi.advanceTimersByTimeAsync(0);
 
@@ -327,7 +365,7 @@ describe("desk controller: Undo (QM-64, QM-95)", () => {
     api.queue.live.mockResolvedValue(live(MAIN, [asha]));
     const undoAnswer = later<ApiResult<unknown>>();
     api.queue.setStatus.mockResolvedValueOnce(ok({ entry: asha })).mockImplementationOnce(() => undoAnswer.promise);
-    const desk = createDeskController({ api: api as unknown as DeskDeps["api"], signedIn: true, announce, chime: null });
+    const desk = newDesk();
     await desk.loadLocations();
     await vi.advanceTimersByTimeAsync(0);
 

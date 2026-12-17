@@ -118,6 +118,34 @@ describe("visitor controller: tickets", () => {
     expect(announce).toHaveBeenCalledWith("It's your turn. Token 7. Go to the counter now.");
   });
 
+  it("announces how a visit ended, and nothing for the same tickets read again", async () => {
+    const t = ticket({ tokenNumber: 5 });
+    api.queue.my
+      .mockResolvedValueOnce(mine([t]))
+      .mockResolvedValueOnce(mine([{ ...t }]))
+      .mockResolvedValue(mine([{ ...t, status: "NO_SHOW", positionAhead: 0 }]));
+    const visitor = await openQueue();
+    await visitor.load();
+    expect(announce).not.toHaveBeenCalled();
+
+    await visitor.load();
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect(announce.mock.calls[0]?.[0]).toMatch(/token 5/i);
+  });
+
+  it("reads nothing out once the screen has gone", async () => {
+    const t = ticket();
+    const called = later<ApiResult<MyQueueResponse>>();
+    api.queue.my.mockResolvedValueOnce(mine([t])).mockImplementationOnce(() => called.promise);
+    const visitor = await openQueue();
+    const loading = visitor.load();
+    visitor.dispose();
+    called.resolve(mine([{ ...t, status: "IN_PROGRESS" }]));
+    await loading;
+    expect(visitor.getState().entries[0]?.status).toBe("IN_PROGRESS");
+    expect(announce).not.toHaveBeenCalled();
+  });
+
   it("QM-98: a failed load says so once, and the next load that works clears it", async () => {
     api.queue.my.mockResolvedValueOnce(refused(500, "INTERNAL")).mockRejectedValueOnce(new TypeError("offline"));
     const visitor = await openQueue();
