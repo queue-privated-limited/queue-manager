@@ -241,7 +241,10 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   ) : null;
 
   const queue = (
-    <View style={[styles.column, wide && styles.columnWide]}>
+    // QM-204: one native view holding the queue section. A View that only lays out is flattened, so its
+    // content was mounted beside the walk-in panel; side by side, the tall panel overlaps it all, and
+    // Android's Tab order read the panel and the column as one row by left edge, the list before Refresh.
+    <View style={[styles.column, wide && styles.columnWide]} collapsable={false}>
       <View style={styles.queueHeader}>
         <Text
           style={styles.sectionTitle}

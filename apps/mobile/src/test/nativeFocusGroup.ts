@@ -11,7 +11,9 @@
  *
  * The stand-in renders every View as a host "View" with its props, so the rule can be read off them.
  * It is the subset of the rule these screens use, not all of it: it knows only the props below, and
- * it can't see siblings that overlap without one holding the other, which takes layout.
+ * it can't see siblings that overlap without one holding the other, which takes layout. Where the
+ * layout makes them overlap, as two columns side by side do (QM-204), nativeParent says whether they
+ * are siblings at all: only views mounted in the same native view are sorted together.
  */
 import { StyleSheet, type StyleProp, type ViewStyle } from "react-native";
 
@@ -59,4 +61,17 @@ export function boxesSortedWith(control: Node): string[] {
     if (paintsOnly(node.props, style)) boxes.push(JSON.stringify(style));
   }
   return boxes;
+}
+
+/**
+ * The native view `node` is mounted in: its nearest ancestor View that forms a stacking context, or
+ * null for the screen's root (QM-204). Android sorts the views mounted in one native view together,
+ * by their rectangles, and reaches what each holds in that order, so two columns side by side keep
+ * their own reading order only when each column's content is mounted in a native view of its own.
+ */
+export function nativeParent(node: Node): Node | null {
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (parent.type === "View" && formsStackingContext(parent.props, flatten(parent.props.style))) return parent;
+  }
+  return null;
 }
