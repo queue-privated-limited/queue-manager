@@ -1,5 +1,6 @@
 import { useRef, useState, type ComponentRef } from "react";
-import { Link, useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
+import { TextLink } from "../src/ui/TextLink";
 import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import { publicApi } from "../src/api/useApi";
 import {
@@ -80,9 +81,9 @@ export default function ResetPasswordScreen() {
             <Text style={styles.body} accessibilityLiveRegion="polite" aria-live="polite">
               {copy.done}
             </Text>
-            <Link href="/login" style={styles.link}>
+            <TextLink href="/login">
               {copy.signIn}
-            </Link>
+            </TextLink>
           </>
         ) : (
           <>
@@ -126,9 +127,9 @@ export default function ResetPasswordScreen() {
                   {errors.form}
                 </Text>
                 {linkUnusable ? (
-                  <Link href="/forgot-password" style={styles.link}>
+                  <TextLink href="/forgot-password">
                     {unusableLinkHelp(invite).action}
-                  </Link>
+                  </TextLink>
                 ) : null}
               </View>
             ) : null}
@@ -153,5 +154,4 @@ const styles = StyleSheet.create({
   formErrorBox: { gap: 0 },
   formError: { fontFamily: fonts.medium, fontSize: type.small, color: colors.rose },
   // 20px line + 2 × 12px padding = 44px touch target.
-  link: { fontFamily: fonts.medium, fontSize: type.small, lineHeight: 20, color: colors.ink, textDecorationLine: "underline", alignSelf: "flex-start", paddingVertical: space.m },
 });

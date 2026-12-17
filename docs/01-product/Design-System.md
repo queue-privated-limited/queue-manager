@@ -34,8 +34,15 @@ Every text/background pair the components use is listed in `textPairs` and check
 | `Screen` | Page scaffold: paper ground, a centred column (720px; `wide` gives 1120px for the staff desk and insights), scrolls when tall |
 | `Button` | `primary` (ink), `secondary` (outlined), `danger` (rose). Has `loading` + `loadingLabel` (spinner, `aria-busy`, full-contrast text) and `disabled` (dimmed) |
 | `TextField` | **Visible label** above the input (labels are never placeholders), plus optional `hint`, and an `error` announced as an alert. The hint or error is also the input's accessibility hint. The focus ring is a 2px ink border; `containerStyle` styles the wrapper |
+| `FocusPressable` | Every pressable control (`Button` uses it, as do tabs, links and the register role cards). On Android it draws the keyboard focus ring (below) while it has focus |
+| `Chip` | One option of a radio group (gender, location, period): outlined, ink when selected |
+| `SwitchRow` | A switch with its visible text; when the switch has keyboard focus, the whole row shows the focus ring |
+| `FocusGroup` | Content that reads as one screen-reader and keyboard stop, such as a queue row's token and name, the token ring or a stat. Shows the focus ring when focused |
+| `TextLink` (`src/ui/TextLink.tsx`) | A standalone underlined link ("Forgot your password?", "Privacy policy"): a `FocusPressable` under expo-router's `Link`, so it shows the focus ring. A link inside a sentence stays a nested `Link` |
 | `StatusPill` | Queue status as a sentence-case pill (`statusPill()`): Waiting, Turn is near (teal, the only live state), In progress (amber), Done, Left queue, No-show (rose) |
 | `Numeral` | A board-style numeral in the display face |
+
+**Keyboard focus ring (`QM-206`)**: Android draws no focus highlight for React Native views, so `FocusPressable` (and `Button`, `Chip` and `TextLink`, built on it), `SwitchRow` and `FocusGroup` draw a 2px ink outline, 2px outside the control, while they have keyboard focus (a hardware keyboard, the D-pad or switch access). A tap never shows it: React Native's views don't take focus in touch mode. On the web the browser's own `:focus-visible` ring shows instead, so these components draw none there. A new focusable control is built from one of them, never a bare `Pressable`, `accessible` View or standalone `<Link style>`.
 
 ## Rules
 

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
-import { ActivityIndicator, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, StyleSheet, Text, TextInput, View } from "react-native";
 import { LOCATION_SEARCH_MAX_LENGTH } from "@qm/shared";
 import { refusalMessage } from "../api/qmApi";
 import { publicApi } from "../api/useApi";
 import { useAuth } from "../auth/AuthContext";
-import { Button, Numeral, StatusPill, TextField, useRevealInScreen } from "../ui/components";
+import { Button, FocusGroup, Numeral, StatusPill, SwitchRow, TextField, useRevealInScreen } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { LiveSyncBanner } from "./LiveSyncBanner";
 import { ringProgress } from "./ringProgress";
@@ -184,15 +184,14 @@ export function QueueUserView() {
             <Text style={styles.place} accessibilityRole="header">
               {entry.locationName ?? "Your queue"}
             </Text>
-            <View
+            <FocusGroup
               style={styles.yourTurnBody}
-              accessible
               accessibilityLabel={`It's your turn. Token ${entry.tokenNumber}. Go to the counter now.`}
             >
               <Text style={styles.yourTurnTitle}>It's your turn</Text>
               <Numeral size={type.display.l}>{entry.tokenNumber}</Numeral>
               <Text style={styles.yourTurnLead}>Go to the counter now.</Text>
-            </View>
+            </FocusGroup>
           </View>
         ) : (
         // QM-201: collapsable={false} keeps the card one native view holding its content. A View that
@@ -215,9 +214,8 @@ export function QueueUserView() {
               screen readers, "3 people ahead of you", not the bare "3" then the words; the ring above
               leaves the count out, so it is read once (QM-141). Atomic, so on web a change is announced as
               "2 people ahead of you", not just the changed "2". */}
-          <View
+          <FocusGroup
             style={styles.aheadRow}
-            accessible
             accessibilityLabel={aheadCountLabel(entry.positionAhead)}
             accessibilityLiveRegion="polite"
             aria-live="polite"
@@ -225,7 +223,7 @@ export function QueueUserView() {
           >
             <Numeral size={type.display.s}>{entry.positionAhead}</Numeral>
             <Text style={styles.aheadLabel}>{aheadOfYouText(entry.positionAhead)}</Text>
-          </View>
+          </FocusGroup>
           <StatusPill status={entry.status} style={styles.centered} />
           <Text style={styles.muted}>{alertNote(entry.smsConsent)}</Text>
           <BrowserAlertsControl state={alertState} onAllow={askForAlerts} />
@@ -310,20 +308,20 @@ export function QueueUserView() {
         <>
           {joinable.length > 0 ? (
             <>
-              <View style={styles.switchRow}>
+              <SwitchRow
+                style={styles.switchRow}
+                value={alertsOn}
+                onValueChange={visitor.setAlertsOn}
+                accessibilityLabel={joinAlertsLabel(joinable.map((loc) => loc.name), hasMore)}
+                trackColor={{ true: colors.ink, false: colors.controlBorder }}
+              >
                 <View style={styles.switchText}>
                   <Text style={styles.rowTitle}>Text me when my turn is near</Text>
                   <Text style={styles.rowMuted}>
                     SMS and WhatsApp to the phone number on your profile, for the next queue you join
                   </Text>
                 </View>
-                <Switch
-                  value={alertsOn}
-                  onValueChange={visitor.setAlertsOn}
-                  accessibilityLabel={joinAlertsLabel(joinable.map((loc) => loc.name), hasMore)}
-                  trackColor={{ true: colors.ink, false: colors.controlBorder }}
-                />
-              </View>
+              </SwitchRow>
               <View style={styles.list}>
                 {joinable.map((loc, i) => (
                   <View key={loc.id} style={[styles.row, i > 0 && styles.rowDivider]}>
@@ -392,10 +390,9 @@ export function QueueUserView() {
           </Text>
           <View style={styles.list}>
             {history.map((v, i) => (
-              <View
+              <FocusGroup
                 key={v.id}
                 style={[styles.row, i > 0 && styles.rowDivider]}
-                accessible
                 accessibilityLabel={`${formatVisitDate(v.queueDate)}, ${v.locationName ?? "Queue"}, token ${v.tokenNumber}, ${statusPill(v.status).label}`}
               >
                 <View style={styles.rowText}>
@@ -405,7 +402,7 @@ export function QueueUserView() {
                   </Text>
                 </View>
                 <StatusPill status={v.status} />
-              </View>
+              </FocusGroup>
             ))}
           </View>
         </>
