@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from "../../../generated/prisma/client";
+import { unusablePasswordHash } from "./password";
 import { retirePasswordTokens } from "./passwordToken";
 
 /**
@@ -14,11 +15,11 @@ export function knownPassword(passwordHash: string) {
 }
 
 /**
- * Column values for an account created by an invite: the hash of a secret nobody keeps, so
- * nobody can sign in until the invitee sets a password of their own.
+ * Column values for an account created by an invite: a stored password no password matches
+ * (`unusablePasswordHash`), so nobody can sign in until the invitee sets a password of their own.
  */
-export function unknownPassword(passwordHash: string, now: Date) {
-  return { passwordHash, pendingInviteAt: now } satisfies Prisma.UserUpdateInput;
+export function unknownPassword(now: Date) {
+  return { passwordHash: unusablePasswordHash(), pendingInviteAt: now } satisfies Prisma.UserUpdateInput;
 }
 
 /**

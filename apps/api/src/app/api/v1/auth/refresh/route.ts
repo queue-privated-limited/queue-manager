@@ -1,23 +1,21 @@
 import { NextResponse } from "next/server";
-import { RefreshRequestSchema } from "@qm/shared";
+import { type RefreshRequest, RefreshRequestSchema } from "@qm/shared";
 import { hashToken } from "@/lib/auth/password";
 import { issueAuthSession } from "@/lib/auth/session";
-import { apiError, parseJsonBody } from "@/lib/http";
+import { apiError } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { defineRoute, type PublicRouteInput } from "@/lib/route/pipeline";
 
-export async function POST(request: Request) {
-  const ip = getClientIp(request);
-  const rl = checkRateLimit(`auth:refresh:${ip}`, 30, 60_000);
-  if (!rl.allowed) {
-    return apiError(429, "RATE_LIMITED", "Too many refresh attempts");
-  }
+export const POST = defineRoute({
+  roles: "public",
+  rateLimit: { by: "ip", prefix: "auth:refresh", limit: 30, windowMs: 60_000, message: "Too many refresh attempts" },
+  body: RefreshRequestSchema,
+  handler: refreshSession,
+});
 
-  const body = await parseJsonBody(request, RefreshRequestSchema);
-  if (!body.ok) return body.response;
-
+async function refreshSession({ body }: PublicRouteInput<RefreshRequest>) {
   const prisma = getPrisma();
-  const tokenHash = hashToken(body.data.refreshToken);
+  const tokenHash = hashToken(body.refreshToken);
 
   const stored = await prisma.refreshToken.findUnique({
     where: { tokenHash },

@@ -1,32 +1,17 @@
 import { NextResponse } from "next/server";
-import { QueueDayRequestSchema } from "@qm/shared";
-import { requireRole } from "@/lib/auth/rbac";
-import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
-import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { toLocationDto } from "@/lib/queue/dayClose";
+import { queueDayRoute } from "@/lib/route/declarations";
 import { closeDay } from "@/lib/queue/lifecycle";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { defineRoute, type RouteInput } from "@/lib/route/pipeline";
+import type { ServiceLocation } from "../../../../../../generated/prisma/client";
 
 /** Close day (QM-67): expire the tickets still waiting today and stop new ones until tomorrow. */
-export async function POST(request: Request) {
-  const auth = await requireRole(request, ["OPERATOR", "SERVICE_PROVIDER"]);
-  if (!auth.ok) return auth.response;
+export const POST = defineRoute({ ...queueDayRoute, handler: closeQueueDay });
 
-  const ip = getClientIp(request);
-  const limit = checkRateLimit(`queue-day:${auth.user.sub}:${ip}`, 30, 60_000);
-  if (!limit.allowed) {
-    return apiError(429, "RATE_LIMITED", "Too many close or reopen requests");
-  }
-
-  const body = await parseJsonBody(request, QueueDayRequestSchema);
-  if (!body.ok) return body.response;
-
+async function closeQueueDay({ user, resource }: RouteInput<unknown, ServiceLocation>) {
   const prisma = getPrisma();
-  const access = await verifyLocationStaffAccess(prisma, auth.user, body.data.locationId);
-  if (!access.ok) return access.response;
-
-  const { location, expired } = await closeDay(prisma, access.location, auth.user.sub);
+  const { location, expired } = await closeDay(prisma, resource, user.sub);
 
   return NextResponse.json({ location: toLocationDto(location), expired }, { status: 200 });
 }
