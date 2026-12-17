@@ -3,7 +3,7 @@ import type { ZodType } from "zod";
 import type { Role } from "@qm/shared";
 import type { AccessTokenPayload } from "@/lib/auth/jwt";
 import { requireAuth, requireRole } from "@/lib/auth/rbac";
-import { apiError, parseJsonBody } from "@/lib/http";
+import { apiError, type NotFoundCode, notFound, parseJsonBody } from "@/lib/http";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 /**
@@ -39,18 +39,6 @@ export interface RateLimitRule {
   windowMs: number;
   /** The 429's message. */
   message: string;
-}
-
-/** The answers a refused resource gets: each says only that nothing was found. */
-export const NOT_FOUND_MESSAGES = {
-  ENTRY_NOT_FOUND: "Queue entry not found",
-  LOCATION_NOT_FOUND: "Service location not found",
-} as const;
-
-export type NotFoundCode = keyof typeof NOT_FOUND_MESSAGES;
-
-export function notFound(code: NotFoundCode): NextResponse {
-  return apiError(404, code, NOT_FOUND_MESSAGES[code]);
 }
 
 export interface OrganizationRule {
@@ -109,11 +97,14 @@ export interface RouteSpec<
     notFound: NotFoundCode;
     /**
      * The resource, or `null` for a refusal (answered with `notFound`). A `Response` is an answer
-     * about the request itself, such as a missing query parameter, never a refusal.
+     * about the request itself, such as a missing query parameter, given before any lookup: never
+     * a refusal, and never an answer that depends on whether the resource exists, which would
+     * bypass the mask. A load may have side effects (invite-operator audits a refusal here), so the
+     * pipeline calls it exactly once.
      */
-    load: (input: AccessInput<B, K, UserFor<R>, OrganizationFor<O>>) => Promise<A | null | Response>;
+    load: (input: AccessInput<NoInfer<B>, NoInfer<K>, UserFor<R>, OrganizationFor<O>>) => Promise<A | null | Response>;
   };
-  handler: (input: RouteInput<B, A, K, UserFor<R>, OrganizationFor<O>>) => Promise<Response> | Response;
+  handler: (input: RouteInput<NoInfer<B>, A, NoInfer<K>, UserFor<R>, OrganizationFor<O>>) => Promise<Response> | Response;
 }
 
 /** The handler Next.js calls. */
@@ -193,7 +184,8 @@ export function defineRoute<
     let resource = undefined as A;
     if (spec.access) {
       const loaded = await spec.access.load(input);
-      if (loaded === null) return notFound(spec.access.notFound);
+      // `undefined` (a missing return) is a refusal too, so a slip fails closed.
+      if (loaded === null || loaded === undefined) return notFound(spec.access.notFound);
       if (loaded instanceof Response) return loaded;
       resource = loaded;
     }

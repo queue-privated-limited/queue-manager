@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { Role } from "@qm/shared";
 import { signAccessToken } from "@/lib/auth/jwt";
 import { checkRateLimit, resetRateLimiterForTests } from "@/lib/rate-limit";
-import { defineRoute, notFound, type RateLimitRule } from "./pipeline";
+import { notFound } from "@/lib/http";
+import { defineRoute, type RateLimitRule } from "./pipeline";
 
 const IP = "198.51.100.4";
 const ctx = (params: Record<string, string> = {}) => ({ params: Promise.resolve(params) });
@@ -202,6 +203,31 @@ describe("route pipeline (QM-190)", () => {
         expect(handler).not.toHaveBeenCalled();
       },
     );
+
+    it("won't type a handler's body or params that the route doesn't declare", () => {
+      defineRoute({
+        roles: "public",
+        // @ts-expect-error: no `body` schema, so the handler can't claim a parsed body.
+        handler: (_input: { body: { name: string } }) => ok(),
+      });
+      defineRoute({
+        roles: "public",
+        // @ts-expect-error: no `params: ["id"]`, so the handler can't claim one.
+        handler: (_input: { params: { id: string } }) => ok(),
+      });
+    });
+
+    it("fails closed when a load returns undefined", async () => {
+      const handler = spy();
+      const route = defineRoute({
+        roles: "public",
+        access: { notFound: "ENTRY_NOT_FOUND", load: async () => undefined as unknown as { id: string } },
+        handler,
+      });
+      const res = await route(request(), ctx());
+      expect(res.status).toBe(404);
+      expect(handler).not.toHaveBeenCalled();
+    });
 
     it("passes an answer about the request itself through unchanged", async () => {
       const route = defineRoute({

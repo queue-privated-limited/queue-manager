@@ -1,7 +1,7 @@
 import type { NextResponse } from "next/server";
 import type { Prisma, PrismaClient, ServiceLocation } from "../../../generated/prisma/client";
 import type { AccessTokenPayload } from "@/lib/auth/jwt";
-import { notFound } from "@/lib/route/pipeline";
+import { notFound } from "@/lib/http";
 
 export type LocationAccessResult =
   | { ok: true; location: ServiceLocation }

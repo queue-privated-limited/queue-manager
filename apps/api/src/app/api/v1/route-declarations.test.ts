@@ -177,7 +177,9 @@ describe("route declarations (QM-190)", () => {
     for (const file of routes) {
       const source = readFileSync(join(root, file), "utf8");
       expect({ file, declared: source.includes("defineRoute(") }).toEqual({ file, declared: true });
-      expect({ file, handRolledAuth: /requireRole\(/.test(source) }).toEqual({ file, handRolledAuth: false });
+      // Only `GET /locations?mine=true` checks a session itself: it needs one only with `mine=true`.
+      const handRolledAuth = /requireRole\(/.test(source) || (/requireAuth\(/.test(source) && file !== join("locations", "route.ts"));
+      expect({ file, handRolledAuth }).toEqual({ file, handRolledAuth: false });
     }
   });
 

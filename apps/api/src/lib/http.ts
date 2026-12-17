@@ -22,6 +22,18 @@ export function apiError(
   );
 }
 
+/** The answers a refused resource gets (QM-130, QM-150): each says only that nothing was found. */
+export const NOT_FOUND_MESSAGES = {
+  ENTRY_NOT_FOUND: "Queue entry not found",
+  LOCATION_NOT_FOUND: "Service location not found",
+} as const;
+
+export type NotFoundCode = keyof typeof NOT_FOUND_MESSAGES;
+
+export function notFound(code: NotFoundCode): NextResponse {
+  return apiError(404, code, NOT_FOUND_MESSAGES[code]);
+}
+
 /**
  * Parse and validate a JSON request body against a Zod schema.
  */
