@@ -53,7 +53,7 @@ export async function POST(request: Request) {
 
   return NextResponse.json(
     {
-      entry: toQueueEntryDto("desk", result.entry, {
+      entry: toQueueEntryDto("desk", { ...result.entry, gender: result.entry.gender ?? null, age: result.entry.age ?? null }, {
         locationName: result.entry.locationName,
         positionAhead: result.positionAhead,
       }),

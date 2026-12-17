@@ -49,11 +49,14 @@ describe("toQueueEntryDto (QM-189)", () => {
     });
   });
 
-  it("sends null for unset times, and for a gender or age the row doesn't carry", () => {
-    const { gender: _gender, age: _age, ...bare } = row;
-    const dto = toQueueEntryDto("mine", { ...bare, notifiedAt: null, calledAt: null }, context);
+  it("sends null for unset times, gender and age", () => {
+    const dto = toQueueEntryDto("mine", { ...row, notifiedAt: null, calledAt: null }, context);
     expect(dto).toMatchObject({ notifiedAt: null, calledAt: null });
-    expect(toQueueEntryDto("desk", { ...bare, notifiedAt: null }, context)).toMatchObject({ gender: null, age: null, notifiedAt: null });
+    expect(toQueueEntryDto("desk", { ...row, gender: null, age: null, notifiedAt: null }, context)).toMatchObject({
+      gender: null,
+      age: null,
+      notifiedAt: null,
+    });
   });
 });
 

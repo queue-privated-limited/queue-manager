@@ -57,8 +57,8 @@ export type QueueEntryRow = {
   id: string;
   locationId: string;
   patientName: string;
-  gender?: Gender | null;
-  age?: number | null;
+  gender: Gender | null;
+  age: number | null;
   tokenNumber: number;
   queueDate: Date;
   entryType: EntryType;
@@ -93,8 +93,8 @@ export function toQueueEntryDto<V extends EntryView>(
     locationId: () => r.locationId,
     locationName: () => locationName,
     patientName: () => r.patientName,
-    gender: () => r.gender ?? null,
-    age: () => r.age ?? null,
+    gender: () => r.gender,
+    age: () => r.age,
     tokenNumber: () => r.tokenNumber,
     queueDate: () => toQueueDateString(r.queueDate as Date),
     entryType: () => r.entryType,

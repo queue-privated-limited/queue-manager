@@ -1,8 +1,7 @@
 import { useRef, useState } from "react";
 import { useRouter } from "expo-router";
 import { StyleSheet, Text, View } from "react-native";
-import { apiFetch } from "../api/client";
-import { API_BASE_URL } from "./AuthContext";
+import { publicApi } from "../api/useApi";
 import { checkEmailCopy, resendOutcome } from "./verifyEmail";
 import { Button } from "../ui/components";
 import { colors, fonts, space, type } from "../ui/theme";
@@ -37,11 +36,7 @@ export function CheckEmail({
     inFlight.current = true;
     setSending(true);
     try {
-      const res = await apiFetch(`${API_BASE_URL}/auth/resend-verification`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
+      const res = await publicApi.auth.resendVerification({ email, password });
       setStatus(resendOutcome(res.status));
     } catch {
       setStatus({ ok: false, text: "No connection. Check your internet and try again." });

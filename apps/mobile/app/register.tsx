@@ -2,11 +2,9 @@ import { useRef, useState, type ComponentRef } from "react";
 import { Link } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { CLINIC_REVIEW_NOTICE, RegisterRequestSchema, type SelfRegisterRole } from "@qm/shared";
-import { apiFetch } from "../src/api/client";
-import { API_BASE_URL } from "../src/auth/AuthContext";
+import { publicApi } from "../src/api/useApi";
 import { CheckEmail } from "../src/auth/CheckEmail";
 import { registerErrorMessage } from "../src/auth/registerError";
-import { readRefusal } from "../src/api/qmApi";
 import { newPasswordMessage } from "../src/auth/resetPassword";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Button, Screen, TextField } from "../src/ui/components";
@@ -85,15 +83,11 @@ export default function RegisterScreen() {
     inFlight.current = true;
     setSubmitting(true);
     try {
-      const res = await apiFetch(`${API_BASE_URL}/auth/register`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(parsed.data),
-      });
+      const res = await publicApi.auth.register(parsed.data);
       if (!res.ok) {
         // Read before any JSON parse of a success body: a proxy's error page isn't JSON, and
         // that must not be reported as "No connection".
-        fail({ _form: registerErrorMessage(res.status, (await readRefusal(res)).code ?? undefined) });
+        fail({ _form: registerErrorMessage(res.status, res.code ?? undefined) });
         return;
       }
       setSent({ email: parsed.data.email, password: parsed.data.password });

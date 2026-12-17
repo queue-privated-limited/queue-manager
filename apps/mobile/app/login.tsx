@@ -1,12 +1,11 @@
 import { useRef, useState, type ComponentRef } from "react";
 import { Link, useRouter } from "expo-router";
 import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
-import { AuthResponseSchema, LoginRequestSchema } from "@qm/shared";
-import { apiFetch } from "../src/api/client";
-import { API_BASE_URL, useAuth } from "../src/auth/AuthContext";
+import { LoginRequestSchema } from "@qm/shared";
+import { publicApi } from "../src/api/useApi";
+import { useAuth } from "../src/auth/AuthContext";
 import { CheckEmail } from "../src/auth/CheckEmail";
 import { goHomeAfterAuth } from "../src/auth/goHomeAfterAuth";
-import { readRefusal } from "../src/api/qmApi";
 import { EMAIL_NOT_VERIFIED, loginErrorMessage } from "../src/auth/verifyEmail";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Button, Screen, TextField } from "../src/ui/components";
@@ -64,22 +63,16 @@ export default function LoginScreen() {
     inFlight.current = true;
     setSubmitting(true);
     try {
-      const res = await apiFetch(`${API_BASE_URL}/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(parsed.data),
-      });
+      const res = await publicApi.auth.login(parsed.data);
       if (!res.ok) {
-        // Read before any JSON parse of a success body: a proxy's error page isn't JSON.
-        const code = (await readRefusal(res)).code ?? undefined;
-        if (res.status === 403 && code === EMAIL_NOT_VERIFIED) {
+        if (res.status === 403 && res.code === EMAIL_NOT_VERIFIED) {
           setUnconfirmed({ email: parsed.data.email, password: parsed.data.password });
           return;
         }
         fail({ _form: loginErrorMessage(res.status) });
         return;
       }
-      await signIn(AuthResponseSchema.parse(await res.json()));
+      await signIn(res.data);
       goHomeAfterAuth(router);
     } catch {
       fail({ _form: "No connection. Check your internet and try again." });

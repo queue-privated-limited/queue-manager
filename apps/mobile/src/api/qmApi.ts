@@ -10,6 +10,7 @@
  * Plain module (no React Native imports) so it can be unit-tested.
  */
 import {
+  AuthResponseSchema,
   InsightsResponseSchema,
   InviteOperatorResponseSchema,
   LiveQueueResponseSchema,
@@ -20,8 +21,12 @@ import {
   QueueDayResponseSchema,
   QueueEntryResponseSchema,
   StaffLocationsResponseSchema,
+  type AuthResponse,
   type CreateLocationRequest,
   type DeleteAccountRequest,
+  type ForgotPasswordRequest,
+  type LoginRequest,
+  type RegisterRequest,
   type InsightsResponse,
   type InviteOperatorRequest,
   type InviteOperatorResponse,
@@ -102,7 +107,12 @@ const json = (method: string, body: unknown): ApiRequestInit => ({
 async function parsed<T>(res: Response, path: string, schema: ResponseSchema<T>): Promise<ApiResult<T>> {
   if (!res.ok) return readRefusal(res);
   const result = schema.safeParse(await res.json());
-  if (!result.success) throw new ContractError(path);
+  if (!result.success) {
+    const error = new ContractError(path);
+    // The screen shows its connection error; the log says what really happened.
+    console.warn(error.message, result.error);
+    throw error;
+  }
   return { ok: true, status: res.status, data: result.data };
 }
 
@@ -111,8 +121,18 @@ async function done(res: Response): Promise<ApiResult<null>> {
   return res.ok ? { ok: true, status: res.status, data: null } : readRefusal(res);
 }
 
-const call = async <T>(fetch: Fetch, path: string, init: ApiRequestInit | undefined, schema: ResponseSchema<T>) =>
-  parsed(await fetch(path, init), path, schema);
+/**
+ * Sends the request and parses the answer. The schema must be the one `RESPONSE_SCHEMAS` lists for
+ * the endpoint, the table the screen tests' fake API checks against: an endpoint missing from it
+ * would let its fakes drift unnoticed, so calling it fails at once (QM-189).
+ */
+async function call<T>(fetch: Fetch, path: string, init: ApiRequestInit | undefined, schema: ResponseSchema<T>) {
+  const method = (init?.method ?? "GET").toUpperCase();
+  if (responseSchemaFor(method, path.split("?")[0] ?? path) !== schema) {
+    throw new Error(`RESPONSE_SCHEMAS has no matching entry for ${method} ${path}`);
+  }
+  return parsed(await fetch(path, init), path, schema);
+}
 
 const id = encodeURIComponent;
 
@@ -136,6 +156,7 @@ export const RESPONSE_SCHEMAS: ReadonlyArray<{ method: string; path: RegExp; sch
   { method: "GET", path: /^\/insights$/, schema: InsightsResponseSchema },
   { method: "GET", path: /^\/auth\/me$/, schema: ProfileResponseSchema },
   { method: "PATCH", path: /^\/auth\/me$/, schema: ProfileResponseSchema },
+  { method: "POST", path: /^\/auth\/login$/, schema: AuthResponseSchema },
 ];
 
 /** The schema for a method and path (no base URL or query), or undefined when the app reads no body there. */
@@ -162,6 +183,18 @@ export function createPublicApi(publicFetch: Fetch) {
       /** `POST /auth/reset-password`, also an invited operator's first password; only whether it worked is read. */
       resetPassword: async (body: { token: string; newPassword: string }): Promise<ApiResult<null>> =>
         done(await publicFetch("/auth/reset-password", json("POST", body))),
+      login: (body: LoginRequest): Promise<ApiResult<AuthResponse>> =>
+        call(publicFetch, "/auth/login", json("POST", body), AuthResponseSchema),
+      /** `POST /auth/register` (202); only whether it worked and the refusal's code are read. */
+      register: async (body: RegisterRequest): Promise<ApiResult<null>> =>
+        done(await publicFetch("/auth/register", json("POST", body))),
+      verifyEmail: async (body: { token: string; password: string }): Promise<ApiResult<null>> =>
+        done(await publicFetch("/auth/verify-email", json("POST", body))),
+      /** Answers the same whether or not the email has an account; only the status is read. */
+      forgotPassword: async (body: ForgotPasswordRequest): Promise<ApiResult<null>> =>
+        done(await publicFetch("/auth/forgot-password", json("POST", body))),
+      resendVerification: async (body: { email: string; password: string }): Promise<ApiResult<null>> =>
+        done(await publicFetch("/auth/resend-verification", json("POST", body))),
     },
   };
 }
