@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance, type TestContext } from "vitest";
 import type { InviteOperatorResponse, OperatorDto } from "@qm/shared";
 import { signAccessToken } from "@/lib/auth/jwt";
 import * as passwordModule from "@/lib/auth/password";
@@ -12,19 +13,53 @@ import { inviteAddressHash } from "@/lib/audit/inviteRefusal";
 import { resetInviteSweepForTests } from "@/lib/operators/operators";
 import { runAfterTasks } from "@/test/after-response";
 import { createOperatorsDb } from "@/test/operatorsDb";
-import { POST as invitePost } from "./auth/invite-operator/route";
-import { POST as forgotPost } from "./auth/forgot-password/route";
-import { POST as registerPost } from "./auth/register/route";
-import { POST as resetPasswordPost } from "./auth/reset-password/route";
-import { POST as verifyEmailPost } from "./auth/verify-email/route";
-import { DELETE as operatorDelete } from "./locations/[id]/operators/[userId]/route";
-import { GET as operatorsGet } from "./locations/[id]/operators/route";
-import { GET as staffLocationsGet } from "./queue/locations/route";
-import { POST as reopenPost } from "./queue/reopen/route";
-import { GET as streamGet } from "./queue/stream/route";
+import * as invite_ from "./auth/invite-operator/route";
+import * as forgot_ from "./auth/forgot-password/route";
+import * as register_ from "./auth/register/route";
+import * as resetPassword_ from "./auth/reset-password/route";
+import * as verifyEmail_ from "./auth/verify-email/route";
+import * as operator_ from "./locations/[id]/operators/[userId]/route";
+import * as operators_ from "./locations/[id]/operators/route";
+import * as staffLocations_ from "./queue/locations/route";
+import * as reopen_ from "./queue/reopen/route";
+import * as stream_ from "./queue/stream/route";
 
 const HOUR_MS = 60 * 60 * 1000;
 const START = new Date("2026-12-07T06:00:00.000Z");
+
+/**
+ * QM-195: vitest doesn't stop a test that times out; it starts the next one while the late test's
+ * requests run on. Each test body runs with a signal that aborts when the test ends (passed,
+ * failed or timed out), and work started from it, however late it runs, carries that signal, so
+ * `whileTestRuns` refuses it before it can touch the next test's database, email spy or rate
+ * limits. (A `test.extend` fixture can't carry it: the test body doesn't run in its async context.)
+ */
+const testRun = new AsyncLocalStorage<AbortSignal>();
+const it = (name: string, fn: (context: TestContext) => unknown) =>
+  test(name, (context) => {
+    const ended = new AbortController();
+    context.onTestFinished(() => ended.abort(new Error("This request outlived its test, which has ended")));
+    return testRun.run(ended.signal, () => fn(context));
+  });
+const whileTestRuns = () => testRun.getStore()?.throwIfAborted();
+/** A route that refuses a request from a test that has ended, before any rate limit counts it. */
+const guarded =
+  <A extends unknown[], R>(route: (...args: A) => Promise<R>) =>
+  (...args: A): Promise<R> => {
+    whileTestRuns();
+    return route(...args);
+  };
+
+const invitePost = guarded(invite_.POST);
+const forgotPost = guarded(forgot_.POST);
+const registerPost = guarded(register_.POST);
+const resetPasswordPost = guarded(resetPassword_.POST);
+const verifyEmailPost = guarded(verifyEmail_.POST);
+const operatorDelete = guarded(operator_.DELETE);
+const operatorsGet = guarded(operators_.GET);
+const staffLocationsGet = guarded(staffLocations_.GET);
+const reopenPost = guarded(reopen_.POST);
+const streamGet = guarded(stream_.GET);
 
 type Db = ReturnType<typeof createOperatorsDb>;
 let state: Db;
@@ -100,8 +135,10 @@ describe("operator management", () => {
     state.addLocation("loc_1", "org_1");
     state.addLocation("loc_2", "org_1");
     state.addLocation("loc_other", "org_2");
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue(state.db as unknown as ReturnType<typeof prismaModule.getPrisma>);
-    send = vi.spyOn(resendModule, "sendEmail").mockResolvedValue({ ok: true, id: "email_1" });
+    // A request already under way when its test ended stops at its next database or email call.
+    const db = state.db as unknown as ReturnType<typeof prismaModule.getPrisma>;
+    vi.spyOn(prismaModule, "getPrisma").mockImplementation(() => (whileTestRuns(), db));
+    send = vi.spyOn(resendModule, "sendEmail").mockImplementation(async () => (whileTestRuns(), { ok: true, id: "email_1" }));
   });
 
   afterEach(() => {
@@ -171,7 +208,7 @@ describe("operator management", () => {
       const first = emailedToken(0);
       vi.setSystemTime(START.getTime() + 100 * HOUR_MS);
 
-      // QM-185: a fresh link for an account that exists creates no account, so it hashes nothing.
+      // QM-185, QM-195: an invite hashes no password.
       const hashes = vi.spyOn(passwordModule, "hashPassword");
       const res = await invite("desk@clinic.example");
       expect(hashes).not.toHaveBeenCalled();
@@ -653,9 +690,9 @@ describe("operator management", () => {
     });
 
     it("doesn't count refused invites against the address limits: 25 refusals don't stop a sixth clinic's real invite", async () => {
-      // QM-185: a password hash (scrypt, about 50 ms, far more on a loaded machine) only for the two
-      // invites that create an account. Hashing for each refusal too made this test 27 hashes long,
-      // and under load it passed vitest's 5 s limit.
+      // QM-185, QM-195: no password hash (scrypt, about 50 ms, far more on a loaded machine), not
+      // even for the two invites that create an account. Hashing for each invite made this test 27
+      // hashes long, and under load it passed vitest's 5 s limit.
       const hashes = vi.spyOn(passwordModule, "hashPassword");
       expect((await clinic(1).invite(email)).status).toBe(201);
       // Five other clinics try the address clinic 1's invite holds, five times each.
@@ -668,7 +705,7 @@ describe("operator management", () => {
       const res = await clinic(6).invite(email);
       expect(res.status).toBe(201);
       expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("INVITE_SENT");
-      expect(hashes).toHaveBeenCalledTimes(2);
+      expect(hashes).not.toHaveBeenCalled();
     });
 
     it("doesn't count an invite that sent no email (assigned, or the email failed)", async () => {
@@ -751,13 +788,13 @@ describe("operator management", () => {
       expect(await errorCode(early)).toBe("OPERATOR_AT_ANOTHER_CLINIC");
 
       later(72 * HOUR_MS);
-      // QM-185: the address has an account, so the hash for the replacement is made only once the
-      // invite has been found lapsed, and the invite then runs a second transaction with it.
+      // QM-195: the replacement account's password is no hash, so one transaction cancels the
+      // lapsed invite and creates it.
       const hashes = vi.spyOn(passwordModule, "hashPassword");
       const transactions = vi.spyOn(state.db, "$transaction");
       const res = await fromOther();
-      expect(hashes).toHaveBeenCalledTimes(1);
-      expect(transactions).toHaveBeenCalledTimes(2);
+      expect(hashes).not.toHaveBeenCalled();
+      expect(transactions).toHaveBeenCalledTimes(1);
       expect(res.status).toBe(201);
       expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("INVITE_SENT");
       expect(state.users).toEqual([expect.objectContaining({ email, operatorOrganizationId: "org_2" })]);
