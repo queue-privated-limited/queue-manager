@@ -7,9 +7,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import type { AuthResponse, Role } from "@qm/shared";
-import { createFakeApi, type FakeApi } from "../src/test/fakeApi";
-import { API_BASE_URL, AuthProvider, useAuth } from "../src/auth/AuthContext";
-import HomeScreen from "./index";
+import { createFakeApi, type FakeApi } from "../test/fakeApi";
+import { API_BASE_URL, AuthProvider, useAuth } from "./AuthContext";
+import HomeScreen from "../../app/index";
 
 // The welcome screen require()s its icon, which Metro turns into an asset id; Node would read the
 // PNG as JavaScript. Any number stands in for the asset id. (The mobile tsconfig has no Node
@@ -22,7 +22,7 @@ require.extensions[".png"] = (module) => {
 const net = vi.hoisted(() => ({
   api: null as unknown as { fetch: (path: string, init?: object) => Promise<Response> },
 }));
-vi.mock("../src/api/client", () => ({ apiFetch: (path: string, init?: object) => net.api.fetch(path, init) }));
+vi.mock("../api/client", () => ({ apiFetch: (path: string, init?: object) => net.api.fetch(path, init) }));
 vi.mock("expo-secure-store", () => ({
   getItemAsync: async () => null,
   setItemAsync: async () => undefined,
@@ -36,11 +36,11 @@ vi.mock("expo-router", async () => {
   };
 });
 vi.mock("expo-router/react-navigation", async () => ({ HeaderHeightContext: (await import("react")).createContext(0) }));
-vi.mock("../src/queue/QueueUserView", async () => ({ QueueUserView: await stub("Visitor queue") }));
-vi.mock("../src/queue/OperatorQueueView", async () => ({ OperatorQueueView: await stub("Desk queue") }));
-vi.mock("../src/clinic/ClinicView", async () => ({ ClinicView: await stub("Clinic setup") }));
-vi.mock("../src/insights/InsightsView", async () => ({ InsightsView: await stub("Clinic insights") }));
-vi.mock("../src/profile/ProfileView", async () => ({ ProfileView: await stub("Profile details") }));
+vi.mock("../queue/QueueUserView", async () => ({ QueueUserView: await stub("Visitor queue") }));
+vi.mock("../queue/OperatorQueueView", async () => ({ OperatorQueueView: await stub("Desk queue") }));
+vi.mock("../clinic/ClinicView", async () => ({ ClinicView: await stub("Clinic setup") }));
+vi.mock("../insights/InsightsView", async () => ({ InsightsView: await stub("Clinic insights") }));
+vi.mock("../profile/ProfileView", async () => ({ ProfileView: await stub("Profile details") }));
 
 async function stub(label: string) {
   const { Text } = await import("react-native");
