@@ -3,6 +3,7 @@ import { WalkInRequestSchema } from "@qm/shared";
 import { requireRole } from "@/lib/auth/rbac";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
+import { toQueueEntryDto } from "@/lib/queue/entryDto";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { admitEntry } from "@/lib/queue/lifecycle";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
@@ -52,23 +53,10 @@ export async function POST(request: Request) {
 
   return NextResponse.json(
     {
-      entry: {
-        id: result.entry.id,
-        locationId: result.entry.locationId,
+      entry: toQueueEntryDto("desk", { ...result.entry, gender: result.entry.gender ?? null, age: result.entry.age ?? null }, {
         locationName: result.entry.locationName,
-        patientName: result.entry.patientName,
-        gender: result.entry.gender ?? null,
-        age: result.entry.age ?? null,
-        tokenNumber: result.entry.tokenNumber,
-        queueDate: result.entry.queueDate.toISOString().slice(0, 10),
-        entryType: result.entry.entryType,
-        status: result.entry.status,
         positionAhead: result.positionAhead,
-        notifiedAt: result.entry.notifiedAt
-          ? result.entry.notifiedAt.toISOString()
-          : null,
-        createdAt: result.entry.createdAt.toISOString(),
-      },
+      }),
     },
     { status: result.replayed ? 200 : 201 },
   );

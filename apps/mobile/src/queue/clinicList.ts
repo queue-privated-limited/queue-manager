@@ -33,7 +33,7 @@ export function matchesClinicSearch(clinic: Pick<ServiceLocationDto, "name" | "a
  * Path of one page of open clinics, for the given search and the previous page's cursor. `limit`
  * is left out for the API's own page size.
  */
-export function clinicListPath({ search, cursor, limit }: { search: string; cursor?: string | null; limit?: number }): string {
+export function clinicListPath({ search, cursor, limit }: { search: string; cursor?: string | null; limit?: number }): `/locations?${string}` {
   const params = new URLSearchParams({ openOnly: "true" });
   if (search) params.set("q", search);
   if (limit !== undefined) params.set("limit", String(limit));

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import type { ServiceLocationDto } from "@qm/shared";
+import { refusalMessage } from "../api/qmApi";
+import { useApi } from "../api/useApi";
 import { useAuth } from "../auth/AuthContext";
 import {
   closeDayMessage,
@@ -10,7 +12,6 @@ import {
   type QueueDayOutcome,
 } from "../clinic/clinicForms";
 import type { ReviewStatus } from "../clinic/reviewBanner";
-import { readApiError } from "../ui/apiError";
 import { deskRefusalMessage, type AccessLostOutcome } from "./accessLost";
 import { createDeskSelection } from "./deskSelection";
 import { Button } from "../ui/components";
@@ -41,7 +42,8 @@ export function QueueDayControls({
   onAccessLost?: () => AccessLostOutcome | Promise<AccessLostOutcome>;
   onChanged: (location: ServiceLocationDto) => void;
 }) {
-  const { user, authFetch } = useAuth();
+  const { user } = useAuth();
+  const api = useApi();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,21 +73,20 @@ export function QueueDayControls({
     setError(null);
     setResult(null);
     try {
-      const res = await authFetch(`/queue/${action}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ locationId: location.id }),
-      });
+      const res = await api.queue.day(action, location.id);
       if (!res.ok) {
-        const refusal = await readApiError(
-          res,
-          action === "close-day" ? "Couldn't close the day. Try again." : "Couldn't reopen the queue. Try again.",
-        );
+        const refusal = {
+          code: res.code,
+          message: refusalMessage(
+            res,
+            action === "close-day" ? "Couldn't close the day. Try again." : "Couldn't reopen the queue. Try again.",
+          ),
+        };
         const message = await deskRefusalMessage(res.status, refusal, selection.checkWhileCurrent(at, onAccessLost));
         if (selection.isCurrent(at)) setError(message);
         return;
       }
-      const data = (await res.json()) as { location: ServiceLocationDto; expired?: number };
+      const data = res.data;
       const state = queueDayStatus(data.location).state;
       const expired = data.expired ?? 0;
       const message = action === "close-day" ? closeDayMessage(expired) : reopenedMessage(data.location, reviewStatus);

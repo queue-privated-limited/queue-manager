@@ -245,6 +245,8 @@ describe("SERVICE_PROVIDER / OPERATOR desk & fallback routes", () => {
     );
     expect(res.status).toBe(200);
     const body = await res.json();
+    // QM-189: the exact JSON, key order included, so the shared entry mapper changes nothing.
+    expect(JSON.stringify(body.entry)).toMatchInlineSnapshot(`"{"id":"qe_1","locationId":"loc_1","locationName":"OPD Counter 1","patientName":"Rohit","gender":"MALE","age":32,"tokenNumber":1,"queueDate":"2026-12-04","entryType":"ONLINE","status":"COMPLETED","positionAhead":0,"notes":"Prescribed rest","notifiedAt":null,"completedAt":"2026-12-04T12:30:00.000Z","createdAt":"2026-12-04T11:00:00.000Z"}"`);
     expect(body.entry).toEqual({
       id: "qe_1",
       locationId: "loc_1",
@@ -295,7 +297,10 @@ describe("SERVICE_PROVIDER / OPERATOR desk & fallback routes", () => {
 
     const res = await callNextPost(callNextRequest(await ownerToken()));
     expect(res.status).toBe(200);
-    expect((await res.json()).entry).toEqual({
+    const { entry } = await res.json();
+    // QM-189: the exact JSON, key order included, so the shared entry mapper changes nothing.
+    expect(JSON.stringify(entry)).toMatchInlineSnapshot(`"{"id":"qe_2","locationId":"loc_1","locationName":"OPD Counter 1","patientName":"Meera","gender":"FEMALE","age":29,"tokenNumber":2,"queueDate":"2026-12-04","entryType":"WALK_IN","status":"IN_PROGRESS","positionAhead":0,"notes":null,"notifiedAt":"2026-12-04T12:00:00.000Z","completedAt":null,"createdAt":"2026-12-04T12:10:00.000Z"}"`);
+    expect(entry).toEqual({
       id: "qe_2",
       locationId: "loc_1",
       locationName: "OPD Counter 1",

@@ -21,8 +21,10 @@ jobs:
           # The PR's author, never the run's actor: that is whoever triggered this run, such as
           # the owner pressing "Update branch" on a Dependabot PR (QM-164).
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        # Dependabot titles runtime updates `chore(deps): ...` and dev-dependency updates
+        # `chore(deps-dev): ...` (QM-197).
         run: |
-          if [[ "$PR_AUTHOR" == "dependabot[bot]" && "$PR_TITLE" =~ ^chore\(deps\): ]]; then
+          if [[ "$PR_AUTHOR" == "dependabot[bot]" && "$PR_TITLE" =~ ^chore\(deps(-dev)?\): ]]; then
             echo "Dependabot PR allowed: $PR_TITLE"
             exit 0
           fi

@@ -3,7 +3,15 @@
  * against canned responses and no request leaves the test. Routes are matched by method and path
  * (base URL and query string ignored); each call takes the route's next response, and the last one
  * repeats. A call with no route fails the test.
+ *
+ * Canned bodies are held to the contract (QM-189): a JSON answer on a route the app reads must
+ * match the route's shared response schema, or the shared error envelope when it is a refusal.
+ * One that doesn't is listed in `contractErrors` and the call fails, so a fake can't drift from
+ * what the API sends.
  */
+import { ApiErrorSchema } from "@qm/shared";
+import { responseSchemaFor } from "../api/qmApi";
+
 export type FakeCall = { method: string; path: string; query: string; body: unknown };
 type Reply = Response | (() => Response | Promise<Response>);
 
@@ -34,6 +42,23 @@ export function createFakeApi(baseUrl = "") {
   const routes = new Map<string, Reply[]>();
   const calls: FakeCall[] = [];
   const unrouted: string[] = [];
+  const contractErrors: string[] = [];
+
+  /** Fails the call when a JSON body breaks the contract; other bodies (a proxy's page) pass. */
+  async function checked(method: string, path: string, res: Response): Promise<Response> {
+    const schema = responseSchemaFor(method, path);
+    if (!schema) return res;
+    let body: unknown;
+    try {
+      body = JSON.parse(await res.clone().text());
+    } catch {
+      return res;
+    }
+    if ((res.ok ? schema : ApiErrorSchema).safeParse(body).success) return res;
+    const problem = `${method} ${path} answered ${res.status} with a body the contract doesn't allow: ${JSON.stringify(body)}`;
+    contractErrors.push(problem);
+    throw new Error(problem);
+  }
 
   async function fetch(input: string, init?: { method?: string; body?: unknown }): Promise<Response> {
     const url = input.startsWith(baseUrl) ? input.slice(baseUrl.length) : input;
@@ -48,7 +73,7 @@ export function createFakeApi(baseUrl = "") {
       throw new Error(`No fake API route for ${method} ${path}`);
     }
     // A Response body can be read once, so a repeated reply is cloned.
-    return typeof reply === "function" ? reply() : reply.clone();
+    return checked(method, path, typeof reply === "function" ? await reply() : reply.clone());
   }
 
   return {
@@ -56,6 +81,8 @@ export function createFakeApi(baseUrl = "") {
     calls,
     /** Requests the screen made that no route answered; a test expects none. */
     unrouted,
+    /** Canned bodies that broke the contract; a test expects none. */
+    contractErrors,
     on(method: string, path: string, ...replies: Reply[]) {
       routes.set(`${method} ${path}`, replies);
     },

@@ -57,6 +57,10 @@ export const ServiceLocationSchema = z.object({
 });
 export type ServiceLocationDto = z.infer<typeof ServiceLocationSchema>;
 
+/** Creating, reading and updating one location answer with it (QM-189). */
+export const LocationResponseSchema = z.object({ location: ServiceLocationSchema });
+export type LocationResponse = z.infer<typeof LocationResponseSchema>;
+
 /** Postgres refuses U+0000 in text, so it is turned away here instead of failing in the query. */
 const hasNoNul = (value: string) => !value.includes("\u0000");
 
