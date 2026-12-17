@@ -118,8 +118,10 @@ describe("coverage wiring (QM-183)", () => {
 
   it("runs the tests with coverage in CI's verify job and writes the table to the job summary", () => {
     const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
-    expect(ci).toMatch(/- name: Test\n\s+run: npm run test:coverage\n/);
-    expect(ci).toMatch(/if: \$\{\{ !cancelled\(\) \}\}\n\s+run: node scripts\/coverage-summary\.mjs >> "\$GITHUB_STEP_SUMMARY"/);
+    expect(ci).toMatch(/- name: Test\n\s+id: test\n\s+run: npm run test:coverage\n/);
+    expect(ci).toMatch(
+      /if: \$\{\{ !cancelled\(\) && steps\.test\.outcome != 'skipped' \}\}\n\s+run: node scripts\/coverage-summary\.mjs >> "\$GITHUB_STEP_SUMMARY"/,
+    );
     expect(ci).not.toMatch(/run: npm test\n/);
   });
 });

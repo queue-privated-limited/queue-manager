@@ -72,8 +72,15 @@ jobs:
         env:
           DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
 
+      # QM-183: `npm test` with coverage; a workspace below the floor in its vitest.config.ts fails here.
       - name: Test
-        run: npm test
+        id: test
+        run: npm run test:coverage
+
+      # Also after a failed Test step (a missed floor still writes the reports), not after a skipped one.
+      - name: Coverage summary
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        run: node scripts/coverage-summary.mjs >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build
         run: npm run build
