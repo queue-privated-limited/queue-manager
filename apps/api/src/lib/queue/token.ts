@@ -4,6 +4,7 @@ import { isVisibleToVisitors } from "../locations/visibility";
 import { getLocationQueueDate } from "./date";
 import { isClosedForToday } from "./dayClose";
 import { expireStaleEntries } from "./expire";
+import { lockAccount, lockIdempotencyKey, lockLocationForAdmission } from "./locks";
 
 export interface CreateQueueEntryInput {
   locationId: string;
@@ -67,64 +68,42 @@ async function countLiveActiveTickets(tx: Prisma.TransactionClient, userId: stri
 }
 
 /**
+ * The next sequential `tokenNumber` for `(locationId, queueDate)`. Call it only while holding the
+ * clinic's row lock (`lib/queue/locks.ts`), so two writers can't read the same maximum.
+ */
+export async function nextTokenNumber(
+  tx: Pick<Prisma.TransactionClient, "queueEntry">,
+  locationId: string,
+  queueDate: Date,
+): Promise<number> {
+  const maxAgg = await tx.queueEntry.aggregate({
+    where: { locationId, queueDate },
+    _max: { tokenNumber: true },
+  });
+  return (maxAgg._max.tokenNumber ?? 0) + 1;
+}
+
+/**
  * Atomically allocate the next sequential `tokenNumber` for `(locationId, queueDate)`
  * inside a transaction, locking the `ServiceLocation` row (`FOR UPDATE`).
  *
- * An online join (one with a `userId`) first takes a transaction-scoped advisory lock on the
- * account, so that account's joins run one at a time whichever clinics they are for, and the
- * active-ticket cap (QM-74) is counted only after any other join of theirs has committed or rolled
- * back. Under READ COMMITTED each statement sees everything committed before it started, so the
- * count taken after the lock is current.
- *
- * A request with an idempotency key then takes a transaction-scoped advisory lock on that key
- * (QM-173), so requests with one key run one at a time even when they are for different clinics
- * and so lock different clinic rows. The second one's key lookup then sees the first one's entry
- * and replays it or answers IDEMPOTENCY_KEY_CONFLICT, instead of both missing and the second
- * insert failing on the key's unique index.
- *
- * The key lock uses the two-key form, `pg_advisory_xact_lock(173, hashtext(key))`: Postgres keeps
- * two-key locks apart from one-key locks, which are the account lock above and `pending-signup:`
- * (`lib/auth/pendingSignup.ts`), the only other advisory lock in the API. So no key, however it is
- * chosen, can hash onto an account's or a sign-up's lock. It is taken for joins too,
- * where the account lock already orders one account's keys, so every caller gets the same guard.
- *
- * Lock order is always account, then key, then the clinic's row. A transaction takes at most one
- * of each, and nothing else takes these advisory locks, so they can't deadlock. Two different keys
- * with one 32-bit hash only wait for each other.
+ * An online join (one with a `userId`) first takes the account's lock, so the active-ticket cap
+ * (QM-74) is counted only after any other join of theirs has committed or rolled back. A request
+ * with an idempotency key then takes that key's lock (QM-173), for joins too, where the account
+ * lock already orders one account's keys, so every caller gets the same guard. The lock order and
+ * why it can't deadlock are in `lib/queue/locks.ts`.
  */
 export async function allocateQueueEntry(
   prisma: PrismaClient,
   input: CreateQueueEntryInput,
 ): Promise<AllocateResult> {
   return prisma.$transaction(async (tx) => {
-    if (input.userId) {
-      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${`active-tickets:${input.userId}`}))`;
-    }
-    if (input.idempotencyKey) {
-      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(173, hashtext(${input.idempotencyKey}))`;
-    }
+    if (input.userId) await lockAccount(tx, input.userId);
+    if (input.idempotencyKey) await lockIdempotencyKey(tx, input.idempotencyKey);
 
-    // Lock the location row to serialize concurrent tokenNumber allocations. QM-81: the clinic's
-    // review columns come with it (only the location row is locked), so a visitor's join of a
-    // clinic that isn't approved is refused here: before the replay and QUEUE_CLOSED below, with
-    // this one query, the same answer and query count as an unknown id.
-    const lockedRows = await tx.$queryRaw<
-      Array<{
-        id: string;
-        name: string;
-        timezone: string;
-        isQueueOpen: boolean;
-        closedOn: Date | null;
-        deletedAt: Date | null;
-        organizationDeletedAt: Date | null;
-        reviewStatus: string;
-      }>
-    >`SELECT l.id, l.name, l.timezone, l."isQueueOpen", l."closedOn", l."deletedAt",
-        o."deletedAt" AS "organizationDeletedAt", o."reviewStatus"::text AS "reviewStatus"
-      FROM "ServiceLocation" l JOIN "Organization" o ON o.id = l."organizationId"
-      WHERE l.id = ${input.locationId} FOR UPDATE OF l`;
-
-    const location = lockedRows[0];
+    // Lock the location row to serialize concurrent tokenNumber allocations; a visitor's join of a
+    // clinic that isn't approved is refused here, before the replay and QUEUE_CLOSED below (QM-81).
+    const location = await lockLocationForAdmission(tx, input.locationId);
     if (!location || location.deletedAt || (input.visitorJoin && !isVisibleToVisitors(location))) {
       return {
         ok: false,
@@ -255,11 +234,7 @@ export async function allocateQueueEntry(
       }
     }
 
-    const maxAgg = await tx.queueEntry.aggregate({
-      where: { locationId: input.locationId, queueDate },
-      _max: { tokenNumber: true },
-    });
-    const nextToken = (maxAgg._max.tokenNumber ?? 0) + 1;
+    const nextToken = await nextTokenNumber(tx, input.locationId, queueDate);
 
     const created = await tx.queueEntry.create({
       data: {

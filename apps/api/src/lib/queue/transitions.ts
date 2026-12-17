@@ -1,6 +1,6 @@
 import {
   ALLOWED_DESK_TRANSITIONS,
-  BRING_BACK_WINDOW_MS,
+  bringBackPlacement,
   isDeskReversal,
   UNDO_COMPLETE_WINDOW_MS,
   type DeskTargetStatus,
@@ -38,7 +38,8 @@ export function checkDeskTransition(
   if (from === "COMPLETED" && age(ctx.completedAt) > UNDO_COMPLETE_WINDOW_MS) {
     return { ok: false, code: "UNDO_WINDOW_PASSED" };
   }
-  if (from === "NO_SHOW" && ctx.placement === "original" && age(ctx.missedAt) > BRING_BACK_WINDOW_MS) {
+  // One definition of the window's edge: the shared rule the desk uses to offer a placement.
+  if (from === "NO_SHOW" && ctx.placement === "original" && (!ctx.missedAt || bringBackPlacement(ctx.missedAt, ctx.now) === "end")) {
     return { ok: false, code: "BRING_BACK_WINDOW_PASSED" };
   }
   return { ok: true };

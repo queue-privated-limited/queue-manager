@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LiveQueueResponseSchema } from "@qm/shared";
 import { signAccessToken } from "@/lib/auth/jwt";
 import * as prismaModule from "@/lib/prisma";
-import * as tokenModule from "@/lib/queue/token";
+import * as lifecycleModule from "@/lib/queue/lifecycle";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { GET as liveGet } from "./live/route";
 import { GET as locationsGet } from "./locations/route";
@@ -169,7 +169,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
       },
     } as unknown as ReturnType<typeof prismaModule.getPrisma>);
 
-    vi.spyOn(tokenModule, "allocateQueueEntry").mockResolvedValueOnce({
+    vi.spyOn(lifecycleModule, "admitEntry").mockResolvedValueOnce({
       ok: true,
       replayed: false,
       positionAhead: 1,

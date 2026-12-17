@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/auth/rbac";
 import { apiError } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
-import { toMissedEntryDto, toQueueEntryDto } from "@/lib/queue/entryDto";
+import { toMissedEntryDto, toQueueDateString, toQueueEntryDto } from "@/lib/queue/entryDto";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { getLocationQueueDate } from "@/lib/queue/date";
 import { toLocationDto } from "@/lib/queue/dayClose";
@@ -81,7 +81,7 @@ export async function GET(request: Request) {
   return NextResponse.json(
     {
       location: toLocationDto(access.location),
-      queueDate: queueDate.toISOString().slice(0, 10),
+      queueDate: toQueueDateString(queueDate),
       entries,
       missed,
       serverTime,

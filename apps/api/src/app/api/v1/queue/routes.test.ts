@@ -3,7 +3,7 @@ import { ACTIVE_TICKET_LIMIT_MESSAGE, MAX_ACTIVE_TICKETS, MyQueueResponseSchema 
 import { getLocationQueueDate } from "@/lib/queue/date";
 import { signAccessToken } from "@/lib/auth/jwt";
 import * as prismaModule from "@/lib/prisma";
-import * as tokenModule from "@/lib/queue/token";
+import * as lifecycleModule from "@/lib/queue/lifecycle";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { POST as joinPost } from "./join/route";
 import { GET as myGet } from "./my/route";
@@ -77,7 +77,7 @@ describe("USER Queue API routes", () => {
       createdAt: new Date("2026-12-04T12:00:00.000Z"),
     };
 
-    vi.spyOn(tokenModule, "allocateQueueEntry")
+    vi.spyOn(lifecycleModule, "admitEntry")
       .mockResolvedValueOnce({
         ok: true,
         replayed: false,
@@ -135,7 +135,7 @@ describe("USER Queue API routes", () => {
       },
     } as unknown as ReturnType<typeof prismaModule.getPrisma>);
 
-    vi.spyOn(tokenModule, "allocateQueueEntry").mockResolvedValueOnce({
+    vi.spyOn(lifecycleModule, "admitEntry").mockResolvedValueOnce({
       ok: false,
       status: 409,
       code: "QUEUE_CLOSED",
@@ -165,7 +165,7 @@ describe("USER Queue API routes", () => {
         findUnique: vi.fn().mockResolvedValue({ id: "u_1", name: "Rohit", phone: "+919876543210", deletedAt: null }),
       },
     } as unknown as ReturnType<typeof prismaModule.getPrisma>);
-    vi.spyOn(tokenModule, "allocateQueueEntry").mockResolvedValueOnce({
+    vi.spyOn(lifecycleModule, "admitEntry").mockResolvedValueOnce({
       ok: false,
       status: 409,
       code: "ACTIVE_TICKET_LIMIT",
@@ -266,49 +266,34 @@ describe("USER Queue API routes", () => {
     expect(expireMod.expireStaleEntries).toHaveBeenCalledWith(expect.anything(), { id: "loc_1", timezone: "Asia/Kolkata" });
   });
 
-  it("answers another user's cancel like an unknown entry (IDOR, QM-150) and allows owner cancel with AuditLog", async () => {
+  it("answers another user's cancel like an unknown entry (IDOR, QM-150) and maps the owner's cancel", async () => {
     const { token } = await signAccessToken({
       sub: "u_1",
       email: "rohit@example.com",
       role: "USER",
     });
 
-    const auditCreate = vi.fn().mockResolvedValue({ id: "aud_1" });
-    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
-    const findUnique = vi
-      .fn()
+    const prisma = { marker: "db" } as unknown as ReturnType<typeof prismaModule.getPrisma>;
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue(prisma);
+    const cancel = vi
+      .spyOn(lifecycleModule, "cancelOwnEntry")
+      .mockResolvedValueOnce({ ok: false, status: 404, code: "ENTRY_NOT_FOUND", message: "Queue entry not found" })
       .mockResolvedValueOnce({
-        id: "qe_other",
-        userId: "u_other",
-        status: "WAITING",
-      })
-      .mockResolvedValueOnce({
-        id: "qe_1",
-        userId: "u_1",
-        status: "WAITING",
-      })
-      .mockResolvedValueOnce({
-        id: "qe_1",
-        locationId: "loc_1",
-        userId: "u_1",
-        queueDate: new Date("2026-12-04T00:00:00.000Z"),
-        tokenNumber: 4,
-        patientName: "Rohit",
-        entryType: "ONLINE",
-        status: "CANCELLED",
-        createdAt: new Date("2026-12-04T12:00:00.000Z"),
-        location: { name: "Andheri West OPD" },
-      });
-
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
-      queueEntry: { findUnique, updateMany },
-      $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
-        fn({
-          queueEntry: { updateMany, findUnique },
-          auditLog: { create: auditCreate },
-        }),
-      ),
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+        ok: true,
+        entry: {
+          id: "qe_1",
+          locationId: "loc_1",
+          userId: "u_1",
+          queueDate: new Date("2026-12-04T00:00:00.000Z"),
+          tokenNumber: 4,
+          patientName: "Rohit",
+          phoneNumber: "+919876543210",
+          entryType: "ONLINE",
+          status: "CANCELLED",
+          createdAt: new Date("2026-12-04T12:00:00.000Z"),
+          location: { name: "Andheri West OPD" },
+        },
+      } as never);
 
     const idor = await cancelPost(
       new Request("http://localhost/api/v1/queue/qe_other/cancel", {
@@ -318,7 +303,8 @@ describe("USER Queue API routes", () => {
       { params: Promise.resolve({ id: "qe_other" }) },
     );
     expect(idor.status).toBe(404);
-    expect(await idor.json()).toMatchObject({ error: { code: "ENTRY_NOT_FOUND" } });
+    expect(await idor.json()).toEqual({ error: { code: "ENTRY_NOT_FOUND", message: "Queue entry not found" } });
+    expect(cancel).toHaveBeenNthCalledWith(1, prisma, "qe_other", "u_1");
 
     const ok = await cancelPost(
       new Request("http://localhost/api/v1/queue/qe_1/cancel", {
@@ -343,7 +329,7 @@ describe("USER Queue API routes", () => {
       positionAhead: 0,
       createdAt: "2026-12-04T12:00:00.000Z",
     });
-    expect(auditCreate).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenNthCalledWith(2, prisma, "qe_1", "u_1");
   });
 
   it("returns 400 PHONE_REQUIRED when user has no phone on file and none provided", async () => {
@@ -389,7 +375,7 @@ describe("USER Queue API routes", () => {
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
       user: { findUnique: vi.fn().mockResolvedValue({ id: "u_1", name: "Rohit", phone, deletedAt: null }) },
     } as unknown as ReturnType<typeof prismaModule.getPrisma>);
-    const allocate = vi.spyOn(tokenModule, "allocateQueueEntry").mockResolvedValue({
+    const allocate = vi.spyOn(lifecycleModule, "admitEntry").mockResolvedValue({
       ok: true,
       replayed: false,
       entry: {
@@ -415,9 +401,19 @@ describe("USER Queue API routes", () => {
     expect(allocate.mock.calls[0]?.[1]).toMatchObject({ phoneNumber: "+917878898989" });
   });
 
-  it("scopes the idempotency key to the account (QM-152)", async () => {
+  it("scopes the idempotency key to the account (QM-152) and admits as the visitor's own online join", async () => {
     const { allocate } = await joinWithStoredPhone("+919876543210");
-    expect(allocate.mock.calls[0]?.[1]).toMatchObject({ idempotencyKey: "join:u_1:idem-legacy-1" });
+    expect(allocate.mock.calls[0]?.[1]).toEqual({
+      locationId: "loc_1",
+      userId: "u_1",
+      patientName: "Rohit",
+      phoneNumber: "+919876543210",
+      smsConsent: false,
+      entryType: "ONLINE",
+      idempotencyKey: "join:u_1:idem-legacy-1",
+      actorId: "u_1",
+      visitorJoin: true,
+    });
   });
 
   it("asks the user to update an invalid stored phone instead of using it (QM-33)", async () => {
@@ -429,34 +425,19 @@ describe("USER Queue API routes", () => {
     expect(allocate).not.toHaveBeenCalled();
   });
 
-  it("returns 404 and 409 for missing or already-inactive entries on cancel", async () => {
+  it("answers the lifecycle's 409 for an entry that is no longer active", async () => {
     const { token } = await signAccessToken({
       sub: "u_1",
       email: "rohit@example.com",
       role: "USER",
     });
-
-    const findUnique = vi
-      .fn()
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({
-        id: "qe_done",
-        userId: "u_1",
-        status: "COMPLETED",
-      });
-
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
-      queueEntry: { findUnique },
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
-
-    const missing = await cancelPost(
-      new Request("http://localhost/api/v1/queue/qe_missing/cancel", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-      }),
-      { params: Promise.resolve({ id: "qe_missing" }) },
-    );
-    expect(missing.status).toBe(404);
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({} as ReturnType<typeof prismaModule.getPrisma>);
+    vi.spyOn(lifecycleModule, "cancelOwnEntry").mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      code: "INVALID_TRANSITION",
+      message: "Cannot cancel queue entry in status COMPLETED",
+    });
 
     const inactive = await cancelPost(
       new Request("http://localhost/api/v1/queue/qe_done/cancel", {
@@ -466,5 +447,8 @@ describe("USER Queue API routes", () => {
       { params: Promise.resolve({ id: "qe_done" }) },
     );
     expect(inactive.status).toBe(409);
+    expect(await inactive.json()).toEqual({
+      error: { code: "INVALID_TRANSITION", message: "Cannot cancel queue entry in status COMPLETED" },
+    });
   });
 });

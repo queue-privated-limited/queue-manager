@@ -4,9 +4,8 @@ import { requireRole } from "@/lib/auth/rbac";
 import { apiError, parseJsonBody } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
-import { closeQueueDay, toLocationDto } from "@/lib/queue/dayClose";
-import { publishQueueUpdate } from "@/lib/queue/events";
-import { expireStaleEntries } from "@/lib/queue/expire";
+import { toLocationDto } from "@/lib/queue/dayClose";
+import { closeDay } from "@/lib/queue/lifecycle";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 /** Close day (QM-67): expire the tickets still waiting today and stop new ones until tomorrow. */
@@ -27,9 +26,7 @@ export async function POST(request: Request) {
   const access = await verifyLocationStaffAccess(prisma, auth.user, body.data.locationId);
   if (!access.ok) return access.response;
 
-  await expireStaleEntries(prisma, access.location); // QM-62: earlier days first
-  const { location, expired } = await closeQueueDay(prisma, access.location, auth.user.sub);
-  publishQueueUpdate(location.id, "status");
+  const { location, expired } = await closeDay(prisma, access.location, auth.user.sub);
 
   return NextResponse.json({ location: toLocationDto(location), expired }, { status: 200 });
 }

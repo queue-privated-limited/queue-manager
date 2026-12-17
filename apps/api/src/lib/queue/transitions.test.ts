@@ -46,6 +46,14 @@ describe("checkDeskTransition", () => {
       code: "BRING_BACK_WINDOW_PASSED",
     });
     expect(checkDeskTransition("NO_SHOW", "WAITING", ctx({ missedAt: late, placement: "end" }))).toEqual({ ok: true });
+    // Exactly at the window's edge the original place is still offered (the shared bringBackPlacement).
+    const edge = new Date(now.getTime() - BRING_BACK_WINDOW_MS);
+    expect(checkDeskTransition("NO_SHOW", "WAITING", ctx({ missedAt: edge }))).toEqual({ ok: true });
+    // With no time it was marked missed, the original place is never offered.
+    expect(checkDeskTransition("NO_SHOW", "WAITING", ctx({ missedAt: null }))).toEqual({
+      ok: false,
+      code: "BRING_BACK_WINDOW_PASSED",
+    });
   });
 
   it("refuses to reopen anything from an earlier queue day", () => {
