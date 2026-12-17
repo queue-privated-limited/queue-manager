@@ -1,3 +1,4 @@
+import { normalizePhone } from "@qm/shared";
 import { describe, expect, it } from "vitest";
 import {
   DEV_CLINICS,
@@ -52,7 +53,17 @@ describe("dev clinics (QM-85)", () => {
     const emails = DEV_VISITORS.map((visitor) => visitor.email);
     expect(emails).toEqual(["visitor@queue-manager-dev.example", "e2e-visitor@queue-manager-dev.example"]);
     for (const email of emails) expect(email).toMatch(/\.example$/);
-    const phones = DEV_VISITORS.flatMap((visitor) => (visitor.phone ? [visitor.phone] : []));
-    expect(new Set([...phones, ...DEV_WALK_INS.map((w) => w.phoneNumber)]).size).toBe(phones.length + DEV_WALK_INS.length);
+  });
+
+  // QM-205: joining a queue needs a phone on the account (POST /queue/join answers 400
+  // PHONE_REQUIRED without one, and PHONE_INVALID for one normalizePhone refuses). The e2e visitor
+  // was seeded without one, so every join by the suite was refused.
+  it("gives every seeded visitor a valid phone number of its own, so each can join a queue (QM-205)", () => {
+    for (const visitor of DEV_VISITORS) {
+      expect(visitor.phone, visitor.email).toBeTruthy();
+      expect(normalizePhone(visitor.phone ?? ""), visitor.email).toBe(visitor.phone);
+    }
+    const phones = [...DEV_VISITORS.map((visitor) => visitor.phone), ...DEV_WALK_INS.map((w) => w.phoneNumber)];
+    expect(new Set(phones).size).toBe(phones.length);
   });
 });
