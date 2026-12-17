@@ -1,0 +1,487 @@
+/**
+ * The desk controller (QM-191) on its own, with no screen: the typed client is stubbed, and each
+ * answer is released when the test says, to replay the orchestration bugs that reached
+ * production (QM-153, QM-149, QM-95, QM-98).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LiveQueueResponse, QueueEntryDto, ServiceLocationDto } from "@qm/shared";
+import type { ApiRefusal, ApiResult } from "../api/qmApi";
+import {
+  accessLostNote,
+  createDeskController,
+  deskLoadErrorShown,
+  deskQueueState,
+  issuedElsewhereText,
+  type DeskDeps,
+} from "./deskController";
+
+const MAIN: ServiceLocationDto = {
+  id: "loc-1",
+  organizationId: "org-1",
+  name: "Main Street Clinic",
+  address: "1 Main Street",
+  timezone: "Asia/Kolkata",
+  isQueueOpen: true,
+  closedForToday: false,
+  notifyThreshold: 2,
+  createdAt: "2026-12-01T00:00:00.000Z",
+};
+const HILL: ServiceLocationDto = { ...MAIN, id: "loc-2", name: "Hill Road Clinic" };
+
+function entry(overrides: Partial<QueueEntryDto> & Pick<QueueEntryDto, "id" | "tokenNumber">): QueueEntryDto {
+  return {
+    locationId: MAIN.id,
+    patientName: `Patient ${overrides.tokenNumber}`,
+    queueDate: "2026-12-18",
+    entryType: "WALK_IN",
+    status: "WAITING",
+    positionAhead: 0,
+    createdAt: "2026-12-18T04:00:00.000Z",
+    ...overrides,
+  };
+}
+
+const ok = <T>(data: T): ApiResult<T> => ({ ok: true, status: 200, data });
+const refused = (status: number, code: string, message = "", details?: unknown): ApiRefusal => ({
+  ok: false,
+  status,
+  code,
+  message,
+  ...(details === undefined ? {} : { details }),
+});
+const live = (location: ServiceLocationDto, entries: QueueEntryDto[]): ApiResult<LiveQueueResponse> =>
+  ok({ location, queueDate: "2026-12-18", entries, missed: [], serverTime: "2026-12-18T05:00:00.000Z" });
+
+/** An answer the test releases when it wants. */
+function later<T>() {
+  let resolve: (value: T) => void = () => undefined;
+  let reject: (error: unknown) => void = () => undefined;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+/** Lets every answer already released land. */
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+function stubApi() {
+  return {
+    queue: {
+      staffLocations: vi.fn(async () => ok({ locations: [MAIN] })),
+      live: vi.fn(async (locationId: string) => live(locationId === HILL.id ? HILL : MAIN, [])),
+      callNext: vi.fn(),
+      setStatus: vi.fn(),
+      walkIn: vi.fn(),
+    },
+    me: { get: vi.fn(async () => refused(404, "NOT_FOUND")) },
+  };
+}
+
+let api: ReturnType<typeof stubApi>;
+let announce: ReturnType<typeof vi.fn<(message: string) => void>>;
+
+beforeEach(() => {
+  api = stubApi();
+  announce = vi.fn<(message: string) => void>();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+async function openDesk(extra: Partial<DeskDeps> = {}) {
+  const desk = createDeskController({
+    api: api as unknown as DeskDeps["api"],
+    signedIn: true,
+    announce,
+    chime: null,
+    ...extra,
+  });
+  await desk.loadLocations();
+  await settle();
+  return desk;
+}
+
+describe("desk controller: loading", () => {
+  it("selects the first location and loads its queue", async () => {
+    api.queue.live.mockResolvedValue(live(MAIN, [entry({ id: "e1", tokenNumber: 1 })]));
+    const desk = await openDesk();
+    const state = desk.getState();
+    expect(state.loading).toBe(false);
+    expect(state.selectedLocationId).toBe("loc-1");
+    expect(state.entries.map((e) => e.id)).toEqual(["e1"]);
+    expect(deskQueueState(state)).toBe("list");
+  });
+
+  it("signed out, loads nothing", async () => {
+    const desk = await openDesk({ signedIn: false });
+    expect(desk.getState().loading).toBe(false);
+    expect(api.queue.staffLocations).not.toHaveBeenCalled();
+  });
+
+  it("QM-98: a queue that keeps failing keeps one error, and says the banner needn't", async () => {
+    api.queue.live.mockResolvedValueOnce(live(MAIN, [])).mockResolvedValue(refused(503, "UNAVAILABLE", "Down."));
+    const desk = await openDesk();
+    expect(deskLoadErrorShown(desk.getState())).toBe(false);
+
+    await desk.refreshFromSync({ cause: "resync" });
+    const first = desk.getState();
+    expect(first.queueError).toBe("Down.");
+    expect(deskLoadErrorShown(first)).toBe(true);
+    // The last loaded queue still shows, with the error beside it.
+    expect(first.queueLoaded).toBe(true);
+
+    const seen: string[] = [];
+    desk.subscribe(() => seen.push(String(desk.getState().queueError)));
+    await desk.refreshFromSync({ cause: "resync" });
+    // A failing poll never clears the error, so it doesn't blink or announce again.
+    expect(seen.every((e) => e === "Down.")).toBe(true);
+
+    api.queue.live.mockResolvedValue(live(MAIN, []));
+    await desk.refresh();
+    expect(deskLoadErrorShown(desk.getState())).toBe(false);
+  });
+});
+
+describe("desk controller: answers after a location switch (QM-153)", () => {
+  it("drops the last location's queue when it lands after the switch", async () => {
+    api.queue.staffLocations.mockResolvedValue(ok({ locations: [MAIN, HILL] }));
+    const slow = later<ApiResult<LiveQueueResponse>>();
+    api.queue.live.mockImplementationOnce(() => slow.promise);
+    const desk = await openDesk();
+
+    desk.pickLocation(HILL.id);
+    await settle();
+    expect(desk.getState().selectedLocationId).toBe(HILL.id);
+
+    slow.resolve(live(MAIN, [entry({ id: "main-1", tokenNumber: 1 })]));
+    await settle();
+    expect(desk.getState().entries).toEqual([]);
+    expect(desk.getState().locations.find((l) => l.id === MAIN.id)).toEqual(MAIN);
+  });
+
+  it("shows a refused Call next only at the location it was made at", async () => {
+    api.queue.staffLocations.mockResolvedValue(ok({ locations: [MAIN, HILL] }));
+    const answer = later<ApiResult<unknown>>();
+    api.queue.callNext.mockImplementation(() => answer.promise);
+    const desk = await openDesk();
+
+    const calling = desk.callNext();
+    expect(desk.getState().callingNext).toBe(true);
+    desk.pickLocation(HILL.id);
+    answer.resolve(refused(409, "QUEUE_EMPTY", "No one is waiting."));
+    await calling;
+    expect(desk.getState().error).toBeNull();
+    expect(desk.getState().callingNext).toBe(false);
+  });
+
+  it("reloads nothing when a Call next lands after the switch", async () => {
+    api.queue.staffLocations.mockResolvedValue(ok({ locations: [MAIN, HILL] }));
+    const answer = later<ApiResult<unknown>>();
+    api.queue.callNext.mockImplementation(() => answer.promise);
+    const desk = await openDesk();
+
+    const calling = desk.callNext();
+    desk.pickLocation(HILL.id);
+    await settle();
+    const liveCalls = api.queue.live.mock.calls.length;
+    answer.resolve(ok({ entry: entry({ id: "e1", tokenNumber: 1, status: "NOTIFIED" }) }));
+    await calling;
+    expect(api.queue.live.mock.calls.length).toBe(liveCalls);
+  });
+
+  it("confirms a walk-in issued after the switch with a note at the new location (QM-156)", async () => {
+    api.queue.staffLocations.mockResolvedValue(ok({ locations: [MAIN, HILL] }));
+    const answer = later<ApiResult<unknown>>();
+    api.queue.walkIn.mockImplementation(() => answer.promise);
+    const desk = await openDesk();
+
+    desk.editWalkIn({ patientName: "Asha" });
+    const issuing = desk.submitWalkIn();
+    desk.pickLocation(HILL.id);
+    answer.resolve(ok({ entry: entry({ id: "w7", tokenNumber: 7, patientName: "Asha", positionAhead: 0 }) }));
+    await issuing;
+
+    const note = "Token 7 issued to Asha at Main Street Clinic.";
+    expect(issuedElsewhereText(desk.getState())).toBe(note);
+    expect(desk.getState().issued).toBeNull();
+    expect(desk.getState().walkIn.patientName).toBe("");
+    expect(announce).toHaveBeenCalledWith(note);
+
+    // It belongs to the location it was shown at, and goes with the next pick.
+    desk.pickLocation(MAIN.id);
+    expect(issuedElsewhereText(desk.getState())).toBeNull();
+  });
+
+  it("drops a Close day that lands after the switch, and reloads the one selected", async () => {
+    api.queue.staffLocations.mockResolvedValue(ok({ locations: [MAIN, HILL] }));
+    const desk = await openDesk();
+    desk.pickLocation(HILL.id);
+    await settle();
+    const liveCalls = api.queue.live.mock.calls.length;
+
+    desk.dayChanged({ ...MAIN, closedForToday: true });
+    expect(desk.getState().locations.find((l) => l.id === MAIN.id)?.closedForToday).toBe(true);
+    expect(api.queue.live.mock.calls.length).toBe(liveCalls);
+
+    desk.dayChanged({ ...HILL, closedForToday: true });
+    expect(api.queue.live.mock.calls.length).toBe(liveCalls + 1);
+  });
+});
+
+describe("desk controller: access lost mid-action (QM-149)", () => {
+  it("puts up the access-lost line, not the refusal, once the reload confirms the loss", async () => {
+    api.queue.staffLocations
+      .mockResolvedValueOnce(ok({ locations: [MAIN, HILL] }))
+      .mockResolvedValue(ok({ locations: [HILL] }));
+    api.queue.callNext.mockResolvedValue(refused(404, "LOCATION_NOT_FOUND", "Location not found."));
+    const desk = await openDesk();
+
+    await desk.callNext();
+    await settle();
+    const state = desk.getState();
+    expect(state.error).toBeNull();
+    expect(state.selectedLocationId).toBe(HILL.id);
+    expect(accessLostNote(state)).toBe(
+      "You no longer have access to Main Street Clinic. Ask your provider if this is a mistake.",
+    );
+
+    // The line goes once the operator picks another location.
+    api.queue.staffLocations.mockResolvedValue(ok({ locations: [HILL, { ...MAIN, id: "loc-3", name: "Third" }] }));
+    await desk.loadLocations();
+    desk.pickLocation("loc-3");
+    expect(accessLostNote(desk.getState())).toBeNull();
+    expect(desk.getState().accessLost).toBeNull();
+  });
+
+  it("shows the refusal when the reload still lists the location", async () => {
+    api.queue.setStatus.mockResolvedValue(refused(404, "ENTRY_NOT_FOUND", "Token not found."));
+    api.queue.live.mockResolvedValue(live(MAIN, [entry({ id: "e1", tokenNumber: 1 })]));
+    const desk = await openDesk();
+
+    await desk.setStatus(entry({ id: "e1", tokenNumber: 1 }), "IN_PROGRESS");
+    expect(desk.getState().error).toBe("Token not found.");
+    expect(desk.getState().accessLost).toBeNull();
+    expect(api.queue.staffLocations).toHaveBeenCalledTimes(2);
+  });
+
+  it("checks nothing when the operator picked another location before the refusal landed", async () => {
+    api.queue.staffLocations.mockResolvedValue(ok({ locations: [MAIN, HILL] }));
+    const answer = later<ApiResult<unknown>>();
+    api.queue.walkIn.mockImplementation(() => answer.promise);
+    const desk = await openDesk();
+
+    desk.editWalkIn({ patientName: "Asha" });
+    const issuing = desk.submitWalkIn();
+    desk.pickLocation(HILL.id);
+    answer.resolve(refused(404, "LOCATION_NOT_FOUND", "Location not found."));
+    await issuing;
+    expect(api.queue.staffLocations).toHaveBeenCalledTimes(1);
+    expect(desk.getState().intakeError).toBeNull();
+    expect(desk.getState().accessLost).toBeNull();
+  });
+
+  it("answers the live sync: stop once the loss is confirmed, retry while the list can't load", async () => {
+    api.queue.staffLocations
+      .mockResolvedValueOnce(ok({ locations: [MAIN] }))
+      .mockResolvedValueOnce(refused(500, "INTERNAL"))
+      .mockResolvedValue(ok({ locations: [] }));
+    const desk = await openDesk();
+
+    expect(await desk.handleAccessLost()).toBe("retry");
+    expect(desk.getState().accessLost).toBeNull();
+    expect(await desk.handleAccessLost()).toBe("stop");
+    expect(desk.getState().selectedLocationId).toBeNull();
+    expect(accessLostNote(desk.getState())).toMatch(/^You no longer have access to Main Street Clinic\./);
+  });
+});
+
+describe("desk controller: Undo (QM-64, QM-95)", () => {
+  const asha = entry({ id: "e1", tokenNumber: 1, patientName: "Asha" });
+  const ravi = entry({ id: "e2", tokenNumber: 2, patientName: "Ravi" });
+
+  it("offers Undo for 10 seconds, at the row's place", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    api.queue.live.mockResolvedValue(live(MAIN, [asha, ravi]));
+    api.queue.setStatus.mockResolvedValue(ok({ entry: asha }));
+    const desk = createDeskController({ api: api as unknown as DeskDeps["api"], signedIn: true, announce, chime: null });
+    await desk.loadLocations();
+    await vi.advanceTimersByTimeAsync(0);
+
+    await desk.setStatus(ravi, "IN_PROGRESS");
+    const offer = desk.getState().undo;
+    expect(offer).toMatchObject({ entryId: "e2", status: "IN_PROGRESS", target: "WAITING", message: "Token 2 started." });
+    expect(offer?.anchor).toEqual({ afterId: "e1", index: 1 });
+    expect(announce).toHaveBeenCalledWith("Token 2 started. Undo available for 10 seconds.");
+
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(desk.getState().undo).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(desk.getState().undo).toBeNull();
+  });
+
+  it("keeps the bar up while an undo is in flight past the 10 seconds, then drops it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    api.queue.live.mockResolvedValue(live(MAIN, [asha]));
+    const undoAnswer = later<ApiResult<unknown>>();
+    api.queue.setStatus.mockResolvedValueOnce(ok({ entry: asha })).mockImplementationOnce(() => undoAnswer.promise);
+    const desk = createDeskController({ api: api as unknown as DeskDeps["api"], signedIn: true, announce, chime: null });
+    await desk.loadLocations();
+    await vi.advanceTimersByTimeAsync(0);
+
+    await desk.setStatus(asha, "IN_PROGRESS");
+    const offer = desk.getState().undo!;
+    await vi.advanceTimersByTimeAsync(5_000);
+    const undoing = desk.undo(offer);
+    expect(desk.getState().updatingEntryId).toBe("e1");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(desk.getState().undo).toBe(offer);
+
+    undoAnswer.resolve(ok({ entry: asha }));
+    await undoing;
+    expect(desk.getState().undo).toBeNull();
+    expect(api.queue.setStatus.mock.calls[1]).toEqual(["e1", { status: "WAITING", expectedStatus: "IN_PROGRESS" }]);
+  });
+
+  it("keeps the offer when another token is moved, and drops it on a location switch", async () => {
+    api.queue.staffLocations.mockResolvedValue(ok({ locations: [MAIN, HILL] }));
+    api.queue.live.mockResolvedValue(live(MAIN, [asha, ravi]));
+    api.queue.setStatus.mockResolvedValue(ok({ entry: asha }));
+    const desk = await openDesk();
+
+    await desk.setStatus(asha, "IN_PROGRESS");
+    const offer = desk.getState().undo;
+    // Removing has no Undo (it asks first), so it leaves the other token's offer alone.
+    await desk.setStatus(ravi, "CANCELLED", { reason: "Entered by mistake" });
+    expect(desk.getState().undo).toBe(offer);
+
+    desk.pickLocation(HILL.id);
+    expect(desk.getState().undo).toBeNull();
+    desk.dispose();
+  });
+
+  it("says nothing was undone when another desk moved the token first, and reloads", async () => {
+    api.queue.live.mockResolvedValue(live(MAIN, [asha]));
+    api.queue.setStatus.mockResolvedValueOnce(ok({ entry: asha })).mockResolvedValueOnce(refused(409, "STATUS_CHANGED"));
+    const desk = await openDesk();
+    await desk.setStatus(asha, "IN_PROGRESS");
+    const liveCalls = api.queue.live.mock.calls.length;
+
+    await desk.undo(desk.getState().undo!);
+    expect(desk.getState().error).toBe("Token 1 changed at another desk; nothing was undone. The queue has been refreshed.");
+    expect(desk.getState().undo).toBeNull();
+    expect(api.queue.live.mock.calls.length).toBe(liveCalls + 1);
+  });
+
+  it("sends the visit notes with Complete, and forgets them after", async () => {
+    const serving = entry({ id: "e1", tokenNumber: 1, status: "IN_PROGRESS" });
+    api.queue.live.mockResolvedValue(live(MAIN, [serving]));
+    api.queue.setStatus.mockResolvedValue(ok({ entry: serving }));
+    const desk = await openDesk();
+
+    desk.setNote("e1", "  Follow up  ");
+    await desk.setStatus(serving, "COMPLETED");
+    expect(api.queue.setStatus).toHaveBeenCalledWith("e1", {
+      status: "COMPLETED",
+      notes: "Follow up",
+      expectedStatus: "IN_PROGRESS",
+    });
+    expect(desk.getState().notesByEntryId).toEqual({});
+  });
+
+  it("reports a status change lost to the network", async () => {
+    api.queue.live.mockResolvedValue(live(MAIN, [asha]));
+    api.queue.setStatus.mockRejectedValue(new TypeError("Network request failed"));
+    const desk = await openDesk();
+    await desk.setStatus(asha, "NO_SHOW");
+    expect(desk.getState().error).toBe("Network error while updating token status.");
+    expect(desk.getState().updatingEntryId).toBeNull();
+  });
+});
+
+describe("desk controller: walk-ins (QM-65)", () => {
+  it("reuses the key for a retry, and makes a new one once the form is edited", async () => {
+    api.queue.walkIn.mockRejectedValueOnce(new TypeError("Network request failed"));
+    api.queue.walkIn.mockRejectedValueOnce(new TypeError("Network request failed"));
+    api.queue.walkIn.mockResolvedValue(ok({ entry: entry({ id: "w1", tokenNumber: 1, patientName: "Asha", positionAhead: 2 }) }));
+    const desk = await openDesk();
+
+    desk.editWalkIn({ patientName: "Asha" });
+    await desk.submitWalkIn();
+    expect(desk.getState().intakeError).toMatch(/^Network error while adding walk-in\./);
+    await desk.submitWalkIn();
+    desk.editWalkIn({ ageText: "34" });
+    expect(desk.getState().intakeError).toBeNull();
+    await desk.submitWalkIn();
+
+    const keys = api.queue.walkIn.mock.calls.map(([body]) => (body as { idempotencyKey: string }).idempotencyKey);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+    expect(desk.getState().issued).toEqual({ tokenNumber: 1, patientName: "Asha", positionAhead: 2 });
+    expect(desk.getState().submitting).toBe(false);
+  });
+
+  it("asks before a second token for a shared phone, then issues it on the same key", async () => {
+    api.queue.walkIn
+      .mockResolvedValueOnce(refused(409, "DUPLICATE_PHONE", "Duplicate.", { tokenNumber: 3 }))
+      .mockResolvedValue(ok({ entry: entry({ id: "w8", tokenNumber: 8, patientName: "Asha" }) }));
+    const desk = await openDesk();
+    desk.editWalkIn({ patientName: "Asha", phoneNumber: "9876543210" });
+
+    await desk.submitWalkIn();
+    expect(desk.getState().duplicatePhone).toEqual({ tokenNumber: 3 });
+    await desk.submitWalkIn(true);
+    const [first, second] = api.queue.walkIn.mock.calls.map(([body]) => body as Record<string, unknown>);
+    expect(second).toMatchObject({ allowDuplicatePhone: true, idempotencyKey: first?.idempotencyKey });
+    expect(desk.getState().duplicatePhone).toBeNull();
+  });
+
+  it("refuses an empty form without calling the API, and ignores an edit that changes nothing", async () => {
+    const desk = await openDesk();
+    await desk.submitWalkIn();
+    expect(desk.getState().intakeError).toBe("Enter the patient's name.");
+    desk.editWalkIn({ patientName: "" });
+    expect(desk.getState().intakeError).toBe("Enter the patient's name.");
+    expect(api.queue.walkIn).not.toHaveBeenCalled();
+  });
+});
+
+describe("desk controller: keyboard shortcuts (QM-73)", () => {
+  it("does nothing while a desk request is in flight, so a double press never calls twice", async () => {
+    const answer = later<ApiResult<unknown>>();
+    api.queue.callNext.mockImplementation(() => answer.promise);
+    const desk = await openDesk();
+
+    desk.shortcut("callNext");
+    desk.shortcut("callNext");
+    expect(api.queue.callNext).toHaveBeenCalledTimes(1);
+    expect(announce).toHaveBeenCalledWith("Calling the next token.");
+    answer.resolve(ok({ entry: entry({ id: "e1", tokenNumber: 1 }) }));
+    await settle();
+  });
+
+  it("starts the lowest waiting token, and says when there is nothing to act on", async () => {
+    api.queue.live.mockResolvedValue(
+      live(MAIN, [entry({ id: "e3", tokenNumber: 3 }), entry({ id: "e2", tokenNumber: 2, status: "NOTIFIED" })]),
+    );
+    api.queue.setStatus.mockResolvedValue(ok({ entry: entry({ id: "e2", tokenNumber: 2 }) }));
+    const desk = await openDesk();
+
+    desk.shortcut("complete");
+    expect(announce).toHaveBeenLastCalledWith("No token is being served.");
+    desk.shortcut("undo");
+    expect(announce).toHaveBeenLastCalledWith("Nothing to undo.");
+    desk.shortcut("start");
+    await settle();
+    expect(api.queue.setStatus).toHaveBeenCalledWith("e2", { status: "IN_PROGRESS", expectedStatus: "NOTIFIED" });
+
+    api.queue.live.mockResolvedValue(live(MAIN, []));
+    await desk.refresh();
+    desk.shortcut("start");
+    expect(announce).toHaveBeenLastCalledWith("No one is waiting.");
+    desk.shortcut("noShow");
+    expect(announce).toHaveBeenLastCalledWith("No token on the board.");
+  });
+});
