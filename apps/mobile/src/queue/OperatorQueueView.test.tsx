@@ -1,0 +1,361 @@
+/**
+ * Screen tests for the operator desk and its walk-in intake (QM-184), rendered with React Native
+ * Testing Library against a fake API (src/test/fakeApi.ts): no request leaves the test.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { AccessibilityInfo } from "react-native";
+import type { QueueEntryDto, ServiceLocationDto } from "@qm/shared";
+import { apiError, createFakeApi, deferred, json, offline, type FakeApi } from "../test/fakeApi";
+import { OperatorQueueView } from "./OperatorQueueView";
+
+// One stable user and authFetch, as AuthProvider gives: the desk's loads depend on their identity.
+const auth = vi.hoisted(() => {
+  const state = {
+    api: null as unknown as { fetch: (path: string, init?: object) => Promise<Response> },
+    user: { id: "op-1", email: "desk@example.test", role: "OPERATOR" },
+  };
+  return { state, value: { user: state.user, authFetch: (path: string, init?: object) => state.api.fetch(path, init) } };
+});
+vi.mock("../auth/AuthContext", () => ({ API_BASE_URL: "https://api.test/api/v1", useAuth: () => auth.value }));
+// The live stream is the network too; the desk's own loads are what these tests drive.
+vi.mock("./useQueueLiveSync", () => ({ useQueueLiveSync: () => "live" }));
+vi.mock("expo-router/react-navigation", async () => ({ HeaderHeightContext: (await import("react")).createContext(0) }));
+vi.mock("expo-secure-store", () => ({
+  getItemAsync: async () => null,
+  setItemAsync: async () => undefined,
+  deleteItemAsync: async () => undefined,
+}));
+
+const MAIN: ServiceLocationDto = {
+  id: "loc-1",
+  organizationId: "org-1",
+  name: "Main Street Clinic",
+  address: "1 Main Street",
+  timezone: "Asia/Kolkata",
+  isQueueOpen: true,
+  closedForToday: false,
+  notifyThreshold: 2,
+  createdAt: "2026-12-01T00:00:00.000Z",
+};
+const HILL: ServiceLocationDto = { ...MAIN, id: "loc-2", name: "Hill Road Clinic", address: "2 Hill Road" };
+
+function entry(overrides: Partial<QueueEntryDto> & Pick<QueueEntryDto, "id" | "tokenNumber">): QueueEntryDto {
+  return {
+    locationId: MAIN.id,
+    patientName: `Patient ${overrides.tokenNumber}`,
+    queueDate: "2026-12-18",
+    entryType: "WALK_IN",
+    status: "WAITING",
+    positionAhead: 0,
+    createdAt: "2026-12-18T04:00:00.000Z",
+    ...overrides,
+  };
+}
+
+const live = (entries: QueueEntryDto[]) => json({ entries, missed: [] });
+
+let api: FakeApi;
+let announce: ReturnType<typeof vi.spyOn>;
+
+beforeEach(() => {
+  api = createFakeApi();
+  auth.state.api = api;
+  auth.state.user.role = "OPERATOR";
+  api.on("GET", "/auth/me", apiError(404, "NOT_FOUND", "No profile."));
+  api.on("GET", "/queue/locations", json({ locations: [MAIN] }));
+  announce = vi.spyOn(AccessibilityInfo, "announceForAccessibility");
+});
+
+afterEach(() => {
+  expect(api.unrouted).toEqual([]);
+  vi.restoreAllMocks();
+});
+
+const button = (name: string) => screen.getByRole("button", { name });
+
+describe("operator desk", () => {
+  it("shows loading until the desk's locations arrive, then the live queue", async () => {
+    const locations = deferred();
+    const queue = deferred();
+    api.on("GET", "/queue/locations", locations.reply);
+    api.on("GET", "/queue/live", queue.reply);
+    await render(<OperatorQueueView />);
+    expect(screen.getByText("Loading the desk...")).toBeTruthy();
+
+    locations.resolve(json({ locations: [MAIN] }));
+    expect(await screen.findByText("Loading the live queue...")).toBeTruthy();
+    expect(screen.getByRole("header", { name: "Live queue, loading" })).toBeTruthy();
+
+    queue.resolve(live([entry({ id: "e1", tokenNumber: 1, patientName: "Asha" })]));
+    expect(await screen.findByRole("header", { name: "Live queue, 1 active" })).toBeTruthy();
+    expect(api.call("GET", "/queue/live").query).toBe("locationId=loc-1");
+  });
+
+  it("shows the queue: the board, each token's status and its actions", async () => {
+    api.on(
+      "GET",
+      "/queue/live",
+      live([
+        entry({ id: "e1", tokenNumber: 1, patientName: "Asha", status: "IN_PROGRESS" }),
+        entry({ id: "e2", tokenNumber: 2, patientName: "Ravi", status: "WAITING", entryType: "ONLINE", age: 40, gender: "MALE" }),
+        entry({ id: "e3", tokenNumber: 3, patientName: "Meera", status: "NOTIFIED" }),
+      ]),
+    );
+    await render(<OperatorQueueView />);
+
+    // The board: the token being served, and how many wait.
+    expect(await screen.findByText("Now serving")).toBeTruthy();
+    expect(screen.getAllByText("Asha")).toHaveLength(2);
+    expect(screen.getByText("2 waiting")).toBeTruthy();
+    expect(screen.getByLabelText("Token 2, Ravi, Online, Male, 40 yrs, Waiting")).toBeTruthy();
+    expect(screen.getByLabelText("Token 3, Meera, Walk-in, Turn is near")).toBeTruthy();
+    expect(button("Complete token 1")).toBeTruthy();
+    expect(button("Start token 2")).toBeTruthy();
+    expect(button("Start token 3")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start token 1" })).toBeNull();
+    expect(screen.getByLabelText("Visit notes for token 1")).toBeTruthy();
+  });
+
+  it("shows the empty queue", async () => {
+    api.on("GET", "/queue/live", live([]));
+    await render(<OperatorQueueView />);
+    expect(await screen.findByText("No one is in the queue. Add a walk-in to start.")).toBeTruthy();
+    expect(screen.getByText("Up next")).toBeTruthy();
+    expect(screen.getByText("No one waiting")).toBeTruthy();
+    expect(screen.getByText("0 waiting")).toBeTruthy();
+  });
+
+  it("tells an operator with no locations to ask their provider", async () => {
+    api.on("GET", "/queue/locations", json({ locations: [] }));
+    await render(<OperatorQueueView />);
+    expect(
+      await screen.findByText("No service locations are assigned to your account yet. Ask your provider to add you."),
+    ).toBeTruthy();
+  });
+
+  it("shows why the locations or the queue couldn't load, and tries again", async () => {
+    api.on(
+      "GET",
+      "/queue/locations",
+      apiError(500, "INTERNAL", "The server had a problem."),
+      json({ locations: [MAIN] }),
+    );
+    api.on("GET", "/queue/live", apiError(503, "UNAVAILABLE", "The queue is unavailable."), live([]));
+    await render(<OperatorQueueView />);
+
+    expect((await screen.findByRole("alert")).props.children).toBe("The server had a problem.");
+    await fireEvent.press(button("Try again"));
+
+    expect(await screen.findByText("The queue is unavailable.")).toBeTruthy();
+    expect(screen.getByText("Queue unavailable")).toBeTruthy();
+    await fireEvent.press(button("Try again"));
+    expect(await screen.findByText("No one is in the queue. Add a walk-in to start.")).toBeTruthy();
+  });
+
+  it("calls the next token and reloads the queue", async () => {
+    const called = deferred();
+    api.on(
+      "GET",
+      "/queue/live",
+      live([entry({ id: "e1", tokenNumber: 1, patientName: "Asha" })]),
+      live([entry({ id: "e1", tokenNumber: 1, patientName: "Asha", status: "NOTIFIED" })]),
+    );
+    api.on("POST", "/queue/call-next", called.reply);
+    await render(<OperatorQueueView />);
+    await screen.findByText("1 waiting");
+
+    await fireEvent.press(button("Call next"));
+    expect(button("Calling...").props.accessibilityState).toEqual({ disabled: true, busy: true });
+    expect(api.call("POST", "/queue/call-next").body).toEqual({ locationId: "loc-1" });
+
+    called.resolve(json({ entry: entry({ id: "e1", tokenNumber: 1, status: "NOTIFIED" }) }));
+    expect(await screen.findByLabelText("Token 1, Asha, Walk-in, Turn is near")).toBeTruthy();
+    expect(button("Call next")).toBeTruthy();
+    expect(api.callsTo("GET", "/queue/live")).toHaveLength(2);
+  });
+
+  it("shows a refused call next", async () => {
+    api.on("GET", "/queue/live", live([]));
+    api.on("POST", "/queue/call-next", apiError(409, "QUEUE_EMPTY", "No one is waiting."));
+    await render(<OperatorQueueView />);
+    await screen.findByText("0 waiting");
+
+    await fireEvent.press(button("Call next"));
+    expect(await screen.findByText("No one is waiting.")).toBeTruthy();
+  });
+
+  it("starts a token, then undoes it", async () => {
+    api.on(
+      "GET",
+      "/queue/live",
+      live([entry({ id: "e1", tokenNumber: 1, patientName: "Asha" })]),
+      live([entry({ id: "e1", tokenNumber: 1, patientName: "Asha", status: "IN_PROGRESS" })]),
+      live([entry({ id: "e1", tokenNumber: 1, patientName: "Asha" })]),
+    );
+    api.on("PATCH", "/queue/e1/status", json({ entry: {} }));
+    await render(<OperatorQueueView />);
+
+    await fireEvent.press(await screen.findByRole("button", { name: "Start token 1" }));
+    expect(await screen.findByText("Token 1 started.")).toBeTruthy();
+    expect(announce).toHaveBeenCalledWith("Token 1 started. Undo available for 10 seconds.");
+    expect(button("Complete token 1")).toBeTruthy();
+
+    await fireEvent.press(button("Undo: Token 1 started."));
+    await waitFor(() => expect(screen.queryByText("Token 1 started.")).toBeNull());
+    expect(button("Start token 1")).toBeTruthy();
+    expect(api.callsTo("PATCH", "/queue/e1/status").map((c) => c.body)).toEqual([
+      { status: "IN_PROGRESS", expectedStatus: "WAITING" },
+      { status: "WAITING", expectedStatus: "IN_PROGRESS" },
+    ]);
+  });
+
+  it("completes a token with its visit notes, and marks a no-show", async () => {
+    api.on(
+      "GET",
+      "/queue/live",
+      live([
+        entry({ id: "e1", tokenNumber: 1, patientName: "Asha", status: "IN_PROGRESS" }),
+        entry({ id: "e2", tokenNumber: 2, patientName: "Ravi" }),
+      ]),
+    );
+    api.on("PATCH", "/queue/e1/status", json({ entry: {} }));
+    api.on("PATCH", "/queue/e2/status", json({ entry: {} }));
+    await render(<OperatorQueueView />);
+
+    await fireEvent.changeText(await screen.findByLabelText("Visit notes for token 1"), "Follow up next week");
+    await fireEvent.press(button("Complete token 1"));
+    expect(await screen.findByText("Token 1 completed.")).toBeTruthy();
+    expect(api.call("PATCH", "/queue/e1/status").body).toEqual({
+      status: "COMPLETED",
+      notes: "Follow up next week",
+      expectedStatus: "IN_PROGRESS",
+    });
+
+    await fireEvent.press(button("Mark token 2 as no-show"));
+    expect(await screen.findByText("Token 2 marked as missed.")).toBeTruthy();
+    expect(api.call("PATCH", "/queue/e2/status").body).toEqual({ status: "NO_SHOW", expectedStatus: "WAITING" });
+  });
+
+  it("says when another desk moved the token first, and refreshes", async () => {
+    api.on("GET", "/queue/live", live([entry({ id: "e1", tokenNumber: 1, patientName: "Asha" })]));
+    api.on("PATCH", "/queue/e1/status", apiError(409, "STATUS_CHANGED", "Changed."));
+    await render(<OperatorQueueView />);
+
+    await fireEvent.press(await screen.findByRole("button", { name: "Start token 1" }));
+    expect(await screen.findByText("Token 1 changed at another desk. The queue has been refreshed.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+    expect(api.callsTo("GET", "/queue/live")).toHaveLength(2);
+  });
+
+  it("reports a status change lost to the network", async () => {
+    api.on("GET", "/queue/live", live([entry({ id: "e1", tokenNumber: 1, patientName: "Asha" })]));
+    api.on("PATCH", "/queue/e1/status", offline);
+    await render(<OperatorQueueView />);
+
+    await fireEvent.press(await screen.findByRole("button", { name: "Start token 1" }));
+    expect(await screen.findByText("Network error while updating token status.")).toBeTruthy();
+  });
+});
+
+describe("walk-in intake", () => {
+  const issuedEntry = (tokenNumber: number, positionAhead: number) =>
+    json({ entry: entry({ id: `w${tokenNumber}`, tokenNumber, patientName: "Asha", positionAhead }) }, 201);
+
+  it("issues a token and shows it, with the form cleared", async () => {
+    api.on("GET", "/queue/live", live([]), live([entry({ id: "w7", tokenNumber: 7, patientName: "Asha" })]));
+    const issued = deferred();
+    api.on("POST", "/queue/walk-in", issued.reply);
+    await render(<OperatorQueueView />);
+
+    await fireEvent.changeText(await screen.findByLabelText("Name"), "Asha");
+    await fireEvent.changeText(screen.getByLabelText("Age (optional)"), "34");
+    await fireEvent.press(screen.getByRole("radio", { name: "Female" }));
+    await fireEvent.press(button("Issue token"));
+    expect(button("Issuing token...").props.accessibilityState).toEqual({ disabled: true, busy: true });
+
+    const body = api.call("POST", "/queue/walk-in").body as Record<string, unknown>;
+    expect(body).toMatchObject({ locationId: "loc-1", patientName: "Asha", age: 34, gender: "FEMALE", smsConsent: false });
+    expect(body.idempotencyKey).toEqual(expect.any(String));
+
+    issued.resolve(issuedEntry(7, 2));
+    const card = await screen.findByText("Token issued");
+    expect(card).toBeTruthy();
+    expect(screen.getByText(/^Asha, 2 ahead\. Tell them their token number\.$/)).toBeTruthy();
+    expect(announce).toHaveBeenCalledWith("Token 7 issued to Asha.");
+    expect(screen.getByLabelText("Name").props.value).toBe("");
+    expect(screen.getByLabelText("Age (optional)").props.value).toBe("");
+  });
+
+  it("refuses an empty form without calling the API", async () => {
+    api.on("GET", "/queue/live", live([]));
+    await render(<OperatorQueueView />);
+
+    await fireEvent.press(await screen.findByRole("button", { name: "Issue token" }));
+    expect(await screen.findByText("Enter the patient's name.")).toBeTruthy();
+    expect(api.callsTo("POST", "/queue/walk-in")).toEqual([]);
+  });
+
+  it("shows a refused walk-in, and the network-error advice", async () => {
+    api.on("GET", "/queue/live", live([]));
+    api.on("POST", "/queue/walk-in", apiError(409, "QUEUE_CLOSED", "The queue is closed for today."), offline);
+    await render(<OperatorQueueView />);
+
+    await fireEvent.changeText(await screen.findByLabelText("Name"), "Asha");
+    await fireEvent.press(button("Issue token"));
+    expect(await screen.findByText("The queue is closed for today.")).toBeTruthy();
+
+    await fireEvent.press(button("Issue token"));
+    expect(
+      await screen.findByText(
+        "Network error while adding walk-in. Press Issue token again without changing the form: if the token was created, you'll get the same one.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("Token issued")).toBeNull();
+  });
+
+  it("asks before giving a shared phone number a second token", async () => {
+    api.on("GET", "/queue/live", live([]));
+    api.on(
+      "POST",
+      "/queue/walk-in",
+      apiError(409, "DUPLICATE_PHONE", "Duplicate phone.", { tokenNumber: 3 }),
+      issuedEntry(8, 1),
+    );
+    await render(<OperatorQueueView />);
+
+    await fireEvent.changeText(await screen.findByLabelText("Name"), "Asha");
+    await fireEvent.changeText(screen.getByLabelText("Phone number (optional)"), "9876543210");
+    await fireEvent.press(button("Issue token"));
+    expect(await screen.findByText(/^Token 3 already has this phone number today\./)).toBeTruthy();
+
+    await fireEvent.press(button("Issue another token"));
+    expect(await screen.findByText("Token issued")).toBeTruthy();
+    const first = api.call("POST", "/queue/walk-in", 0).body as Record<string, unknown>;
+    const second = api.call("POST", "/queue/walk-in", 1).body as Record<string, unknown>;
+    expect(first.allowDuplicatePhone).toBeUndefined();
+    expect(second).toMatchObject({ allowDuplicatePhone: true, idempotencyKey: first.idempotencyKey });
+  });
+
+  it("confirms a token issued after a location switch with a note naming where (QM-156)", async () => {
+    api.on("GET", "/queue/locations", json({ locations: [MAIN, HILL] }));
+    api.on("GET", "/queue/live", live([]));
+    const issued = deferred();
+    api.on("POST", "/queue/walk-in", issued.reply);
+    await render(<OperatorQueueView />);
+
+    await fireEvent.changeText(await screen.findByLabelText("Name"), "Asha");
+    await fireEvent.press(button("Issue token"));
+    await fireEvent.press(screen.getByRole("radio", { name: "Hill Road Clinic" }));
+    await waitFor(() => expect(api.call("GET", "/queue/live", -1).query).toBe("locationId=loc-2"));
+
+    issued.resolve(issuedEntry(7, 0));
+    const note = "Token 7 issued to Asha at Main Street Clinic.";
+    expect(await screen.findByText(note)).toBeTruthy();
+    expect(announce).toHaveBeenCalledWith(note);
+    expect(screen.queryByText("Token issued")).toBeNull();
+
+    await fireEvent.press(button(`Dismiss: ${note}`));
+    expect(screen.queryByText(note)).toBeNull();
+  });
+});
