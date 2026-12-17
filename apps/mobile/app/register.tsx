@@ -5,7 +5,8 @@ import { CLINIC_REVIEW_NOTICE, RegisterRequestSchema, type SelfRegisterRole } fr
 import { apiFetch } from "../src/api/client";
 import { API_BASE_URL } from "../src/auth/AuthContext";
 import { CheckEmail } from "../src/auth/CheckEmail";
-import { readApiErrorCode, registerErrorMessage } from "../src/auth/registerError";
+import { registerErrorMessage } from "../src/auth/registerError";
+import { readRefusal } from "../src/api/qmApi";
 import { newPasswordMessage } from "../src/auth/resetPassword";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Button, Screen, TextField } from "../src/ui/components";
@@ -92,7 +93,7 @@ export default function RegisterScreen() {
       if (!res.ok) {
         // Read before any JSON parse of a success body: a proxy's error page isn't JSON, and
         // that must not be reported as "No connection".
-        fail({ _form: registerErrorMessage(res.status, await readApiErrorCode(res)) });
+        fail({ _form: registerErrorMessage(res.status, (await readRefusal(res)).code ?? undefined) });
         return;
       }
       setSent({ email: parsed.data.email, password: parsed.data.password });

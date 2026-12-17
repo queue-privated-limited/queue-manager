@@ -3,7 +3,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { Platform, StyleSheet, Text, View } from "react-native";
 import { apiFetch } from "../src/api/client";
 import { API_BASE_URL } from "../src/auth/AuthContext";
-import { readApiErrorCode } from "../src/auth/registerError";
+import { readRefusal } from "../src/api/qmApi";
 import { firstParam } from "../src/auth/resetPassword";
 import { confirmPasswordError, isIncompleteToken, verifyEmailOutcome, type VerifyOutcome } from "../src/auth/verifyEmail";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
@@ -56,7 +56,7 @@ export default function VerifyEmailScreen() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token, password }),
       });
-      const next = verifyEmailOutcome(res.status, res.ok ? undefined : await readApiErrorCode(res));
+      const next = verifyEmailOutcome(res.status, res.ok ? undefined : (await readRefusal(res)).code ?? undefined);
       setOutcome(next);
       // The token is spent or useless; keep it out of the address bar and browser history.
       if (!next.retry && Platform.OS === "web") {

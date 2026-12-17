@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
-import type { InviteOperatorRequest, InviteOperatorResponse, OperatorDto, ServiceLocationDto } from "@qm/shared";
-import { useAuth } from "../auth/AuthContext";
-import { readApiErrorMessage } from "../ui/apiError";
+import type { InviteOperatorRequest, OperatorDto, ServiceLocationDto } from "@qm/shared";
+import { refusalMessage } from "../api/qmApi";
+import { useApi } from "../api/useApi";
 import { Button, TextField } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { useAnnouncer } from "../ui/useAnnouncer";
@@ -27,7 +27,7 @@ const IGNORED = "ignored";
  * own password from an emailed link, so no password is ever typed or shown here.
  */
 export function OperatorsSection({ location }: { location: ServiceLocationDto }) {
-  const { authFetch } = useAuth();
+  const api = useApi();
   const [operators, setOperators] = useState<OperatorDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -43,25 +43,23 @@ export function OperatorsSection({ location }: { location: ServiceLocationDto })
   const { announce, region } = useAnnouncer("polite");
   // Enter (onSubmitEditing) and double taps must not send two requests.
   const inFlight = useRef(false);
-  const operatorsPath = `/locations/${encodeURIComponent(location.id)}/operators`;
 
   const load = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await authFetch(operatorsPath);
+      const res = await api.operators.list(location.id);
       if (!res.ok) {
-        setLoadError(await readApiErrorMessage(res, "Couldn't load the operators. Try again."));
+        setLoadError(refusalMessage(res, "Couldn't load the operators. Try again."));
         return;
       }
-      const data = (await res.json()) as { operators: OperatorDto[] };
-      setOperators(data.operators ?? []);
+      setOperators(res.data.operators);
     } catch {
       setLoadError(NO_CONNECTION);
     } finally {
       setLoading(false);
     }
-  }, [authFetch, operatorsPath]);
+  }, [api, location.id]);
 
   useEffect(() => {
     void load();
@@ -83,13 +81,9 @@ export function OperatorsSection({ location }: { location: ServiceLocationDto })
     setNotice(null);
     setRowError(null);
     try {
-      const res = await authFetch(`/auth/invite-operator`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) return await readApiErrorMessage(res, "Couldn't send the invite. Try again.");
-      const data = (await res.json()) as InviteOperatorResponse;
+      const res = await api.operators.invite(body);
+      if (!res.ok) return refusalMessage(res, "Couldn't send the invite. Try again.");
+      const data = res.data;
       setOperators((list) => withOperator(list, data.operator));
       say(inviteOutcomeMessage(data.outcome, data.operator), data.outcome === "INVITE_NOT_SENT");
       return null;
@@ -130,10 +124,10 @@ export function OperatorsSection({ location }: { location: ServiceLocationDto })
     setNotice(null);
     setRowError(null);
     try {
-      const res = await authFetch(`${operatorsPath}/${encodeURIComponent(operator.id)}`, { method: "DELETE" });
+      const res = await api.operators.remove(location.id, operator.id);
       // 404: someone already removed them, which is what was asked for.
       if (!res.ok && res.status !== 404) {
-        setRowError({ id: operator.id, message: await readApiErrorMessage(res, "Couldn't remove them. Try again.") });
+        setRowError({ id: operator.id, message: refusalMessage(res, "Couldn't remove them. Try again.") });
         return;
       }
       setOperators((list) => list.filter((o) => o.id !== operator.id));

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
 import { ActivityIndicator, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { isActiveStatus, LOCATION_SEARCH_MAX_LENGTH, MAX_ACTIVE_TICKETS, type QueueEntryDto } from "@qm/shared";
-import { apiFetch } from "../api/client";
-import { API_BASE_URL, useAuth } from "../auth/AuthContext";
+import { refusalMessage } from "../api/qmApi";
+import { publicApi, useApi } from "../api/useApi";
+import { useAuth } from "../auth/AuthContext";
 import { Button, Numeral, StatusPill, TextField, useRevealInScreen } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { useQueueLiveSync, type LiveRefresh } from "./useQueueLiveSync";
@@ -34,15 +35,6 @@ function createIdempotencyKey(locationId: string): string {
   return `qm-${locationId}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-async function readApiErrorMessage(res: Response, fallback: string): Promise<string> {
-  try {
-    const body = (await res.json()) as { error?: { message?: string } };
-    return body?.error?.message || fallback;
-  } catch {
-    return fallback;
-  }
-}
-
 /**
  * First "people ahead" seen per entry: the ring's starting point (see ringProgress). Kept at
  * module level so it survives tab switches (the view unmounts); it resets on a full reload.
@@ -58,9 +50,9 @@ const CLINIC_LOAD_FAILED = {
 /** One page of open clinics through the app's API client (timeouts, retries, wake banner). */
 const fetchClinicPage: FetchClinicPage = async ({ search, cursor, limit, purpose }) => {
   try {
-    const res = await apiFetch(`${API_BASE_URL}${clinicListPath({ search, cursor, limit })}`);
-    if (!res.ok) return { ok: false, message: await readApiErrorMessage(res, CLINIC_LOAD_FAILED[purpose]) };
-    return { ok: true, page: readClinicPage(await res.json(), search) };
+    const res = await publicApi.locations.list(clinicListPath({ search, cursor, limit }));
+    if (!res.ok) return { ok: false, message: refusalMessage(res, CLINIC_LOAD_FAILED[purpose]) };
+    return { ok: true, page: readClinicPage(res.data, search) };
   } catch {
     return { ok: false, message: "No connection. Check your internet and try again." };
   }
@@ -72,6 +64,7 @@ const fetchClinicPage: FetchClinicPage = async ({ search, cursor, limit, purpose
  */
 export function QueueUserView() {
   const { user, authFetch } = useAuth();
+  const api = useApi();
   const signedIn = Boolean(user);
   const [entries, setEntries] = useState<QueueEntryDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -143,18 +136,16 @@ export function QueueUserView() {
     }
     const request = ticketRequests.start();
     try {
-      const myRes = await authFetch(`/queue/my`);
+      const myRes = await api.queue.my();
       if (!ticketRequests.isCurrent(request)) return;
       if (!myRes.ok) {
         setError({ from: "load", message: "Couldn't load your queue. Try again in a moment." });
         return;
       }
-      const myData = (await myRes.json()) as { entries: QueueEntryDto[] };
-      if (!ticketRequests.isCurrent(request)) return;
-      for (const e of myData.entries ?? []) {
+      for (const e of myRes.data.entries) {
         if (!firstSeenAhead.has(e.id)) firstSeenAhead.set(e.id, e.positionAhead);
       }
-      setEntries(myData.entries ?? []);
+      setEntries(myRes.data.entries);
       // Cleared only here, so a load that keeps failing in the background does not blink the
       // message away and announce it again on every re-read.
       setError((shown) => (shown?.from === "load" ? null : shown));
@@ -165,7 +156,7 @@ export function QueueUserView() {
     } finally {
       setLoading(false);
     }
-  }, [signedIn, ticketRequests]);
+  }, [signedIn, ticketRequests, api]);
 
   useEffect(() => {
     void loadData();
@@ -271,16 +262,9 @@ export function QueueUserView() {
     setJoinError(null);
     setJoiningId(locationId);
     try {
-      const res = await authFetch(`/queue/join`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(buildJoinRequest(locationId, alertsOn, createIdempotencyKey(locationId))),
-      });
+      const res = await api.queue.join(buildJoinRequest(locationId, alertsOn, createIdempotencyKey(locationId)));
       if (!res.ok) {
-        const body: unknown = await res.json().catch(() => null);
-        const failure = joinFailure(body, "Couldn't join the queue. You may already have an active token.");
+        const failure = joinFailure(res, "Couldn't join the queue. You may already have an active token.");
         if (failure.atClinic) setJoinError({ locationId, message: failure.message });
         else setError({ from: "action", message: failure.message });
         return;
@@ -298,11 +282,9 @@ export function QueueUserView() {
     setLeaveError(null);
     setCancellingId(entryId);
     try {
-      const res = await authFetch(`/queue/${entryId}/cancel`, {
-        method: "POST",
-      });
+      const res = await api.queue.cancel(entryId);
       if (!res.ok) {
-        reportLeaveFailure(entryId, await readApiErrorMessage(res, "Couldn't leave the queue."));
+        reportLeaveFailure(entryId, refusalMessage(res, "Couldn't leave the queue."));
         return;
       }
       await refresh();

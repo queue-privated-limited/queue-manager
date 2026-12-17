@@ -10,7 +10,6 @@
  * Plain module (no React Native imports) so it can be unit-tested.
  */
 import {
-  AuthResponseSchema,
   InsightsResponseSchema,
   InviteOperatorResponseSchema,
   LiveQueueResponseSchema,
@@ -21,7 +20,6 @@ import {
   QueueDayResponseSchema,
   QueueEntryResponseSchema,
   StaffLocationsResponseSchema,
-  type AuthResponse,
   type CreateLocationRequest,
   type DeleteAccountRequest,
   type InsightsResponse,
@@ -30,7 +28,6 @@ import {
   type JoinQueueRequest,
   type LiveQueueResponse,
   type LocationResponse,
-  type LoginRequest,
   type MyQueueResponse,
   type OperatorListResponse,
   type ProfileResponse,
@@ -55,7 +52,7 @@ export type ApiRefusal = {
   status: number;
   /** null when the body isn't the API's (a proxy's HTML page, say). */
   code: string | null;
-  /** "" when the API gave none; show a fallback then. */
+  /** "" when the API gave none; show a fallback then (`refusalMessage`). */
   message: string;
   details?: unknown;
 };
@@ -114,6 +111,9 @@ async function done(res: Response): Promise<ApiResult<null>> {
   return res.ok ? { ok: true, status: res.status, data: null } : readRefusal(res);
 }
 
+const call = async <T>(fetch: Fetch, path: string, init: ApiRequestInit | undefined, schema: ResponseSchema<T>) =>
+  parsed(await fetch(path, init), path, schema);
+
 const id = encodeURIComponent;
 
 /**
@@ -136,7 +136,6 @@ export const RESPONSE_SCHEMAS: ReadonlyArray<{ method: string; path: RegExp; sch
   { method: "GET", path: /^\/insights$/, schema: InsightsResponseSchema },
   { method: "GET", path: /^\/auth\/me$/, schema: ProfileResponseSchema },
   { method: "PATCH", path: /^\/auth\/me$/, schema: ProfileResponseSchema },
-  { method: "POST", path: /^\/auth\/login$/, schema: AuthResponseSchema },
 ];
 
 /** The schema for a method and path (no base URL or query), or undefined when the app reads no body there. */
@@ -144,10 +143,33 @@ export function responseSchemaFor(method: string, path: string): ResponseSchema<
   return RESPONSE_SCHEMAS.find((r) => r.method === method && r.path.test(path))?.schema;
 }
 
-export function createApiClient({ authFetch, publicFetch }: { authFetch: Fetch; publicFetch: Fetch }) {
-  const call = async <T>(fetch: Fetch, path: string, init: ApiRequestInit | undefined, schema: ResponseSchema<T>) =>
-    parsed(await fetch(path, init), path, schema);
+/** The endpoints that need no session; `publicFetch` is `apiFetch` on the API's base URL. */
+export function createPublicApi(publicFetch: Fetch) {
+  return {
+    locations: {
+      /**
+       * `GET /locations` (the path from `clinicListPath`). The raw body: `readClinicPage` reads it,
+       * an older API's unpaged answer included, so it isn't held to the current schema here.
+       */
+      list: async (path: `/locations?${string}`): Promise<ApiResult<unknown>> => {
+        const res = await publicFetch(path);
+        if (!res.ok) return readRefusal(res);
+        const body: unknown = await res.json();
+        return { ok: true, status: res.status, data: body };
+      },
+    },
+    auth: {
+      /** `POST /auth/reset-password`, also an invited operator's first password; only whether it worked is read. */
+      resetPassword: async (body: { token: string; newPassword: string }): Promise<ApiResult<null>> =>
+        done(await publicFetch("/auth/reset-password", json("POST", body))),
+    },
+  };
+}
 
+export type PublicApi = ReturnType<typeof createPublicApi>;
+
+export function createApiClient({ authFetch, publicFetch }: { authFetch: Fetch; publicFetch: Fetch }) {
+  const publicApi = createPublicApi(publicFetch);
   return {
     queue: {
       /** The locations the caller runs a desk at. */
@@ -159,30 +181,27 @@ export function createApiClient({ authFetch, publicFetch }: { authFetch: Fetch; 
       join: (body: JoinQueueRequest): Promise<ApiResult<QueueEntryResponse>> =>
         call(authFetch, "/queue/join", json("POST", body), QueueEntryResponseSchema),
       cancel: (entryId: string): Promise<ApiResult<QueueEntryResponse>> =>
-        call(authFetch, `/queue/${id(entryId)}/cancel`, { method: "POST" }, QueueEntryResponseSchema),
+        call(authFetch, `/queue/${entryId}/cancel`, { method: "POST" }, QueueEntryResponseSchema),
       walkIn: (body: WalkInRequest): Promise<ApiResult<QueueEntryResponse>> =>
         call(authFetch, "/queue/walk-in", json("POST", body), QueueEntryResponseSchema),
       callNext: (locationId: string): Promise<ApiResult<QueueEntryResponse>> =>
         call(authFetch, "/queue/call-next", json("POST", { locationId }), QueueEntryResponseSchema),
       setStatus: (entryId: string, body: QueueStatusUpdateRequest): Promise<ApiResult<QueueEntryResponse>> =>
-        call(authFetch, `/queue/${id(entryId)}/status`, json("PATCH", body), QueueEntryResponseSchema),
+        call(authFetch, `/queue/${entryId}/status`, json("PATCH", body), QueueEntryResponseSchema),
       /** Close day or Reopen (QM-67). */
       day: (action: "close-day" | "reopen", locationId: string): Promise<ApiResult<QueueDayResponse>> =>
         call(authFetch, `/queue/${action}`, json("POST", { locationId }), QueueDayResponseSchema),
     },
     locations: {
-      /**
-       * `GET /locations`, public. The raw body: `readClinicPage` reads it, older APIs' unpaged answer
-       * included, so it isn't held to the current schema here.
-       */
-      list: async (query: string): Promise<ApiResult<unknown>> => {
-        const res = await publicFetch(`/locations${query}`);
-        return res.ok ? { ok: true, status: res.status, data: (await res.json()) as unknown } : readRefusal(res);
-      },
-      create: (body: CreateLocationRequest): Promise<ApiResult<LocationResponse>> =>
-        call(authFetch, "/locations", json("POST", body), LocationResponseSchema),
-      update: (locationId: string, body: UpdateLocationRequest): Promise<ApiResult<LocationResponse>> =>
-        call(authFetch, `/locations/${id(locationId)}`, json("PATCH", body), LocationResponseSchema),
+      ...publicApi.locations,
+      /** Creates a location (no id) or updates one. */
+      save: (
+        locationId: string | undefined,
+        body: Partial<CreateLocationRequest> | UpdateLocationRequest,
+      ): Promise<ApiResult<LocationResponse>> =>
+        locationId
+          ? call(authFetch, `/locations/${id(locationId)}`, json("PATCH", body), LocationResponseSchema)
+          : call(authFetch, "/locations", json("POST", body), LocationResponseSchema),
     },
     operators: {
       list: (locationId: string): Promise<ApiResult<OperatorListResponse>> =>
@@ -192,6 +211,7 @@ export function createApiClient({ authFetch, publicFetch }: { authFetch: Fetch; 
       remove: async (locationId: string, userId: string): Promise<ApiResult<null>> =>
         done(await authFetch(`/locations/${id(locationId)}/operators/${id(userId)}`, { method: "DELETE" })),
     },
+    /** `query` is the search part: `?range=7d` and so on. */
     insights: (query: string): Promise<ApiResult<InsightsResponse>> =>
       call(authFetch, `/insights${query}`, undefined, InsightsResponseSchema),
     me: {
@@ -201,13 +221,7 @@ export function createApiClient({ authFetch, publicFetch }: { authFetch: Fetch; 
       delete: async (body: DeleteAccountRequest): Promise<ApiResult<null>> =>
         done(await authFetch("/auth/me", json("DELETE", body))),
     },
-    auth: {
-      login: (body: LoginRequest): Promise<ApiResult<AuthResponse>> =>
-        call(publicFetch, "/auth/login", json("POST", body), AuthResponseSchema),
-      /** `POST /auth/reset-password`; the app reads only whether it worked. */
-      resetPassword: async (body: { token: string; password: string }): Promise<ApiResult<null>> =>
-        done(await publicFetch("/auth/reset-password", json("POST", body))),
-    },
+    auth: publicApi.auth,
   };
 }
 

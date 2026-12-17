@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
 import { useRouter } from "expo-router";
 import { ActivityIndicator, StyleSheet, Text, TextInput, View } from "react-native";
-import { DeleteAccountRequestSchema, ProfileDtoSchema, UpdateProfileRequestSchema, type ProfileDto } from "@qm/shared";
+import { DeleteAccountRequestSchema, UpdateProfileRequestSchema, type ProfileDto } from "@qm/shared";
+import { useApi } from "../api/useApi";
 import { useAuth } from "../auth/AuthContext";
 import { Button, TextField } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
@@ -17,7 +18,8 @@ const ROLE_LABELS: Record<ProfileDto["role"], string> = {
 
 /** Profile tab (QM-31): account details plus a self-service phone update. */
 export function ProfileView() {
-  const { user, signOut, authFetch } = useAuth();
+  const { user, signOut } = useAuth();
+  const api = useApi();
   const signedIn = Boolean(user);
   const router = useRouter();
   const [profile, setProfile] = useState<ProfileDto | null>(null);
@@ -52,12 +54,12 @@ export function ProfileView() {
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await authFetch(`/auth/me`);
+      const res = await api.me.get();
       if (!res.ok) {
         setLoadError("Unable to load your profile.");
         return;
       }
-      const user = ProfileDtoSchema.parse(((await res.json()) as { user: unknown }).user);
+      const { user } = res.data;
       setProfile(user);
       setPhone(user.phone ?? "");
     } catch {
@@ -83,18 +85,12 @@ export function ProfileView() {
     inFlight.current = true;
     setSaving(true);
     try {
-      const res = await authFetch(`/auth/me`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(parsed.data),
-      });
+      const res = await api.me.update(parsed.data);
       if (!res.ok) {
         setSaveMessage({ ok: false, text: "Could not save your phone number." });
         return;
       }
-      const user = ProfileDtoSchema.parse(((await res.json()) as { user: unknown }).user);
+      const { user } = res.data;
       setProfile(user);
       const result = phoneSaveResult({ sent, current: phoneRef.current, saved: user.phone });
       setPhone(result.phone);
@@ -119,11 +115,7 @@ export function ProfileView() {
     setDeleting(true);
     let failure: string;
     try {
-      const res = await authFetch(`/auth/me`, {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(parsed.data),
-      });
+      const res = await api.me.delete(parsed.data);
       if (res.ok) {
         // Leave the screen first, then drop the session. This view is gone after this, so
         // there's no state to reset.
@@ -131,8 +123,7 @@ export function ProfileView() {
         signOut();
         return;
       }
-      const body = (await res.json().catch(() => null)) as { error?: { code?: string } } | null;
-      failure = deleteAccountError(res.status, body?.error?.code);
+      failure = deleteAccountError(res.status, res.code ?? undefined);
     } catch {
       failure = "No connection. Check your internet and try again.";
     }

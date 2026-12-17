@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, StyleSheet, Switch, Text, View } from "react-native";
 import { type ProfileDto, type ServiceLocationDto } from "@qm/shared";
+import { refusalMessage } from "../api/qmApi";
+import { useApi } from "../api/useApi";
 import { useAuth } from "../auth/AuthContext";
 import { QueueDayControls } from "../queue/QueueDayControls";
-import { readApiErrorMessage } from "../ui/apiError";
 import { Button } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { useAnnouncer } from "../ui/useAnnouncer";
@@ -18,7 +19,8 @@ import { clinicReviewBanner, firstLocationLead, locationAddedNotice } from "./re
  * open queue with front-desk staff inside the app.
  */
 export function ClinicView() {
-  const { user, authFetch } = useAuth();
+  const { user } = useAuth();
+  const api = useApi();
   const signedIn = Boolean(user);
   const [locations, setLocations] = useState<ServiceLocationDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -49,9 +51,9 @@ export function ClinicView() {
   // QM-81: whether the founder has approved the clinic. Read alongside the locations; if it can't
   // be read (offline, the locations load reports it), no banner is shown and the tab works as before.
   const loadReview = useCallback(async () => {
-    const profile = await loadClinicProfile(authFetch);
+    const profile = await loadClinicProfile(api);
     if (profile) setReview(profile);
-  }, [authFetch]);
+  }, [api]);
 
   const load = useCallback(async () => {
     if (!signedIn) {
@@ -61,19 +63,18 @@ export function ClinicView() {
     setLoadError(null);
     void loadReview();
     try {
-      const res = await authFetch(`/queue/locations`);
+      const res = await api.queue.staffLocations();
       if (!res.ok) {
-        setLoadError(await readApiErrorMessage(res, "Couldn't load your locations. Try again."));
+        setLoadError(refusalMessage(res, "Couldn't load your locations. Try again."));
         return;
       }
-      const data = (await res.json()) as { locations: ServiceLocationDto[] };
-      setLocations(data.locations ?? []);
+      setLocations(res.data.locations);
     } catch {
       setLoadError("No connection. Check your internet and try again.");
     } finally {
       setLoading(false);
     }
-  }, [signedIn, authFetch, loadReview]);
+  }, [signedIn, api, loadReview]);
 
   useEffect(() => {
     void load();
@@ -105,17 +106,12 @@ export function ClinicView() {
     setTogglingId(location.id);
     setRowError(null);
     try {
-      const res = await authFetch(`/locations/${encodeURIComponent(location.id)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isQueueOpen }),
-      });
+      const res = await api.locations.save(location.id, { isQueueOpen });
       if (!res.ok) {
-        setRowError({ id: location.id, message: await readApiErrorMessage(res, "Couldn't change the queue. Try again.") });
+        setRowError({ id: location.id, message: refusalMessage(res, "Couldn't change the queue. Try again.") });
         return;
       }
-      const data = (await res.json()) as { location: ServiceLocationDto };
-      replaceLocation(data.location);
+      replaceLocation(res.data.location);
       say(
         isQueueOpen
           ? `${location.name} is accepting patients.`

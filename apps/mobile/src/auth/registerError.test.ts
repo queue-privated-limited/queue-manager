@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { readApiErrorCode, registerErrorMessage } from "./registerError";
+import { readRefusal } from "../api/qmApi";
+import { registerErrorMessage } from "./registerError";
 
 describe("registerErrorMessage (QM-76)", () => {
   it("says the email is taken only when the API says so", () => {
@@ -21,7 +22,10 @@ describe("registerErrorMessage (QM-76)", () => {
   });
 });
 
-describe("readApiErrorCode", () => {
+// The sign-up screen reads the code with the client's readRefusal (QM-189).
+describe("the error code of a refused sign-up", () => {
+  const readApiErrorCode = async (res: Response) => (await readRefusal(res)).code ?? undefined;
+
   it("reads the code from an API error body", async () => {
     const res = new Response(JSON.stringify({ error: { code: "EMAIL_EXISTS", message: "x" } }), { status: 409 });
     expect(await readApiErrorCode(res)).toBe("EMAIL_EXISTS");
