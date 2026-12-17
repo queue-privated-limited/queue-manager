@@ -26,15 +26,17 @@ Work for Queue Manager is tracked in Jira project **QM** on `babe8901-jira.atlas
 | On Hold | `2` | Only waiting (a blocker, a scheduled job, the owner, or a branch held for a later release); comment what it waits for |
 | Done | `31` | Merged and verified, with an evidence comment |
 
-`twg jira workitem transition --id QM-<n> --transition-id <id>`. QM Bugs use their own workflow with the same ids, whose Done transition is refused until **Root cause analysis** (`customfield_10044`) is filled. That field takes Atlassian Document Format; a plain string is refused:
+`twg jira workitem transition --id QM-<n> --transition-id <id>`. QM Bugs use their own workflow with the same ids, whose Done transition is refused until **Root cause analysis** (`customfield_10044`) is filled. That field takes Atlassian Document Format; a plain string is refused.
 
 Write the RCA's document to a file, then pass it, so no apostrophe in the text can break shell quoting:
 
 ```
-cat > rca.json <<'JSON'
+rca="$(mktemp)"
+cat > "$rca" <<'JSON'
 {"customfield_10044":{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"Cause: ... Why it wasn't caught: ... Prevention: ..."}]}]}}
 JSON
-twg jira workitem update --id QM-<n> --fields-json "$(cat rca.json)"
+twg jira workitem update --id QM-<n> --fields-json "$(cat "$rca")"
+rm -f "$rca"
 ```
 
 ## Links, comments and labels

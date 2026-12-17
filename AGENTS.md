@@ -127,4 +127,3 @@ The five default triage labels (`needs-triage`, `needs-info`, `ready-for-agent`,
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` at the repo root (created lazily); ADRs in `docs/02-architecture/`. See `docs/agents/domain.md`.
-
