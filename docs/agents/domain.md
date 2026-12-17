@@ -18,14 +18,13 @@ If `GLOSSARY.md` doesn't exist yet, **proceed silently**. Don't flag its absence
 ├── docs/02-architecture/
 │   ├── Tech-Stack-ADR.md            ← ADR-001
 │   ├── ADR-002-Web-Client-Expo-Web.md
-│   ├── ...
-│   └── ADR-007-Clinic-Review.md
+│   └── ADR-00N-*.md
 ├── apps/{api,mobile}/
 ├── packages/shared/
 └── e2e/
 ```
 
-A new ADR goes in `docs/02-architecture/` with the next number (`ADR-008-<Title>.md`), in the existing ADRs' format. There is no `docs/adr/` folder.
+A new ADR goes in `docs/02-architecture/` with the next free number (`ADR-00N-<Title>.md`), in the existing ADRs' format. There is no `docs/adr/` folder.
 
 ## Use the glossary's vocabulary
 
