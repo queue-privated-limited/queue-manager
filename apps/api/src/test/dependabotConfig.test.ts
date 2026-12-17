@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -43,7 +44,7 @@ const matches = (pattern: string, name: string) =>
 /** Typings that follow react rather than the SDK list. */
 const REACT_TYPES = ["@types/react", "@types/react-dom"];
 
-/** QM-162: typings that follow the Node runtime (CI Node 24), so only their major bumps are ignored. */
+/** QM-162: typings that stay on the lowest supported Node major (22), so only their major bumps are ignored. */
 const NODE_TYPES = "@types/node";
 const MAJOR_ONLY = '["version-update:semver-major"]';
 
@@ -132,10 +133,11 @@ describe("Dependabot config (QM-158)", () => {
 
   it("moves every github/codeql-action step together in one group (QM-162)", () => {
     const groups = actionGroups();
-    const codeql = groups.filter((group) => group.name !== "actions-minor-patch");
-    expect(codeql.map((group) => group.name)).toEqual(["codeql-action"]);
-    const [group] = codeql;
+    const group = groups.find((g) => g.name === "codeql-action");
     if (!group) throw new Error("no codeql-action group");
+    // No other group takes a codeql step away from it (actions-minor-patch takes only minor and patch).
+    for (const other of groups.filter((g) => g !== group && g.name !== "actions-minor-patch"))
+      expect(other.body, other.name).not.toContain("codeql-action");
     const patterns = JSON.parse(/^ {8}patterns: (\[.*\])$/m.exec(group.body)?.[1] ?? "[]") as string[];
     // init, analyze and any other step (upload-sarif, autobuild) match, and nothing else does.
     for (const step of ["init", "analyze", "upload-sarif", "autobuild"])
@@ -144,9 +146,13 @@ describe("Dependabot config (QM-158)", () => {
     expect(patterns.some((p) => matches(p, "actions/checkout"))).toBe(false);
     // Every update type, majors included: PR 211 moved only init to v4 and broke CodeQL.
     expect(group.body).not.toContain("update-types");
-    // Every workflow step of the action is covered by the group.
-    const workflow = read("../../../../.github/workflows/codeql.yml");
-    const steps = [...workflow.matchAll(/uses: (github\/codeql-action\/[\w-]+)@/g)].map((m) => m[1] ?? "");
+    // Every step of the action used in any workflow is covered by the group.
+    const dir = fileURLToPath(new URL("../../../../.github/workflows/", import.meta.url));
+    const steps = readdirSync(dir)
+      .filter((file) => /\.ya?ml$/.test(file))
+      .flatMap((file) =>
+        [...readFileSync(join(dir, file), "utf8").matchAll(/uses: (github\/codeql-action\/[\w-]+)@/g)].map((m) => m[1] ?? ""),
+      );
     expect(steps.length).toBeGreaterThanOrEqual(2);
     for (const step of steps) expect(patterns.some((p) => matches(p, step)), step).toBe(true);
   });

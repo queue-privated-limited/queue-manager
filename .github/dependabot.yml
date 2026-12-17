@@ -1,6 +1,7 @@
 version: 2
 # QM-158. Version updates come weekly as one grouped PR per ecosystem for minor and patch
-# bumps; a major bump still opens its own PR. Security updates are separate: Dependabot opens
+# bumps; a major bump still opens its own PR, except in the vitest and codeql-action groups
+# below. Security updates are separate: Dependabot opens
 # them per advisory, ungrouped (the groups below apply only to version updates, the default for
 # `applies-to`), and `open-pull-requests-limit` doesn't cap them.
 updates:
@@ -49,9 +50,9 @@ updates:
         update-types: ["version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"]
       - dependency-name: "@types/react-dom"
         update-types: ["version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"]
-      # QM-162: the Node typings follow the Node runtime (CI runs Node 24; engines allow
-      # ^22.18.0 || >=24), not the newest Node, so only their major bumps are held back. Move the
-      # major by hand together with the runtime.
+      # QM-162: the Node typings stay on the lowest Node major the app supports (22; engines
+      # ^22.18.0 || >=24, CI runs 24), so code can't use an API Node 22 lacks. Only their major
+      # bumps are held back; move the major by hand when the engines floor moves.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
 
@@ -68,7 +69,9 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
       # QM-162: every github/codeql-action step (init, analyze and any other) must stay on one
-      # version; PR 211 moved only init to v4 and broke CodeQL. Minor and patch bumps already share
-      # actions-minor-patch (the first match wins); this group takes the majors, all together.
+      # version; PR 211, a version update, moved only init to v4 and broke CodeQL. Minor and patch
+      # bumps already share actions-minor-patch (the first match wins); this group takes the
+      # majors, all together. Groups cover version updates only: a security update is one PR per
+      # advisory and can still bump a single step, so move the other steps with it by hand.
       codeql-action:
         patterns: ["github/codeql-action", "github/codeql-action/*"]
