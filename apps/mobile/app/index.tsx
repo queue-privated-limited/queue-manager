@@ -78,7 +78,7 @@ function SignedOutHome({ restoring, sessionEnded }: { restoring: boolean; sessio
         </Link>
       </View>
     </Screen>
-    );
+  );
 }
 
 function SignedInHome({ user, signOut }: { user: AuthUser; signOut: () => Promise<void> }) {

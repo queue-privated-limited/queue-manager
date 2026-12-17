@@ -11,14 +11,6 @@ import { createFakeApi, type FakeApi } from "../test/fakeApi";
 import { API_BASE_URL, AuthProvider, useAuth } from "./AuthContext";
 import HomeScreen from "../../app/index";
 
-// The welcome screen require()s its icon, which Metro turns into an asset id; Node would read the
-// PNG as JavaScript. Any number stands in for the asset id. (The mobile tsconfig has no Node
-// types, so the bit of require used here is declared.)
-declare const require: { extensions: Record<string, (module: { exports: unknown }) => void> };
-require.extensions[".png"] = (module) => {
-  module.exports = 1;
-};
-
 const net = vi.hoisted(() => ({
   api: null as unknown as { fetch: (path: string, init?: object) => Promise<Response> },
 }));
@@ -71,7 +63,6 @@ beforeEach(() => {
 afterEach(() => {
   expect(api.unrouted).toEqual([]);
   expect(api.contractErrors).toEqual([]);
-  vi.restoreAllMocks();
 });
 
 async function renderHome() {
@@ -94,7 +85,8 @@ function expectSelected(name: string) {
   expect(screen.getAllByRole("tab", { selected: true })).toHaveLength(1);
   expect(screen.getByRole("tab", { name, selected: true })).toBeTruthy();
 }
-const title = () => screen.getByRole("header").props.children as string;
+/** The screen heading, which names the open tab. */
+const expectTitle = (name: string) => expect(screen.getByRole("header", { name })).toBeTruthy();
 
 async function signOut() {
   await fireEvent.press(screen.getByRole("button", { name: "Sign out" }));
@@ -106,11 +98,11 @@ describe("home tabs across sign-ins", () => {
     await renderHome();
     await signInAs("desk", "OPERATOR");
     await fireEvent.press(tab("Profile"));
-    expect(title()).toBe("Profile");
+    expectTitle("Profile");
     await signOut();
 
     await signInAs("owner", "SERVICE_PROVIDER");
-    expect(title()).toBe("Queue");
+    expectTitle("Queue");
     expect(screen.getByText("Desk queue")).toBeTruthy();
     expect(screen.queryByText("Profile details")).toBeNull();
     expectSelected("Queue");
@@ -123,7 +115,7 @@ describe("home tabs across sign-ins", () => {
     await signOut();
 
     await signInAs("desk", "OPERATOR");
-    expect(title()).toBe("Queue");
+    expectTitle("Queue");
     expect(screen.getByText("Desk queue")).toBeTruthy();
     expectSelected("Queue");
   });
@@ -134,11 +126,11 @@ describe("home tabs across sign-ins", () => {
       await renderHome();
       await signInAs("owner", "SERVICE_PROVIDER");
       await fireEvent.press(tab(ownerTab));
-      expect(title()).toBe(ownerTab);
+      expectTitle(ownerTab);
       await signOut();
 
       await signInAs("visitor", "USER");
-      expect(title()).toBe("Queue");
+      expectTitle("Queue");
       expect(screen.getByText("Visitor queue")).toBeTruthy();
       expect(screen.getAllByRole("tab")).toHaveLength(2);
       expectSelected("Queue");
