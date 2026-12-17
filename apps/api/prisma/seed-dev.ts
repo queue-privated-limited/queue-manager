@@ -31,7 +31,7 @@ async function main() {
   const prisma = getPrisma();
   const passwordHash = await hashPassword(demoPassword);
 
-  await seedDevVisitors(prisma, DEV_VISITORS, demoPassword, passwordHash);
+  await seedDevVisitors(prisma, DEV_VISITORS, { demoPassword, hash: passwordHash });
 
   for (const clinic of DEV_CLINICS) {
     const org = await prisma.organization.upsert({

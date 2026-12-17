@@ -61,7 +61,7 @@ describe("dev clinics (QM-85)", () => {
   it("gives every seeded visitor a valid phone number of its own, so each can join a queue (QM-205)", () => {
     for (const visitor of DEV_VISITORS) {
       expect(visitor.phone, visitor.email).toBeTruthy();
-      expect(normalizePhone(visitor.phone ?? ""), visitor.email).toBe(visitor.phone);
+      expect(normalizePhone(visitor.phone), visitor.email).toBe(visitor.phone);
     }
     const phones = [...DEV_VISITORS.map((visitor) => visitor.phone), ...DEV_WALK_INS.map((w) => w.phoneNumber)];
     expect(new Set(phones).size).toBe(phones.length);

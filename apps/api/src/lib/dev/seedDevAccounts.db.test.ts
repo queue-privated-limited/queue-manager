@@ -47,7 +47,7 @@ describe.skipIf(!url)("dev seed visitors against Postgres (QM-205)", () => {
       create: { name: existing.name, role: "USER", isVerified: true },
     });
 
-    await seedDevVisitors(db, [existing], demoPassword, passwordHash);
+    await seedDevVisitors(db, [existing], { demoPassword, hash: passwordHash });
 
     const row = await db.user.findUniqueOrThrow({ where: { email: existing.email }, select: { phone: true } });
     expect(row.phone).toBe(existing.phone);
@@ -56,7 +56,7 @@ describe.skipIf(!url)("dev seed visitors against Postgres (QM-205)", () => {
   it("creates a new visitor account with the seeded phone", async () => {
     const fresh = visitor("fresh", "+919800000902");
 
-    await seedDevVisitors(db, [fresh], demoPassword, passwordHash);
+    await seedDevVisitors(db, [fresh], { demoPassword, hash: passwordHash });
 
     const row = await db.user.findUniqueOrThrow({ where: { email: fresh.email }, select: { phone: true, role: true } });
     expect(row).toEqual({ phone: fresh.phone, role: "USER" });

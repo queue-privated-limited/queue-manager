@@ -35,19 +35,23 @@ export async function signOutUnlessDemoAccount(
   }
 }
 
-/** The testers' demo visitor and the e2e suite's own (QM-200), on the demo password. */
+/**
+ * The testers' demo visitor and the e2e suite's own (QM-200), on the demo password. The phone is
+ * set on every run, not only on creation: an account seeded without one (the e2e visitor before
+ * QM-205), or whose phone a tester changed, gets the seeded phone back, so it can join a queue.
+ */
 export async function seedDevVisitors(
   prisma: PrismaClient,
   visitors: readonly DevVisitor[],
-  demoPassword: string,
-  passwordHash: string,
+  /** `hash` is the demo password's hash, named so callers stay clear of the one-writer test. */
+  { demoPassword, hash }: { demoPassword: string; hash: string },
 ) {
   for (const visitor of visitors) {
     await signOutUnlessDemoAccount(prisma, visitor.email, "USER", demoPassword);
     await upsertWithKnownPassword(prisma, {
       email: visitor.email,
-      hash: passwordHash,
-      update: { role: "USER", isVerified: true, deletedAt: null },
+      hash,
+      update: { role: "USER", phone: visitor.phone, isVerified: true, deletedAt: null },
       create: {
         name: visitor.name,
         phone: visitor.phone,
