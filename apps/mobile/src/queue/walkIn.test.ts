@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildWalkInRequest, createWalkInKey, type WalkInForm } from "./walkIn";
+import { buildWalkInRequest, createWalkInKey, issuedElsewhereNote, walkInConfirmation, type WalkInForm } from "./walkIn";
 
 const form = (over: Partial<WalkInForm> = {}): WalkInForm => ({
   patientName: " Meera ",
@@ -48,5 +48,49 @@ describe("buildWalkInRequest", () => {
     expect(a.length).toBeGreaterThanOrEqual(8);
     expect(a.length).toBeLessThanOrEqual(128);
     expect(createWalkInKey()).not.toBe(a);
+  });
+});
+
+// QM-156: a token issued after the operator switched location is confirmed on the new one, naming
+// the location it was issued at, both on screen and to screen readers.
+describe("issuedElsewhereNote", () => {
+  const locations = [
+    { id: "loc_1", name: "Front Desk" },
+    { id: "loc_2", name: "Eye OPD" },
+  ];
+
+  it("names the token, the patient and the location it was issued at", () => {
+    expect(issuedElsewhereNote({ tokenNumber: 12, patientName: "Meera" }, "loc_1", locations)).toBe(
+      "Token 12 issued to Meera at Front Desk.",
+    );
+  });
+
+  it("falls back to the previous location when that location is no longer listed", () => {
+    expect(issuedElsewhereNote({ tokenNumber: 3, patientName: "Ravi" }, "loc_gone", locations)).toBe(
+      "Token 3 issued to Ravi at the previous location.",
+    );
+  });
+});
+
+// QM-156: which confirmation an issued walk-in gets, depending on whether its location is still current.
+describe("walkInConfirmation", () => {
+  const locations = [
+    { id: "loc_1", name: "Front Desk" },
+    { id: "loc_2", name: "Eye OPD" },
+  ];
+  const issued = { tokenNumber: 7, patientName: "Asha" };
+
+  it("shows no note at the location it was issued at: the card confirms it there", () => {
+    expect(walkInConfirmation(issued, "loc_1", true, locations)).toEqual({
+      announcement: "Token 7 issued to Asha.",
+      note: null,
+    });
+  });
+
+  it("after a switch, shows a note naming the issuing location and announces the same words", () => {
+    expect(walkInConfirmation(issued, "loc_1", false, locations)).toEqual({
+      announcement: "Token 7 issued to Asha at Front Desk.",
+      note: "Token 7 issued to Asha at Front Desk.",
+    });
   });
 });

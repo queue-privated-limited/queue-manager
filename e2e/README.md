@@ -63,13 +63,19 @@ its own).
   `src/redactingReporter.ts`, listed before the HTML reporter, replaces the suite's secrets in step
   titles and subtitles, errors and text attachments, and the config turns off the extra snapshot
   Playwright takes when a test fails (`PLAYWRIGHT_NO_COPY_PROMPT`).
+- On CI, Playwright puts the checked-out commit's message in the report's metadata, and a commit
+  message once quoted a credentialed postgres URL (`QM-181`). The config turns that off
+  (`captureGitInfo`), and the redacting reporter also replaces any credentialed postgres URL, raw
+  or URL-encoded, and the dev database URL and its parts raw, JSON-escaped and URL-encoded, in the
+  metadata and each test's stdout and stderr too.
 - Traces and videos are off: a trace records every typed value and the network's tokens.
   Screenshots are taken only on failure; password fields show dots.
 - `scan-artifacts` (`src/scanArtifacts.ts`) then reads every file under `playwright-report/` and
   `test-results/`, inside zips and the report's embedded zip too, and fails on the demo password,
   the run's own passwords and link tokens, any sign-in token (JWT, `Bearer ...`), link token or
   database URL, and the dev database's host, user and password. CI uploads the artifacts only when
-  it passes. If it fails locally, delete both folders and don't share them.
+  it passes. If it fails locally, delete both folders and don't share them. Each finding names the
+  file, the rule and where it matched (a JSON path and byte offset), never the value.
 
 ## Reading a failure
 
@@ -88,6 +94,8 @@ Failures that aren't the product:
   `E2E ` locations). Leave those queues as the demo visitor, then re-run.
 - **Dev did not answer within 10 minutes**: the free dev API or web app didn't come up; check
   Render, then re-run.
+- **"Couldn't check that the deploy run deployed this commit; re-run it"**: the `deployed` job
+  failed or was cancelled before the suite (QM-171). Re-run the run.
 
 A failure that is a product defect gets its own Jira Bug under `QM-59` (AGENTS.md section 3.3).
 
@@ -110,7 +118,26 @@ Every merge to `main` that can change what the suite tests, or the suite itself,
 (a suite replaced while it waits is cancelled, as above):
 
 - A merge that changes the API's paths (those of "Migrate & Deploy") runs it after that deploy
-  succeeds, once dev serves the commit (`workflow_run`). A failed deploy runs no suite.
+  succeeds (`workflow_run`). A failed deploy runs no suite. Nor does a deploy run that deployed
+  nothing (QM-171): when a newer API change is already on `main`, the run's `dev` job skips its
+  deploy and the run still ends "success". The secretless `deployed` job reads that run's jobs and
+  skips the suite unless its `dev` job ran the steps "Deploy this exact commit to dev" and "Wait
+  until dev serves this commit…" for this commit. The skipped commit gets no **E2E (dev)** status,
+  because nothing was deployed to test: the deploy of the newest API change on `main` (which may
+  supersede the next one too) runs the suite and marks its commit.
+  If the jobs can't be read after three tries, the suite runs anyway (with a warning).
+- Before testing, a deploy run's suite waits (at most 10 minutes) until the dev API's
+  `/api/v1/health` and the web app's `/version.json` each report the deployed commit **or a newer
+  commit that contains it** (GitHub's compare API says `ahead` or `identical`; the same
+  `.github/scripts/serves-commit.sh` as the push wait below, which retries a failed call). Later
+  merges often redeploy dev while a suite waits, so it rarely serves exactly the deployed commit.
+  If that hasn't happened after 10 minutes, it tests what dev serves, with a warning. The run's summary
+  lists the deployed commit and the commits the API and web app served. The **E2E (dev)** status
+  goes on the deployed commit and, when dev served newer commits that contain it, on those too,
+  unless one already has an **E2E (dev)** status of its own (from its own run, which is never
+  overwritten, or when that can't be read); if
+  dev served anything else, the status's description names it ("dev served API abc1234, web
+  def5678").
 - A merge that changes only `apps/mobile/**`, `e2e/**` or `e2e-dev.yml` runs it on `push`: the
   workflow waits (at most 15 minutes, then fails) until `https://app.dev.shubham-yadav.in/version.json`
   reports that commit, or a newer one that contains it, then tests it and marks it. If the wait

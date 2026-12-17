@@ -18,7 +18,8 @@ if (!secrets[0]!.value) {
 const findings = scanDirectories(["playwright-report", "test-results"], secrets);
 clearRunSecrets();
 if (findings.length > 0) {
-  for (const { file, label } of findings) console.error(`scan-artifacts: ${file} holds ${label}`);
+  // QM-181: where (a JSON path and byte offset), so the next finding can be traced without the value.
+  for (const { file, label, where } of findings) console.error(`scan-artifacts: ${file} holds ${label}${where ? ` at ${where}` : ""}`);
   console.error("scan-artifacts: FAILED. Don't upload or share these artifacts; delete them.");
   process.exit(1);
 }

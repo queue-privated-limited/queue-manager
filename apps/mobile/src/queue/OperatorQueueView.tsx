@@ -44,7 +44,7 @@ import {
   UNDO_SECONDS,
   type UndoAnchor,
 } from "./deskUndo";
-import { buildWalkInRequest, createWalkInKey } from "./walkIn";
+import { buildWalkInRequest, createWalkInKey, walkInConfirmation } from "./walkIn";
 import { useAnnouncer } from "../ui/useAnnouncer";
 import type { LiveRefresh } from "./liveSync";
 import { chimeQuiet, createArrivalWatch, type ArrivalReadCause } from "./arrivals";
@@ -175,6 +175,12 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     setIntakeError(null);
   }, [patientName, phoneNumber, ageText, gender, smsConsent, selectedLocationId]);
   useEffect(() => setIssued(null), [selectedLocationId]);
+  // QM-156: a token issued after the operator switched location, confirmed on the new one by a note
+  // naming where it was issued. It shows only at the location selected when it was issued, and
+  // lasts until dismissed, the next submission or the operator's next pick.
+  const [issuedElsewhere, setIssuedElsewhere] = useState<{ text: string; shownAt: string } | null>(null);
+  const issuedElsewhereText =
+    issuedElsewhere && issuedElsewhere.shownAt === selectedLocationId ? issuedElsewhere.text : null;
 
   // QM-138: read on every location load and on pull-to-refresh, so an approval or suspension
   // shows without reopening the desk.
@@ -339,6 +345,9 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   /** The operator picks a location: what is still in flight, and the error shown, were for the last one. */
   function pickLocation(id: string) {
     if (id !== selectedLocationId) setError(null);
+    // Cleared before the pick, so a walk-in answered between this pick and its render keeps its note
+    // (QM-156).
+    setIssuedElsewhere(null);
     selection.pick(id);
     setSelectedLocationId(id);
   }
@@ -361,6 +370,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     if (!signedIn || !selectedLocationId) return;
     // The card is for the last patient; a new submission must not leave it looking current.
     setIssued(null);
+    setIssuedElsewhere(null);
     walkInKey.current ??= createWalkInKey();
     const request = buildWalkInRequest(
       selectedLocationId,
@@ -407,16 +417,26 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       }
       const { entry } = (await res.json()) as { entry: QueueEntryDto };
       // The patient has a token either way, so the form is cleared and the token announced. The
-      // card and the queue reload belong to the location it was issued at (QM-153).
+      // card and the queue reload belong to the location it was issued at (QM-153); after a switch,
+      // the new location shows a note naming that location instead (QM-156).
       const current = selection.isCurrent(at);
-      const issuedAt = current ? "" : ` at ${locations.find((l) => l.id === at.locationId)?.name ?? "the previous location"}`;
-      announce(`Token ${entry.tokenNumber} issued to ${request.body.patientName}${issuedAt}.`);
       setPatientName("");
       setPhoneNumber("");
       setAgeText("");
       setGender(null);
       setSmsConsent(false);
-      if (!current) return;
+      const confirmation = walkInConfirmation(
+        { tokenNumber: entry.tokenNumber, patientName: request.body.patientName },
+        at.locationId,
+        current,
+        locations,
+      );
+      announce(confirmation.announcement);
+      if (confirmation.note !== null) {
+        const shownAt = selection.selectedId();
+        if (shownAt) setIssuedElsewhere({ text: confirmation.note, shownAt });
+        return;
+      }
       arrivalWatch.addOwn(entry.id);
       setIssued({ tokenNumber: entry.tokenNumber, patientName: entry.patientName ?? request.body.patientName, positionAhead: entry.positionAhead });
       await loadLiveQueue(selectedLocationId);
@@ -1091,6 +1111,25 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           })}
         </View>
       ) : null}
+      {issuedElsewhereText ? (
+        // Under the location picker the operator just used, so it is on screen on a phone too, where
+        // the walk-in form is below the queue. Announced once when it appears (see
+        // handleWalkInSubmit), so not a live region as well.
+        <View style={[styles.confirmBox, styles.issuedElsewhere]}>
+          <Text style={styles.confirmText}>{issuedElsewhereText}</Text>
+          <View style={styles.actions}>
+            <Button
+              label="Dismiss"
+              accessibilityLabel={`Dismiss: ${issuedElsewhereText}`}
+              variant="secondary"
+              onPress={() => {
+                setIssuedElsewhere(null);
+                nameField.current?.focus();
+              }}
+            />
+          </View>
+        </View>
+      ) : null}
 
       {selectedLocation ? (
         <QueueDayControls
@@ -1151,6 +1190,7 @@ const styles = StyleSheet.create({
   issuedToken: { color: colors.ink },
   issuedText: { fontFamily: fonts.body, fontSize: type.body, lineHeight: 22, color: colors.ink, textAlign: "center" },
   confirmBox: { gap: space.s, marginTop: space.s, padding: space.m, borderRadius: radius.row, backgroundColor: colors.paper },
+  issuedElsewhere: { marginTop: 0, borderWidth: 2, borderColor: colors.tealText },
   confirmText: { fontFamily: fonts.medium, fontSize: type.small, lineHeight: 20, color: colors.ink },
   container: { width: "100%", gap: space.l },
   center: { alignItems: "center", gap: space.m, paddingVertical: space.xl },

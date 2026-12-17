@@ -1,6 +1,6 @@
 {
   "name": "@qm/e2e",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "private": true,
   "type": "module",
   "description": "Playwright end-to-end suite for the web app on dev (QM-142). `npm test` runs only its offline unit tests; `npm run e2e` reaches the URLs in E2E_BASE_URL and E2E_API_URL.",
