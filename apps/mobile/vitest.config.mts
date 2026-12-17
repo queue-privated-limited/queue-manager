@@ -17,6 +17,8 @@ export default defineConfig({
     // RNTL registers its cleanup and matchers on the runner's global afterEach and expect, as
     // under Jest. Tests still import what they use from vitest.
     globals: true,
+    // A screen's require() of an image loads as a number, as Metro's asset id does (QM-202).
+    setupFiles: ["src/test/assets.ts"],
     // RNTL requires react-native itself, in CommonJS, which the alias doesn't reach; bundled by the
     // dependency optimizer, its require resolves through the alias too. The bundle then imports the
     // stand-in with Node's own loader, which is why it is a .mts with no JSX: Node strips its types
