@@ -15,14 +15,16 @@ import {
   isWaitingStatus,
   type DeskTargetStatus,
   type Gender,
+  type MissedEntry,
   type Placement,
   type QueueEntryDto,
   type ServiceLocationDto,
 } from "@qm/shared";
+import { refusalMessage, type ApiRefusal } from "../api/qmApi";
+import { useApi } from "../api/useApi";
 import { useAuth } from "../auth/AuthContext";
 import { loadClinicProfile } from "../clinic/clinicProfile";
 import { walkInAlertsNote, type ReviewStatus } from "../clinic/reviewBanner";
-import { readApiError, readApiErrorMessage } from "../ui/apiError";
 import { Button, Numeral, StatusPill, TextField, useRevealInScreen } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { statusPill } from "../ui/statusPill";
@@ -53,13 +55,24 @@ import { isTypingTarget, type DeskShortcut } from "./deskShortcuts";
 import { useChimeUnlock, useDeskShortcuts } from "./useDeskShortcuts";
 import { ShortcutHelp } from "./ShortcutHelp";
 
-type MissedEntry = { id: string; tokenNumber: number; patientName: string; entryType: string; missedAt: string };
-
 const GENDERS: Gender[] = ["MALE", "FEMALE", "OTHER"];
+
+/** A desk refusal's code and message, with the fallback when the API gave no message. */
+function deskRefusal(refusal: ApiRefusal, fallback: string): { code: string | null; message: string } {
+  return { code: refusal.code, message: refusalMessage(refusal, fallback) };
+}
+
+/** The token already issued to this phone today, when a walk-in is refused as `DUPLICATE_PHONE` (QM-65). */
+function duplicatePhoneToken(refusal: ApiRefusal): number | null {
+  if (refusal.code !== "DUPLICATE_PHONE") return null;
+  const token = (refusal.details as { tokenNumber?: unknown } | undefined)?.tokenNumber;
+  return typeof token === "number" ? token : null;
+}
 
 /** Staff desk (QM-54): Now serving board, live queue rows, walk-in intake (two columns ≥900px). */
 export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => void }) {
   const { user, authFetch } = useAuth();
+  const api = useApi();
   const signedIn = Boolean(user);
   const wide = useWindowDimensions().width >= 900;
   const [locations, setLocations] = useState<ServiceLocationDto[]>([]);
@@ -184,9 +197,9 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   // QM-138: read on every location load and on pull-to-refresh, so an approval or suspension
   // shows without reopening the desk.
   const loadReviewStatus = useCallback(async () => {
-    const profile = await loadClinicProfile(authFetch);
+    const profile = await loadClinicProfile(api);
     if (profile) setReviewStatus(profile.organizationReviewStatus);
-  }, [authFetch]);
+  }, [api]);
 
   /** Resolves to the reloaded list, or null when it could not be loaded. */
   const loadLocations = useCallback(async (): Promise<ServiceLocationDto[] | null> => {
@@ -197,13 +210,12 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     setError(null);
     void loadReviewStatus();
     try {
-      const locRes = await authFetch(`/queue/locations`);
+      const locRes = await api.queue.staffLocations();
       if (!locRes.ok) {
-        setError(await readApiErrorMessage(locRes, "Unable to load assigned locations."));
+        setError(refusalMessage(locRes, "Unable to load assigned locations."));
         return null;
       }
-      const locData = (await locRes.json()) as { locations: ServiceLocationDto[] };
-      const list = locData.locations ?? [];
+      const list = locRes.data.locations;
       setLocations(list);
       setSelectedLocationId((prev) => nextSelectedLocationId(prev, list.map((l) => l.id)));
       return list;
@@ -224,23 +236,16 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       // queueError is cleared only on success, so a persistent failure doesn't flash a
       // spinner or re-announce the alert on every poll.
       try {
-        const liveRes = await authFetch(
-          `/queue/live?locationId=${encodeURIComponent(locationId)}`,
-        );
+        const liveRes = await api.queue.live(locationId);
         if (!liveRes.ok) {
-          const message = await readApiErrorMessage(liveRes, "Unable to load live queue.");
+          const message = refusalMessage(liveRes, "Unable to load live queue.");
           if (queueRequests.isCurrent(request)) setQueueError(message);
           return;
         }
-        const liveData = (await liveRes.json()) as {
-          entries: QueueEntryDto[];
-          missed?: MissedEntry[];
-          location?: ServiceLocationDto;
-          serverTime?: string;
-        };
+        const liveData = liveRes.data;
         if (!queueRequests.isCurrent(request)) return;
-        const nextEntries = liveData.entries ?? [];
-        const nextMissed = liveData.missed ?? [];
+        const nextEntries = liveData.entries;
+        const nextMissed = liveData.missed;
         // QM-73: chime for visitors who joined since the last read. A first load or another
         // location only records what is there.
         const arrivals = arrivalWatch.readLanded(locationId, nextEntries, nextMissed, liveData.serverTime);
@@ -253,7 +258,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         setMissed(nextMissed);
         // QM-67: another desk or the Clinic tab may have closed or reopened the day.
         const fresh = liveData.location;
-        if (fresh) setLocations((list) => list.map((l) => (l.id === fresh.id ? fresh : l)));
+        setLocations((list) => list.map((l) => (l.id === fresh.id ? fresh : l)));
         setQueueLoaded(true);
         setQueueError(null);
       } catch {
@@ -388,33 +393,22 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     setSubmitting(true);
     const endDeskRequest = beginDeskRequest(true);
     try {
-      const res = await authFetch(`/queue/walk-in`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(request.body),
-      });
+      const res = await api.queue.walkIn(request.body);
       if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as {
-          error?: { code?: string; message?: string; details?: { tokenNumber?: number } };
-        } | null;
-        if (body?.error?.code === "DUPLICATE_PHONE" && typeof body.error.details?.tokenNumber === "number") {
-          if (selection.isCurrent(at)) setDuplicatePhone({ tokenNumber: body.error.details.tokenNumber });
+        const duplicateOf = duplicatePhoneToken(res);
+        if (duplicateOf !== null) {
+          if (selection.isCurrent(at)) setDuplicatePhone({ tokenNumber: duplicateOf });
           return;
         }
         const message = await deskRefusalMessage(
           res.status,
-          {
-            code: typeof body?.error?.code === "string" ? body.error.code : null,
-            message: body?.error?.message ?? "Could not add walk-in patient.",
-          },
+          deskRefusal(res, "Could not add walk-in patient."),
           selection.checkWhileCurrent(at, handleAccessLost),
         );
         if (selection.isCurrent(at)) setIntakeError(message);
         return;
       }
-      const { entry } = (await res.json()) as { entry: QueueEntryDto };
+      const { entry } = res.data;
       // The patient has a token either way, so the form is cleared and the token announced. The
       // card and the queue reload belong to the location it was issued at (QM-153); after a switch,
       // the new location shows a note naming that location instead (QM-156).
@@ -458,15 +452,9 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     setCallingNext(true);
     const endDeskRequest = beginDeskRequest();
     try {
-      const res = await authFetch(`/queue/call-next`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ locationId: selectedLocationId }),
-      });
+      const res = await api.queue.callNext(selectedLocationId);
       if (!res.ok) {
-        const message = await deskRefusalMessage(res.status, await readApiError(res, "Could not call next token."), selection.checkWhileCurrent(at, handleAccessLost));
+        const message = await deskRefusalMessage(res.status, deskRefusal(res, "Could not call next token."), selection.checkWhileCurrent(at, handleAccessLost));
         if (selection.isCurrent(at)) setError(message);
         return;
       }
@@ -520,22 +508,16 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     const endDeskRequest = beginDeskRequest();
     try {
       const note = notesByEntryId[entryId]?.trim();
-      const res = await authFetch(`/queue/${entryId}/status`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          status,
-          ...(status === "COMPLETED" && note ? { notes: note } : {}),
-          ...(options.reason ? { reason: options.reason } : {}),
-          ...(options.placement ? { placement: options.placement } : {}),
-          // The status this desk saw: if another desk moved the entry since, nothing changes.
-          expectedStatus: entry.status,
-        }),
+      const res = await api.queue.setStatus(entryId, {
+        status,
+        ...(status === "COMPLETED" && note ? { notes: note } : {}),
+        ...(options.reason ? { reason: options.reason } : {}),
+        ...(options.placement ? { placement: options.placement } : {}),
+        // The status this desk saw: if another desk moved the entry since, nothing changes.
+        expectedStatus: entry.status,
       });
       if (!res.ok) {
-        const err = await readApiError(res, "Could not update token status.");
+        const err = deskRefusal(res, "Could not update token status.");
         const message =
           err.code === "STATUS_CHANGED"
             ? `Token ${entry.tokenNumber} changed at another desk${options.isUndo ? "; nothing was undone" : ""}. The queue has been refreshed.`

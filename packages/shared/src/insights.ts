@@ -28,3 +28,7 @@ export const InsightsSummaryDtoSchema = z.object({
   avgServiceMinutes: z.number().min(0).nullable().optional(),
 });
 export type InsightsSummaryDto = z.infer<typeof InsightsSummaryDtoSchema>;
+
+/** `GET /insights` (QM-189). */
+export const InsightsResponseSchema = z.object({ insights: InsightsSummaryDtoSchema });
+export type InsightsResponse = z.infer<typeof InsightsResponseSchema>;

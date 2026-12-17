@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/auth/rbac";
 import { apiError } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
+import { toMissedEntryDto, toQueueDateString, toQueueEntryDto } from "@/lib/queue/entryDto";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { getLocationQueueDate } from "@/lib/queue/date";
 import { toLocationDto } from "@/lib/queue/dayClose";
@@ -71,34 +72,16 @@ export async function GET(request: Request) {
     orderBy: { updatedAt: "desc" },
     take: 20,
   });
-  const missed = missedRows.map((row) => ({
-    id: row.id,
-    tokenNumber: row.tokenNumber,
-    patientName: row.patientName,
-    entryType: row.entryType,
-    missedAt: row.updatedAt.toISOString(),
-  }));
+  const missed = missedRows.map(toMissedEntryDto);
 
-  const entries = rows.map((row, index) => ({
-    id: row.id,
-    locationId: row.locationId,
-    locationName: access.location.name,
-    patientName: row.patientName,
-    gender: row.gender,
-    age: row.age,
-    tokenNumber: row.tokenNumber,
-    queueDate: row.queueDate.toISOString().slice(0, 10),
-    entryType: row.entryType,
-    status: row.status,
-    positionAhead: index,
-    notifiedAt: row.notifiedAt ? row.notifiedAt.toISOString() : null,
-    createdAt: row.createdAt.toISOString(),
-  }));
+  const entries = rows.map((row, index) =>
+    toQueueEntryDto("desk", row, { locationName: access.location.name, positionAhead: index }),
+  );
 
   return NextResponse.json(
     {
       location: toLocationDto(access.location),
-      queueDate: queueDate.toISOString().slice(0, 10),
+      queueDate: toQueueDateString(queueDate),
       entries,
       missed,
       serverTime,
