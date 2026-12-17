@@ -6,7 +6,7 @@ import { forgotPasswordOutcome } from "../src/auth/resetPassword";
 import { useDocumentTitle } from "../src/ui/useDocumentTitle";
 import { Button, Screen, TextField } from "../src/ui/components";
 import { layout } from "../src/ui/layout";
-import { NO_CONNECTION_MESSAGE, useFormSubmission } from "../src/ui/useFormSubmission";
+import { checkWith, NO_CONNECTION_MESSAGE, useFormSubmission } from "../src/ui/useFormSubmission";
 import { colors, fonts, space, type } from "../src/ui/theme";
 
 export default function ForgotPasswordScreen() {
@@ -20,8 +20,7 @@ export default function ForgotPasswordScreen() {
       check: () => {
         // A new attempt clears the last answer.
         setStatus(null);
-        const parsed = ForgotPasswordRequestSchema.safeParse({ email });
-        return parsed.success ? { ok: true, input: parsed.data } : { ok: false, errors: { email: "Enter the email you signed up with." } };
+        return checkWith(ForgotPasswordRequestSchema, { email }, () => ({ email: "Enter the email you signed up with." }));
       },
       send: (body) => publicApi.auth.forgotPassword(body),
       // The answer is the same whether or not the email has an account; only its status is read.

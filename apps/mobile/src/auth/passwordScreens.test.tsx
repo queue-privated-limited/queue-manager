@@ -30,7 +30,7 @@ vi.mock("expo-router", async () => {
   return {
     useRouter: () => env.state.router,
     useLocalSearchParams: () => env.state.params,
-    Link: ({ children, href }: { children: unknown; href: string }) => createElement(Text, { accessibilityRole: "link", href }, children),
+    Link: ({ children }: { children?: import("react").ReactNode }) => createElement(Text, { accessibilityRole: "link" }, children),
   };
 });
 vi.mock("expo-router/react-navigation", async () => ({ HeaderHeightContext: (await import("react")).createContext(0) }));

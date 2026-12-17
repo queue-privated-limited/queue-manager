@@ -109,8 +109,11 @@ describe("runSubmission", () => {
     answer({ ok: true, status: 200, data: "done" });
     await first;
     expect(r.state.inFlight.current).toBe(false);
-    await runSubmission(r.state, submission({ send: async () => ({ ok: true, status: 200, data: "again" }) }));
-    expect(send).toHaveBeenCalledTimes(1);
+    answer = () => undefined;
+    const second = runSubmission(r.state, submission({ send }));
+    answer({ ok: true, status: 200, data: "again" });
+    await second;
+    expect(send).toHaveBeenCalledTimes(2);
     expect(r.log.filter((line) => line === "submitting true")).toHaveLength(2);
   });
 });

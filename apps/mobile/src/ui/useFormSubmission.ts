@@ -28,7 +28,7 @@ export type Submission<Input, Data, K extends string> = {
   /** The client check, run after the errors are cleared and before anything is sent. */
   check: () => Checked<Input, K>;
   send: (input: Input) => Promise<ApiResult<Data>>;
-  /** Runs inside the attempt, so a throw here is reported like a lost connection, as before. */
+  /** It and `refused` run inside the attempt, so a throw in either is reported like a lost connection, as before. */
   succeeded: (res: Extract<ApiResult<Data>, { ok: true }>, input: Input) => Shown<K> | Promise<Shown<K>>;
   refused: (refusal: ApiRefusal, input: Input) => Shown<K>;
   /** The request never got an answer (or the answer broke the contract, QM-189). */
