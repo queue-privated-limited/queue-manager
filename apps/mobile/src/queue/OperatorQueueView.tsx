@@ -227,6 +227,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       ref={undoBarRef}
       onLayout={revealUndoBar}
       style={[styles.undoBar, queueState === "list" && styles.undoBarInList]}
+      collapsable={false} // QM-201: see the list below
     >
       <Text style={styles.undoText}>{undo.message}</Text>
       <Button
@@ -305,7 +306,11 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       ) : queueState === "empty" ? (
         <Text style={styles.muted}>No one is in the queue. Add a walk-in to start.</Text>
       ) : (
-        <View style={styles.list}>
+        // QM-201: collapsable={false} keeps the list, each row and each box in it one native view holding
+        // its content. A View that only paints is mounted beside its children, and Android's Tab order then
+        // read the whole list as one row, left to right: every row's first button, then the tokens, then
+        // every row's next button.
+        <View style={styles.list} collapsable={false}>
           {entries.flatMap((entry, i) => {
             const isUpdating = updatingEntryId === entry.id;
             const details = [
@@ -318,7 +323,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
             return [
               // QM-95: the Undo bar sits as a keyed sibling just above the row at its slot.
               ...(undoAt === i ? [undoBar] : []),
-              <View key={entry.id} style={[styles.row, i > 0 && styles.rowDivider]}>
+              <View key={entry.id} style={[styles.row, i > 0 && styles.rowDivider]} collapsable={false}>
                 {/* One screen-reader item, not the bare token number then each Text (QM-141). */}
                 <View
                   style={styles.rowTop}
@@ -384,7 +389,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                   />
                 </View>
                 {confirmRemoveId === entry.id ? (
-                  <View style={styles.confirmBox}>
+                  <View style={styles.confirmBox} collapsable={false}>
                     <Text style={styles.confirmText}>
                       Remove token {entry.tokenNumber}? Use this only for an entry made by mistake. Their ticket
                       will show as cancelled.
@@ -419,7 +424,8 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           <Text style={styles.sectionTitle} accessibilityRole="header">
             Missed today
           </Text>
-          <View style={styles.list}>
+          {/* QM-201: one native view each, as the queue list above. */}
+          <View style={styles.list} collapsable={false}>
             {missed.map((m, i) => {
               const placement = bringBackPlacement(m.missedAt);
               const label = placement === "original" ? "Bring back" : "Add to end of line";
@@ -428,7 +434,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                   ? "Returns to their original place"
                   : "Missed over 30 minutes ago: gets a new token at the end";
               return (
-                <View key={m.id} style={[styles.row, i > 0 && styles.rowDivider]}>
+                <View key={m.id} style={[styles.row, i > 0 && styles.rowDivider]} collapsable={false}>
                   {/* One screen-reader item, not the bare token number then each Text (QM-141). */}
                   <View style={styles.rowTop} accessible accessibilityLabel={tokenRowLabel(m.tokenNumber, [m.patientName, note])}>
                     <Numeral size={28} style={styles.rowToken}>

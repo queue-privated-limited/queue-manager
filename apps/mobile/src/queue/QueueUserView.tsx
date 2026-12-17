@@ -195,7 +195,10 @@ export function QueueUserView() {
             </View>
           </View>
         ) : (
-        <View key={entry.id} style={styles.ticket}>
+        // QM-201: collapsable={false} keeps the card one native view holding its content. A View that
+        // only paints is mounted beside its children, and Android's Tab order then read the whole card
+        // as one row, left to right: Leave queue, at the left edge, came before the ring and was skipped.
+        <View key={entry.id} style={styles.ticket} collapsable={false}>
           <Text style={styles.place} accessibilityRole="header">
             {entry.locationName ?? "Your queue"}
           </Text>
@@ -229,7 +232,7 @@ export function QueueUserView() {
           {confirmLeaveId === entry.id ? (
             // QM-97: on a phone this opened below the fold, hiding "Stay in the queue". It scrolls into
             // view when it opens and when a failure is added (see revealLeaveConfirm).
-            <View style={styles.confirmBox} ref={confirmLeaveRef} onLayout={revealLeaveConfirm}>
+            <View style={styles.confirmBox} ref={confirmLeaveRef} onLayout={revealLeaveConfirm} collapsable={false}>
               <Text style={styles.confirmText}>
                 Leave the queue? You'll lose token {entry.tokenNumber} and your place in line.
               </Text>
