@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import type { InviteOperatorResponse, OperatorDto } from "@qm/shared";
 import { signAccessToken } from "@/lib/auth/jwt";
+import * as passwordModule from "@/lib/auth/password";
 import { verifyPassword } from "@/lib/auth/password";
 import { INVITE_LINK_HOURS } from "@/lib/email/operatorInvite";
 import * as resendModule from "@/lib/email/resend";
@@ -644,6 +645,10 @@ describe("operator management", () => {
     });
 
     it("doesn't count refused invites against the address limits: 25 refusals don't stop a sixth clinic's real invite", async () => {
+      // QM-185: a password hash (scrypt, about 50 ms, far more on a loaded machine) only for the two
+      // invites that create an account. Hashing for each refusal too made this test 27 hashes long,
+      // and under load it passed vitest's 5 s limit.
+      const hashes = vi.spyOn(passwordModule, "hashPassword");
       expect((await clinic(1).invite(email)).status).toBe(201);
       // Five other clinics try the address clinic 1's invite holds, five times each.
       for (const n of [2, 3, 4, 5, 6]) {
@@ -655,6 +660,7 @@ describe("operator management", () => {
       const res = await clinic(6).invite(email);
       expect(res.status).toBe(201);
       expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("INVITE_SENT");
+      expect(hashes).toHaveBeenCalledTimes(2);
     });
 
     it("doesn't count an invite that sent no email (assigned, or the email failed)", async () => {
