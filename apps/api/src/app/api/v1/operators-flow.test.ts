@@ -743,7 +743,11 @@ describe("operator management", () => {
       expect(await errorCode(early)).toBe("OPERATOR_AT_ANOTHER_CLINIC");
 
       later(72 * HOUR_MS);
+      // QM-185: the address has an account, so the hash for the replacement is made only once the
+      // invite has been found lapsed, and the invite then runs again with it.
+      const hashes = vi.spyOn(passwordModule, "hashPassword");
       const res = await fromOther();
+      expect(hashes).toHaveBeenCalledTimes(1);
       expect(res.status).toBe(201);
       expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("INVITE_SENT");
       expect(state.users).toEqual([expect.objectContaining({ email, operatorOrganizationId: "org_2" })]);
