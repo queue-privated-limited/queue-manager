@@ -383,7 +383,7 @@ export async function inviteOperator(
     // At most twice: a run that would replace a lapsed invite without a hash stops before changing
     // anything but the account's owner (`operatorOwner`, recorded either way), and the next run has one.
     for (;;) {
-      const passwordHash = unusablePasswordHash;
+      const newAccountHash = unusablePasswordHash;
       committed = await prisma.$transaction(async (tx): Promise<Committed | { needsPasswordHash: true }> => {
         if (seen) await lockUserRow(tx, seen.id);
         let existing = await tx.user.findUnique({ where: { email } });
@@ -397,7 +397,7 @@ export async function inviteOperator(
           (await isLapsedInvite(tx, existing, now)) &&
           (await operatorOwner(tx, existing)) !== organizationId
         ) {
-          if (passwordHash === null) return { needsPasswordHash: true };
+          if (newAccountHash === null) return { needsPasswordHash: true };
           await cancelInvite(tx, existing, "LAPSED", now);
           existing = null;
         }
@@ -412,7 +412,7 @@ export async function inviteOperator(
             data: {
               name,
               email,
-              ...unknownPassword(passwordHash!, now),
+              ...unknownPassword(newAccountHash!, now),
               role: "OPERATOR",
               operatorOrganizationId: organizationId,
             },

@@ -171,7 +171,10 @@ describe("operator management", () => {
       const first = emailedToken(0);
       vi.setSystemTime(START.getTime() + 100 * HOUR_MS);
 
+      // QM-185: a fresh link for an account that exists creates no account, so it hashes nothing.
+      const hashes = vi.spyOn(passwordModule, "hashPassword");
       const res = await invite("desk@clinic.example");
+      expect(hashes).not.toHaveBeenCalled();
       expect(res.status).toBe(201);
       expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("INVITE_SENT");
       const second = emailedToken(1);
@@ -744,10 +747,12 @@ describe("operator management", () => {
 
       later(72 * HOUR_MS);
       // QM-185: the address has an account, so the hash for the replacement is made only once the
-      // invite has been found lapsed, and the invite then runs again with it.
+      // invite has been found lapsed, and the invite then runs a second transaction with it.
       const hashes = vi.spyOn(passwordModule, "hashPassword");
+      const transactions = vi.spyOn(state.db, "$transaction");
       const res = await fromOther();
       expect(hashes).toHaveBeenCalledTimes(1);
+      expect(transactions).toHaveBeenCalledTimes(2);
       expect(res.status).toBe(201);
       expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("INVITE_SENT");
       expect(state.users).toEqual([expect.objectContaining({ email, operatorOrganizationId: "org_2" })]);
