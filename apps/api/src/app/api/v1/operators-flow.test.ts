@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import type { InviteOperatorResponse, OperatorDto } from "@qm/shared";
 import { signAccessToken } from "@/lib/auth/jwt";
+import * as passwordModule from "@/lib/auth/password";
 import { verifyPassword } from "@/lib/auth/password";
 import { INVITE_LINK_HOURS } from "@/lib/email/operatorInvite";
 import * as resendModule from "@/lib/email/resend";
@@ -170,7 +171,10 @@ describe("operator management", () => {
       const first = emailedToken(0);
       vi.setSystemTime(START.getTime() + 100 * HOUR_MS);
 
+      // QM-185: a fresh link for an account that exists creates no account, so it hashes nothing.
+      const hashes = vi.spyOn(passwordModule, "hashPassword");
       const res = await invite("desk@clinic.example");
+      expect(hashes).not.toHaveBeenCalled();
       expect(res.status).toBe(201);
       expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("INVITE_SENT");
       const second = emailedToken(1);
@@ -644,6 +648,10 @@ describe("operator management", () => {
     });
 
     it("doesn't count refused invites against the address limits: 25 refusals don't stop a sixth clinic's real invite", async () => {
+      // QM-185: a password hash (scrypt, about 50 ms, far more on a loaded machine) only for the two
+      // invites that create an account. Hashing for each refusal too made this test 27 hashes long,
+      // and under load it passed vitest's 5 s limit.
+      const hashes = vi.spyOn(passwordModule, "hashPassword");
       expect((await clinic(1).invite(email)).status).toBe(201);
       // Five other clinics try the address clinic 1's invite holds, five times each.
       for (const n of [2, 3, 4, 5, 6]) {
@@ -655,6 +663,7 @@ describe("operator management", () => {
       const res = await clinic(6).invite(email);
       expect(res.status).toBe(201);
       expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("INVITE_SENT");
+      expect(hashes).toHaveBeenCalledTimes(2);
     });
 
     it("doesn't count an invite that sent no email (assigned, or the email failed)", async () => {
@@ -737,7 +746,13 @@ describe("operator management", () => {
       expect(await errorCode(early)).toBe("OPERATOR_AT_ANOTHER_CLINIC");
 
       later(72 * HOUR_MS);
+      // QM-185: the address has an account, so the hash for the replacement is made only once the
+      // invite has been found lapsed, and the invite then runs a second transaction with it.
+      const hashes = vi.spyOn(passwordModule, "hashPassword");
+      const transactions = vi.spyOn(state.db, "$transaction");
       const res = await fromOther();
+      expect(hashes).toHaveBeenCalledTimes(1);
+      expect(transactions).toHaveBeenCalledTimes(2);
       expect(res.status).toBe(201);
       expect(((await res.json()) as InviteOperatorResponse).outcome).toBe("INVITE_SENT");
       expect(state.users).toEqual([expect.objectContaining({ email, operatorOrganizationId: "org_2" })]);
