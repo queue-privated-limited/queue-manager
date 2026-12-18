@@ -13,7 +13,9 @@ export function twilioCredentials(channel: TwilioChannel): { sid: string; token:
  * `SMS_PROVIDER_NOT_CONFIGURED`. That is when its credentials are set, or outside production,
  * where the provider simulates a send without them. While it is false, join and walk-in store no
  * SMS consent and `GET /auth/me` tells the app to hide its alerts switches, so consent is never
- * kept for alerts that couldn't be sent and would start once Twilio is turned on.
+ * kept for alerts that couldn't be sent and would start once Twilio is turned on. It checks the SMS
+ * channel only: the same consent also sends WhatsApp, which can start later under it once
+ * `TWILIO_WHATSAPP_FROM` is set.
  */
 export function isSmsConfigured(): boolean {
   return twilioCredentials("SMS") !== null || process.env.NODE_ENV !== "production";
