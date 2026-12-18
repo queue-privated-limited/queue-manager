@@ -22,7 +22,7 @@ function browserFocus(): unknown {
  * or Refresh with no rows left.
  *
  * The screen gives `focusTarget` to the matching Button's takeFocus, `undoButton` to the Undo button,
- * and `onQueueFocusChange` to a FocusWithin around the queue. A request ends once focus lands in the
+ * `onQueueFocusChange` to a FocusWithin around the queue and `onQueueTouchStart` to its View. A request ends once focus lands in the
  * queue, or when the action it waited on settles without its row.
  */
 export function useUndoFocus({
@@ -56,11 +56,12 @@ export function useUndoFocus({
     }
     // The offer went. `undoFocused` is as of this render, before any blur its removal sends.
     setUndoFocused(false);
-    if (!before || !undoFocused) {
+    if (!before || !undoFocused || !keyboardInQueue.current) {
       setFocusTarget(null);
       return;
     }
-    // An undo's bar goes as soon as it is saved, before the refresh brings the row back.
+    // An undo's bar goes as soon as it is saved (setStatus drops it before its refresh), before the
+    // refresh brings the row back.
     const entryId =
       updatingEntryId === before.entryId
         ? before.entryId
@@ -82,6 +83,15 @@ export function useUndoFocus({
     onQueueFocusChange: (focused: boolean) => {
       keyboardInQueue.current = focused;
       if (focused) setFocusTarget(null);
+    },
+    /**
+     * A touch in the queue: the operator has left the keyboard. A view that took focus through
+     * hasTVPreferredFocus stays focusable in touch mode, so Android keeps its focus and sends no
+     * blur when touch mode starts; without this, a tapped Undo or No-show would still move focus
+     * and show the ring.
+     */
+    onQueueTouchStart: () => {
+      keyboardInQueue.current = false;
     },
     undoButton: {
       takeFocus: focusTarget?.to === "undo",

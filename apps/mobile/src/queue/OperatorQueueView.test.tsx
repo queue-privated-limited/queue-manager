@@ -377,6 +377,25 @@ describe("operator desk", () => {
       await waitFor(() => expect(hasFocus(button("Start token 2"))).toBe(true));
     });
 
+    it("stays put when the operator taps Undo after a keyed action", async () => {
+      api.on("GET", "/queue/live", live([asha, ravi, meera]), live([asha, meera]), live([asha, ravi, meera]));
+      api.on("PATCH", "/queue/e2/status", json({ entry: ravi }));
+      await render(<OperatorQueueView />);
+
+      await fireEvent(await screen.findByRole("button", { name: "Mark token 2 as no-show" }), "focus");
+      await fireEvent.press(button("Mark token 2 as no-show"));
+      await waitFor(() => expect(hasFocus(button("Undo: Token 2 marked as missed."))).toBe(true));
+
+      // Android keeps focus on a view that took it through hasTVPreferredFocus when touch mode
+      // starts, and sends no blur; the touch itself says the keyboard is no longer in use.
+      await fireEvent(button("Undo: Token 2 marked as missed."), "touchStart");
+      await fireEvent.press(button("Undo: Token 2 marked as missed."));
+      await waitFor(() => expect(screen.queryByText("Token 2 marked as missed.")).toBeNull());
+      await screen.findByRole("button", { name: "Start token 2" });
+      await waitFor(() => expect(api.callsTo("GET", "/queue/live")).toHaveLength(3));
+      expect(hasFocus(button("Start token 2"))).toBe(false);
+    });
+
     it("goes from Undo to the row now in the token's place when the offer runs out", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
       api.on("GET", "/queue/live", live([asha, ravi, meera]), live([asha, meera]));
