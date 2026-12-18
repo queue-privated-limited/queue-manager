@@ -28,7 +28,7 @@ async function addWalkIn({ user, body }: RouteInput<WalkInRequest, ServiceLocati
     // No phone: stored as "" (the column is required; account deletion uses the same convention).
     phoneNumber: body.phoneNumber ?? "",
     // QM-212: no consent is stored while SMS isn't configured; the answer's smsConsent says so.
-    // QM-221: nor for any walk-in until QM-215 turns WALK_IN_SMS_CONSENT on (walk-ins: false until QM-215).
+    // QM-221: walk-ins: false until QM-215, which turns WALK_IN_SMS_CONSENT on.
     smsConsent: WALK_IN_SMS_CONSENT && body.smsConsent && isSmsConfigured(),
     entryType: "WALK_IN",
     actorId: user.sub,

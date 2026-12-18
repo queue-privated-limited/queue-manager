@@ -129,7 +129,8 @@ async function main() {
       gender: "FEMALE",
       age: 34,
       phoneNumber: "+919800000001",
-      smsConsent: true,
+      // QM-221: walk-ins store no SMS consent until QM-215.
+      smsConsent: false,
       tokenNumber: 1,
       queueDate,
       entryType: "WALK_IN",
