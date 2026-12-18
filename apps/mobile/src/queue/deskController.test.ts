@@ -261,6 +261,21 @@ describe("desk controller: answers after a location switch (QM-153)", () => {
     expect(api.queue.live.mock.calls.length).toBe(liveCalls);
   });
 
+  it.each([
+    ["SMS isn't configured", ok({ user: { id: "op-1" }, alerts: { sms: false } }), false],
+    ["the profile can't be read", refused(404, "NOT_FOUND"), false],
+    ["SMS is configured", ok({ user: { id: "op-1" }, alerts: { sms: true } }), true],
+  ])("QM-212: sends a walk-in's consent only when %s", async (_case, profile, consent) => {
+    api.me.get.mockResolvedValue(profile as never);
+    api.queue.walkIn.mockResolvedValue(ok({ entry: entry({ id: "w7", tokenNumber: 7 }) }));
+    const desk = await openDesk();
+    expect(desk.getState().smsAlerts).toBe(consent);
+
+    desk.editWalkIn({ patientName: "Asha", phoneNumber: "9876543210", smsConsent: true });
+    await desk.submitWalkIn();
+    expect(api.queue.walkIn).toHaveBeenCalledWith(expect.objectContaining({ smsConsent: consent }));
+  });
+
   it("confirms a walk-in issued after the switch with a note at the new location (QM-156)", async () => {
     api.queue.staffLocations.mockResolvedValue(ok({ locations: [MAIN, HILL] }));
     const answer = later<ApiResult<unknown>>();

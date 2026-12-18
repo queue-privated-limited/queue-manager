@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { type JoinQueueRequest, JoinQueueRequestSchema, normalizePhone } from "@qm/shared";
 import { apiError } from "@/lib/http";
+import { isSmsConfigured } from "@/lib/notifications/smsConfigured";
 import { getPrisma } from "@/lib/prisma";
 import { toQueueEntryDto } from "@/lib/queue/entryDto";
 import { admitEntry } from "@/lib/queue/lifecycle";
@@ -48,7 +49,8 @@ async function joinQueue({ user: caller, body }: RouteInput<JoinQueueRequest>) {
     userId: user.id,
     patientName: user.name,
     phoneNumber,
-    smsConsent: body.smsConsent,
+    // QM-212: no consent is stored while SMS isn't configured; the answer's smsConsent says so.
+    smsConsent: body.smsConsent && isSmsConfigured(),
     entryType: "ONLINE",
     // QM-152: scoped to the account, like walk-in keys are to the staff member. The column is
     // unique across all entries, so a raw key would answer 409 to anyone sending a key another

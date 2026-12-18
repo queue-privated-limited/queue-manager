@@ -7,8 +7,21 @@ import type { EntryType, Gender, MissedEntry, QueueEntryDto, QueueStatus } from 
  * tests); a field a client needs on another route is added to that view here.
  */
 export const ENTRY_VIEWS = {
-  /** `POST /queue/join`: the visitor's new (or replayed) ticket. */
-  joined: ["id", "locationId", "locationName", "patientName", "tokenNumber", "queueDate", "entryType", "status", "positionAhead", "notifiedAt", "createdAt"],
+  /** `POST /queue/join`: the visitor's new (or replayed) ticket, with the consent stored (QM-212). */
+  joined: [
+    "id",
+    "locationId",
+    "locationName",
+    "patientName",
+    "tokenNumber",
+    "queueDate",
+    "entryType",
+    "status",
+    "positionAhead",
+    "smsConsent",
+    "notifiedAt",
+    "createdAt",
+  ],
   /** `GET /queue/my`: the visitor's own tickets, with their consent and call time (QM-57, QM-68). */
   mine: [
     "id",
@@ -28,8 +41,25 @@ export const ENTRY_VIEWS = {
   ],
   /** `POST /queue/{id}/cancel`. */
   cancelled: ["id", "locationId", "locationName", "queueDate", "tokenNumber", "patientName", "entryType", "status", "positionAhead", "createdAt"],
-  /** `POST /queue/walk-in` and the rows of `GET /queue/live`: what the desk shows. */
+  /** The rows of `GET /queue/live`: what the desk shows. */
   desk: ["id", "locationId", "locationName", "patientName", "gender", "age", "tokenNumber", "queueDate", "entryType", "status", "positionAhead", "notifiedAt", "createdAt"],
+  /** `POST /queue/walk-in`: the desk row plus the consent stored (QM-212). */
+  walkedIn: [
+    "id",
+    "locationId",
+    "locationName",
+    "patientName",
+    "gender",
+    "age",
+    "tokenNumber",
+    "queueDate",
+    "entryType",
+    "status",
+    "positionAhead",
+    "smsConsent",
+    "notifiedAt",
+    "createdAt",
+  ],
   /** `PATCH /queue/{id}/status` and `POST /queue/call-next`: the desk row plus the visit's notes and end. */
   deskAction: [
     "id",

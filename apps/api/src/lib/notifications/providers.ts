@@ -1,5 +1,6 @@
 import type { NotificationErrorCode } from "@qm/shared";
 import { httpErrorCode } from "./errorCodes";
+import { twilioCredentials } from "./smsConfigured";
 import { isAllowedTextDestination } from "./textAlertGuard";
 
 /** The turn is near ("2 ahead"), or the desk is calling the ticket now (QM-68). */
@@ -153,30 +154,14 @@ function messageContent(channel: "SMS" | "WHATSAPP", alert: TextAlert): Record<s
   return { ContentSid: contentSid, ContentVariables: JSON.stringify(variables) };
 }
 
-/**
- * The Twilio account, the Restricted API Key that authenticates for it and the channel's sender, or
- * null when any is unset (QM-213). The account SID goes in the URL; Basic auth is the API key's SID
- * and secret. The account's main Auth Token is never read: a Restricted Key limited to Messages and
- * Verify can be revoked alone and can't change the account.
- */
-export function twilioCredentials(
-  channel: "SMS" | "WHATSAPP",
-): { accountSid: string; keySid: string; keySecret: string; from: string } | null {
-  const accountSid = process.env.TWILIO_ACCOUNT_SID;
-  const keySid = process.env.TWILIO_API_KEY_SID;
-  const keySecret = process.env.TWILIO_API_KEY_SECRET;
-  const from = channel === "WHATSAPP" ? process.env.TWILIO_WHATSAPP_FROM : process.env.TWILIO_SMS_FROM;
-  return accountSid && keySid && keySecret && from ? { accountSid, keySid, keySecret, from } : null;
-}
-
 async function sendViaTwilio(channel: "SMS" | "WHATSAPP", alert: TextAlert): Promise<ProviderDeliveryResult> {
   // QM-213: the dispatcher's guard already refuses any other destination; this is the last check
   // before a number leaves the server. It throws (logged as SEND_FAILED, without the number).
   if (!isAllowedTextDestination(alert.phoneNumber)) {
     throw new Error("Text alerts go only to Indian mobile numbers");
   }
+  // QM-212: the same check as `isSmsConfigured`, which keeps consent from being stored without it.
   const credentials = twilioCredentials(channel);
-
   if (!credentials) {
     if (process.env.NODE_ENV === "production") {
       return { ok: false, errorCode: `${channel}_PROVIDER_NOT_CONFIGURED` };

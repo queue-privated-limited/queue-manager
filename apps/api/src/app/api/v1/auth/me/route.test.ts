@@ -68,6 +68,31 @@ describe("/api/v1/auth/me profile (QM-31)", () => {
     });
   });
 
+  // QM-212: the app hides its alerts switches unless SMS is configured (the provider's own check).
+  it.each([
+    [false, { sms: false }],
+    [true, { sms: true }],
+  ])("GET says whether SMS alerts can be turned on (credentials set: %s)", async (credentials, alerts) => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("JWT_SECRET", "qm212-test-secret-at-least-32-characters");
+    vi.stubEnv("TWILIO_ACCOUNT_SID", credentials ? "AC123" : "");
+    vi.stubEnv("TWILIO_API_KEY_SID", credentials ? "SK123" : "");
+    vi.stubEnv("TWILIO_API_KEY_SECRET", credentials ? "key-secret" : "");
+    vi.stubEnv("TWILIO_SMS_FROM", credentials ? "+15550001111" : "");
+    try {
+      mockPrisma();
+      const res = await GET(
+        new Request("http://localhost/api/v1/auth/me", { headers: { Authorization: await bearer() } }),
+      );
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.alerts).toEqual(alerts);
+      expect(body.user.id).toBe("u_1");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("GET returns 401 for a deleted account", async () => {
     mockPrisma({ ...dbUser, deletedAt: new Date() as never });
     const res = await GET(
