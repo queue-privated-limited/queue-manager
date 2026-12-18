@@ -11,7 +11,7 @@ export const PRIVACY_CONTACT_EMAIL = "qprivatelimitedcompany@gmail.com";
 export type PolicySection = { heading: string; paragraphs: string[]; bullets?: string[] };
 
 export const privacyPolicy: { effectiveDate: string; intro: string; sections: PolicySection[] } = {
-  effectiveDate: "18 December 2026",
+  effectiveDate: "19 December 2026",
   intro: `Queue Manager is run by ${PRIVACY_LEGAL_NAME} ("we", "us"). This policy explains what we collect when you use the Queue Manager app or website, why, and the choices you have.`,
   sections: [
     {

@@ -308,7 +308,9 @@ export async function checkPhoneVerification(
       where: { userId, purpose: "ACCOUNT" },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     });
-    if (!newest) return { kind: "ANSWER", outcome: { kind: "EXPIRED" } };
+    // No row, or one too old to be open, which the hourly sum doesn't count: answered without a
+    // write, so checks against it can't add rows' worth of updates unbounded. Status-blind.
+    if (!newest || newest.createdAt < windowStart) return { kind: "ANSWER", outcome: { kind: "EXPIRED" } };
     const { checkCount } = await tx.phoneVerification.update({
       where: { id: newest.id },
       data: { checkCount: { increment: 1 } },

@@ -235,6 +235,15 @@ describe.skipIf(!url)("phone verification (QM-214, ADR-008)", { timeout: 60_000 
       expect(verifyChecks()).toBe(0);
     });
 
+    it("answers a row older than the check window EXPIRED without writing to it", async () => {
+      at(T0);
+      const userId = await account("stale");
+      expect((await start(userId, newPhone())).status).toBe(202);
+      later(71 * 60_000);
+      for (let i = 0; i < 3; i++) expect(await answer(await check(userId))).toEqual(EXPIRED);
+      expect((await rows(userId))[0]!.checkCount).toBe(0);
+    });
+
     it("maps Verify's not found to PHONE_CODE_INCORRECT, and 5xx to 503, which still counts", async () => {
       const userId = await account("mapping");
       expect((await start(userId, newPhone())).status).toBe(202);

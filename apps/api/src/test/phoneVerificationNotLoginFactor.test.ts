@@ -25,7 +25,9 @@ const ALLOWED = [
   "lib/notifications/verifyProvider.ts",
 ];
 
-const MENTION = /phoneVerifiedAt|phoneVerification|PhoneVerification/;
+// `phoneVerified` also matches `phoneVerifiedAt` and the profile DTO's field, and the profile's
+// select and mapper are caught by name, so no module can read the flag through the profile.
+const MENTION = /phoneVerified|phoneVerification|PhoneVerification|PROFILE_SELECT|toProfile/;
 const SRC = fileURLToPath(new URL("..", import.meta.url));
 
 function sources(): string[] {
