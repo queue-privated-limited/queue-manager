@@ -104,6 +104,13 @@ export async function deleteAccountData(
     });
   }
 
+  // QM-214 (ADR-008 decision 7): the account's phone verification rows lose their phone and
+  // Verify's id now; the foreign key sets their userId to null with the delete below. Their keyed
+  // phoneHash stays until the 48-hour sweep, so the per-phone cap survives "delete and sign up
+  // again" (QM-72 accepted risk 2). Under the user row lock above, an after-response Verify send
+  // can't store an id on them afterwards (its write needs a userId).
+  await tx.phoneVerification.updateMany({ where: { userId }, data: { phone: null, verificationSid: null } });
+
   // QM-81: the founder's review note is addressed to the clinic's owner (DPDP inventory); it goes
   // with the owner's account. The review status stays: it is about the clinic, not the person.
   await tx.organization.updateMany({ where: { members: { some: { userId } } }, data: { reviewNote: null } });

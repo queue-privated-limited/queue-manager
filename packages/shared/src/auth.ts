@@ -240,6 +240,11 @@ export const ProfileDtoSchema = z.object({
   reviewReasonCode: ReviewReasonCodeSchema.nullable().optional(),
   /** QM-81: the founder's note to the owner. Sent to the owner only. */
   reviewNote: z.string().max(REVIEW_NOTE_MAX_LENGTH).nullable().optional(),
+  /**
+   * QM-214: the phone was proved with a one-time code and hasn't changed since; text alerts go to it
+   * only then. Optional so a newer app still reads an older API's profile; installed apps ignore it.
+   */
+  phoneVerified: z.boolean().optional(),
 });
 export type ProfileDto = z.infer<typeof ProfileDtoSchema>;
 
@@ -247,7 +252,14 @@ export type ProfileDto = z.infer<typeof ProfileDtoSchema>;
  * QM-212: which alerts can be turned on. `sms` is false while the API has no SMS provider
  * configured; the app then hides its alerts switches, and join and walk-in store no consent.
  */
-export const AlertsAvailabilitySchema = z.object({ sms: z.boolean() });
+export const AlertsAvailabilitySchema = z.object({
+  sms: z.boolean(),
+  /**
+   * QM-214: phone verification can run. The app offers its verify flow on Profile only then, and
+   * otherwise saves the phone with `PATCH /auth/me` as before. Optional, like `alerts` itself.
+   */
+  phoneVerification: z.boolean().optional(),
+});
 export type AlertsAvailability = z.infer<typeof AlertsAvailabilitySchema>;
 
 /**

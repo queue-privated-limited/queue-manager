@@ -1,6 +1,6 @@
 # ADR-008: Verify the Account Phone with a One-Time Code Before Sending SMS (`QM-214`)
 
-> **Status**: Accepted (design; security review approved 2026-12-18). Implemented by QM-214's code PR; nothing in this ADR is built yet.
+> **Status**: Accepted (design; security review approved 2026-12-18). QM-214's parts are implemented by its code PR (migration `20261219090000_add_phone_verification`); QM-215's and QM-218's are not.
 > **Date**: 2026-12-18
 
 ---
@@ -213,14 +213,14 @@ What is different: the ledger is **`PhoneVerification`, not `NotificationLog`**.
 
 | Variable | Default |
 | :--- | :--- |
-| `OTP_ACCOUNT_HOURLY_CAP` | 3 |
-| `OTP_ACCOUNT_DAILY_CAP` | 5 |
-| `OTP_PHONE_DAILY_CAP` | 5 |
-| `OTP_GLOBAL_DAILY_CAP` | 200 |
-| `OTP_CHECKS_HOURLY_CAP` | 10 |
-| `OTP_DESK_ORG_DAILY_CAP` | 50 (QM-215) |
+| `OTP_CAP_ACCOUNT_HOUR` | 3 |
+| `OTP_CAP_ACCOUNT_DAY` | 5 |
+| `OTP_CAP_PHONE_DAY` | 5 |
+| `OTP_CAP_GLOBAL_DAY` | 200 |
+| `OTP_CAP_CHECKS_HOUR` | 10 |
+| `OTP_CAP_DESK_ORGANIZATION_DAY` | 50 (QM-215) |
 
-The 60 s cooldown, the 10-minute lifetime and the 5 checks per verification are constants: they match the Verify service's settings. If QM-213 lands a different naming pattern for its variables, these follow it and this ADR is updated in the same PR.
+The 60 s cooldown, the 10-minute lifetime and the 5 checks per verification are constants: they match the Verify service's settings. The names follow QM-213's pattern (`TEXT_ALERT_CAP_<SCOPE>_<WINDOW>`), renamed by QM-214's code PR from this ADR's first draft.
 
 A cap survives a restart because it is counted from committed rows, not memory (the ticket's test).
 
@@ -236,6 +236,7 @@ A cap survives a restart because it is counted from committed rows, not memory (
   - set `TWILIO_VERIFY_SERVICE_SID` on the production API in Render (Save only, then deploy).
 - **Dev and tests** (owner decision 2026-12-18: a fake Verify provider on dev only). Unit and database tests inject a fake like `NotificationProviders`. The deployed dev API uses the fake through a gate that can't open by accident. `NODE_ENV` can't be the gate: every deployed image, dev included, runs with `NODE_ENV=production` (`apps/api/Dockerfile`, `render.dev.yaml`, the compose files). Nor may the fake ever be chosen because Verify is unconfigured, as `providers.ts` does for alerts outside production: a deployment that merely lacks `NODE_ENV=production` would then accept a known code for any phone.
   - (a) **Positive opt-in only**: the fake is selected only when `PHONE_VERIFY_FAKE=1` **and** the variable `SENTRY_ENVIRONMENT` itself equals `development` exactly (dev's value in `render.dev.yaml`). Not the environment Sentry computes (`sentry.ts` falls back to `NODE_ENV`), so `next dev` plus the opt-in doesn't open it. Otherwise an unconfigured Verify always answers `503 PHONE_VERIFICATION_UNAVAILABLE`.
+  - Answers, as built: start and check answer `503 PHONE_VERIFICATION_UNAVAILABLE` in every refused case, the dashboard declares `PHONE_VERIFY_FAKE` and `PHONE_VERIFY_FAKE_CODE` on dev with `sync: false` (`render.dev.yaml`), and the opt-in beside Twilio is reported to Sentry once per API process (`selectPhoneVerifyProvider` in `lib/notifications/verifyProvider.ts`).
   - (b) **Refuses next to real credentials**: with the opt-in set, start and check answer `503` and report to Sentry if **any** variable whose name starts with `TWILIO_` is set, meaning present and non-empty (today `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_API_KEY_*`, `TWILIO_SMS_FROM`, `TWILIO_WHATSAPP_*`, `TWILIO_VERIFY_SERVICE_SID`), so a future Twilio variable can't be missed. Dev declares none (`render.dev.yaml`, QM-146).
   - (c) `renderBlueprints.test.ts` asserts that `render.yaml` (production) declares neither `PHONE_VERIFY_FAKE` nor `PHONE_VERIFY_FAKE_CODE`, nor a `SENTRY_ENVIRONMENT` of `development`. `TWILIO_VERIFY_SERVICE_SID` joins `PRODUCTION_ONLY_API_KEYS` there, so the parity test doesn't ask for it on dev.
   - (d) A unit test covers each combination: opt-in with and without `SENTRY_ENVIRONMENT=development`, with each Twilio variable set, and unset, plus a `TWILIO_` variable set to an empty string (the fake still opens) and a made-up `TWILIO_FUTURE_X` (the fake refuses).
@@ -284,7 +285,7 @@ Verification proves that the holder of the account read a code sent to the phone
 - `phoneVerifiedAt` is read only by the alert dispatchers, the join's consent check and the profile DTO;
 - a verified phone is not unique and identifies no account.
 
-QM-80, phone sign-in, would need its own design and ADR, and may not reuse this table or flag as an authenticator. A guard test (an allowlist over all of `apps/api/src/**`, security review) fails if any module other than these mentions `phoneVerifiedAt`, `phoneVerification` or `PhoneVerification` as text (so `select`, `where` and `$queryRaw` uses are all caught): the alert dispatchers, the join route, `auth/me`, `auth/phone/verify/*`, `deleteAccountData`, the sweep and the caps helper. The allowlist names files, never directories: if `toProfile` moves under `lib/auth/**`, that one file is added. Sign-in, reset and recovery code in `lib/auth/**` is therefore covered.
+QM-80, phone sign-in, would need its own design and ADR, and may not reuse this table or flag as an authenticator. A guard test (an allowlist over all of `apps/api/src/**`, security review) fails if any module other than these mentions `phoneVerifiedAt`, `phoneVerification` or `PhoneVerification` as text (so `select`, `where` and `$queryRaw` uses are all caught): the alert dispatchers, the join route, `auth/me`, `auth/phone/verify/*`, `deleteAccountData`, the sweep and the caps helper. The allowlist names files, never directories: if `toProfile` moves under `lib/auth/**`, that one file is added. As built (`src/test/phoneVerificationNotLoginFactor.test.ts`): `auth/me/route.ts`, `lib/auth/profile.ts` (where `toProfile` moved, shared with check), the two verify routes, `queue/join/route.ts`, `lib/account/deleteAccount.ts`, `lib/notifications/dispatcher.ts`, `lib/notifications/phoneVerifyCaps.ts` (the caps helper and the sweep) and `lib/notifications/verifyProvider.ts` (the Verify client and `isPhoneVerificationConfigured`). Test files are not scanned. Sign-in, reset and recovery code in `lib/auth/**` is therefore covered.
 
 ### 10. App
 

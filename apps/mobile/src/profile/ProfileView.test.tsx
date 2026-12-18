@@ -21,6 +21,7 @@ const auth = vi.hoisted(() => {
 vi.mock("../auth/AuthContext", () => ({ API_BASE_URL: "https://api.test/api/v1", useAuth: () => auth.value }));
 vi.mock("../api/client", () => ({ apiFetch: auth.fetch }));
 vi.mock("expo-router", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
+vi.mock("expo-router/react-navigation", async () => ({ HeaderHeightContext: (await import("react")).createContext(0) }));
 vi.mock("expo-secure-store", () => ({
   getItemAsync: async () => null,
   setItemAsync: async () => undefined,

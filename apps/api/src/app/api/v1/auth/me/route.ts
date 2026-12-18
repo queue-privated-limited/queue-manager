@@ -2,62 +2,21 @@ import { NextResponse } from "next/server";
 import {
   type DeleteAccountRequest,
   DeleteAccountRequestSchema,
-  ReviewReasonCodeSchema,
   type UpdateProfileRequest,
   UpdateProfileRequestSchema,
-  type ProfileDto,
 } from "@qm/shared";
 import { deleteAccountData } from "@/lib/account/deleteAccount";
+import { lockUserRow } from "@/lib/account/lockUser";
 import { verifyPassword } from "@/lib/auth/password";
+import { PROFILE_SELECT, toProfile } from "@/lib/auth/profile";
 import { notifyTurnApproachingAfterResponse } from "@/lib/notifications/after-response";
+import { closeOpenPhoneVerifications } from "@/lib/notifications/phoneVerifyCaps";
 import { isSmsConfigured } from "@/lib/notifications/smsConfigured";
+import { isPhoneVerificationConfigured } from "@/lib/notifications/verifyProvider";
 import { publishQueueUpdate } from "@/lib/queue/events";
 import { apiError } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
 import { defineRoute, type RouteInput } from "@/lib/route/pipeline";
-import type { Prisma } from "../../../../../../generated/prisma/client";
-
-const PROFILE_SELECT = {
-  id: true,
-  name: true,
-  email: true,
-  role: true,
-  phone: true,
-  deletedAt: true,
-  serviceProfile: {
-    select: {
-      organizationId: true,
-      organization: { select: { name: true, reviewStatus: true, reviewReasonCode: true, reviewNote: true } },
-    },
-  },
-  // QM-81: an operator sees whether the clinic they work for is under review, nothing more.
-  operatorOrganization: { select: { reviewStatus: true } },
-} as const;
-
-type ProfileRow = Prisma.UserGetPayload<{ select: typeof PROFILE_SELECT }>;
-
-function toProfile(user: ProfileRow): ProfileDto {
-  const ownOrganization = user.serviceProfile?.organization;
-  return {
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    role: user.role,
-    phone: user.phone,
-    organizationId: user.serviceProfile?.organizationId ?? null,
-    organizationName: ownOrganization?.name ?? null,
-    // QM-81: the review status for the owner and the clinic's operators; the founder's reason and
-    // note go to the owner only.
-    organizationReviewStatus:
-      ownOrganization?.reviewStatus ?? (user.role === "OPERATOR" ? user.operatorOrganization?.reviewStatus : null) ?? null,
-    ...(ownOrganization
-      ? {
-          reviewReasonCode: ReviewReasonCodeSchema.safeParse(ownOrganization.reviewReasonCode).data ?? null,
-          reviewNote: ownOrganization.reviewNote,
-        }
-      : {}),
-  };
-}
 
 /** The caller's own profile, read from the database (the token carries no name or phone). */
 export const GET = defineRoute({ roles: "any", handler: readProfile });
@@ -71,8 +30,12 @@ async function readProfile({ user: caller }: RouteInput) {
     return apiError(401, "UNAUTHORIZED", "User account not found");
   }
 
-  // QM-212: the app shows its alerts switches only when SMS alerts can be sent.
-  return NextResponse.json({ user: toProfile(user), alerts: { sms: isSmsConfigured() } }, { status: 200 });
+  // QM-212: the app shows its alerts switches only when SMS alerts can be sent. QM-214: and offers
+  // the phone verify flow only when verification can run.
+  return NextResponse.json(
+    { user: toProfile(user), alerts: { sms: isSmsConfigured(), phoneVerification: isPhoneVerificationConfigured() } },
+    { status: 200 },
+  );
 }
 
 /** Self-service profile update (QM-31). Only the caller's own phone is editable. */
@@ -96,9 +59,18 @@ async function updateProfile({ user: caller, body }: RouteInput<UpdateProfileReq
   }
 
   const updated = await prisma.$transaction(async (tx) => {
+    // The account's row first, as the verify routes take it (ADR-008 decision 5), so a check can't
+    // bind a code between this read and the write.
+    await lockUserRow(tx, caller.sub);
+    const current = await tx.user.findUniqueOrThrow({ where: { id: caller.sub }, select: { phone: true } });
+    // QM-214: a different phone is unverified (the database's trigger clears phoneVerifiedAt too),
+    // and a code already sent for the account can't verify anything any more. Saving the same phone
+    // keeps its verification.
+    const changed = current.phone !== body.phone;
+    if (changed) await closeOpenPhoneVerifications(tx, caller.sub);
     const user = await tx.user.update({
       where: { id: caller.sub },
-      data: { phone: body.phone },
+      data: changed ? { phone: body.phone, phoneVerifiedAt: null } : { phone: body.phone },
       select: PROFILE_SELECT,
     });
     // Never log the phone itself (PII); the audit trail records that it changed.
@@ -108,6 +80,7 @@ async function updateProfile({ user: caller, body }: RouteInput<UpdateProfileReq
         action: "PROFILE_PHONE_UPDATED",
         entityType: "User",
         entityId: caller.sub,
+        ...(changed ? { metadata: { verificationCleared: true } } : {}),
       },
     });
     return user;

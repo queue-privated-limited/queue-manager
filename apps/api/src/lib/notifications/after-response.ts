@@ -2,7 +2,7 @@ import { after } from "next/server";
 import * as Sentry from "@sentry/nextjs";
 import type { PrismaClient } from "../../../generated/prisma/client";
 import { dispatchCalledNotification, dispatchTurnApproachingNotifications } from "./dispatcher";
-import { sweepRecipientHashesThrottled } from "./textAlertGuard";
+import { sweepSendLedgersThrottled } from "./phoneVerifyCaps";
 
 /**
  * Sends "your turn is near" alerts once the response has gone out (QM-70), so a desk action never
@@ -20,7 +20,7 @@ export function notifyTurnApproachingAfterResponse(
     } catch (err) {
       Sentry.captureException(err);
     }
-    await sweepAfterDispatch(prisma);
+    await sweepSendLedgersAfterResponse(prisma);
   });
 }
 
@@ -35,14 +35,18 @@ export function notifyCalledAfterResponse(prisma: PrismaClient, queueEntryId: st
     } catch (err) {
       Sentry.captureException(err);
     }
-    await sweepAfterDispatch(prisma);
+    await sweepSendLedgersAfterResponse(prisma);
   });
 }
 
-/** QM-213: clears recipient hashes past their 48 hours, at most every 10 minutes per process (ADR-008); reported, never thrown. */
-async function sweepAfterDispatch(prisma: PrismaClient): Promise<void> {
+/**
+ * The send ledgers' after-response sweep: QM-213's recipient hashes past their 48 hours, and QM-214's
+ * phone verification rows (ADR-008 decision 2), at most every 10 minutes per process. Run after
+ * alert dispatches and after phone verification starts and checks; reported, never thrown.
+ */
+export async function sweepSendLedgersAfterResponse(prisma: PrismaClient): Promise<void> {
   try {
-    await sweepRecipientHashesThrottled(prisma);
+    await sweepSendLedgersThrottled(prisma);
   } catch (err) {
     Sentry.captureException(err);
   }

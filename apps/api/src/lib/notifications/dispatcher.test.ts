@@ -6,6 +6,9 @@ import { reserveTextAlert, settleTextAlert, type TextAlertOutcome } from "./text
 
 vi.mock("@sentry/nextjs", () => ({ captureMessage: vi.fn(), captureException: vi.fn() }));
 
+/** QM-214: the ticket's account, its phone verified: text alerts go to it, read at send time. */
+const VERIFIED = { phone: "+919811111111", phoneVerifiedAt: new Date("2026-12-01T00:00:00.000Z"), deletedAt: null };
+
 // QM-213: the guard (caps, destination, walk-ins) runs against Postgres in textAlertCaps.db.test.ts.
 // Here it is a seam: each text alert is reserved as `text:<channel>:<entry>` unless a test refuses it.
 vi.mock("./textAlertGuard", async (importOriginal) => ({
@@ -70,6 +73,7 @@ describe("dispatchTurnApproachingNotifications", () => {
             smsConsent: true,
             tokenNumber: 2,
             entryType: "ONLINE",
+            user: VERIFIED,
             status: "WAITING",
             notifiedAt: null,
           },
@@ -141,7 +145,7 @@ describe("dispatchTurnApproachingNotifications", () => {
       serviceLocation: { findFirst: vi.fn().mockResolvedValue({ id: "loc_1", name: "OPD", notifyThreshold: 0, organizationId: "org_1" }) },
       queueEntry: {
         findMany: vi.fn().mockResolvedValue([
-          { id: "qe_1", userId: null, phoneNumber: "+919811111111", smsConsent: true, tokenNumber: 1, entryType: "ONLINE", status: "WAITING", notifiedAt: null },
+          { id: "qe_1", userId: "u_1", phoneNumber: "+919811111111", smsConsent: true, tokenNumber: 1, entryType: "ONLINE", status: "WAITING", notifiedAt: null, user: VERIFIED },
         ]),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
@@ -150,7 +154,7 @@ describe("dispatchTurnApproachingNotifications", () => {
     } as never;
     const timeout = Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
     const providers: NotificationProviders = {
-      sendPush: vi.fn(),
+      sendPush: vi.fn().mockResolvedValue({ ok: true }),
       sendSms: vi.fn(),
       sendWhatsApp: vi.fn().mockRejectedValue(timeout),
     };
@@ -173,7 +177,7 @@ describe("dispatchTurnApproachingNotifications", () => {
       serviceLocation: { findFirst: vi.fn().mockResolvedValue({ id: "loc_1", name: "OPD", notifyThreshold: 0, organizationId: "org_1" }) },
       queueEntry: {
         findMany: vi.fn().mockResolvedValue([
-          { id: "qe_1", userId: "u_1", phoneNumber: "+919811111111", smsConsent: true, tokenNumber: 1, entryType: "ONLINE", status: "WAITING", notifiedAt: null },
+          { id: "qe_1", userId: "u_1", phoneNumber: "+919811111111", smsConsent: true, tokenNumber: 1, entryType: "ONLINE", status: "WAITING", notifiedAt: null, user: VERIFIED },
         ]),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
@@ -307,6 +311,7 @@ describe("dispatchTurnApproachingNotifications channel fan-out", () => {
     tokenNumber,
     status: "WAITING",
     notifiedAt: null,
+    user: VERIFIED,
   });
 
   it("sends every channel for every entry at once instead of one after another", async () => {
@@ -415,6 +420,7 @@ describe("what a failed send stores", () => {
     tokenNumber,
     status: "WAITING",
     notifiedAt: null,
+    user: VERIFIED,
   });
   const LEAK =
     "connect ECONNREFUSED https://acct:hunter2@push-internal.example.net/v1/send?key=qmfake_9QxH7gLmN0pQrStUvWxYz0123456789abc";
@@ -590,6 +596,7 @@ describe("dispatchCalledNotification", () => {
     status: "IN_PROGRESS",
     calledAt,
     locationId: "loc_1",
+    user: VERIFIED,
     location: { name: "OPD Counter 1", organizationId: "org_1", organization: { deletedAt: null, reviewStatus: "APPROVED" } },
     ...overrides,
   });
@@ -655,8 +662,8 @@ describe("dispatchCalledNotification", () => {
   });
 
   it("writes no call record when the guard refuses the only channel", async () => {
-    vi.mocked(reserveTextAlert).mockResolvedValue({ ok: false, reason: "WALK_IN" });
-    const { prisma, logCreate, auditCreate } = mockPrisma(calledEntry({ userId: null, entryType: "WALK_IN" }));
+    vi.mocked(reserveTextAlert).mockResolvedValue({ ok: false, reason: "PHONE_CAP" });
+    const { prisma, logCreate, auditCreate } = mockPrisma(calledEntry({ userId: null }));
     const providers = okProviders();
 
     expect(await dispatchCalledNotification(prisma, "qe_1", calledAt, providers)).toEqual({ channels: [] });
@@ -665,8 +672,41 @@ describe("dispatchCalledNotification", () => {
     expect(auditCreate).not.toHaveBeenCalled();
   });
 
+  // QM-214 (ADR-008 decision 4): the dispatcher itself refuses, before the guard is asked.
+  it.each([
+    ["a walk-in, until QM-215's desk code", { userId: null, entryType: "WALK_IN", user: null }, "WALK_IN"],
+    ["an unverified account phone", { user: { ...VERIFIED, phoneVerifiedAt: null } }, "PHONE_NOT_VERIFIED"],
+    ["a deleted account", { user: { ...VERIFIED, deletedAt: new Date() } }, "PHONE_NOT_VERIFIED"],
+    ["no account", { userId: null, user: null }, "PHONE_NOT_VERIFIED"],
+    ["an account phone that isn't an Indian mobile", { user: { ...VERIFIED, phone: "+14155551234" } }, "DESTINATION_NOT_ALLOWED"],
+  ])("texts nothing for %s, and records why without the number", async (_case, overrides, reason) => {
+    const { prisma, auditCreate } = mockPrisma(calledEntry(overrides));
+    const providers = okProviders();
+
+    await dispatchCalledNotification(prisma, "qe_1", calledAt, providers);
+    expect(reserveTextAlert).not.toHaveBeenCalled();
+    expect(providers.sendSms).not.toHaveBeenCalled();
+    expect(auditCreate).toHaveBeenCalledWith({
+      data: {
+        actorId: null,
+        action: "NOTIFICATION_SUPPRESSED",
+        entityType: "QueueEntry",
+        entityId: "qe_1",
+        metadata: { channel: "SMS", kind: "CALLED", reason },
+      },
+    });
+  });
+
+  it("texts the account's verified phone, never the number stored on the ticket", async () => {
+    const { prisma } = mockPrisma(calledEntry({ phoneNumber: "+919800000000", user: { ...VERIFIED, phone: "+919822222222" } }));
+    const providers = okProviders();
+    await dispatchCalledNotification(prisma, "qe_1", calledAt, providers);
+    expect(vi.mocked(providers.sendSms).mock.calls[0]![0]).toMatchObject({ phoneNumber: "+919822222222" });
+    expect(vi.mocked(reserveTextAlert).mock.calls[0]![1]).toMatchObject({ phoneNumber: "+919822222222" });
+  });
+
   it("texts nobody without consent or without a number; push still goes to the holder's account", async () => {
-    for (const entry of [calledEntry({ smsConsent: false }), calledEntry({ phoneNumber: "" })]) {
+    for (const entry of [calledEntry({ smsConsent: false }), calledEntry({ entryType: "WALK_IN", phoneNumber: "" })]) {
       const { prisma } = mockPrisma(entry);
       const providers = okProviders();
       expect((await dispatchCalledNotification(prisma, "qe_1", calledAt, providers)).channels).toEqual(["PUSH"]);

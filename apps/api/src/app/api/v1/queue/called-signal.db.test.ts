@@ -36,10 +36,12 @@ describe.skipIf(!url)("calling a ticket signals the visitor once per call (QM-68
     await db.user.createMany({
       data: [
         { id: id("owner"), name: "Owner", email: `${id("owner")}@qm68.example`, passwordHash: "x", role: "SERVICE_PROVIDER" },
-        { id: id("rohit"), name: "Rohit", email: `${id("rohit")}@qm68.example`, passwordHash: "x", role: "USER" },
-        { id: id("meera"), name: "Meera", email: `${id("meera")}@qm68.example`, passwordHash: "x", role: "USER" },
+        { id: id("rohit"), name: "Rohit", email: `${id("rohit")}@qm68.example`, passwordHash: "x", role: "USER", phone: ROHIT_PHONE },
+        { id: id("meera"), name: "Meera", email: `${id("meera")}@qm68.example`, passwordHash: "x", role: "USER", phone: MEERA_PHONE },
       ],
     });
+    // QM-214: text alerts go to the account's verified phone, read at send time; an insert can't start verified.
+    await db.user.updateMany({ where: { id: { in: [id("rohit"), id("meera")] } }, data: { phoneVerifiedAt: new Date() } });
     await db.serviceLocation.create({
       data: { id: id("loc"), organizationId: id("org"), name: "QM-68 OPD", timezone: "Asia/Kolkata", notifyThreshold: 0 },
     });

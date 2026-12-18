@@ -20,9 +20,13 @@ export function buildJoinRequest(locationId: string, alertsOn: boolean, idempote
 export function joinFailure(
   refusal: Pick<ApiRefusal, "code" | "message">,
   fallback: string,
-): { message: string; atClinic: boolean } {
+): { message: string; atClinic: boolean; toProfile?: true } {
   if (refusal.code === JoinQueueErrorCodeSchema.enum.ACTIVE_TICKET_LIMIT) {
     return { message: ACTIVE_TICKET_LIMIT_MESSAGE, atClinic: true };
+  }
+  // QM-214: alerts need a verified phone, which is verified on the Profile tab: offer it.
+  if (refusal.code === JoinQueueErrorCodeSchema.enum.PHONE_NOT_VERIFIED) {
+    return { message: refusalMessage(refusal, fallback), atClinic: false, toProfile: true };
   }
   return { message: refusalMessage(refusal, fallback), atClinic: false };
 }

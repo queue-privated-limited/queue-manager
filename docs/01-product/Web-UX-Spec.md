@@ -304,3 +304,33 @@ send a new one.                            Email confirmed
 - **New link**: sent for the sign-up made with the email and password just entered; the app keeps them in memory only while this state is on screen. Each sign-up gets 3 new links an hour; past that the answer is the same. An address holds at most 3 waiting sign-ups; past that a new one isn't stored or emailed, with the same "Check your email" answer, until the earlier ones lapse (24 hours at most).
 - **Accessibility**: each state has a heading; the result line is a polite live region and is announced again after each tap; errors use the alert role. The used, expired or unusable token is removed from the address bar and history.
 - **Copy rules**: no message says whether an address has an account, except the sign-up form's `409` (capped per network, `QM-76`) and the confirmation link itself, which only the address's owner has.
+
+## 10. Verifying the Phone (`QM-214`, ADR-008)
+
+On Profile, when `GET /auth/me` answers `alerts.phoneVerification: true` and the account is a visitor, the phone changes only through a one-time code. Staff, an older API, or verification not configured: the phone field and **Save phone** stay as before.
+
+```
+Turn alerts
+Phone number [ 98765 43210        ]   We text a one-time code to confirm it's yours ...
+Not verified yet. Verify it to get text alerts.      (or: Verified. Text alerts go to this number.)
+[ Send code ]
+
+        -- after Send code --
+We've sent a 6-digit code to +919876543210 if it can receive one. If a code doesn't arrive in a
+minute, check the number and try again.
+6-digit code [ ______ ]
+[ Verify ]   [ Resend code in 42 s ]   [ Change number ]
+```
+
+States:
+
+- **Default:** the saved number and whether it is verified. Send code checks it is an Indian mobile first ("Enter an Indian mobile number.").
+- **Loading:** Send code reads "Sending...", Verify reads "Checking..."; a second press does nothing.
+- **Code step:** the code field takes focus (numeric keyboard, one-time-code autofill). Resend is disabled for 60 s, counting down. Change number goes back to the number.
+- **Error**, shown under the field: "That code isn't right. Check it and try again.", "That code has expired or can't be used any more. Ask for a new code.", "Phone verification isn't available right now. Try again later.", or the connection error.
+- **Rate limited:** "You've asked for a code recently. Try again in 40 seconds." or "Too many tries. Try again in 10 minutes.", from the API's `retryAfterSeconds`.
+- **Done:** "Phone number verified." and the status line says verified.
+
+The start always answers the same, so the screen never says whether a code went out ("if it can receive one").
+
+**Joining with alerts and an unverified phone** (`400 PHONE_NOT_VERIFIED`): the Queue tab's error box shows the server's message, "Verify your phone on the Profile tab to get text alerts, or join without them.", with **Go to Profile** in place of Try again. Installed apps without the flow show the same message.

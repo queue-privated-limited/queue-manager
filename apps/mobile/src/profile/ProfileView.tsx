@@ -9,6 +9,7 @@ import { colors, fonts, radius, space, type } from "../ui/theme";
 import { PRIVACY_CONTACT_EMAIL } from "../legal/privacyPolicy";
 import { canSelfDelete, deleteAccountError } from "./deleteAccount";
 import { phoneSaveResult } from "./phoneSave";
+import { PhoneVerifyFlow } from "./PhoneVerifyFlow";
 
 const ROLE_LABELS: Record<ProfileDto["role"], string> = {
   USER: "Visitor",
@@ -25,6 +26,9 @@ export function ProfileView() {
   const [profile, setProfile] = useState<ProfileDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // QM-214: the API can verify phones (`alerts.phoneVerification`); a visitor's phone then changes
+  // only through the verify flow. Absent (an older API) or false: the phone is saved as before.
+  const [phoneVerification, setPhoneVerification] = useState(false);
   const [phone, setPhoneState] = useState("");
   // The field's latest text, read when a save finishes to keep an edit made meanwhile (QM-115).
   const phoneRef = useRef("");
@@ -59,8 +63,9 @@ export function ProfileView() {
         setLoadError("Unable to load your profile.");
         return;
       }
-      const { user } = res.data;
+      const { user, alerts } = res.data;
       setProfile(user);
+      setPhoneVerification(alerts?.phoneVerification === true);
       setPhone(user.phone ?? "");
     } catch {
       setLoadError("Network error while loading your profile.");
@@ -173,31 +178,38 @@ export function ProfileView() {
       <Text style={styles.sectionTitle} accessibilityRole="header">
         Turn alerts
       </Text>
-      <TextField
-        label="Phone number"
-        hint={
-          profile.phone
-            ? "We send SMS or WhatsApp alerts here. Indian numbers don't need +91."
-            : "Add your phone to join queues and get SMS or WhatsApp alerts."
-        }
-        error={saveMessage && !saveMessage.ok ? saveMessage.text : null}
-        autoComplete="tel"
-        keyboardType="phone-pad"
-        returnKeyType="done"
-        onSubmitEditing={() => void handleSave()}
-        value={phone}
-        onChangeText={(v) => {
-          setPhone(v);
-          // QM-114: an edit makes the last result (error or "saved") stale; the next save says again.
-          setSaveMessage(null);
-        }}
-      />
-      {saveMessage?.ok ? (
-        <Text style={styles.success} accessibilityLiveRegion="polite">
-          {saveMessage.text}
-        </Text>
-      ) : null}
-      <Button label="Save phone" loadingLabel="Saving..." loading={saving} onPress={() => void handleSave()} />
+      {/* Staff get no alerts on their own accounts, and the verify routes are for visitors only. */}
+      {phoneVerification && profile.role === "USER" ? (
+        <PhoneVerifyFlow profile={profile} onVerified={setProfile} />
+      ) : (
+        <>
+          <TextField
+            label="Phone number"
+            hint={
+              profile.phone
+                ? "We send SMS or WhatsApp alerts here. Indian numbers don't need +91."
+                : "Add your phone to join queues and get SMS or WhatsApp alerts."
+            }
+            error={saveMessage && !saveMessage.ok ? saveMessage.text : null}
+            autoComplete="tel"
+            keyboardType="phone-pad"
+            returnKeyType="done"
+            onSubmitEditing={() => void handleSave()}
+            value={phone}
+            onChangeText={(v) => {
+              setPhone(v);
+              // QM-114: an edit makes the last result (error or "saved") stale; the next save says again.
+              setSaveMessage(null);
+            }}
+          />
+          {saveMessage?.ok ? (
+            <Text style={styles.success} accessibilityLiveRegion="polite">
+              {saveMessage.text}
+            </Text>
+          ) : null}
+          <Button label="Save phone" loadingLabel="Saving..." loading={saving} onPress={() => void handleSave()} />
+        </>
+      )}
 
       <Text style={styles.sectionTitle} accessibilityRole="header">
         Delete account

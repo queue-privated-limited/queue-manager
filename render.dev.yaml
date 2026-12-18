@@ -59,6 +59,13 @@ services:
       - key: SENTRY_ENVIRONMENT
         value: development
       # No Twilio or push keys: dev never texts or pushes to real people (renderBlueprints.test.ts, QM-146).
+      # Phone verification (QM-214, ADR-008 decision 6): a fake Verify provider that sends nothing and
+      # approves only PHONE_VERIFY_FAKE_CODE (6 digits, set in the dashboard, never committed). It
+      # opens only with PHONE_VERIFY_FAKE=1 beside SENTRY_ENVIRONMENT=development and no TWILIO_ variable.
+      - key: PHONE_VERIFY_FAKE
+        sync: false
+      - key: PHONE_VERIFY_FAKE_CODE
+        sync: false
 
   - type: web
     name: queue-manager-web-dev

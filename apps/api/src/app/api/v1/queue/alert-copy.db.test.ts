@@ -47,6 +47,8 @@ describe.skipIf(!url)("alert texts carry only the fixed copy (QM-129)", () => {
         { id: id("visitor2"), name: "Asha", email: `${id("visitor2")}@qm129.example`, passwordHash: "x", role: "USER", phone: PHONE2 },
       ],
     });
+    // QM-214: text alerts go to the account's verified phone, read at send time; an insert can't start verified.
+    await db.user.updateMany({ where: { id: { in: [id("visitor"), id("visitor2")] } }, data: { phoneVerifiedAt: new Date() } });
     await db.serviceLocation.createMany({
       data: ["walkin", "join", "rename"].map((name) => ({
         id: id(name),

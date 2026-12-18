@@ -85,6 +85,7 @@ describe("POST /queue/join and the verified phone (QM-214)", () => {
 
   it("can't refuse while SMS isn't configured: no consent is stored then (QM-212)", async () => {
     vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("JWT_SECRET", "qm214-test-secret-at-least-32-characters");
     account(null);
     expect((await join({ smsConsent: true })).status).toBe(201);
     expect(admitted()[0]).toMatchObject({ smsConsent: false });

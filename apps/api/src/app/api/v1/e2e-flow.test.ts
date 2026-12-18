@@ -455,6 +455,10 @@ describe("Queue Manager MVP E2E Multi-Role Journey", () => {
       (await mockDb.user.findUnique({ where: { email: "rohit@example.com" } }))?.phone,
     ).toBe("+919876543210");
 
+    // QM-214: joining with alerts needs a verified phone (the verify routes run against Postgres in
+    // auth/phone/phone-verification.db.test.ts); the in-memory account is marked verified here.
+    Object.assign((await mockDb.user.findUnique({ where: { email: "rohit@example.com" } }))!, { phoneVerifiedAt: new Date() });
+
     // QM-81: a new clinic waits for the founder's review; until then a visitor's join answers 404.
     const joinBody = { locationId, smsConsent: true, idempotencyKey: "e2e-join-key-1234" };
     const earlyJoin = await joinPost(

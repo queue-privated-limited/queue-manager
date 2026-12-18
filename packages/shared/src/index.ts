@@ -11,3 +11,4 @@ export * from "./queueRules";
 export * from "./notifications";
 export * from "./insights";
 export * from "./appVersion";
+export * from "./phoneVerification";
