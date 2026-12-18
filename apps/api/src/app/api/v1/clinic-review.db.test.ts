@@ -368,8 +368,9 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
     });
 
     // QM-133: the desk's consent switch stays enabled under review, so the consent must be kept
-    // and used once the clinic is approved.
-    it("keeps a walk-in's consent taken under review and texts them once the clinic is approved", async () => {
+    // once the clinic is approved. QM-213: walk-ins get no text until QM-215 ships, so the approved
+    // dispatch claims the ticket and refuses its SMS with WALK_IN, consent or not.
+    it("keeps a walk-in's consent taken under review; once approved, the walk-in is alerted but not texted", async () => {
       const ok = { ok: true, providerMessageId: "sent" };
       const sms = vi.spyOn(defaultNotificationProviders, "sendSms").mockResolvedValue(ok);
       const whatsApp = vi.spyOn(defaultNotificationProviders, "sendWhatsApp").mockResolvedValue(ok);
@@ -390,13 +391,17 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
         expect(sms).not.toHaveBeenCalled();
         expect(whatsApp).not.toHaveBeenCalled();
 
-        // Approved: the next dispatch (any later queue change) texts the consent given under review.
+        // Approved: the next dispatch (any later queue change) claims the ticket; its text is refused.
         await db.organization.update({ where: { id: orgs.rejected }, data: { reviewStatus: "APPROVED" } });
         const approaching = await dispatchTurnApproachingNotifications(db, id("rejected_a"), held.queueDate);
         expect(approaching.entryIds).toEqual([entry.id]);
-        expect(sms).toHaveBeenCalledWith(expect.objectContaining({ queueEntryId: entry.id, phoneNumber: "+919833333333" }));
-        expect(whatsApp).toHaveBeenCalledWith(expect.objectContaining({ queueEntryId: entry.id }));
+        expect(sms).not.toHaveBeenCalled();
+        expect(whatsApp).not.toHaveBeenCalled();
+        const refused = await db.auditLog.findMany({ where: { action: "NOTIFICATION_SUPPRESSED", entityId: entry.id } });
+        expect(refused.map((r) => r.metadata)).toEqual([{ channel: "SMS", kind: "APPROACHING", reason: "WALK_IN" }]);
       } finally {
+        const tickets = await db.queueEntry.findMany({ where: { locationId: id("rejected_a") }, select: { id: true } });
+        await db.auditLog.deleteMany({ where: { entityId: { in: tickets.map((t) => t.id) } } });
         await db.organization.update({ where: { id: orgs.rejected }, data: { reviewStatus: "REJECTED" } });
         await db.notificationLog.deleteMany({ where: { queueEntry: { locationId: id("rejected_a") } } });
         await db.queueEntry.deleteMany({ where: { locationId: id("rejected_a") } });

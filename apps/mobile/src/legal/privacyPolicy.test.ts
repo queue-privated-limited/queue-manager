@@ -42,6 +42,14 @@ describe("privacyPolicy", () => {
     expect(allText()).toMatch(/never your name or the clinic's name/);
   });
 
+  // QM-213: one SMS per alert, Indian mobiles only, no walk-in texts yet, and the 48-hour number hash.
+  it("says how alerts are limited, and how long the coded phone number is kept", () => {
+    expect(allText()).not.toMatch(/an SMS and a WhatsApp message/);
+    expect(allText()).toMatch(/one SMS to your phone number, if it is an Indian mobile number/);
+    expect(allText()).toMatch(/don't text visitors added at the desk as walk-ins/);
+    expect(allText()).toMatch(/coded form of the number .* for 48 hours after each message, also if you delete your account/);
+  });
+
   it("has an effective date", () => {
     expect(privacyPolicy.effectiveDate).toMatch(/^\d{1,2} [A-Z][a-z]+ \d{4}$/);
   });

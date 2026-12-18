@@ -177,10 +177,7 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
     const ids = entries.map((e) => e.id);
     expect(await textRows({ queueEntryId: { in: ids } })).toHaveLength(6);
     const refused = await suppressions(ids);
-    expect(refused).toHaveLength(14);
-    expect(new Set(refused.map((m) => JSON.stringify(m)))).toEqual(
-      new Set([JSON.stringify({ channel: "SMS", kind: "CALLED", reason: "PHONE_CAP" })]),
-    );
+    expect(refused).toEqual(Array.from({ length: 14 }, () => ({ channel: "SMS", kind: "CALLED", reason: "PHONE_CAP" })));
   });
 
   it("call, undo, call sends one CALLED SMS", async () => {

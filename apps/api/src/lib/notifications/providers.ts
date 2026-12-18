@@ -1,5 +1,6 @@
 import type { NotificationErrorCode } from "@qm/shared";
 import { httpErrorCode } from "./errorCodes";
+import { isAllowedTextDestination } from "./textAlertGuard";
 
 /** The turn is near ("2 ahead"), or the desk is calling the ticket now (QM-68). */
 export type NotificationKind = "APPROACHING" | "CALLED";
@@ -152,15 +153,31 @@ function messageContent(channel: "SMS" | "WHATSAPP", alert: TextAlert): Record<s
   return { ContentSid: contentSid, ContentVariables: JSON.stringify(variables) };
 }
 
-async function sendViaTwilio(channel: "SMS" | "WHATSAPP", alert: TextAlert): Promise<ProviderDeliveryResult> {
-  const sid = process.env.TWILIO_ACCOUNT_SID;
-  const token = process.env.TWILIO_AUTH_TOKEN;
-  const from =
-    channel === "WHATSAPP"
-      ? process.env.TWILIO_WHATSAPP_FROM
-      : process.env.TWILIO_SMS_FROM;
+/**
+ * The Twilio account, the Restricted API Key that authenticates for it and the channel's sender, or
+ * null when any is unset (QM-213). The account SID goes in the URL; Basic auth is the API key's SID
+ * and secret. The account's main Auth Token is never read: a Restricted Key limited to Messages and
+ * Verify can be revoked alone and can't change the account.
+ */
+export function twilioCredentials(
+  channel: "SMS" | "WHATSAPP",
+): { accountSid: string; keySid: string; keySecret: string; from: string } | null {
+  const accountSid = process.env.TWILIO_ACCOUNT_SID;
+  const keySid = process.env.TWILIO_API_KEY_SID;
+  const keySecret = process.env.TWILIO_API_KEY_SECRET;
+  const from = channel === "WHATSAPP" ? process.env.TWILIO_WHATSAPP_FROM : process.env.TWILIO_SMS_FROM;
+  return accountSid && keySid && keySecret && from ? { accountSid, keySid, keySecret, from } : null;
+}
 
-  if (!sid || !token || !from) {
+async function sendViaTwilio(channel: "SMS" | "WHATSAPP", alert: TextAlert): Promise<ProviderDeliveryResult> {
+  // QM-213: the dispatcher's guard already refuses any other destination; this is the last check
+  // before a number leaves the server. It throws (logged as SEND_FAILED, without the number).
+  if (!isAllowedTextDestination(alert.phoneNumber)) {
+    throw new Error("Text alerts go only to Indian mobile numbers");
+  }
+  const credentials = twilioCredentials(channel);
+
+  if (!credentials) {
     if (process.env.NODE_ENV === "production") {
       return { ok: false, errorCode: `${channel}_PROVIDER_NOT_CONFIGURED` };
     }
@@ -170,6 +187,7 @@ async function sendViaTwilio(channel: "SMS" | "WHATSAPP", alert: TextAlert): Pro
     };
   }
 
+  const { accountSid, keySid, keySecret, from } = credentials;
   const content = messageContent(channel, alert);
   if (!content) {
     return { ok: false, errorCode: `${channel}_PROVIDER_NOT_CONFIGURED` };
@@ -188,9 +206,9 @@ async function sendViaTwilio(channel: "SMS" | "WHATSAPP", alert: TextAlert): Pro
     ...content,
   });
 
-  const authHeader = Buffer.from(`${sid}:${token}`).toString("base64");
+  const authHeader = Buffer.from(`${keySid}:${keySecret}`).toString("base64");
   const res = await fetch(
-    `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`,
+    `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Messages.json`,
     {
       method: "POST",
       headers: {

@@ -1,5 +1,5 @@
 import * as Sentry from "@sentry/nextjs";
-import type { NotificationChannel, PrismaClient } from "../../../generated/prisma/client";
+import type { EntryType, NotificationChannel, PrismaClient } from "../../../generated/prisma/client";
 import { isOrganizationVisibleToVisitors, VISITOR_VISIBLE_LOCATION } from "@/lib/locations/visibility";
 import { publishQueueUpdate } from "@/lib/queue/events";
 import { ACTIVE_QUEUE_STATUSES } from "@qm/shared";
@@ -10,6 +10,13 @@ import {
   type NotificationProviders,
   type ProviderDeliveryResult,
 } from "./providers";
+import {
+  reserveTextAlert,
+  settleTextAlert,
+  textAlertChannel,
+  type TextAlertOutcome,
+  type TextAlertRequest,
+} from "./textAlertGuard";
 
 export interface DispatchSummary {
   notifiedCount: number;
@@ -34,7 +41,7 @@ export async function dispatchTurnApproachingNotifications(
   // (`buildPushNotification`). The location's name is read here, at send time, for push only.
   const location = await prisma.serviceLocation.findFirst({
     where: { id: locationId, ...VISITOR_VISIBLE_LOCATION },
-    select: { id: true, name: true, notifyThreshold: true },
+    select: { id: true, name: true, notifyThreshold: true, organizationId: true },
   });
 
   if (!location) {
@@ -53,6 +60,7 @@ export async function dispatchTurnApproachingNotifications(
       phoneNumber: true,
       smsConsent: true,
       tokenNumber: true,
+      entryType: true,
       status: true,
       notifiedAt: true,
     },
@@ -95,10 +103,10 @@ export async function dispatchTurnApproachingNotifications(
       notifiedIds.push(entry.id);
 
       const alert: AlertFacts = { kind: "APPROACHING", queueEntryId: entry.id, tokenNumber: entry.tokenNumber, positionAhead };
-      const channels = alertChannels(entry, alert, location.name, providers);
+      const channels = alertChannels({ ...entry, organizationId: location.organizationId }, alert, location.name, providers);
 
       deliveries.push(async () => {
-        await settleAll(channels.map((item) => sendAndLog(prisma, entry.id, "APPROACHING", item)));
+        const tried = await deliverAll(prisma, alert, channels);
         await prisma.auditLog.create({
           data: {
             actorId: null,
@@ -108,7 +116,7 @@ export async function dispatchTurnApproachingNotifications(
             metadata: {
               locationId,
               positionAhead,
-              channels: channels.map((c) => c.channel),
+              channels: tried,
             },
           },
         });
@@ -133,7 +141,7 @@ export async function dispatchTurnApproachingNotifications(
 }
 
 export interface CalledDispatchSummary {
-  /** The channels tried; empty when the call was undone first or the ticket has none. */
+  /** The channels tried; empty when the call was undone first, the ticket has none, or the guard refused them all. */
   channels: NotificationChannel[];
 }
 
@@ -143,8 +151,10 @@ export interface CalledDispatchSummary {
  * at the desk) schedules it, the same claim that keeps two desks from calling one ticket. A call
  * undone or superseded before this runs no longer matches `calledAt`, so nothing goes out for it.
  *
- * Push goes to the ticket's own account; SMS and WhatsApp only to the number stored on the ticket,
- * and only if its holder agreed to alerts when joining. Nobody else's number is ever looked up.
+ * Push goes to the ticket's own account; the text alert (SMS, or WhatsApp once enabled; never both)
+ * only to the number stored on the ticket, only if its holder agreed to alerts when joining, and
+ * only past the guard (`textAlertGuard.ts`), which also stops a second CALLED text after an undo.
+ * Nobody else's number is ever looked up.
  */
 export async function dispatchCalledNotification(
   prisma: PrismaClient,
@@ -160,10 +170,13 @@ export async function dispatchCalledNotification(
       phoneNumber: true,
       smsConsent: true,
       tokenNumber: true,
+      entryType: true,
       status: true,
       calledAt: true,
       locationId: true,
-      location: { select: { name: true, organization: { select: { deletedAt: true, reviewStatus: true } } } },
+      location: {
+        select: { name: true, organizationId: true, organization: { select: { deletedAt: true, reviewStatus: true } } },
+      },
     },
   });
   if (!entry || entry.status !== "IN_PROGRESS" || entry.calledAt?.getTime() !== calledAt.getTime()) {
@@ -173,10 +186,12 @@ export async function dispatchCalledNotification(
   if (!isOrganizationVisibleToVisitors(entry.location.organization)) return { channels: [] };
 
   const alert: AlertFacts = { kind: "CALLED", queueEntryId: entry.id, tokenNumber: entry.tokenNumber, positionAhead: 0 };
-  const channels = alertChannels(entry, alert, entry.location.name, providers);
+  const channels = alertChannels({ ...entry, organizationId: entry.location.organizationId }, alert, entry.location.name, providers);
   if (channels.length === 0) return { channels: [] };
 
-  await settleAll(channels.map((item) => sendAndLog(prisma, entry.id, "CALLED", item)));
+  const tried = await deliverAll(prisma, alert, channels);
+  // Every channel was refused by the guard: its NOTIFICATION_SUPPRESSED rows are the record.
+  if (tried.length === 0) return { channels: [] };
   await prisma.auditLog.create({
     data: {
       actorId: null,
@@ -186,16 +201,18 @@ export async function dispatchCalledNotification(
       metadata: {
         locationId: entry.locationId,
         calledAt: calledAt.toISOString(),
-        channels: channels.map((c) => c.channel),
+        channels: tried,
       },
     },
   });
-  return { channels: channels.map((c) => c.channel) };
+  return { channels: tried };
 }
 
 interface Channel {
   channel: NotificationChannel;
   send: () => Promise<ProviderDeliveryResult>;
+  /** A text alert: reserved through the guard before `send` runs (QM-213). Absent for push. */
+  text?: TextAlertRequest;
 }
 
 /** What every channel's alert is built from: no names (QM-129). */
@@ -207,11 +224,19 @@ interface AlertFacts {
 }
 
 /**
- * Push to the ticket's own account; SMS and WhatsApp to its own number, only with consent.
+ * Push to the ticket's own account; one text alert to its own number, only with consent (QM-213:
+ * SMS, or WhatsApp when `TEXT_ALERT_CHANNEL` says so, never both and no fallback).
  * Only push gets the location's name (QM-129); the SMS/WhatsApp alert's type has no place for one.
  */
 function alertChannels(
-  entry: { userId: string | null; smsConsent: boolean; phoneNumber: string },
+  entry: {
+    id: string;
+    userId: string | null;
+    smsConsent: boolean;
+    phoneNumber: string;
+    entryType: EntryType;
+    organizationId: string;
+  },
   alert: AlertFacts,
   locationName: string,
   providers: NotificationProviders,
@@ -229,16 +254,35 @@ function alertChannels(
   // A walk-in without a phone is stored with "" (QM-65): never text an empty number.
   if (entry.smsConsent && entry.phoneNumber) {
     const text = { ...alert, phoneNumber: entry.phoneNumber };
-    channels.push(
-      { channel: "SMS", send: () => providers.sendSms(text) },
-      { channel: "WHATSAPP", send: () => providers.sendWhatsApp(text) },
-    );
+    const channel = textAlertChannel();
+    channels.push({
+      channel,
+      send: () => (channel === "WHATSAPP" ? providers.sendWhatsApp(text) : providers.sendSms(text)),
+      text: {
+        queueEntryId: entry.id,
+        kind: alert.kind,
+        channel,
+        phoneNumber: entry.phoneNumber,
+        userId: entry.userId,
+        organizationId: entry.organizationId,
+        entryType: entry.entryType,
+      },
+    });
   }
   return channels;
 }
 
+/** Sends every channel of one alert at once (QM-70) and returns the channels that were tried. */
+async function deliverAll(prisma: PrismaClient, alert: AlertFacts, channels: Channel[]): Promise<NotificationChannel[]> {
+  const tried = await settleAll(channels.map((item) => sendAndLog(prisma, alert.queueEntryId, alert.kind, item)));
+  return tried.filter((channel): channel is NotificationChannel => channel !== null);
+}
+
 /**
- * Sends one channel and records the outcome. A provider that throws is logged as FAILED.
+ * Sends one channel and records the outcome; null when the guard refused a text alert, which then
+ * sends and logs nothing (its audit row is the record). A text alert's row is reserved as PENDING
+ * before the send and updated here (QM-213); push's row is written after the send.
+ * A provider that throws is logged as FAILED.
  * The row holds a fixed code only (QM-151): the visitor and staff read it, and an error's text can
  * name hosts, accounts or tokens. A send that threw is reported to the server log and Sentry as
  * structured facts only (see `reportThrownSend`); its message text goes nowhere.
@@ -248,7 +292,14 @@ async function sendAndLog(
   queueEntryId: string,
   kind: NotificationKind,
   item: Channel,
-): Promise<void> {
+): Promise<NotificationChannel | null> {
+  let logId: string | null = null;
+  if (item.text) {
+    const reservation = await reserveTextAlert(prisma, item.text);
+    if (!reservation.ok) return null;
+    logId = reservation.logId;
+  }
+
   let result: ProviderDeliveryResult;
   let thrown: ThrownErrorFacts | null = null;
   try {
@@ -259,19 +310,21 @@ async function sendAndLog(
   }
 
   const errorCode = result.ok ? null : toNotificationErrorCode(result.errorCode);
-  const row = await prisma.notificationLog.create({
-    data: {
-      queueEntryId,
-      kind,
-      channel: item.channel,
-      status: result.ok ? "SENT" : "FAILED",
-      providerMessageId: result.providerMessageId ?? null,
-      errorMessage: errorCode,
-    },
-  });
+  const outcome: TextAlertOutcome = {
+    status: result.ok ? "SENT" : "FAILED",
+    providerMessageId: result.providerMessageId ?? null,
+    errorMessage: errorCode,
+  };
+  const row = logId
+    ? await settleTextAlert(prisma, logId, outcome)
+    : await prisma.notificationLog.create({
+        data: { queueEntryId, kind, channel: item.channel, ...outcome },
+        select: { id: true },
+      });
   if (thrown && errorCode) {
     reportThrownSend({ notificationLogId: row.id, channel: item.channel, kind, code: errorCode, ...thrown });
   }
+  return item.channel;
 }
 
 /**
@@ -301,7 +354,9 @@ function reportThrownSend(facts: {
 }
 
 /** Waits for every task, so one failure can't cut the others short, then rethrows the first. */
-async function settleAll(tasks: Array<Promise<void>>): Promise<void> {
-  const failed = (await Promise.allSettled(tasks)).find((r) => r.status === "rejected");
+async function settleAll<T>(tasks: Array<Promise<T>>): Promise<T[]> {
+  const settled = await Promise.allSettled(tasks);
+  const failed = settled.find((r) => r.status === "rejected");
   if (failed) throw failed.reason;
+  return settled.map((r) => (r as PromiseFulfilledResult<T>).value);
 }

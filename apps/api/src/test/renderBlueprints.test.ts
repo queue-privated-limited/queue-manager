@@ -11,7 +11,8 @@ import { describe, expect, it } from "vitest";
 const PRODUCTION_ONLY_API_KEYS: Record<string, string> = {
   // Dev never texts, messages on WhatsApp or pushes to real people.
   TWILIO_ACCOUNT_SID: "dev sends no SMS or WhatsApp",
-  TWILIO_AUTH_TOKEN: "dev sends no SMS or WhatsApp",
+  TWILIO_API_KEY_SID: "dev sends no SMS or WhatsApp",
+  TWILIO_API_KEY_SECRET: "dev sends no SMS or WhatsApp",
   TWILIO_SMS_FROM: "dev sends no SMS or WhatsApp",
   TWILIO_WHATSAPP_FROM: "dev sends no SMS or WhatsApp",
   TWILIO_WHATSAPP_CONTENT_SID_APPROACHING: "dev sends no SMS or WhatsApp",
