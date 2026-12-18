@@ -5,6 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ACTIVE_TICKET_LIMIT_MESSAGE, MAX_ACTIVE_TICKETS, type MyQueueResponse, type QueueEntryDto } from "@qm/shared";
 import type { ApiRefusal, ApiResult } from "../api/qmApi";
+import { isRecentVisit } from "./outcome";
 import {
   activeTickets,
   createVisitorController,
@@ -52,6 +53,15 @@ function stubApi() {
     },
   };
 }
+
+// QM-216: the tickets are set on 2026-12-18 at this time, and the controller reads how a visit
+// ended only for a recent queue day (isRecentVisit), so the tests run on that clock.
+const FIXTURE_TIME = "2026-12-18T05:00:00.000Z";
+
+it("runs on the fixtures' clock, not the device's (QM-216)", () => {
+  expect(new Date().toISOString()).toBe(FIXTURE_TIME);
+  expect(isRecentVisit({ queueDate: "2026-12-18" })).toBe(true);
+});
 
 let api: ReturnType<typeof stubApi>;
 let announce: ReturnType<typeof vi.fn<(message: string) => void>>;
