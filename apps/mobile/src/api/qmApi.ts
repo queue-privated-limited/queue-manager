@@ -21,6 +21,7 @@ import {
   QueueDayResponseSchema,
   QueueEntryResponseSchema,
   StaffLocationsResponseSchema,
+  TicketAlertsResponseSchema,
   type AuthResponse,
   type CreateLocationRequest,
   type DeleteAccountRequest,
@@ -40,8 +41,10 @@ import {
   type QueueEntryResponse,
   type QueueStatusUpdateRequest,
   type StaffLocationsResponse,
+  type TicketAlertsResponse,
   type UpdateLocationRequest,
   type UpdateProfileRequest,
+  type UpdateTicketAlertsRequest,
   type WalkInRequest,
 } from "@qm/shared";
 import type { ApiRequestInit } from "./apiFetch";
@@ -148,6 +151,7 @@ export const RESPONSE_SCHEMAS: ReadonlyArray<{ method: string; path: RegExp; sch
   { method: "POST", path: /^\/queue\/(join|walk-in|call-next)$/, schema: QueueEntryResponseSchema },
   { method: "POST", path: /^\/queue\/[^/]+\/cancel$/, schema: QueueEntryResponseSchema },
   { method: "PATCH", path: /^\/queue\/[^/]+\/status$/, schema: QueueEntryResponseSchema },
+  { method: "PATCH", path: /^\/queue\/[^/]+\/alerts$/, schema: TicketAlertsResponseSchema },
   { method: "POST", path: /^\/queue\/(close-day|reopen)$/, schema: QueueDayResponseSchema },
   { method: "POST", path: /^\/locations$/, schema: LocationResponseSchema },
   { method: "PATCH", path: /^\/locations\/[^/]+$/, schema: LocationResponseSchema },
@@ -215,6 +219,9 @@ export function createApiClient({ authFetch, publicFetch }: { authFetch: Fetch; 
         call(authFetch, "/queue/join", json("POST", body), QueueEntryResponseSchema),
       cancel: (entryId: string): Promise<ApiResult<QueueEntryResponse>> =>
         call(authFetch, `/queue/${entryId}/cancel`, { method: "POST" }, QueueEntryResponseSchema),
+      /** Turns SMS alerts on or off for one of the visitor's own tickets (QM-75). */
+      setAlerts: (entryId: string, body: UpdateTicketAlertsRequest): Promise<ApiResult<TicketAlertsResponse>> =>
+        call(authFetch, `/queue/${id(entryId)}/alerts`, json("PATCH", body), TicketAlertsResponseSchema),
       walkIn: (body: WalkInRequest): Promise<ApiResult<QueueEntryResponse>> =>
         call(authFetch, "/queue/walk-in", json("POST", body), QueueEntryResponseSchema),
       callNext: (locationId: string): Promise<ApiResult<QueueEntryResponse>> =>

@@ -1,0 +1,144 @@
+import { PrismaPg } from "@prisma/adapter-pg";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { PrismaClient } from "../../../../../generated/prisma/client";
+import { signAccessToken } from "@/lib/auth/jwt";
+import { dispatchCalledNotification } from "@/lib/notifications/dispatcher";
+import type { NotificationProviders } from "@/lib/notifications/providers";
+import * as prismaModule from "@/lib/prisma";
+import { getLocationQueueDate } from "@/lib/queue/date";
+import { resetRateLimiterForTests } from "@/lib/rate-limit";
+import { testDatabaseUrl } from "@/test/testDatabase";
+import { PATCH as alertsPatch } from "./[id]/alerts/route";
+
+vi.mock("@/lib/queue/events", () => ({ publishQueueUpdate: vi.fn() }));
+
+/**
+ * QM-75 against a real Postgres: once a visitor turns SMS alerts off on their ticket, the
+ * dispatcher, which reads the ticket's consent when it sends, texts nothing more for it; push to
+ * their own account still goes. Turned back on, SMS goes again. Each change leaves one audit row,
+ * without the phone number.
+ * Runs only when TEST_DATABASE_URL names a migrated test database; CI sets it.
+ */
+const url = testDatabaseUrl();
+const run = `qm75${Date.now().toString(36)}`;
+const id = (name: string) => `${run}_${name}`;
+const PHONE = "+919811111111";
+
+describe.skipIf(!url)("ticket alert consent reaches the dispatcher (QM-75)", () => {
+  let db: PrismaClient;
+  const calledAt = new Date("2026-12-18T10:00:00.000Z");
+
+  beforeAll(async () => {
+    db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
+    await db.organization.create({ data: { id: id("org"), name: "QM-75 Clinic", slug: id("org"), reviewStatus: "APPROVED" } });
+    await db.user.create({
+      data: { id: id("rohit"), name: "Rohit", email: `${id("rohit")}@qm75.example`, passwordHash: "x", role: "USER", phone: PHONE },
+    });
+    await db.serviceLocation.create({
+      data: { id: id("loc"), organizationId: id("org"), name: "QM-75 OPD", timezone: "Asia/Kolkata", notifyThreshold: 0 },
+    });
+    const ticket = (name: string, tokenNumber: number, smsConsent: boolean) => ({
+      id: id(name),
+      locationId: id("loc"),
+      userId: id("rohit"),
+      patientName: "Rohit",
+      phoneNumber: PHONE,
+      smsConsent,
+      tokenNumber,
+      queueDate: getLocationQueueDate("Asia/Kolkata"),
+      status: "IN_PROGRESS" as const,
+      calledAt,
+    });
+    await db.queueEntry.createMany({ data: [ticket("off", 1, true), ticket("on", 2, false)] });
+  });
+
+  afterAll(async () => {
+    if (!db) return;
+    await db.auditLog.deleteMany({ where: { entityId: { startsWith: run } } });
+    await db.notificationLog.deleteMany({ where: { queueEntryId: { startsWith: run } } });
+    await db.queueEntry.deleteMany({ where: { id: { startsWith: run } } });
+    await db.serviceLocation.deleteMany({ where: { id: { startsWith: run } } });
+    await db.user.deleteMany({ where: { id: { startsWith: run } } });
+    await db.organization.deleteMany({ where: { id: { startsWith: run } } });
+    await db.$disconnect();
+  });
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    resetRateLimiterForTests();
+    vi.spyOn(prismaModule, "getPrisma").mockReturnValue(db);
+  });
+
+  const providers = () =>
+    ({
+      sendPush: vi.fn().mockResolvedValue({ ok: true, providerMessageId: "push_1" }),
+      sendSms: vi.fn().mockResolvedValue({ ok: true, providerMessageId: "sms_1" }),
+      sendWhatsApp: vi.fn().mockResolvedValue({ ok: true, providerMessageId: "wa_1" }),
+    }) as unknown as NotificationProviders & Record<"sendPush" | "sendSms" | "sendWhatsApp", ReturnType<typeof vi.fn>>;
+
+  async function setAlerts(entry: string, smsConsent: boolean) {
+    const { token } = await signAccessToken({ sub: id("rohit"), email: `${id("rohit")}@qm75.example`, role: "USER" });
+    return alertsPatch(
+      new Request(`http://localhost/api/v1/queue/${id(entry)}/alerts`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ smsConsent }),
+      }),
+      { params: Promise.resolve({ id: id(entry) }) },
+    );
+  }
+
+  it("sends no SMS or WhatsApp once the visitor turns alerts off, and still sends push", async () => {
+    const res = await setAlerts("off", false);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ entry: { id: id("off"), smsConsent: false } });
+
+    const sent = providers();
+    await dispatchCalledNotification(db, id("off"), calledAt, sent);
+    expect(sent.sendSms).not.toHaveBeenCalled();
+    expect(sent.sendWhatsApp).not.toHaveBeenCalled();
+    expect(sent.sendPush).toHaveBeenCalledTimes(1);
+    const logged = await db.notificationLog.findMany({ where: { queueEntryId: id("off") } });
+    expect(logged.map((l) => l.channel)).toEqual(["PUSH"]);
+  });
+
+  it("sends SMS again once the visitor turns alerts back on", async () => {
+    expect((await setAlerts("on", true)).status).toBe(200);
+    const sent = providers();
+    await dispatchCalledNotification(db, id("on"), calledAt, sent);
+    expect(sent.sendSms).toHaveBeenCalledTimes(1);
+  });
+
+  it("audits each change once, without the phone number", async () => {
+    // Its own ticket, so it doesn't depend on the tests above.
+    await db.queueEntry.create({
+      data: {
+        id: id("audit"),
+        locationId: id("loc"),
+        userId: id("rohit"),
+        patientName: "Rohit",
+        phoneNumber: PHONE,
+        smsConsent: true,
+        tokenNumber: 3,
+        queueDate: getLocationQueueDate("Asia/Kolkata"),
+        status: "WAITING",
+      },
+    });
+    expect((await setAlerts("audit", false)).status).toBe(200);
+    // A repeat changes nothing and adds no row.
+    expect((await setAlerts("audit", false)).status).toBe(200);
+    expect((await setAlerts("audit", true)).status).toBe(200);
+    const audits = await db.auditLog.findMany({
+      where: { entityId: id("audit"), action: "QUEUE_ALERTS_CONSENT_CHANGED" },
+    });
+    // Two rows, one per change; compared without relying on createdAt's millisecond order.
+    expect(audits).toHaveLength(2);
+    expect(audits.map((a) => [a.actorId, a.metadata])).toEqual(
+      expect.arrayContaining([
+        [id("rohit"), { locationId: id("loc"), channels: ["SMS", "WHATSAPP"], smsConsent: false }],
+        [id("rohit"), { locationId: id("loc"), channels: ["SMS", "WHATSAPP"], smsConsent: true }],
+      ]),
+    );
+    expect(JSON.stringify(audits)).not.toContain("9811111111");
+  });
+});

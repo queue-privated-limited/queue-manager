@@ -29,6 +29,11 @@ export function stayInQueueLabel(ticket: TicketRef): string {
   return `Stay in the queue${ticketPlace(ticket)}`;
 }
 
+/** The ticket's own "Text me when my turn is near" switch (QM-75): it applies to this ticket only. */
+export function ticketAlertsLabel(ticket: TicketRef): string {
+  return `Text me when my turn is near${ticketPlace(ticket)}, by SMS and WhatsApp`;
+}
+
 /**
  * The "Text me when my turn is near" switch. It applies to the next queue the visitor joins, so it
  * names that clinic when it is the only one that can be joined (`moreToLoad` false), and says so
