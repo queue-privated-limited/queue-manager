@@ -1,5 +1,6 @@
 import type { NotificationErrorCode } from "@qm/shared";
 import { httpErrorCode } from "./errorCodes";
+import { twilioCredentials } from "./smsConfigured";
 
 /** The turn is near ("2 ahead"), or the desk is calling the ticket now (QM-68). */
 export type NotificationKind = "APPROACHING" | "CALLED";
@@ -42,14 +43,9 @@ async function sendViaTwilio(
   channel: "SMS" | "WHATSAPP",
   payload: NotificationPayload,
 ): Promise<ProviderDeliveryResult> {
-  const sid = process.env.TWILIO_ACCOUNT_SID;
-  const token = process.env.TWILIO_AUTH_TOKEN;
-  const from =
-    channel === "WHATSAPP"
-      ? process.env.TWILIO_WHATSAPP_FROM
-      : process.env.TWILIO_SMS_FROM;
-
-  if (!sid || !token || !from) {
+  // QM-212: the same check as `isSmsConfigured`, which keeps consent from being stored without it.
+  const credentials = twilioCredentials(channel);
+  if (!credentials) {
     if (process.env.NODE_ENV === "production") {
       return { ok: false, errorCode: `${channel}_PROVIDER_NOT_CONFIGURED` };
     }
@@ -58,6 +54,7 @@ async function sendViaTwilio(
       providerMessageId: `dev-${channel.toLowerCase()}-${payload.queueEntryId}`,
     };
   }
+  const { sid, token, from } = credentials;
 
   const toValue =
     channel === "WHATSAPP" ? `whatsapp:${payload.phoneNumber}` : payload.phoneNumber;

@@ -17,7 +17,7 @@ import {
   type ServiceLocationDto,
 } from "@qm/shared";
 import { refusalMessage, type ApiClient, type ApiRefusal } from "../api/qmApi";
-import { loadClinicProfile } from "../clinic/clinicProfile";
+import { loadProfile, smsAlertsAvailable } from "../clinic/clinicProfile";
 import type { ReviewStatus } from "../clinic/reviewBanner";
 import {
   accessLostBannerVisible,
@@ -55,6 +55,8 @@ export type DeskState = {
   locations: ServiceLocationDto[];
   /** QM-138: the clinic's review status from /auth/me; until read, the approved wording. */
   reviewStatus: ReviewStatus;
+  /** QM-212: SMS alerts can be turned on (GET /auth/me); until read, they can't. */
+  smsAlerts: boolean;
   selectedLocationId: string | null;
   entries: QueueEntryDto[];
   missed: MissedEntry[];
@@ -103,6 +105,7 @@ const INITIAL: DeskState = {
   loading: true,
   locations: [],
   reviewStatus: undefined,
+  smsAlerts: false,
   selectedLocationId: null,
   entries: [],
   missed: [],
@@ -238,10 +241,11 @@ export function createDeskController(initialDeps: DeskDeps) {
   }
 
   // QM-138: read on every location load and on pull-to-refresh, so an approval or suspension
-  // shows without reopening the desk.
+  // shows without reopening the desk. QM-212: so is whether SMS alerts can be turned on; a failed
+  // re-read keeps what was last read (the API refuses consent on its own while SMS isn't configured).
   async function loadReviewStatus() {
-    const profile = await loadClinicProfile(deps.api);
-    if (profile) set({ reviewStatus: profile.organizationReviewStatus });
+    const profile = await loadProfile(deps.api);
+    if (profile) set({ reviewStatus: profile.user.organizationReviewStatus, smsAlerts: smsAlertsAvailable(profile) });
   }
 
   /** Resolves to the reloaded list, or null when it could not be loaded. */
@@ -460,7 +464,9 @@ export function createDeskController(initialDeps: DeskDeps) {
     // The card is for the last patient; a new submission must not leave it looking current.
     set({ issued: null, issuedElsewhere: null });
     walkInKey ??= createWalkInKey();
-    const request = buildWalkInRequest(locationId, state.walkIn, walkInKey, allowDuplicatePhone);
+    // QM-212: no consent while the alerts switch is hidden.
+    const form = { ...state.walkIn, smsConsent: state.walkIn.smsConsent && state.smsAlerts };
+    const request = buildWalkInRequest(locationId, form, walkInKey, allowDuplicatePhone);
     if (!request.ok) {
       set({ intakeError: request.error });
       return;

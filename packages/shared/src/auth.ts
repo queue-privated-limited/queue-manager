@@ -243,8 +243,18 @@ export const ProfileDtoSchema = z.object({
 });
 export type ProfileDto = z.infer<typeof ProfileDtoSchema>;
 
-/** `GET` and `PATCH /auth/me` (QM-189). */
-export const ProfileResponseSchema = z.object({ user: ProfileDtoSchema });
+/**
+ * QM-212: which alerts can be turned on. `sms` is false while the API has no SMS provider
+ * configured; the app then hides its alerts switches, and join and walk-in store no consent.
+ */
+export const AlertsAvailabilitySchema = z.object({ sms: z.boolean() });
+export type AlertsAvailability = z.infer<typeof AlertsAvailabilitySchema>;
+
+/**
+ * `GET` and `PATCH /auth/me` (QM-189). `alerts` (QM-212) comes with `GET` only. It is optional, so
+ * a newer app still reads an older API's profile; installed apps ignore it.
+ */
+export const ProfileResponseSchema = z.object({ user: ProfileDtoSchema, alerts: AlertsAvailabilitySchema.optional() });
 export type ProfileResponse = z.infer<typeof ProfileResponseSchema>;
 
 export const UpdateProfileRequestSchema = z.object({

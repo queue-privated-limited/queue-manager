@@ -10,6 +10,7 @@ import {
 import { deleteAccountData } from "@/lib/account/deleteAccount";
 import { verifyPassword } from "@/lib/auth/password";
 import { notifyTurnApproachingAfterResponse } from "@/lib/notifications/after-response";
+import { isSmsConfigured } from "@/lib/notifications/smsConfigured";
 import { publishQueueUpdate } from "@/lib/queue/events";
 import { apiError } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
@@ -70,7 +71,8 @@ async function readProfile({ user: caller }: RouteInput) {
     return apiError(401, "UNAUTHORIZED", "User account not found");
   }
 
-  return NextResponse.json({ user: toProfile(user) }, { status: 200 });
+  // QM-212: the app shows its alerts switches only when SMS alerts can be sent.
+  return NextResponse.json({ user: toProfile(user), alerts: { sms: isSmsConfigured() } }, { status: 200 });
 }
 
 /** Self-service profile update (QM-31). Only the caller's own phone is editable. */
