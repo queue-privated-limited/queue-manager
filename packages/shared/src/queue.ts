@@ -213,14 +213,18 @@ export type TicketAlertsResponse = z.infer<typeof TicketAlertsResponseSchema>;
  * and rate-limit errors. ENTRY_NOT_FOUND (404) also answers another visitor's ticket and a walk-in
  * (QM-150). ENTRY_NOT_ACTIVE (409): the visit has ended. SMS_NOT_CONFIGURED (409): alerts can't be
  * turned on while no SMS provider is configured. PHONE_INVALID (409): turning alerts on needs a
- * valid phone number on the profile. The envelope's `code` is a plain string, so installed apps,
- * which never call this route, read these as any other refusal.
+ * valid phone number on the profile. PHONE_NOT_VERIFIED (409, QM-223): and that phone verified on
+ * Profile (ADR-008 decision 4). Turning alerts off is never refused for either. The envelope's
+ * `code` is a plain string, so installed apps, which never call this route, read these as any
+ * other refusal.
  */
 export const TicketAlertsErrorCodeSchema = z.enum([
   "ENTRY_NOT_FOUND",
   "ENTRY_NOT_ACTIVE",
   "SMS_NOT_CONFIGURED",
   "PHONE_INVALID",
+  // QM-223: alerts turned on while the account's phone isn't verified.
+  "PHONE_NOT_VERIFIED",
 ]);
 export type TicketAlertsErrorCode = z.infer<typeof TicketAlertsErrorCodeSchema>;
 
