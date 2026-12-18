@@ -372,10 +372,11 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
     });
 
     // QM-133: the desk's consent switch stays enabled under review, so the consent must be kept
-    // once the clinic is approved. QM-213: walk-ins get no text until QM-215 ships, so the approved
-    // dispatch claims the ticket and refuses its SMS with WALK_IN, consent or not. When QM-215 lets
-    // confirmed walk-ins be texted, restore the half of this test that proves the kept consent is used.
-    it("keeps a walk-in's consent taken under review; once approved, the walk-in is alerted but not texted", async () => {
+    // once the clinic is approved. QM-213: walk-ins get no text until QM-215 ships, and QM-221 stores
+    // no walk-in consent until then, so the approved dispatch claims the ticket and attempts no text.
+    // When QM-215 lets confirmed walk-ins be texted, restore the consent kept under review and the
+    // half of this test that proves it is used.
+    it("stores no walk-in consent under review (QM-221); once approved, the walk-in is alerted but not texted", async () => {
       const ok = { ok: true, providerMessageId: "sent" };
       const sms = vi.spyOn(defaultNotificationProviders, "sendSms").mockResolvedValue(ok);
       const whatsApp = vi.spyOn(defaultNotificationProviders, "sendWhatsApp").mockResolvedValue(ok);
@@ -392,18 +393,18 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
         await runAfterTasks();
 
         const held = await db.queueEntry.findUniqueOrThrow({ where: { id: entry.id } });
-        expect(held).toMatchObject({ smsConsent: true, status: "WAITING", notifiedAt: null });
+        expect(held).toMatchObject({ smsConsent: false, status: "WAITING", notifiedAt: null });
         expect(sms).not.toHaveBeenCalled();
         expect(whatsApp).not.toHaveBeenCalled();
 
-        // Approved: the next dispatch (any later queue change) claims the ticket; its text is refused.
+        // Approved: the next dispatch (any later queue change) claims the ticket; no text is attempted.
         await db.organization.update({ where: { id: orgs.rejected }, data: { reviewStatus: "APPROVED" } });
         const approaching = await dispatchTurnApproachingNotifications(db, id("rejected_a"), held.queueDate);
         expect(approaching.entryIds).toEqual([entry.id]);
         expect(sms).not.toHaveBeenCalled();
         expect(whatsApp).not.toHaveBeenCalled();
         const refused = await db.auditLog.findMany({ where: { action: "NOTIFICATION_SUPPRESSED", entityId: entry.id } });
-        expect(refused.map((r) => r.metadata)).toEqual([{ channel: "SMS", kind: "APPROACHING", reason: "WALK_IN" }]);
+        expect(refused).toEqual([]);
       } finally {
         const tickets = await db.queueEntry.findMany({ where: { locationId: id("rejected_a") }, select: { id: true } });
         await db.auditLog.deleteMany({ where: { entityId: { in: tickets.map((t) => t.id) } } });

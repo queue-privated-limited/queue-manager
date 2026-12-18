@@ -15,6 +15,7 @@ import {
   type Placement,
   type QueueEntryDto,
   type ServiceLocationDto,
+  WALK_IN_SMS_CONSENT,
 } from "@qm/shared";
 import { refusalMessage, type ApiClient, type ApiRefusal } from "../api/qmApi";
 import { alertChannel, loadProfile, smsAlertsAvailable } from "../clinic/clinicProfile";
@@ -56,7 +57,10 @@ export type DeskState = {
   locations: ServiceLocationDto[];
   /** QM-138: the clinic's review status from /auth/me; until read, the approved wording. */
   reviewStatus: ReviewStatus;
-  /** QM-212: SMS alerts can be turned on (GET /auth/me); until read, they can't. */
+  /**
+   * QM-212: walk-in SMS alerts can be turned on (GET /auth/me); until read, they can't. QM-221: nor
+   * until QM-215 turns WALK_IN_SMS_CONSENT on, so the switch stays hidden and no consent is sent.
+   */
   smsAlerts: boolean;
   /** QM-222: the one text channel alerts use (GET /auth/me), for the walk-in form's copy; null until read or when it says none. */
   alertChannel: AlertChannel;
@@ -253,7 +257,7 @@ export function createDeskController(initialDeps: DeskDeps) {
     if (profile) {
       set({
         reviewStatus: profile.user.organizationReviewStatus,
-        smsAlerts: smsAlertsAvailable(profile),
+        smsAlerts: WALK_IN_SMS_CONSENT && smsAlertsAvailable(profile),
         alertChannel: alertChannel(profile),
       });
     }

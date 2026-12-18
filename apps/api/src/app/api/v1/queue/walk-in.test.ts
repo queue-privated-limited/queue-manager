@@ -72,7 +72,8 @@ describe("POST /queue/walk-in", () => {
       gender: "FEMALE",
       age: 29,
       phoneNumber: "+919876543210",
-      smsConsent: true,
+      // QM-221: walk-ins store no consent until QM-215's desk code (see the test below).
+      smsConsent: false,
       entryType: "WALK_IN",
       actorId: "op_1",
       idempotencyKey: "walkin:op_1:intake-abc-123",
@@ -124,6 +125,20 @@ describe("POST /queue/walk-in", () => {
     const res = await walkIn({ idempotencyKey: "intake-no-phone" });
     expect(res.status).toBe(201);
     expect(admitInput()).toMatchObject({ phoneNumber: "", smsConsent: false, gender: null, age: null });
+  });
+
+  // QM-221: walk-ins get no SMS or WhatsApp alert until QM-215's desk code proves the phone is the
+  // visitor's (QM-213), so consent given at the desk is neither stored nor reported, though SMS is
+  // configured here (outside production).
+  it("stores and answers a walk-in's consent as false until QM-215, though SMS is configured", async () => {
+    vi.mocked(admitEntry).mockImplementationOnce(async (_db, input) => {
+      const result = admitted(false);
+      return result.ok ? { ...result, entry: { ...result.entry, smsConsent: input.smsConsent } } : result;
+    });
+    const res = await walkIn({ phoneNumber: "9876543210", smsConsent: true, idempotencyKey: "intake-consent-1" });
+    expect(res.status).toBe(201);
+    expect(admitInput().smsConsent).toBe(false);
+    expect((await res.json()).entry.smsConsent).toBe(false);
   });
 
   it("needs a phone to send turn alerts", async () => {
