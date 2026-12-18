@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { AccessibilityInfo, Dimensions, Platform, StyleSheet, type ViewStyle } from "react-native";
-import type { QueueEntryDto, ServiceLocationDto } from "@qm/shared";
+import { bringBackPlacement, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
 import { apiError, createFakeApi, deferred, json, offline, type FakeApi } from "../test/fakeApi";
 import { boxesSortedWith, nativeParent } from "../test/nativeFocusGroup";
 import { colors, contrastRatio } from "../ui/theme";
@@ -75,6 +75,16 @@ afterEach(() => {
   expect(api.unrouted).toEqual([]);
   expect(api.contractErrors).toEqual([]);
   vi.restoreAllMocks();
+});
+
+// QM-216: the fixtures are set on 2026-12-18 at this server time, and the desk compares them with
+// the clock (bringBackPlacement), so the tests run on that clock, not on the day they run.
+const SERVER_TIME = "2026-12-18T05:00:00.000Z";
+
+it("runs on the fixtures' clock, not the device's (QM-216)", () => {
+  expect(new Date().toISOString()).toBe(SERVER_TIME);
+  // The missed visitor in the QM-201 focus-order test is still inside the bring-back window.
+  expect(bringBackPlacement("2026-12-18T04:55:00.000Z")).toBe("original");
 });
 
 const button = (name: string) => screen.getByRole("button", { name });
