@@ -1,16 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { defaultNotificationProviders, type NotificationPayload } from "./providers";
+import { defaultNotificationProviders, type TextAlert } from "./providers";
 import { isSmsConfigured } from "./smsConfigured";
 
-const payload: NotificationPayload = {
+const payload: TextAlert = {
   kind: "APPROACHING",
   queueEntryId: "qe_1",
-  locationName: "OPD Counter 1",
-  patientName: "Rohit",
   tokenNumber: 4,
   positionAhead: 1,
   phoneNumber: "+919876543210",
-  userId: "u_1",
 };
 
 const CREDENTIALS = { TWILIO_ACCOUNT_SID: "AC123", TWILIO_AUTH_TOKEN: "token", TWILIO_SMS_FROM: "+15550001111" };
