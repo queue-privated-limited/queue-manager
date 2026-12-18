@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { revealUndoNow, undoAnchor, undoFor, undoSlot, UNDO_SECONDS } from "./deskUndo";
+import { revealUndoNow, rowAfterUndo, undoAnchor, undoFor, undoSlot, UNDO_SECONDS } from "./deskUndo";
 
 // QM-64: every quick desk action can be taken back for a few seconds.
 describe("undoFor", () => {
@@ -53,6 +53,24 @@ describe("undoSlot", () => {
   it("keeps the old position when the row above has gone too", () => {
     expect(undoSlot(["a", "d", "e"], "c", undoAnchor(before, "c"))).toBe(2);
     expect(undoSlot(["a"], "d", undoAnchor(before, "d"))).toBe(1); // never past the end
+  });
+});
+
+describe("rowAfterUndo (QM-210)", () => {
+  const before = ["a", "b", "c", "d"];
+
+  it("is the token's own row while it is listed", () => {
+    expect(rowAfterUndo(before, "c", undoAnchor(before, "c"))).toBe("c"); // undone, or a started visit
+  });
+
+  it("is the row now in the token's place, or the one above when it was last", () => {
+    expect(rowAfterUndo(["a", "b", "d"], "c", undoAnchor(before, "c"))).toBe("d");
+    expect(rowAfterUndo(["b", "c", "d"], "a", undoAnchor(before, "a"))).toBe("b"); // it was first
+    expect(rowAfterUndo(["a", "b", "c"], "d", undoAnchor(before, "d"))).toBe("c"); // it was last
+  });
+
+  it("is null when no row is left", () => {
+    expect(rowAfterUndo([], "a", undoAnchor(["a"], "a"))).toBeNull();
   });
 });
 
