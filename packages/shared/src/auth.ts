@@ -248,12 +248,21 @@ export const ProfileDtoSchema = z.object({
 });
 export type ProfileDto = z.infer<typeof ProfileDtoSchema>;
 
+/** QM-222: the one text channel turn alerts use (QM-213: SMS unless `TEXT_ALERT_CHANNEL=WHATSAPP`). */
+export const TextAlertChannelSchema = z.enum(["SMS", "WHATSAPP"]);
+export type TextAlertChannel = z.infer<typeof TextAlertChannelSchema>;
+
 /**
  * QM-212: which alerts can be turned on. `sms` is false while the API has no SMS provider
  * configured; the app then hides its alerts switches, and join and walk-in store no consent.
+ * QM-222: `channel` names the one text channel alerts use, so the app's copy promises only that
+ * channel. It is optional: installed apps ignore it, a newer app reads an older API without it, and
+ * a channel this app doesn't know is dropped rather than failing the whole profile. Without it the
+ * app says "a text message".
  */
 export const AlertsAvailabilitySchema = z.object({
   sms: z.boolean(),
+  channel: TextAlertChannelSchema.optional().catch(undefined),
   /**
    * QM-214: phone verification can run. The app offers its verify flow on Profile only then, and
    * otherwise saves the phone with `PATCH /auth/me` as before. Optional, like `alerts` itself.

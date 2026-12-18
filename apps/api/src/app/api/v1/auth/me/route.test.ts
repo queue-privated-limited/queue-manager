@@ -76,10 +76,11 @@ describe("/api/v1/auth/me profile (QM-31)", () => {
   });
 
   // QM-212: the app hides its alerts switches unless SMS is configured (the provider's own check).
+  // QM-222: and names the one text channel alerts use, so its copy promises only that channel.
   it.each([
     // QM-214: phone verification also needs the Verify service, which isn't set here.
-    [false, { sms: false, phoneVerification: false }],
-    [true, { sms: true, phoneVerification: false }],
+    [false, { sms: false, channel: "SMS", phoneVerification: false }],
+    [true, { sms: true, channel: "SMS", phoneVerification: false }],
   ])("GET says whether SMS alerts can be turned on (credentials set: %s)", async (credentials, alerts) => {
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("JWT_SECRET", "qm212-test-secret-at-least-32-characters");
@@ -96,6 +97,25 @@ describe("/api/v1/auth/me profile (QM-31)", () => {
       const body = await res.json();
       expect(body.alerts).toEqual(alerts);
       expect(body.user.id).toBe("u_1");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  // QM-222: the channel comes from TEXT_ALERT_CHANNEL, the setting the dispatcher sends on.
+  it.each([
+    [undefined, "SMS"],
+    ["SMS", "SMS"],
+    ["WHATSAPP", "WHATSAPP"],
+  ])("GET names the text alert channel (TEXT_ALERT_CHANNEL=%s)", async (setting, channel) => {
+    vi.stubEnv("TEXT_ALERT_CHANNEL", setting);
+    try {
+      mockPrisma();
+      const res = await GET(
+        new Request("http://localhost/api/v1/auth/me", { headers: { Authorization: await bearer() } }),
+      );
+      expect(res.status).toBe(200);
+      expect((await res.json()).alerts.channel).toBe(channel);
     } finally {
       vi.unstubAllEnvs();
     }

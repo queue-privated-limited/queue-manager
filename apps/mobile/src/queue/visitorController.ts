@@ -9,7 +9,8 @@
  */
 import { isActiveStatus, MAX_ACTIVE_TICKETS, TicketAlertsErrorCodeSchema, type QueueEntryDto } from "@qm/shared";
 import { refusalMessage, type ApiClient } from "../api/qmApi";
-import { loadProfile, smsAlertsAvailable } from "../clinic/clinicProfile";
+import { alertChannel, loadProfile, smsAlertsAvailable } from "../clinic/clinicProfile";
+import type { AlertChannel } from "./alertCopy";
 import { buildJoinRequest, DEFAULT_ALERTS_ON, joinFailure } from "./joinRequest";
 import { createLatestRequestGuard } from "./latestRequest";
 import type { LiveRefresh } from "./liveSync";
@@ -37,6 +38,8 @@ export type VisitorState = {
   alertsOn: boolean;
   /** QM-212: SMS alerts can be turned on (GET /auth/me); until read, or when it can't be, they can't. */
   smsAlerts: boolean;
+  /** QM-222: the one text channel alerts use (GET /auth/me), for the copy; null until read or when it says none. */
+  alertChannel: AlertChannel;
   /** QM-75: a ticket's alerts change on its way to the API; its switch shows the value asked for. */
   ticketAlerts: { entryId: string; smsConsent: boolean } | null;
   /** QM-75: a failed change is reported beside that ticket's switch, which shows the stored value again. */
@@ -63,6 +66,7 @@ const INITIAL: VisitorState = {
   joinError: null,
   alertsOn: DEFAULT_ALERTS_ON,
   smsAlerts: false,
+  alertChannel: null,
   ticketAlerts: null,
   ticketAlertsError: null,
 };
@@ -254,10 +258,14 @@ export function createVisitorController(initialDeps: VisitorDeps) {
       }
     },
 
-    /** QM-212: reads whether SMS alerts can be turned on; the screen shows the switch only then. */
+    /**
+     * QM-212: reads whether SMS alerts can be turned on; the screen shows the switch only then.
+     * QM-222: and the channel they go out on, which the screen's alert copy names.
+     */
     async loadAlerts() {
       if (!deps.signedIn) return;
-      set({ smsAlerts: smsAlertsAvailable(await loadProfile(deps.api)) });
+      const profile = await loadProfile(deps.api);
+      set({ smsAlerts: smsAlertsAvailable(profile), alertChannel: alertChannel(profile) });
     },
 
     async join(locationId: string) {

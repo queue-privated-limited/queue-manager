@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { ProfileResponseSchema, QueueEntryResponseSchema } from "./index";
 
 const user = {
@@ -51,5 +52,31 @@ describe("alerts on GET /auth/me (QM-212)", () => {
       createdAt: "2026-12-04T12:00:00.000Z",
     };
     expect(QueueEntryResponseSchema.parse({ entry }).entry.smsConsent).toBe(false);
+  });
+});
+
+// QM-222: `alerts.channel` names the one text channel alerts use, so the app's copy can say it.
+describe("alerts.channel on GET /auth/me (QM-222)", () => {
+  it.each(["SMS", "WHATSAPP"] as const)("reads channel %s", (channel) => {
+    expect(ProfileResponseSchema.parse({ user, alerts: { sms: true, channel } }).alerts).toEqual({ sms: true, channel });
+  });
+
+  it("is ignored by an installed app, whose alerts have no channel", () => {
+    // The alerts schema as QM-212 shipped it.
+    const installed = ProfileResponseSchema.extend({ alerts: z.object({ sms: z.boolean() }).optional() });
+    const parsed = installed.safeParse({ user, alerts: { sms: true, channel: "SMS" } });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.alerts).toEqual({ sms: true });
+  });
+
+  it("reads an older API's alerts, which have no channel", () => {
+    expect(ProfileResponseSchema.parse({ user, alerts: { sms: true } }).alerts?.channel).toBeUndefined();
+  });
+
+  it("drops a channel it doesn't know instead of refusing the whole profile", () => {
+    const parsed = ProfileResponseSchema.safeParse({ user, alerts: { sms: true, channel: "RCS" } });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.alerts?.sms).toBe(true);
+    expect(parsed.data?.alerts?.channel).toBeUndefined();
   });
 });

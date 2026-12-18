@@ -276,6 +276,16 @@ describe("desk controller: answers after a location switch (QM-153)", () => {
     expect(api.queue.walkIn).toHaveBeenCalledWith(expect.objectContaining({ smsConsent: consent }));
   });
 
+  it.each([
+    ["SMS", ok({ user: { id: "op-1" }, alerts: { sms: true, channel: "SMS" } }), "SMS"],
+    ["no channel from an older API", ok({ user: { id: "op-1" }, alerts: { sms: true } }), null],
+    ["a profile that can't be read", refused(404, "NOT_FOUND"), null],
+  ])("QM-222: reads the alert channel (%s) for the walk-in form's copy", async (_case, profile, channel) => {
+    api.me.get.mockResolvedValue(profile as never);
+    const desk = await openDesk();
+    expect(desk.getState().alertChannel).toBe(channel);
+  });
+
   it("confirms a walk-in issued after the switch with a note at the new location (QM-156)", async () => {
     api.queue.staffLocations.mockResolvedValue(ok({ locations: [MAIN, HILL] }));
     const answer = later<ApiResult<unknown>>();
