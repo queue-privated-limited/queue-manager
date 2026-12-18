@@ -36,6 +36,12 @@ describe("privacyPolicy", () => {
     expect(allText()).toMatch(/also deletes any note our reviewer left/);
   });
 
+  // QM-129: SMS and WhatsApp alerts carry the token and the count ahead, never a name.
+  it("says alert messages carry no name", () => {
+    expect(allText()).not.toMatch(/contains your name/);
+    expect(allText()).toMatch(/never your name or the clinic's name/);
+  });
+
   // QM-75: withdrawing alert consent is as easy as giving it (DPDP): the ticket's own switch, not an email.
   it("says alerts for a visit in progress are turned off on the ticket, not by email", () => {
     const sms = privacyPolicy.sections.find((s) => s.heading.toLowerCase().includes("sms"));

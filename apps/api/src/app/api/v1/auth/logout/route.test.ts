@@ -1,12 +1,16 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, vi } from "vitest";
+import { fenced, fencePrisma, fenceRateLimits, it } from "@/test/testFence";
 import { hashToken } from "@/lib/auth/password";
-import * as prismaModule from "@/lib/prisma";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
-import { POST } from "./route";
+import * as route_ from "./route";
+
+// QM-198: these tests send many requests, so each is fenced (see test/testFence.ts): a request that
+// outlives its test, as one from a timed-out test does, is refused before it reaches the next test.
+const POST = fenced(route_.POST);
 
 function mockPrisma(count = 1) {
   const updateMany = vi.fn(async (_args: unknown) => ({ count }));
-  vi.spyOn(prismaModule, "getPrisma").mockReturnValue({ refreshToken: { updateMany } } as never);
+  fencePrisma({ refreshToken: { updateMany } } as never);
   return { updateMany };
 }
 
@@ -24,6 +28,7 @@ describe("POST /api/v1/auth/logout", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     resetRateLimiterForTests();
+    fenceRateLimits();
   });
 
   it("revokes the presented refresh token by its hash", async () => {

@@ -15,7 +15,8 @@ export function twilioCredentials(channel: TwilioChannel): { sid: string; token:
  * SMS consent and `GET /auth/me` tells the app to hide its alerts switches, so consent is never
  * kept for alerts that couldn't be sent and would start once Twilio is turned on. It checks the SMS
  * channel only: the same consent also sends WhatsApp, which can start later under it once
- * `TWILIO_WHATSAPP_FROM` is set.
+ * `TWILIO_WHATSAPP_FROM` and its `TWILIO_WHATSAPP_CONTENT_SID_*` templates are set (until then the
+ * provider logs `WHATSAPP_PROVIDER_NOT_CONFIGURED`). SMS needs no template SID, so none is checked.
  */
 export function isSmsConfigured(): boolean {
   return twilioCredentials("SMS") !== null || process.env.NODE_ENV !== "production";

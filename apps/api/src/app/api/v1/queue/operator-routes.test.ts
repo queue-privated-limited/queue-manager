@@ -1,13 +1,19 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, vi } from "vitest";
+import { fenced, fencePrisma, fenceRateLimits, it } from "@/test/testFence";
 import { LiveQueueResponseSchema } from "@qm/shared";
 import { signAccessToken } from "@/lib/auth/jwt";
-import * as prismaModule from "@/lib/prisma";
 import * as lifecycleModule from "@/lib/queue/lifecycle";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
-import { GET as liveGet } from "./live/route";
-import { GET as locationsGet } from "./locations/route";
-import { POST as walkInPost } from "./walk-in/route";
+import * as live_ from "./live/route";
+import * as locations_ from "./locations/route";
+import * as walkIn_ from "./walk-in/route";
 import { expireStaleEntries } from "@/lib/queue/expire";
+
+// QM-198: these tests send many requests, so each is fenced (see test/testFence.ts): a request that
+// outlives its test, as one from a timed-out test does, is refused before it reaches the next test.
+const liveGet = fenced(live_.GET);
+const locationsGet = fenced(locations_.GET);
+const walkInPost = fenced(walkIn_.POST);
 
 // Day-close expiry (QM-62) has its own tests (lib/queue/expire.test.ts); stub it here.
 vi.mock("@/lib/queue/expire", () => ({
@@ -19,6 +25,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     resetRateLimiterForTests();
+    fenceRateLimits();
   });
 
   it("blocks USER role from /queue/locations, /queue/walk-in, and /queue/live", async () => {
@@ -66,7 +73,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
       role: "OPERATOR",
     });
 
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       locationOperator: {
         findMany: vi.fn().mockResolvedValue([
           {
@@ -84,7 +91,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
           },
         ]),
       },
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    });
 
     const res = await locationsGet(
       new Request("http://localhost/api/v1/queue/locations", {
@@ -104,7 +111,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
       role: "OPERATOR",
     });
 
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       serviceLocation: {
         findFirst: vi.fn().mockResolvedValue({
           id: "loc_1",
@@ -119,7 +126,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
       locationOperator: {
         findFirst: vi.fn().mockResolvedValue(null),
       },
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    });
 
     const res = await walkInPost(
       new Request("http://localhost/api/v1/queue/walk-in", {
@@ -148,7 +155,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
       role: "OPERATOR",
     });
 
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       serviceLocation: {
         findFirst: vi.fn().mockResolvedValue({
           id: "loc_1",
@@ -167,7 +174,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
           location: { id: "loc_1", organizationId: "org_1", name: "OPD Counter 1", timezone: "Asia/Kolkata", isQueueOpen: true, closedOn: null, deletedAt: null },
         }),
       },
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    });
 
     vi.spyOn(lifecycleModule, "admitEntry").mockResolvedValueOnce({
       ok: true,
@@ -238,7 +245,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
     );
     expect(missing.status).toBe(400);
 
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       serviceLocation: {
         findFirst: vi.fn().mockResolvedValue({
           id: "loc_1",
@@ -287,7 +294,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
             { id: "qe_9", tokenNumber: 5, patientName: "Asha", entryType: "ONLINE", updatedAt: new Date("2026-12-04T12:20:00.000Z") },
           ]),
       },
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    });
 
     const before = Date.now();
     const ok = await liveGet(
@@ -330,8 +337,8 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
       email: "noorg@clinic.example",
       role: "SERVICE_PROVIDER",
     });
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue(
-      {} as unknown as ReturnType<typeof prismaModule.getPrisma>,
+    fencePrisma(
+      {},
     );
     const noOrgRes = await locationsGet(
       new Request("http://localhost/api/v1/queue/locations", {
@@ -347,7 +354,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
       role: "SERVICE_PROVIDER",
       organizationId: "org_1",
     });
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       serviceLocation: {
         findMany: vi.fn().mockResolvedValue([
           {
@@ -363,7 +370,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
           },
         ]),
       },
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    });
 
     const orgRes = await locationsGet(
       new Request("http://localhost/api/v1/queue/locations", {
@@ -382,7 +389,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
       organizationId: "org_other",
     });
 
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       serviceLocation: {
         findFirst: vi.fn().mockResolvedValue({
           id: "loc_1",
@@ -393,7 +400,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
       locationOperator: {
         findFirst: vi.fn().mockResolvedValue(null),
       },
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    });
 
     const idorWalkIn = await walkInPost(
       new Request("http://localhost/api/v1/queue/walk-in", {
@@ -451,11 +458,11 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
     );
     expect(badBody.status).toBe(400);
 
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       serviceLocation: {
         findFirst: vi.fn().mockResolvedValue(null),
       },
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    });
 
     const missingLoc = await liveGet(
       new Request("http://localhost/api/v1/queue/live?locationId=loc_missing", {
