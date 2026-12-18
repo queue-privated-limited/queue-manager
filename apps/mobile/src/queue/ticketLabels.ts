@@ -8,6 +8,8 @@
  * ticket's "people ahead" row and token ring, and the desk's token rows.
  */
 
+import { alertChannelName, type AlertChannel } from "./alertCopy";
+
 interface TicketRef {
   locationName?: string | null;
   tokenNumber: number;
@@ -29,20 +31,23 @@ export function stayInQueueLabel(ticket: TicketRef): string {
   return `Stay in the queue${ticketPlace(ticket)}`;
 }
 
-/** The ticket's own "Text me when my turn is near" switch (QM-75): it applies to this ticket only. */
-export function ticketAlertsLabel(ticket: TicketRef): string {
-  return `Text me when my turn is near${ticketPlace(ticket)}, by SMS and WhatsApp`;
+/**
+ * The ticket's own "Text me when my turn is near" switch (QM-75): it applies to this ticket only.
+ * It ends with the one channel alerts use (QM-222).
+ */
+export function ticketAlertsLabel(ticket: TicketRef, channel: AlertChannel): string {
+  return `Text me when my turn is near${ticketPlace(ticket)}, by ${alertChannelName(channel)}`;
 }
 
 /**
  * The "Text me when my turn is near" switch. It applies to the next queue the visitor joins, so it
  * names that clinic when it is the only one that can be joined (`moreToLoad` false), and says so
- * plainly when there is a choice.
+ * plainly when there is a choice. It ends with the one channel alerts use (QM-222).
  */
-export function joinAlertsLabel(joinableNames: readonly string[], moreToLoad: boolean): string {
+export function joinAlertsLabel(joinableNames: readonly string[], moreToLoad: boolean, channel: AlertChannel): string {
   const only = joinableNames.length === 1 && !moreToLoad ? joinableNames[0]?.trim() : undefined;
   const scope = only ? `at ${only}` : "for the next clinic I join";
-  return `Text me when my turn is near, ${scope}, by SMS and WhatsApp`;
+  return `Text me when my turn is near, ${scope}, by ${alertChannelName(channel)}`;
 }
 
 /**
@@ -91,13 +96,16 @@ export function tokenRowLabel(tokenNumber: number, parts: readonly (string | nul
   return [`Token ${tokenNumber}`, ...text].join(", ");
 }
 
-/** The visible text beside the desk walk-in form's consent switch. */
-export const WALK_IN_ALERTS_SWITCH_TEXT = "Visitor agrees to SMS and WhatsApp turn alerts";
+/** The visible text beside the desk walk-in form's consent switch, naming the one channel (QM-222). */
+export function walkInAlertsSwitchText(channel: AlertChannel): string {
+  return `Visitor agrees to turn alerts by ${alertChannelName(channel)}`;
+}
 
 /**
  * The desk walk-in form's consent switch (QM-133). While the clinic's alerts don't go out yet, the
  * note shown beside the switch is read with it, after the switch's visible text.
  */
-export function walkInAlertsLabel(note: string | null): string {
-  return note ? `${WALK_IN_ALERTS_SWITCH_TEXT}. ${note}` : WALK_IN_ALERTS_SWITCH_TEXT;
+export function walkInAlertsLabel(note: string | null, channel: AlertChannel): string {
+  const text = walkInAlertsSwitchText(channel);
+  return note ? `${text}. ${note}` : text;
 }

@@ -3,6 +3,7 @@ import { Link } from "expo-router";
 import { StyleSheet, Text, View } from "react-native";
 import { CLINIC_REVIEW_NOTICE, RegisterRequestSchema, type SelfRegisterRole } from "@qm/shared";
 import { publicApi } from "../src/api/useApi";
+import { REGISTER_PHONE_HINT } from "../src/queue/alertCopy";
 import { CheckEmail } from "../src/auth/CheckEmail";
 import { registerErrorMessage } from "../src/auth/registerError";
 import { newPasswordMessage } from "../src/auth/resetPassword";
@@ -125,7 +126,7 @@ export default function RegisterScreen() {
           <TextField
             containerRef={refs.phone} errorKey={failure}
             label="Phone number"
-            hint="For turn alerts by SMS or WhatsApp. Indian numbers don't need +91."
+            hint={REGISTER_PHONE_HINT}
             value={phone}
             onChangeText={(v) => {
               setPhone(v);

@@ -106,15 +106,15 @@ describe("keyboard focus ring (QM-206)", () => {
     it("SwitchRow takes keyboard focus on a view that reports it, not on the native Switch (QM-208)", async () => {
       const onValueChange = vi.fn();
       await render(
-        <SwitchRow value={false} onValueChange={onValueChange} accessibilityLabel="Visitor agrees to SMS and WhatsApp turn alerts">
-          <Text>Visitor agrees to SMS and WhatsApp turn alerts</Text>
+        <SwitchRow value={false} onValueChange={onValueChange} accessibilityLabel="Visitor agrees to turn alerts by SMS">
+          <Text>Visitor agrees to turn alerts by SMS</Text>
         </SwitchRow>,
       );
       expect(JSON.stringify(screen.toJSON())).not.toContain('"type":"RCTSwitch"');
       // getByRole also fails if there are two.
-      const stop = screen.getByRole("switch", { name: "Visitor agrees to SMS and WhatsApp turn alerts" });
+      const stop = screen.getByRole("switch", { name: "Visitor agrees to turn alerts by SMS" });
       expect(stop.type).toBe("View");
-      expect(stop).toBe(screen.getByText("Visitor agrees to SMS and WhatsApp turn alerts").parent);
+      expect(stop).toBe(screen.getByText("Visitor agrees to turn alerts by SMS").parent);
       expect(stop.props.accessibilityState).toMatchObject({ checked: false });
 
       // Enter or Space on the focused row is a click, which Pressable reports as a press.

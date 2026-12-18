@@ -232,6 +232,19 @@ describe("visitor controller: joining", () => {
     expect(api.queue.join).toHaveBeenCalledWith(expect.objectContaining({ smsConsent: false }));
   });
 
+  it.each([
+    ["SMS", ok({ user: { id: "user-1" }, alerts: { sms: true, channel: "SMS" } }), "SMS"],
+    ["WhatsApp", ok({ user: { id: "user-1" }, alerts: { sms: true, channel: "WHATSAPP" } }), "WHATSAPP"],
+    ["no channel from an older API", ok({ user: { id: "user-1" }, alerts: { sms: true } }), null],
+    ["a profile that can't be read", refused(500, "INTERNAL"), null],
+  ])("QM-222: reads the alert channel (%s) for the screen's copy", async (_case, answer, channel) => {
+    api.me.get.mockResolvedValueOnce(answer as never);
+    const visitor = await openQueue();
+    expect(visitor.getState().alertChannel).toBeNull();
+    await visitor.loadAlerts();
+    expect(visitor.getState().alertChannel).toBe(channel);
+  });
+
   it("QM-74: shows the ticket limit beside the clinic, until a ticket ends", async () => {
     const held = Array.from({ length: MAX_ACTIVE_TICKETS }, (_, i) => ticket({ locationId: `held-${i}` }));
     api.queue.my.mockResolvedValueOnce(mine(held));

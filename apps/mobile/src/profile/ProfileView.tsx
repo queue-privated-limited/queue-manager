@@ -6,7 +6,9 @@ import { useApi } from "../api/useApi";
 import { useAuth } from "../auth/AuthContext";
 import { Button, TextField } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
+import { alertChannel } from "../clinic/clinicProfile";
 import { PRIVACY_CONTACT_EMAIL } from "../legal/privacyPolicy";
+import { profilePhoneHint, type AlertChannel } from "../queue/alertCopy";
 import { canSelfDelete, deleteAccountError } from "./deleteAccount";
 import { phoneSaveResult } from "./phoneSave";
 
@@ -23,6 +25,8 @@ export function ProfileView() {
   const signedIn = Boolean(user);
   const router = useRouter();
   const [profile, setProfile] = useState<ProfileDto | null>(null);
+  // QM-222: the one channel turn alerts use, which the phone hint names; null says "text message".
+  const [channel, setChannel] = useState<AlertChannel>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [phone, setPhoneState] = useState("");
@@ -61,6 +65,7 @@ export function ProfileView() {
       }
       const { user } = res.data;
       setProfile(user);
+      setChannel(alertChannel(res.data));
       setPhone(user.phone ?? "");
     } catch {
       setLoadError("Network error while loading your profile.");
@@ -175,11 +180,7 @@ export function ProfileView() {
       </Text>
       <TextField
         label="Phone number"
-        hint={
-          profile.phone
-            ? "We send SMS or WhatsApp alerts here. Indian numbers don't need +91."
-            : "Add your phone to join queues and get SMS or WhatsApp alerts."
-        }
+        hint={profilePhoneHint(Boolean(profile.phone), channel)}
         error={saveMessage && !saveMessage.ok ? saveMessage.text : null}
         autoComplete="tel"
         keyboardType="phone-pad"
