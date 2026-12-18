@@ -121,6 +121,18 @@ export function Screen({
   );
 }
 
+const DarkSurfaceContext = createContext(false);
+
+/**
+ * Wraps the content of a box painted ink, such as the desk's Now serving board or its Undo bar, so its
+ * focusable controls draw the light focus ring (QM-209). It adds no view, so it never changes layout
+ * or Android's focus order. Put it inside the painted View, around everything the View holds. A light
+ * box painted inside a dark one wraps its own content in `<DarkSurface dark={false}>`, back to the ink ring.
+ */
+export function DarkSurface({ dark = true, children }: { dark?: boolean; children: ReactNode }) {
+  return <DarkSurfaceContext.Provider value={dark}>{children}</DarkSurfaceContext.Provider>;
+}
+
 /**
  * QM-206: keyboard focus, drawn. Android draws no focus highlight for React Native views, so with a
  * hardware keyboard or switch access (TalkBack off) focus moved with nothing on screen to show it.
@@ -129,11 +141,15 @@ export function Screen({
  * touch mode, so a tap never shows the ring. The web keeps the browser's own :focus-visible ring,
  * which already stays off for mouse clicks; drawing one there too would draw two, and show on clicks.
  * iOS draws its own for Full Keyboard Access.
+ *
+ * QM-209: the ring is ink, which can't be seen on an ink surface. Inside a DarkSurface it is drawn
+ * light instead (onInk), so it keeps WCAG 1.4.11's 3:1 against the surface behind it (theme nonTextPairs).
  */
 function useFocusRing<E>(own: { onFocus?: ((e: E) => void) | null; onBlur?: ((e: E) => void) | null }) {
   const [focused, setFocused] = useState(false);
+  const onDark = useContext(DarkSurfaceContext);
   return {
-    ring: focused && Platform.OS === "android" ? styles.focusRing : null,
+    ring: focused && Platform.OS === "android" ? (onDark ? styles.focusRingOnDark : styles.focusRing) : null,
     onFocus: (e: E) => {
       setFocused(true);
       own.onFocus?.(e);
@@ -415,8 +431,10 @@ const styles = StyleSheet.create({
   buttonInactive: { opacity: 0.55 },
   buttonLabel: { fontFamily: fonts.semibold, fontSize: type.body },
   // QM-206: 2px ink, as the text field's focus border, drawn outside the control so it never shifts the
-  // layout. Ink is at least 3:1 on paper and surface (theme NON_TEXT_PAIRS, WCAG 1.4.11).
+  // layout. Ink is at least 3:1 on paper and surface (theme nonTextPairs, WCAG 1.4.11).
   focusRing: { outlineWidth: 2, outlineStyle: "solid", outlineColor: colors.ink, outlineOffset: 2 },
+  // QM-209: the same ring inside a DarkSurface, in onInk, which is at least 3:1 on ink (theme nonTextPairs).
+  focusRingOnDark: { outlineWidth: 2, outlineStyle: "solid", outlineColor: colors.onInk, outlineOffset: 2 },
   chip: {
     minHeight: 44,
     paddingHorizontal: space.l,

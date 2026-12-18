@@ -15,6 +15,7 @@ import { walkInAlertsNote } from "../clinic/reviewBanner";
 import {
   Button,
   Chip,
+  DarkSurface,
   FocusGroup,
   FocusPressable,
   Numeral,
@@ -196,34 +197,36 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
 
   const board = (
     <View style={styles.board} accessibilityRole="summary">
-      <View style={styles.boardMain}>
-        <Text style={styles.boardLabel}>{serving ? "Now serving" : "Up next"}</Text>
-        {shown ? (
-          <>
-            <Numeral size={type.display.m} color={colors.onInk}>
-              {shown.tokenNumber}
-            </Numeral>
-            <Text style={styles.boardName} {...boardNameProps}>
-              {shown.patientName}
-            </Text>
-          </>
-        ) : (
-          <Text style={styles.boardName}>{queueState === "error" ? "Queue unavailable" : queueState === "loading" ? "Loading..." : "No one waiting"}</Text>
-        )}
-      </View>
-      {/* Right-aligned beside the token on wide screens; left-aligned when the board stacks. */}
-      <View style={[styles.boardSide, { alignItems: wide ? "flex-end" : "flex-start" }]}>
-        <Text style={styles.boardLabel} accessibilityLiveRegion="polite">
-          {queueLoaded ? `${waitingCount} waiting` : " "}
-        </Text>
-        <Button
-          label="Call next"
-          loadingLabel="Calling..."
-          variant="secondary"
-          loading={callingNext}
-          onPress={() => void desk.callNext()}
-        />
-      </View>
+      <DarkSurface>
+        <View style={styles.boardMain}>
+          <Text style={styles.boardLabel}>{serving ? "Now serving" : "Up next"}</Text>
+          {shown ? (
+            <>
+              <Numeral size={type.display.m} color={colors.onInk}>
+                {shown.tokenNumber}
+              </Numeral>
+              <Text style={styles.boardName} {...boardNameProps}>
+                {shown.patientName}
+              </Text>
+            </>
+          ) : (
+            <Text style={styles.boardName}>{queueState === "error" ? "Queue unavailable" : queueState === "loading" ? "Loading..." : "No one waiting"}</Text>
+          )}
+        </View>
+        {/* Right-aligned beside the token on wide screens; left-aligned when the board stacks. */}
+        <View style={[styles.boardSide, { alignItems: wide ? "flex-end" : "flex-start" }]}>
+          <Text style={styles.boardLabel} accessibilityLiveRegion="polite">
+            {queueLoaded ? `${waitingCount} waiting` : " "}
+          </Text>
+          <Button
+            label="Call next"
+            loadingLabel="Calling..."
+            variant="secondary"
+            loading={callingNext}
+            onPress={() => void desk.callNext()}
+          />
+        </View>
+      </DarkSurface>
     </View>
   );
 
@@ -238,14 +241,16 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       style={[styles.undoBar, queueState === "list" && styles.undoBarInList]}
       collapsable={false} // QM-201: see the list below
     >
-      <Text style={styles.undoText}>{undo.message}</Text>
-      <Button
-        label="Undo"
-        accessibilityLabel={`Undo: ${undo.message}`}
-        variant="secondary"
-        loading={updatingEntryId === undo.entryId}
-        onPress={() => void desk.undo(undo)}
-      />
+      <DarkSurface>
+        <Text style={styles.undoText}>{undo.message}</Text>
+        <Button
+          label="Undo"
+          accessibilityLabel={`Undo: ${undo.message}`}
+          variant="secondary"
+          loading={updatingEntryId === undo.entryId}
+          onPress={() => void desk.undo(undo)}
+        />
+      </DarkSurface>
     </View>
   ) : null;
 
