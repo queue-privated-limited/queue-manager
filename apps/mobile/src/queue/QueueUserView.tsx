@@ -35,6 +35,9 @@ const CLINIC_LOAD_FAILED = {
   refresh: "Couldn't refresh clinics.",
 } as const;
 
+/** Shown under the alerts switch, and read as its hint: on Android its label stands for the whole row (QM-208). */
+const JOIN_ALERTS_NOTE = "SMS and WhatsApp to the phone number on your profile, for the next queue you join";
+
 /** One page of open clinics through the app's API client (timeouts, retries, wake banner). */
 const fetchClinicPage: FetchClinicPage = async ({ search, cursor, limit, purpose }) => {
   try {
@@ -313,13 +316,12 @@ export function QueueUserView() {
                 value={alertsOn}
                 onValueChange={visitor.setAlertsOn}
                 accessibilityLabel={joinAlertsLabel(joinable.map((loc) => loc.name), hasMore)}
+                accessibilityHint={JOIN_ALERTS_NOTE}
                 trackColor={{ true: colors.ink, false: colors.controlBorder }}
               >
                 <View style={styles.switchText}>
                   <Text style={styles.rowTitle}>Text me when my turn is near</Text>
-                  <Text style={styles.rowMuted}>
-                    SMS and WhatsApp to the phone number on your profile, for the next queue you join
-                  </Text>
+                  <Text style={styles.rowMuted}>{JOIN_ALERTS_NOTE}</Text>
                 </View>
               </SwitchRow>
               <View style={styles.list}>

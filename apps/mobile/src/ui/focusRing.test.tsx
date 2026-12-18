@@ -52,8 +52,9 @@ const controls: { name: string; element: () => ReactElement; target: () => Insta
         <Text>Text me when my turn is near</Text>
       </SwitchRow>
     ),
-    // The switch takes focus; the row around it, label included, draws the ring.
-    target: () => screen.getByRole("switch", { name: "Text me when my turn is near" }).parent!,
+    // The switch takes focus; the row around it, label included, draws the ring. On Android the
+    // native switch sends no focus events (QM-208), so there the row itself is the switch.
+    target: () => screen.getByText("Text me when my turn is near").parent!,
     focusOn: () => screen.getByRole("switch", { name: "Text me when my turn is near" }),
   },
   {
@@ -93,6 +94,53 @@ describe("keyboard focus ring (QM-206)", () => {
 
       await fireEvent(focusTarget(), "blur");
       expectNoRing(control.target());
+    });
+
+    /**
+     * QM-208: Android's native Switch takes keyboard focus but never reports it, because React Native's
+     * ReactSwitchManager.addEventEmitters doesn't call BaseViewManager's, which attaches the listener
+     * that sends focus and blur to JS. The stand-in Switch here can't show that (fireEvent finds the
+     * onFocus a caller passed it), so this checks the structure instead: no native switch takes a
+     * keyboard stop on Android, and the one stop, the row, is a view, which does report focus.
+     */
+    it("SwitchRow takes keyboard focus on a view that reports it, not on the native Switch (QM-208)", async () => {
+      const onValueChange = vi.fn();
+      await render(
+        <SwitchRow value={false} onValueChange={onValueChange} accessibilityLabel="Visitor agrees to SMS and WhatsApp turn alerts">
+          <Text>Visitor agrees to SMS and WhatsApp turn alerts</Text>
+        </SwitchRow>,
+      );
+      expect(JSON.stringify(screen.toJSON())).not.toContain('"type":"RCTSwitch"');
+      // getByRole also fails if there are two.
+      const stop = screen.getByRole("switch", { name: "Visitor agrees to SMS and WhatsApp turn alerts" });
+      expect(stop.type).toBe("View");
+      expect(stop).toBe(screen.getByText("Visitor agrees to SMS and WhatsApp turn alerts").parent);
+      expect(stop.props.accessibilityState).toMatchObject({ checked: false });
+
+      // Enter or Space on the focused row is a click, which Pressable reports as a press.
+      await fireEvent.press(stop);
+      expect(onValueChange).toHaveBeenCalledWith(true);
+    });
+
+    it("SwitchRow on Android turns an on switch off, keeps its hint, and ignores presses while disabled (QM-208)", async () => {
+      const onValueChange = vi.fn();
+      const row = (disabled: boolean) => (
+        <SwitchRow value onValueChange={onValueChange} disabled={disabled} accessibilityLabel="Alerts" accessibilityHint="By SMS">
+          <Text>Alerts</Text>
+        </SwitchRow>
+      );
+      await render(row(false));
+      const stop = screen.getByRole("switch", { name: "Alerts" });
+      expect(stop.props.accessibilityState).toMatchObject({ checked: true });
+      expect(stop.props.accessibilityHint).toBe("By SMS");
+      await fireEvent.press(stop);
+      expect(onValueChange).toHaveBeenCalledWith(false);
+
+      onValueChange.mockClear();
+      await screen.rerender(row(true));
+      expect(screen.getByRole("switch", { name: "Alerts" }).props.accessibilityState).toMatchObject({ disabled: true });
+      await fireEvent.press(screen.getByRole("switch", { name: "Alerts" }));
+      expect(onValueChange).not.toHaveBeenCalled();
     });
 
     // QM-209: the ink ring vanished on ink, around Call next on the desk's dark Up next card. Inside
