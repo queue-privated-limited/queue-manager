@@ -22,7 +22,7 @@ Everything needed for the Play Console listing. Steps that need the Play Console
 > **For visitors and patients**
 > - Join a queue at a clinic or service counter from your phone.
 > - See your token number and how many people are ahead of you, updated live.
-> - Get an SMS or WhatsApp alert when your turn is near, so you can wait anywhere.
+> - Get an SMS alert when your turn is near, so you can wait anywhere.
 >
 > **For front-desk operators**
 > - Add walk-in visitors in seconds (name, phone, optional age and gender).

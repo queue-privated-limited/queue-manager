@@ -1,4 +1,4 @@
-import type { ProfileDto, ProfileResponse } from "@qm/shared";
+import type { ProfileDto, ProfileResponse, TextAlertChannel } from "@qm/shared";
 import type { ApiClient } from "../api/qmApi";
 
 /** The caller's /auth/me answer; null when it can't be read (an error, offline or an unexpected body). */
@@ -27,4 +27,12 @@ export async function loadClinicProfile(api: Pick<ApiClient, "me">): Promise<Pro
  */
 export function smsAlertsAvailable(profile: ProfileResponse | null): boolean {
   return profile?.alerts?.sms === true;
+}
+
+/**
+ * QM-222: the one text channel alerts use, from /auth/me's `alerts.channel`. Null when the API
+ * predates the field or the profile can't be read; the copy then says "text message".
+ */
+export function alertChannel(profile: ProfileResponse | null): TextAlertChannel | null {
+  return profile?.alerts?.channel ?? null;
 }

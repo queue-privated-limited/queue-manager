@@ -1,5 +1,6 @@
 import { ACTIVE_TICKET_LIMIT_MESSAGE, JoinQueueErrorCodeSchema, type JoinQueueRequest } from "@qm/shared";
 import { refusalMessage, type ApiRefusal } from "../api/qmApi";
+import { alertMessageName, type AlertChannel } from "./alertCopy";
 
 /** Alerts need the visitor's explicit opt-in, so the join switch starts off (QM-57). */
 export const DEFAULT_ALERTS_ON = false;
@@ -27,9 +28,12 @@ export function joinFailure(
   return { message: refusalMessage(refusal, fallback), atClinic: false };
 }
 
-/** Ticket note that tells the visitor whether turn alerts are on for this entry. */
-export function alertNote(smsConsent: boolean | undefined): string {
+/**
+ * Ticket note that tells the visitor whether turn alerts are on for this entry, naming the one
+ * channel they go out on (QM-222).
+ */
+export function alertNote(smsConsent: boolean | undefined, channel: AlertChannel): string {
   return smsConsent
-    ? "We'll send an SMS and WhatsApp message when your turn is near, and again when you're called."
+    ? `We'll send ${alertMessageName(channel)} when your turn is near, and again when you're called.`
     : "Turn alerts are off for this visit. Keep this screen open to watch your place.";
 }
