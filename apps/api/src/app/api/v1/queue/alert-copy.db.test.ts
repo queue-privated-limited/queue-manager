@@ -133,9 +133,12 @@ describe.skipIf(!url)("alert texts carry only the fixed copy (QM-129)", () => {
     await runAfterTasks();
 
     expect(twilioForms()).toEqual([]);
+    // QM-221: the desk's consent isn't stored until QM-215, so no text is even attempted (the guard's
+    // own WALK_IN refusal is covered in textAlertCaps.db.test.ts).
     const entry = await db.queueEntry.findFirstOrThrow({ where: { locationId: id("walkin") } });
+    expect(entry.smsConsent).toBe(false);
     const refused = await db.auditLog.findMany({ where: { action: "NOTIFICATION_SUPPRESSED", entityId: entry.id } });
-    expect(refused.map((r) => r.metadata)).toEqual([{ channel: "SMS", kind: "APPROACHING", reason: "WALK_IN" }]);
+    expect(refused).toEqual([]);
   });
 
   it("texts a visitor whose account name holds a link only the fixed copy", async () => {

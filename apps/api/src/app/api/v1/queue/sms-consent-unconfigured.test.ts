@@ -101,13 +101,13 @@ describe("SMS consent while SMS isn't configured (QM-212)", () => {
     expect((await res.json()).entry.smsConsent).toBe(false);
   });
 
-  it("stores the consent given once SMS is configured", async () => {
+  it("stores a join's consent once SMS is configured, but no walk-in's until QM-215 (QM-221)", async () => {
     production(true);
     const joined = await join();
     const walkedIn = await walkIn();
-    expect(stored()).toEqual([true, true]);
+    expect(stored()).toEqual([true, false]);
     expect((await joined.json()).entry.smsConsent).toBe(true);
-    expect((await walkedIn.json()).entry.smsConsent).toBe(true);
+    expect((await walkedIn.json()).entry.smsConsent).toBe(false);
   });
 
   it("stores no consent that wasn't given, configured or not", async () => {
