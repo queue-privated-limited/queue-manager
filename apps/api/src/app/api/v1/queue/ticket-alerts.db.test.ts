@@ -25,6 +25,7 @@ const run = `qm75${Date.now().toString(36)}`;
 const id = (name: string) => `${run}_${name}`;
 // A number of this run only: QM-213 caps texts per phone across the whole test database.
 const PHONE = uniqueIndianMobile();
+const ASHA_PHONE = uniqueIndianMobile();
 
 describe.skipIf(!url)("ticket alert consent reaches the dispatcher (QM-75)", () => {
   let db: PrismaClient;
@@ -54,6 +55,19 @@ describe.skipIf(!url)("ticket alert consent reaches the dispatcher (QM-75)", () 
       calledAt,
     });
     await db.queueEntry.createMany({ data: [ticket("off", 1, true), ticket("on", 2, false)] });
+    // QM-223: an account whose valid phone was never verified, with one ticket alerting and one not.
+    await db.user.create({
+      data: { id: id("asha"), name: "Asha", email: `${id("asha")}@qm75.example`, passwordHash: "x", role: "USER", phone: ASHA_PHONE },
+    });
+    const ashaTicket = (name: string, tokenNumber: number, smsConsent: boolean) => ({
+      ...ticket(name, tokenNumber, smsConsent),
+      userId: id("asha"),
+      patientName: "Asha",
+      phoneNumber: ASHA_PHONE,
+      status: "WAITING" as const,
+      calledAt: null,
+    });
+    await db.queueEntry.createMany({ data: [ashaTicket("asha_on", 4, false), ashaTicket("asha_off", 5, true)] });
   });
 
   afterAll(async () => {
@@ -80,8 +94,8 @@ describe.skipIf(!url)("ticket alert consent reaches the dispatcher (QM-75)", () 
       sendWhatsApp: vi.fn().mockResolvedValue({ ok: true, providerMessageId: "wa_1" }),
     }) as unknown as NotificationProviders & Record<"sendPush" | "sendSms" | "sendWhatsApp", ReturnType<typeof vi.fn>>;
 
-  async function setAlerts(entry: string, smsConsent: boolean) {
-    const { token } = await signAccessToken({ sub: id("rohit"), email: `${id("rohit")}@qm75.example`, role: "USER" });
+  async function setAlerts(entry: string, smsConsent: boolean, who = "rohit") {
+    const { token } = await signAccessToken({ sub: id(who), email: `${id(who)}@qm75.example`, role: "USER" });
     return alertsPatch(
       new Request(`http://localhost/api/v1/queue/${id(entry)}/alerts`, {
         method: "PATCH",
@@ -144,5 +158,28 @@ describe.skipIf(!url)("ticket alert consent reaches the dispatcher (QM-75)", () 
       ]),
     );
     expect(JSON.stringify(audits)).not.toContain(PHONE.slice(3));
+  });
+
+  // QM-223, ADR-008 decision 4: alerts go only to a verified phone, so turning them on needs one.
+  it("refuses to turn alerts on for an unverified phone, storing and auditing nothing", async () => {
+    const res = await setAlerts("asha_on", true, "asha");
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.code).toBe("PHONE_NOT_VERIFIED");
+    const stored = await db.queueEntry.findUniqueOrThrow({ where: { id: id("asha_on") }, select: { smsConsent: true } });
+    expect(stored.smsConsent).toBe(false);
+    expect(await db.auditLog.count({ where: { entityId: id("asha_on") } })).toBe(0);
+  });
+
+  it("turns alerts off for an unverified phone: withdrawing consent is never refused", async () => {
+    const res = await setAlerts("asha_off", false, "asha");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ entry: { id: id("asha_off"), smsConsent: false } });
+  });
+
+  it("turns alerts on once the same phone is verified", async () => {
+    await db.user.update({ where: { id: id("asha") }, data: { phoneVerifiedAt: new Date() } });
+    const res = await setAlerts("asha_on", true, "asha");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ entry: { id: id("asha_on"), smsConsent: true } });
   });
 });

@@ -15,6 +15,8 @@ type Row = { id: string; userId: string | null; locationId: string; status: stri
 const PHONE = "+919876543210";
 let rows: Map<string, Row>;
 let phones: Map<string, string | null>;
+/** QM-223: the accounts whose phone is verified (QM-214). */
+let verified: Set<string>;
 let audits: Array<Record<string, unknown>>;
 
 function fakeDb() {
@@ -46,7 +48,13 @@ function fakeDb() {
     },
     user: {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
-        phones.has(where.id) ? { id: where.id, phone: phones.get(where.id) ?? null } : null,
+        phones.has(where.id)
+          ? {
+              id: where.id,
+              phone: phones.get(where.id) ?? null,
+              phoneVerifiedAt: verified.has(where.id) ? new Date("2026-12-18T09:00:00.000Z") : null,
+            }
+          : null,
       ),
     },
     auditLog: {
@@ -98,6 +106,7 @@ describe("PATCH /queue/:id/alerts (QM-75)", () => {
       ["u_rohit", PHONE],
       ["u_meera", "+919811111111"],
     ]);
+    verified = new Set(["u_rohit", "u_meera"]);
     audits = [];
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue(fakeDb() as never);
   });
@@ -222,6 +231,48 @@ describe("PATCH /queue/:id/alerts (QM-75)", () => {
     rows.get("qe_1")!.smsConsent = true;
     expect((await patch("qe_1", { smsConsent: false })).status).toBe(200);
     expect(rows.get("qe_1")?.smsConsent).toBe(false);
+  });
+
+  // QM-223, ADR-008 decision 4: alerts go only to a verified phone, so turning them on needs one.
+  it("refuses to turn alerts on while the profile phone isn't verified, and points to Profile", async () => {
+    production(true);
+    verified.delete("u_rohit");
+    addTicket({ id: "qe_1", smsConsent: false });
+    const on = await patch("qe_1", { smsConsent: true });
+    expect(on.status).toBe(409);
+    const { error } = await on.json();
+    expect(error.code).toBe("PHONE_NOT_VERIFIED");
+    expect(error.message).toMatch(/Verify your phone on the Profile tab/);
+    expect(rows.get("qe_1")?.smsConsent).toBe(false);
+    expect(audits).toEqual([]);
+  });
+
+  it("turns alerts on once the profile phone is verified", async () => {
+    production(true);
+    addTicket({ id: "qe_1", smsConsent: false });
+    const on = await patch("qe_1", { smsConsent: true });
+    expect(on.status).toBe(200);
+    expect(await on.json()).toEqual({ entry: { id: "qe_1", smsConsent: true } });
+    expect(rows.get("qe_1")?.smsConsent).toBe(true);
+  });
+
+  it("always turns alerts off, verified phone or not", async () => {
+    production(true);
+    verified.delete("u_rohit");
+    addTicket({ id: "qe_1", smsConsent: true });
+    const off = await patch("qe_1", { smsConsent: false });
+    expect(off.status).toBe(200);
+    expect(await off.json()).toEqual({ entry: { id: "qe_1", smsConsent: false } });
+    expect(rows.get("qe_1")?.smsConsent).toBe(false);
+  });
+
+  it("answers SMS_NOT_CONFIGURED before checking the phone (QM-212)", async () => {
+    production(false);
+    verified.delete("u_rohit");
+    addTicket({ id: "qe_1", smsConsent: false });
+    const on = await patch("qe_1", { smsConsent: true });
+    expect(on.status).toBe(409);
+    expect((await on.json()).error.code).toBe("SMS_NOT_CONFIGURED");
   });
 
   it("is idempotent: asking for what is stored answers the same and audits nothing more", async () => {
