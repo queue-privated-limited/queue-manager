@@ -126,6 +126,15 @@ export const QueueUpdateEventSchema = z.object({
 });
 export type QueueUpdateEvent = z.infer<typeof QueueUpdateEventSchema>;
 
+/**
+ * QM-221: whether a walk-in's SMS and WhatsApp consent is asked for and stored. False until QM-215:
+ * walk-ins get no text before its desk code proves the phone staff typed is the visitor's (QM-213),
+ * and consent that can't be used isn't collected (DPDP purpose limitation). While false, the desk
+ * hides its walk-in alerts switch and `POST /queue/walk-in` stores `smsConsent: false` whatever it
+ * is sent. QM-215 sets it to true (or removes it) when it turns walk-in texts on.
+ */
+export const WALK_IN_SMS_CONSENT: boolean = false;
+
 export const WalkInRequestSchema = z
   .object({
     locationId: z.string().min(1),

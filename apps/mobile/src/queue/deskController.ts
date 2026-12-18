@@ -15,6 +15,7 @@ import {
   type Placement,
   type QueueEntryDto,
   type ServiceLocationDto,
+  WALK_IN_SMS_CONSENT,
 } from "@qm/shared";
 import { refusalMessage, type ApiClient, type ApiRefusal } from "../api/qmApi";
 import { loadProfile, smsAlertsAvailable } from "../clinic/clinicProfile";
@@ -55,7 +56,10 @@ export type DeskState = {
   locations: ServiceLocationDto[];
   /** QM-138: the clinic's review status from /auth/me; until read, the approved wording. */
   reviewStatus: ReviewStatus;
-  /** QM-212: SMS alerts can be turned on (GET /auth/me); until read, they can't. */
+  /**
+   * QM-212: walk-in SMS alerts can be turned on (GET /auth/me); until read, they can't. QM-221: nor
+   * until QM-215 turns WALK_IN_SMS_CONSENT on, so the switch stays hidden and no consent is sent.
+   */
   smsAlerts: boolean;
   selectedLocationId: string | null;
   entries: QueueEntryDto[];
@@ -245,7 +249,7 @@ export function createDeskController(initialDeps: DeskDeps) {
   // re-read keeps what was last read (the API refuses consent on its own while SMS isn't configured).
   async function loadReviewStatus() {
     const profile = await loadProfile(deps.api);
-    if (profile) set({ reviewStatus: profile.user.organizationReviewStatus, smsAlerts: smsAlertsAvailable(profile) });
+    if (profile) set({ reviewStatus: profile.user.organizationReviewStatus, smsAlerts: WALK_IN_SMS_CONSENT && smsAlertsAvailable(profile) });
   }
 
   /** Resolves to the reloaded list, or null when it could not be loaded. */

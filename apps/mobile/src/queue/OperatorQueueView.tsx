@@ -545,7 +545,8 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           })}
         </View>
       </View>
-      {/* QM-212: consent is asked for only when the API can send SMS alerts. */}
+      {/* QM-212: consent is asked for only when the API can send SMS alerts. QM-221: and not for walk-ins
+          until QM-215 (WALK_IN_SMS_CONSENT, read into smsAlerts by the desk controller). */}
       {smsAlerts ? (
         <SwitchRow
           style={styles.switchRow}
