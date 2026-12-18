@@ -75,6 +75,12 @@ function ticket(overrides: Partial<QueueEntryDto> = {}): QueueEntryDto {
 }
 
 const mine = (entries: QueueEntryDto[]) => json({ entries });
+// QM-212: GET /auth/me says whether SMS alerts can be turned on; `alerts` is absent from an older API.
+const profile = (alerts?: { sms: boolean }) =>
+  json({
+    user: { id: "user-1", name: "Visitor", email: "visitor@example.test", role: "USER", phone: "+919876543210", organizationId: null, organizationName: null },
+    ...(alerts ? { alerts } : {}),
+  });
 const clinics = (locations: ServiceLocationDto[]) => json({ locations, hasMore: false, nextCursor: null });
 
 let api: FakeApi;
@@ -84,6 +90,7 @@ beforeEach(() => {
   auth.state.api = api;
   api.on("GET", "/queue/my", mine([]));
   api.on("GET", "/locations", clinics([MAIN, HILL]));
+  api.on("GET", "/auth/me", profile({ sms: true }));
 });
 
 afterEach(() => {
@@ -145,6 +152,28 @@ describe("visitor queue", () => {
     // Joining where the visitor already holds a ticket can only fail, so it isn't offered.
     expect(screen.queryByRole("button", { name: "Join queue at Main Street Clinic" })).toBeNull();
     expect(button("Join queue at Hill Road Clinic")).toBeTruthy();
+  });
+
+  // QM-212: consent can't be given while no SMS provider is configured.
+  it.each([
+    ["SMS isn't configured", profile({ sms: false })],
+    ["the API predates alerts", profile()],
+    ["the profile can't be read", apiError(500, "INTERNAL", "Boom.")],
+  ])("hides the alerts switch when %s, and joins without consent", async (_case, reply) => {
+    api.on("GET", "/auth/me", reply);
+    api.on("POST", "/queue/join", json({ entry: ticket() }, 201));
+    await render(<QueueUserView />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Join queue at Main Street Clinic" }));
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByText("Text me when my turn is near")).toBeNull();
+    await waitFor(() => expect(api.callsTo("POST", "/queue/join")).toHaveLength(1));
+    expect(api.call("POST", "/queue/join").body).toMatchObject({ smsConsent: false });
+  });
+
+  it("shows the alerts switch once SMS is configured", async () => {
+    await render(<QueueUserView />);
+    expect(await screen.findByRole("switch")).toBeTruthy();
+    expect(api.callsTo("GET", "/auth/me")).toHaveLength(1);
   });
 
   it("shows the visitor's place as it changes, and when they are called", async () => {

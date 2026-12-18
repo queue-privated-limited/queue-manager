@@ -34,6 +34,7 @@ const admitted = (replayed: boolean): AllocateResult => ({
     queueDate: new Date("2026-12-04T00:00:00.000Z"),
     entryType: "WALK_IN",
     status: "WAITING",
+    smsConsent: false,
     notifiedAt: null,
     createdAt: new Date("2026-12-04T10:00:00.000Z"),
   },
@@ -94,6 +95,7 @@ describe("POST /queue/walk-in", () => {
       entryType: "WALK_IN",
       status: "WAITING",
       positionAhead: 2,
+      smsConsent: false,
       notifiedAt: null,
       createdAt: "2026-12-04T10:00:00.000Z",
     });

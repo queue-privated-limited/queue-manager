@@ -3,7 +3,7 @@
  * Testing Library against a fake API (src/test/fakeApi.ts): no request leaves the test.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { AccessibilityInfo, Dimensions, Platform, StyleSheet, type ViewStyle } from "react-native";
 import { bringBackPlacement, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
 import { apiError, createFakeApi, deferred, json, offline, type FakeApi } from "../test/fakeApi";
@@ -55,6 +55,13 @@ function entry(overrides: Partial<QueueEntryDto> & Pick<QueueEntryDto, "id" | "t
     ...overrides,
   };
 }
+
+// QM-212: GET /auth/me says whether SMS alerts can be turned on.
+const profile = (alerts: { sms: boolean }) =>
+  json({
+    user: { id: "op-1", name: "Desk", email: "desk@example.test", role: "OPERATOR", phone: null, organizationId: null, organizationName: null },
+    alerts,
+  });
 
 const live = (entries: QueueEntryDto[]) =>
   json({ location: MAIN, queueDate: "2026-12-18", entries, missed: [], serverTime: "2026-12-18T05:00:00.000Z" });
@@ -320,6 +327,136 @@ describe("operator desk", () => {
     });
   });
 
+  // QM-210: after a No-show or Start made with the keyboard, the acted-on button went (its row left the
+  // list, or Start became Complete) and Android moved focus on to the walk-in Name field, three Shift+Tabs
+  // past the Undo bar and its 10-second offer.
+  describe("on Android, keyboard focus after a desk action that offers Undo", () => {
+    const os = Platform.OS;
+    beforeEach(() => {
+      Platform.OS = "android";
+    });
+    afterEach(() => {
+      Platform.OS = os;
+    });
+
+    /** Whether the control has keyboard focus: on Android it draws the focus ring only then (QM-206). */
+    const hasFocus = (control: Instance) => flatStyle(control).outlineWidth === 2;
+
+    const asha = entry({ id: "e1", tokenNumber: 1, patientName: "Asha", status: "IN_PROGRESS" });
+    const ravi = entry({ id: "e2", tokenNumber: 2, patientName: "Ravi" });
+    const meera = entry({ id: "e3", tokenNumber: 3, patientName: "Meera" });
+
+    it.each([
+      {
+        action: "Mark token 2 as no-show",
+        offer: "Token 2 marked as missed.",
+        after: [asha, meera],
+      },
+      {
+        action: "Start token 2",
+        offer: "Token 2 started.",
+        after: [asha, { ...ravi, status: "IN_PROGRESS" as const }, meera],
+      },
+    ])("moves to Undo after $action is pressed with the keyboard", async ({ action, offer, after }) => {
+      api.on("GET", "/queue/live", live([asha, ravi, meera]), live(after));
+      api.on("PATCH", "/queue/e2/status", json({ entry: ravi }));
+      await render(<OperatorQueueView />);
+
+      await fireEvent(await screen.findByRole("button", { name: action }), "focus");
+      await fireEvent.press(button(action));
+      await screen.findByText(offer);
+      await waitFor(() => expect(api.callsTo("GET", "/queue/live")).toHaveLength(2));
+
+      await waitFor(() => expect(hasFocus(button(`Undo: ${offer}`))).toBe(true));
+      expect(announce).toHaveBeenCalledWith(`${offer} Undo available for 10 seconds.`);
+    });
+
+    it("leaves focus alone after a tap, when no control had keyboard focus", async () => {
+      api.on("GET", "/queue/live", live([asha, ravi, meera]), live([asha, meera]));
+      api.on("PATCH", "/queue/e2/status", json({ entry: ravi }));
+      await render(<OperatorQueueView />);
+
+      await fireEvent.press(await screen.findByRole("button", { name: "Mark token 2 as no-show" }));
+      await screen.findByText("Token 2 marked as missed.");
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Start token 2" })).toBeNull());
+
+      expect(hasFocus(button("Undo: Token 2 marked as missed."))).toBe(false);
+    });
+
+    it("goes from Undo to the token's row once the undo is done", async () => {
+      api.on("GET", "/queue/live", live([asha, ravi, meera]), live([asha, meera]), live([asha, ravi, meera]));
+      api.on("PATCH", "/queue/e2/status", json({ entry: ravi }));
+      await render(<OperatorQueueView />);
+
+      await fireEvent(await screen.findByRole("button", { name: "Mark token 2 as no-show" }), "focus");
+      await fireEvent.press(button("Mark token 2 as no-show"));
+      await waitFor(() => expect(hasFocus(button("Undo: Token 2 marked as missed."))).toBe(true));
+
+      await fireEvent.press(button("Undo: Token 2 marked as missed."));
+      await waitFor(() => expect(screen.queryByText("Token 2 marked as missed.")).toBeNull());
+      await waitFor(() => expect(hasFocus(button("Start token 2"))).toBe(true));
+    });
+
+    it("stays put when the operator taps Undo after a keyed action", async () => {
+      api.on("GET", "/queue/live", live([asha, ravi, meera]), live([asha, meera]), live([asha, ravi, meera]));
+      api.on("PATCH", "/queue/e2/status", json({ entry: ravi }));
+      await render(<OperatorQueueView />);
+
+      await fireEvent(await screen.findByRole("button", { name: "Mark token 2 as no-show" }), "focus");
+      await fireEvent.press(button("Mark token 2 as no-show"));
+      await waitFor(() => expect(hasFocus(button("Undo: Token 2 marked as missed."))).toBe(true));
+
+      // Android keeps focus on a view that took it through hasTVPreferredFocus when touch mode
+      // starts, and sends no blur; the touch itself says the keyboard is no longer in use.
+      await fireEvent(button("Undo: Token 2 marked as missed."), "touchStart");
+      await fireEvent.press(button("Undo: Token 2 marked as missed."));
+      await waitFor(() => expect(screen.queryByText("Token 2 marked as missed.")).toBeNull());
+      await screen.findByRole("button", { name: "Start token 2" });
+      await waitFor(() => expect(api.callsTo("GET", "/queue/live")).toHaveLength(3));
+      expect(hasFocus(button("Start token 2"))).toBe(false);
+    });
+
+    /** A keyed No-show on token 2, its Undo focused and the row gone; the offer's 10 seconds on fake timers. */
+    async function keyedNoShowOnTimers() {
+      // Date stays on the fixtures' clock (QM-216); the timers advance with real time, so waitFor polls.
+      vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(SERVER_TIME);
+      api.on("GET", "/queue/live", live([asha, ravi, meera]), live([asha, meera]));
+      api.on("PATCH", "/queue/e2/status", json({ entry: ravi }));
+      await render(<OperatorQueueView />);
+
+      await fireEvent(await screen.findByRole("button", { name: "Mark token 2 as no-show" }), "focus");
+      await fireEvent.press(button("Mark token 2 as no-show"));
+      await waitFor(() => expect(hasFocus(button("Undo: Token 2 marked as missed."))).toBe(true));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Start token 2" })).toBeNull());
+    }
+
+    async function offerRunsOut() {
+      await act(async () => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(screen.queryByText("Token 2 marked as missed.")).toBeNull();
+    }
+
+    it("goes from Undo to the row now in the token's place when the offer runs out", async () => {
+      await keyedNoShowOnTimers();
+      await offerRunsOut();
+      await waitFor(() => expect(hasFocus(button("Start token 3"))).toBe(true));
+    });
+
+    it("stays put when the offer runs out after a tap outside the queue", async () => {
+      await keyedNoShowOnTimers();
+      // A walk-in chip takes no focus from a tap, so Undo keeps it with no blur; the touch is what tells.
+      await fireEvent(screen.getByRole("radio", { name: "Male" }), "touchStart");
+      await offerRunsOut();
+      // Give a focus move the same renders the test above lets it take, before saying none came.
+      await act(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 50));
+      });
+      expect(hasFocus(button("Start token 3"))).toBe(false);
+    });
+  });
+
   it("starts a token, then undoes it", async () => {
     api.on(
       "GET",
@@ -399,6 +536,7 @@ describe("walk-in intake", () => {
     json({ entry: entry({ id: `w${tokenNumber}`, tokenNumber, patientName: "Asha", positionAhead }) }, 201);
 
   it("keeps the form's controls in the panel's own keyboard focus order on Android (QM-201)", async () => {
+    api.on("GET", "/auth/me", profile({ sms: true }));
     api.on("GET", "/queue/live", live([]));
     await render(<OperatorQueueView />);
 
@@ -412,6 +550,39 @@ describe("walk-in intake", () => {
       button("Issue token"),
     ];
     for (const control of controls) expect(boxesSortedWith(control)).toEqual([]);
+  });
+
+  // QM-212: consent can't be given while no SMS provider is configured.
+  it.each([
+    ["SMS isn't configured", profile({ sms: false })],
+    ["the profile can't be read", apiError(404, "NOT_FOUND", "No profile.")],
+  ])("hides the alerts switch when %s, keeping the form's focus order", async (_case, reply) => {
+    api.on("GET", "/auth/me", reply);
+    api.on("GET", "/queue/live", live([]));
+    await render(<OperatorQueueView />);
+
+    const controls = [
+      await screen.findByLabelText("Name"),
+      screen.getByRole("radio", { name: "Male" }),
+      screen.getByRole("radio", { name: "Female" }),
+      button("Issue token"),
+    ];
+    expect(screen.queryByRole("switch")).toBeNull();
+    for (const control of controls) expect(boxesSortedWith(control)).toEqual([]); // QM-201
+  });
+
+  it("shows the alerts switch once SMS is configured, and sends the consent given", async () => {
+    api.on("GET", "/auth/me", profile({ sms: true }));
+    api.on("GET", "/queue/live", live([]), live([entry({ id: "w7", tokenNumber: 7, patientName: "Asha" })]));
+    api.on("POST", "/queue/walk-in", issuedEntry(7, 0));
+    await render(<OperatorQueueView />);
+
+    await fireEvent.changeText(await screen.findByLabelText("Name"), "Asha");
+    await fireEvent.changeText(screen.getByLabelText("Phone number (optional)"), "9876543210");
+    await fireEvent(await screen.findByRole("switch"), "valueChange", true);
+    await fireEvent.press(button("Issue token"));
+    expect(await screen.findByText("Token issued")).toBeTruthy();
+    expect(api.call("POST", "/queue/walk-in").body).toMatchObject({ phoneNumber: "+919876543210", smsConsent: true });
   });
 
   it("issues a token and shows it, with the form cleared", async () => {

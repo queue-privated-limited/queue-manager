@@ -55,6 +55,18 @@ export function undoSlot(listedIds: readonly string[], entryId: string, anchor: 
 }
 
 /**
+ * The row keyboard focus goes to when the Undo bar holding it goes (QM-210): the token's own row if
+ * it is listed (the undo brought it back, or a started visit stayed), otherwise the row now in its
+ * place, where the bar was (see undoSlot), or the row above when the bar was last. Null when the
+ * list is empty.
+ */
+export function rowAfterUndo(listedIds: readonly string[], entryId: string, anchor: UndoAnchor): string | null {
+  if (listedIds.includes(entryId)) return entryId;
+  const slot = undoSlot(listedIds, entryId, anchor);
+  return listedIds[slot] ?? listedIds[slot - 1] ?? null;
+}
+
+/**
  * Whether the Undo bar should scroll into view now (QM-95). While the desk action that made the
  * offer is still settling, its refresh may yet move the bar (the row leaves the list), so every
  * layout reveals it. Once settled it is revealed one more time, in its final place; after that a
