@@ -1,13 +1,18 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, vi } from "vitest";
+import { fenced, fencePrisma, fenceRateLimits, it } from "@/test/testFence";
 import { signAccessToken } from "@/lib/auth/jwt";
-import * as prismaModule from "@/lib/prisma";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
-import { GET as insightsGet } from "./route";
+import * as route_ from "./route";
+
+// QM-198: these tests send many requests, so each is fenced (see test/testFence.ts): a request that
+// outlives its test, as one from a timed-out test does, is refused before it reaches the next test.
+const insightsGet = fenced(route_.GET);
 
 describe("GET /api/v1/insights", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     resetRateLimiterForTests();
+    fenceRateLimits();
   });
 
   it("blocks unauthenticated (401), USER (403), and OPERATOR (403)", async () => {
@@ -46,14 +51,14 @@ describe("GET /api/v1/insights", () => {
     );
     expect(badRange.status).toBe(400);
 
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       serviceLocation: {
         findFirst: vi
           .fn()
           .mockResolvedValueOnce(null)
           .mockResolvedValueOnce({ id: "loc_other", organizationId: "org_other" }),
       },
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    });
 
     const missingLoc = await insightsGet(
       new Request("http://localhost/api/v1/insights?locationId=loc_missing", {
@@ -111,7 +116,7 @@ describe("GET /api/v1/insights", () => {
       },
     ]);
 
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       serviceLocation: {
         findFirst: vi.fn().mockResolvedValue({
           id: "loc_1",
@@ -120,7 +125,7 @@ describe("GET /api/v1/insights", () => {
       },
       $queryRaw: queryRaw,
       auditLog: { create: auditCreate },
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    });
 
     const res = await insightsGet(
       new Request("http://localhost/api/v1/insights?locationId=loc_1&range=30d", {
@@ -167,10 +172,10 @@ describe("GET /api/v1/insights", () => {
       organizationId: "org_1",
     });
 
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       $queryRaw: vi.fn().mockResolvedValue([EMPTY_TOTALS]),
       auditLog: { create: vi.fn().mockResolvedValue({ id: "aud_2" }) },
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    });
 
     const res = await insightsGet(
       new Request("http://localhost/api/v1/insights", {
@@ -217,10 +222,10 @@ describe("GET /api/v1/insights", () => {
       role: "SERVICE_PROVIDER",
       organizationId: "org_1",
     });
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       $queryRaw: vi.fn().mockResolvedValue([EMPTY_TOTALS]),
       auditLog: { create: vi.fn().mockResolvedValue({ id: "aud_rl" }) },
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    });
 
     for (let i = 0; i < 60; i++) {
       await insightsGet(

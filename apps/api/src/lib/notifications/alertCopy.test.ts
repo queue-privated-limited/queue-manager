@@ -67,11 +67,11 @@ describe("alert texts carry no typed text (QM-129)", () => {
     fetchMock.mock.calls.map(([url, init]) => ({ url: String(url), body: String((init as RequestInit).body) }));
   const twilioForms = () =>
     sent()
-      .filter((c) => c.url.includes("api.twilio.com"))
+      .filter((c) => new URL(c.url).hostname === "api.twilio.com")
       .map((c) => Object.fromEntries(new URLSearchParams(c.body)));
   const pushes = () =>
     sent()
-      .filter((c) => c.url.startsWith("https://push.example"))
+      .filter((c) => new URL(c.url).hostname === "push.example")
       .map((c) => JSON.parse(c.body) as { userId: string; title: string; body: string });
 
   /** One text alert per alert (QM-213): on the channel the test chose, never both. */

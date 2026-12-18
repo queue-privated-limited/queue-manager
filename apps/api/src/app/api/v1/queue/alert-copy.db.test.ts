@@ -98,7 +98,7 @@ describe.skipIf(!url)("alert texts carry only the fixed copy (QM-129)", () => {
 
   const twilioForms = () =>
     fetchMock.mock.calls
-      .filter(([u]) => String(u).includes("api.twilio.com"))
+      .filter(([u]) => new URL(String(u)).hostname === "api.twilio.com")
       .map(([, init]) => Object.fromEntries(new URLSearchParams(String((init as RequestInit).body))));
   const smsBodies = () => twilioForms().filter((f) => !f.To!.startsWith("whatsapp:")).map((f) => f.Body);
   const whatsApps = () => twilioForms().filter((f) => f.To!.startsWith("whatsapp:"));

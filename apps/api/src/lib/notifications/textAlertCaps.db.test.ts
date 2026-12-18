@@ -157,7 +157,7 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
 
   const twilioBodies = () =>
     fetchMock.mock.calls
-      .filter(([u]) => String(u).includes("api.twilio.com"))
+      .filter(([u]) => new URL(String(u)).hostname === "api.twilio.com")
       .map(([, init]) => Object.fromEntries(new URLSearchParams(String((init as RequestInit).body))));
 
   it("reserves before sending: 20 concurrent alerts to one phone with a cap of 6 send exactly 6", async () => {
