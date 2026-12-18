@@ -216,6 +216,19 @@ describe("visitor queue", () => {
     expect(await screen.findByText("No connection. Check your internet and try joining again.")).toBeTruthy();
   });
 
+  // QM-214: alerts need a verified phone; the refusal offers the Profile tab, where it is verified.
+  it("offers Profile when a join with alerts is refused for an unverified phone", async () => {
+    const message = "Verify your phone on the Profile tab to get text alerts, or join without them.";
+    api.on("POST", "/queue/join", apiError(400, "PHONE_NOT_VERIFIED", message));
+    const onOpenProfile = vi.fn();
+    await render(<QueueUserView onOpenProfile={onOpenProfile} />);
+
+    await fireEvent.press(await screen.findByRole("button", { name: "Join queue at Main Street Clinic" }));
+    expect(await screen.findByText(message)).toBeTruthy();
+    await fireEvent.press(button("Go to Profile"));
+    expect(onOpenProfile).toHaveBeenCalledTimes(1);
+  });
+
   it("asks before leaving, and leaves", async () => {
     const t = ticket({ tokenNumber: 9 });
     api.on("GET", "/queue/my", mine([t]), mine([{ ...t, status: "CANCELLED", positionAhead: 0 }]));

@@ -11,6 +11,8 @@ import * as inviteOperator from "./auth/invite-operator/route";
 import * as login from "./auth/login/route";
 import * as logout from "./auth/logout/route";
 import * as me from "./auth/me/route";
+import * as phoneVerifyCheck from "./auth/phone/verify/check/route";
+import * as phoneVerifyStart from "./auth/phone/verify/start/route";
 import * as refresh from "./auth/refresh/route";
 import * as register from "./auth/register/route";
 import * as resendVerification from "./auth/resend-verification/route";
@@ -96,6 +98,11 @@ const cases: RouteCase[] = [
     limit: { key: `queue:join:${IP}`, budget: 30, windowMs: MIN, message: "Too many queue join attempts", before: "auth" } },
   { name: "POST /auth/invite-operator", method: "POST", handler: h(inviteOperator.POST), roles: ["SERVICE_PROVIDER"],
     limit: { key: `auth:invite:${IP}`, budget: 20, windowMs: MIN, message: "Too many invite attempts", before: "auth" } },
+  // QM-214: an early per-IP filter only; the durable caps are in the handler (ADR-008 decision 3).
+  { name: "POST /auth/phone/verify/start", method: "POST", handler: h(phoneVerifyStart.POST), roles: ["USER"],
+    limit: { key: `auth:phone-verify:start:${IP}`, budget: 10, windowMs: MIN, message: "Too many verification requests. Try again in a minute.", before: "auth" } },
+  { name: "POST /auth/phone/verify/check", method: "POST", handler: h(phoneVerifyCheck.POST), roles: ["USER"],
+    limit: { key: `auth:phone-verify:check:${IP}`, budget: 20, windowMs: MIN, message: "Too many code checks. Try again in a minute.", before: "auth" } },
 
   // Signed in, limited per user (and IP) after sign-in.
   { name: "POST /queue/call-next", method: "POST", handler: h(callNext.POST), roles: ["OPERATOR", "SERVICE_PROVIDER"],
@@ -176,7 +183,7 @@ describe("route declarations (QM-190)", () => {
       .filter((file) => file.endsWith("route.ts") && !file.startsWith("health"))
       .sort();
     // The health checks take no input, sign-in or rate limit, so they have nothing to declare.
-    expect(routes).toHaveLength(28);
+    expect(routes).toHaveLength(30);
     for (const file of routes) {
       const source = readFileSync(join(root, file), "utf8");
       expect({ file, declared: source.includes("defineRoute(") }).toEqual({ file, declared: true });

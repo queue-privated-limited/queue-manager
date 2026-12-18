@@ -62,6 +62,14 @@ describe("privacyPolicy", () => {
     expect(text).not.toMatch(/to stop alerts[^.]*email us/);
   });
 
+  // QM-214, ADR-008 decision 7: the one-time code that confirms the phone before any text.
+  it("says a one-time code confirms the phone, and that only the confirmation is kept", () => {
+    expect(allText()).toMatch(
+      /We send a one-time code by SMS through Twilio to confirm your phone before we text you; we keep only that you confirmed it and when\./,
+    );
+    expect(allText()).toMatch(/never used to sign you in/);
+  });
+
   it("has an effective date", () => {
     expect(privacyPolicy.effectiveDate).toMatch(/^\d{1,2} [A-Z][a-z]+ \d{4}$/);
   });
