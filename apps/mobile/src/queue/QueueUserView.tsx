@@ -252,13 +252,16 @@ export function QueueUserView() {
           </FocusGroup>
           <StatusPill status={entry.status} style={styles.centered} />
           <Text style={styles.muted}>{alertNote(entry.smsConsent)}</Text>
-          {/* QM-75: consent can be withdrawn, and given again, on the ticket itself. Shown only while the
-              API can send SMS (QM-212). While a change is on its way the switch shows the value asked for. */}
-          {smsAlerts ? (
+          {/* QM-75: consent can be withdrawn, and given again, on the ticket itself. Shown while the API can
+              send SMS (QM-212), and always while the ticket holds consent (one stored before QM-212, say), so
+              it can always be turned off. While a change is on its way the switch shows the value asked for. */}
+          {smsAlerts || entry.smsConsent === true ? (
             <SwitchRow
               style={[styles.switchRow, styles.ticketSwitchRow]}
               value={ticketAlerts?.entryId === entry.id ? ticketAlerts.smsConsent : entry.smsConsent === true}
               onValueChange={(on) => void visitor.setTicketAlerts(entry.id, on)}
+              // One change at a time: another ticket's switch waits for it rather than ignoring a tap.
+              disabled={ticketAlerts !== null && ticketAlerts.entryId !== entry.id}
               accessibilityLabel={ticketAlertsLabel(entry)}
               accessibilityHint={TICKET_ALERTS_NOTE}
               trackColor={{ true: colors.ink, false: colors.controlBorder }}
@@ -269,7 +272,7 @@ export function QueueUserView() {
               </View>
             </SwitchRow>
           ) : null}
-          {smsAlerts && ticketAlertsError?.entryId === entry.id ? (
+          {ticketAlertsError?.entryId === entry.id ? (
             <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
               {ticketAlertsError.message}
             </Text>

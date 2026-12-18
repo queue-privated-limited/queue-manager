@@ -124,9 +124,9 @@ describe("PATCH /queue/:id/alerts (QM-75)", () => {
         action: "QUEUE_ALERTS_CONSENT_CHANGED",
         entityType: "QueueEntry",
         entityId: "qe_1",
-        metadata: { locationId: "loc_1", channel: "SMS", smsConsent: false },
+        metadata: { locationId: "loc_1", channels: ["SMS", "WHATSAPP"], smsConsent: false },
       }),
-      expect.objectContaining({ metadata: { locationId: "loc_1", channel: "SMS", smsConsent: true } }),
+      expect.objectContaining({ metadata: { locationId: "loc_1", channels: ["SMS", "WHATSAPP"], smsConsent: true } }),
     ]);
     expect(JSON.stringify(audits)).not.toContain("9876543210");
   });
@@ -231,6 +231,30 @@ describe("PATCH /queue/:id/alerts (QM-75)", () => {
     expect(await second.json()).toEqual(await first.json());
     expect(rows.get("qe_1")?.smsConsent).toBe(false);
     expect(audits).toHaveLength(1);
+  });
+
+  it("answers the stored consent for a repeat of 'on', even while turning on would be refused", async () => {
+    production(false);
+    addTicket({ id: "qe_1", smsConsent: true });
+    const res = await patch("qe_1", { smsConsent: true });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ entry: { id: "qe_1", smsConsent: true } });
+    expect(audits).toEqual([]);
+  });
+
+  it("refuses, and changes nothing, when the ticket ends between the lookup and the write", async () => {
+    addTicket({ id: "qe_1", smsConsent: true });
+    const db = vi.mocked(prismaModule.getPrisma)() as unknown as ReturnType<typeof fakeDb>;
+    const claim = db.queueEntry.updateMany.getMockImplementation()!;
+    db.queueEntry.updateMany.mockImplementationOnce(async (args) => {
+      rows.get("qe_1")!.status = "COMPLETED";
+      return claim(args);
+    });
+    const res = await patch("qe_1", { smsConsent: false });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.code).toBe("ENTRY_NOT_ACTIVE");
+    expect(rows.get("qe_1")?.smsConsent).toBe(true);
+    expect(audits).toEqual([]);
   });
 
   it("refuses a body that isn't a boolean consent", async () => {

@@ -117,8 +117,8 @@ describe.skipIf(!url)("ticket alert consent reaches the dispatcher (QM-75)", () 
       orderBy: { createdAt: "asc" },
     });
     expect(audits.map((a) => [a.entityId, a.actorId, a.metadata])).toEqual([
-      [id("off"), id("rohit"), { locationId: id("loc"), channel: "SMS", smsConsent: false }],
-      [id("on"), id("rohit"), { locationId: id("loc"), channel: "SMS", smsConsent: true }],
+      [id("off"), id("rohit"), { locationId: id("loc"), channels: ["SMS", "WHATSAPP"], smsConsent: false }],
+      [id("on"), id("rohit"), { locationId: id("loc"), channels: ["SMS", "WHATSAPP"], smsConsent: true }],
     ]);
     expect(JSON.stringify(audits)).not.toContain("9811111111");
   });

@@ -7,7 +7,7 @@
  * Plain module (no React or React Native) so it can be tested on its own: the screen reads its
  * state through `subscribe` and `getState` and renders it.
  */
-import { isActiveStatus, MAX_ACTIVE_TICKETS, type QueueEntryDto } from "@qm/shared";
+import { isActiveStatus, MAX_ACTIVE_TICKETS, TicketAlertsErrorCodeSchema, type QueueEntryDto } from "@qm/shared";
 import { refusalMessage, type ApiClient } from "../api/qmApi";
 import { loadProfile, smsAlertsAvailable } from "../clinic/clinicProfile";
 import { buildJoinRequest, DEFAULT_ALERTS_ON, joinFailure } from "./joinRequest";
@@ -229,11 +229,18 @@ export function createVisitorController(initialDeps: VisitorDeps) {
       try {
         const res = await deps.api.queue.setAlerts(entryId, { smsConsent });
         if (!res.ok) {
-          set({ ticketAlertsError: { entryId, message: refusalMessage(res, "Couldn't change alerts for this ticket.") } });
+          set({
+            ticketAlertsError: { entryId, message: refusalMessage(res, "Couldn't change alerts for this ticket.") },
+            // SMS stopped being configured since /auth/me was read: no switch offers to turn it on (QM-212).
+            ...(res.code === TicketAlertsErrorCodeSchema.enum.SMS_NOT_CONFIGURED ? { smsAlerts: false } : {}),
+          });
           return;
         }
         const stored = res.data.entry.smsConsent;
         set({ entries: state.entries.map((e) => (e.id === entryId ? { ...e, smsConsent: stored } : e)) });
+        // A load started before the change would show the old consent when it lands; this newer one
+        // supersedes it (the latest-request guard drops the older answer).
+        void load();
       } catch {
         set({ ticketAlertsError: { entryId, message: "No connection. Check your internet and try again." } });
       } finally {

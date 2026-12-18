@@ -256,7 +256,8 @@ describe("visitor queue", () => {
 
     it("turns alerts off and back on for this ticket", async () => {
       const t = ticket({ tokenNumber: 6, smsConsent: true });
-      api.on("GET", "/queue/my", mine([t]));
+      // Each change is followed by a re-read of the tickets, which shows it stored.
+      api.on("GET", "/queue/my", mine([t]), mine([{ ...t, smsConsent: false }]), mine([{ ...t, smsConsent: true }]));
       api.on("GET", "/locations", clinics([]));
       api.on(
         "PATCH",
@@ -302,14 +303,32 @@ describe("visitor queue", () => {
     it.each([
       ["SMS isn't configured", profile({ sms: false })],
       ["the API predates alerts", profile()],
-    ])("isn't shown when %s", async (_case, reply) => {
+    ])("isn't shown when %s and the ticket has no consent", async (_case, reply) => {
       api.on("GET", "/auth/me", reply);
-      api.on("GET", "/queue/my", mine([ticket({ smsConsent: true })]));
+      api.on("GET", "/queue/my", mine([ticket({ smsConsent: false })]));
       api.on("GET", "/locations", clinics([]));
       await render(<QueueUserView />);
       await screen.findByLabelText("3 people ahead of you");
       await waitFor(() => expect(api.callsTo("GET", "/auth/me")).toHaveLength(1));
       expect(screen.queryByRole("switch")).toBeNull();
+    });
+
+    // Security review: consent stored before QM-212 can still be withdrawn when SMS isn't configured.
+    it("is shown while the ticket holds consent even when SMS isn't configured, so it can be turned off", async () => {
+      api.on("GET", "/auth/me", profile({ sms: false }));
+      const t = ticket({ tokenNumber: 9, smsConsent: true });
+      api.on("GET", "/queue/my", mine([t]), mine([{ ...t, smsConsent: false }]));
+      api.on("GET", "/locations", clinics([]));
+      api.on("PATCH", `/queue/${t.id}/alerts`, json({ entry: { id: t.id, smsConsent: false } }));
+      await render(<QueueUserView />);
+      await screen.findByLabelText("3 people ahead of you");
+      await waitFor(() => expect(api.callsTo("GET", "/auth/me")).toHaveLength(1));
+
+      await fireEvent(ticketSwitch(9), "valueChange", false);
+      expect(api.call("PATCH", `/queue/${t.id}/alerts`).body).toEqual({ smsConsent: false });
+      // Off, with SMS not configured: nothing left to turn on, so the switch goes.
+      await waitFor(() => expect(screen.queryByRole("switch")).toBeNull());
+      expect(screen.getByText("Turn alerts are off for this visit. Keep this screen open to watch your place.")).toBeTruthy();
     });
 
     it("isn't shown once the visitor is called", async () => {
