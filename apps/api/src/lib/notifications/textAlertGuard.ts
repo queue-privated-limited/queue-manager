@@ -1,8 +1,15 @@
-import { createHmac } from "node:crypto";
-import * as Sentry from "@sentry/nextjs";
 import type { EntryType, Prisma, PrismaClient } from "../../../generated/prisma/client";
-import { getJwtAccessSecret } from "../auth/jwt";
 import type { NotificationKind } from "./providers";
+import {
+  CAP_WINDOW_MS,
+  lockCapKey,
+  PROVIDER_NOT_REACHED_CODES,
+  readCapEnv,
+  RECIPIENT_HASH_RETENTION_MS,
+  recipientHash,
+  reportBudgetSpent,
+  shouldSweepNow,
+} from "./sendCaps";
 
 /**
  * The guard in front of every SMS and WhatsApp alert (QM-213; QM-72's threat model). Texts cost
@@ -18,11 +25,14 @@ import type { NotificationKind } from "./providers";
  *    reported to Sentry.
  *
  * The caps are counted from `NotificationLog`, so they survive a restart, and a send is reserved
- * before the provider is called: one transaction takes advisory locks in a fixed order (global,
+ * before the provider is called: one transaction takes advisory locks in `CAP_LOCK_ORDER` (global,
  * organization, account, recipient), counts, inserts a PENDING row and commits. Only then is the
  * provider called and the row updated (`settleTextAlert`). Concurrent sends can't both pass a count.
  * The global lock alone already serializes every reservation (each is a few short queries, never a
  * provider call); the finer locks keep the order fixed should the global one ever go.
+ *
+ * The lock helper, the keyed hash, the counting rule, the env parser, the budget report and the
+ * sweep throttle live in `sendCaps.ts`, shared with QM-214's phone-verification ledger (ADR-008).
  *
  * A refusal sends nothing and writes an audit row `NOTIFICATION_SUPPRESSED` with
  * `{ channel, kind, reason }` only: never the number. No log row is written for it, and no new
@@ -80,22 +90,10 @@ const CAP_ENV: Record<keyof TextAlertCaps, [name: string, fallback: number]> = {
 
 /**
  * The caps, from env with the defaults above when a variable is unset or empty. A value that isn't
- * a whole number fails closed: it counts as 0, so nothing goes out until it is fixed, and the
- * server log and Sentry name the variable (never its value), so the stop isn't silent.
+ * a whole number fails closed as 0 (`readCapEnv`), named in the server log and Sentry.
  */
 export function textAlertCaps(env: Record<string, string | undefined> = process.env): TextAlertCaps {
-  const read = ([name, fallback]: [string, number]): number => {
-    const raw = env[name]?.trim();
-    if (!raw) return fallback;
-    if (/^\d{1,9}$/.test(raw)) return Number(raw);
-    console.error(`[notifications] ${name} is not a whole number, so no text alert goes out until it is fixed`);
-    Sentry.captureMessage("Text alert cap misconfigured", {
-      level: "error",
-      tags: { variable: name },
-      fingerprint: ["text-alert-cap-misconfigured", name],
-    });
-    return 0;
-  };
+  const read = ([name, fallback]: [string, number]) => readCapEnv(env, name, fallback);
   return {
     ticket: read(CAP_ENV.ticket),
     phone: read(CAP_ENV.phone),
@@ -105,16 +103,7 @@ export function textAlertCaps(env: Record<string, string | undefined> = process.
   };
 }
 
-/**
- * HMAC-SHA-256 of a destination number (E.164) in hex, with a key derived from JWT_SECRET for this
- * one purpose (the QM-104 pattern, `inviteAddressHash`). It lets the per-phone cap count across
- * accounts and survive an account's deletion without storing the number. Rotating JWT_SECRET
- * resets the per-phone counts for a day (accepted in QM-72).
- */
-export function recipientHash(phoneNumber: string): string {
-  const key = createHmac("sha256", getJwtAccessSecret()).update("qm:notifications:recipient:v1").digest();
-  return createHmac("sha256", key).update(phoneNumber).digest("hex");
-}
+export { recipientHash };
 
 export interface TextAlertRequest {
   queueEntryId: string;
@@ -129,37 +118,25 @@ export interface TextAlertRequest {
 
 export type TextAlertReservation = { ok: true; logId: string } | { ok: false; reason: SuppressionReason };
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-/** How long a recipient hash is kept: the caps look back 24 hours; QM-72 accepted up to 48. */
-export const RECIPIENT_HASH_RETENTION_MS = 2 * DAY_MS;
-
-/** Failures that never reached the provider: nothing was sent or billed, so they don't count. */
-const NOT_REACHED = ["SMS_PROVIDER_NOT_CONFIGURED", "WHATSAPP_PROVIDER_NOT_CONFIGURED"];
-
-/** Text-alert rows that count: reserved, sent, or failed after the provider was called. */
-const COUNTED: Prisma.NotificationLogWhereInput = {
+/** Text-alert rows that count (`sendCaps.ts`'s rule): reserved, sent, or failed after reaching the provider. */
+export const COUNTED_TEXT_ALERTS: Prisma.NotificationLogWhereInput = {
   channel: { in: ["SMS", "WHATSAPP"] },
   OR: [
     { status: { in: ["PENDING", "SENT"] } },
     { status: "FAILED", errorMessage: null },
-    { status: "FAILED", errorMessage: { notIn: NOT_REACHED } },
+    { status: "FAILED", errorMessage: { notIn: [...PROVIDER_NOT_REACHED_CODES] } },
   ],
 };
 
 type Tx = Prisma.TransactionClient;
 
-/**
- * A transaction-scoped advisory lock in this module's own namespace: the two-key form with 213,
- * apart from the queue's locks (`lib/queue/locks.ts`). Taken only here, only in the order of
- * `reserveTextAlert`, and nothing taken here waits on a queue lock, so these can't deadlock.
- */
-async function lockTextAlerts(tx: Tx, key: string): Promise<void> {
-  await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(213, hashtext(${`text-alert:${key}`}))`;
-}
+/** This ledger's lock keys, in the `text-alert:` namespace (`lockCapKey`; ADR-008's ledger uses `otp:`). */
+const lockTextAlerts = (tx: Tx, key: string) => lockCapKey(tx, `text-alert:${key}`);
 
 async function capReached(tx: Tx, req: TextAlertRequest, hash: string, caps: TextAlertCaps): Promise<SuppressionReason | null> {
-  const since = { gte: new Date(Date.now() - DAY_MS) };
-  const count = (where: Prisma.NotificationLogWhereInput) => tx.notificationLog.count({ where: { AND: [COUNTED, where] } });
+  const since = { gte: new Date(Date.now() - CAP_WINDOW_MS) };
+  const count = (where: Prisma.NotificationLogWhereInput) =>
+    tx.notificationLog.count({ where: { AND: [COUNTED_TEXT_ALERTS, where] } });
 
   if ((await count({ queueEntryId: req.queueEntryId, kind: req.kind })) >= caps.ticket) return "TICKET_CAP";
   if ((await count({ recipientHash: hash, createdAt: since })) >= caps.phone) return "PHONE_CAP";
@@ -187,6 +164,7 @@ export async function reserveTextAlert(prisma: PrismaClient, req: TextAlertReque
   const hash = recipientHash(req.phoneNumber);
   const outcome = await prisma.$transaction(
     async (tx): Promise<TextAlertReservation> => {
+      // CAP_LOCK_ORDER: global, organization, account, recipient.
       await lockTextAlerts(tx, "global");
       await lockTextAlerts(tx, `organization:${req.organizationId}`);
       if (req.userId) await lockTextAlerts(tx, `account:${req.userId}`);
@@ -228,22 +206,15 @@ async function suppress(prisma: PrismaClient, req: TextAlertRequest, reason: Sup
       metadata: { channel: req.channel, kind: req.kind, reason },
     },
   });
-  if (reason === "GLOBAL_CAP") {
-    // Fixed fields only: no number, account or ticket.
-    console.error(`[notifications] global text alert budget reached; ${req.channel} ${req.kind} not sent`);
-    Sentry.captureMessage("Text alert global budget reached", {
-      level: "error",
-      tags: { channel: req.channel, kind: req.kind },
-      fingerprint: ["text-alert-global-cap"],
-    });
-  }
+  // Fixed fields only: no number, account or ticket. Once per process per day.
+  if (reason === "GLOBAL_CAP") reportBudgetSpent("text-alert", { channel: req.channel, kind: req.kind });
   return { ok: false, reason };
 }
 
 /**
  * Clears recipient hashes older than 48 hours (QM-72: kept that long for fraud prevention, also
- * after the account is deleted). Run after alert dispatches (`after-response.ts`); one indexed
- * update that is a no-op when nothing is due.
+ * after the account is deleted). One update through the `(recipientHash, createdAt)` index, whose
+ * `IS NOT NULL` condition reaches only rows still holding a hash.
  */
 export async function sweepRecipientHashes(prisma: PrismaClient, now: Date = new Date()): Promise<number> {
   const swept = await prisma.notificationLog.updateMany({
@@ -251,4 +222,9 @@ export async function sweepRecipientHashes(prisma: PrismaClient, now: Date = new
     data: { recipientHash: null },
   });
   return swept.count;
+}
+
+/** The after-response sweep (ADR-008: at most once every 10 minutes per API process). */
+export async function sweepRecipientHashesThrottled(prisma: PrismaClient, now: Date = new Date()): Promise<number> {
+  return shouldSweepNow(now) ? sweepRecipientHashes(prisma, now) : 0;
 }

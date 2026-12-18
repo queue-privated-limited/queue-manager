@@ -2,7 +2,7 @@ import { after } from "next/server";
 import * as Sentry from "@sentry/nextjs";
 import type { PrismaClient } from "../../../generated/prisma/client";
 import { dispatchCalledNotification, dispatchTurnApproachingNotifications } from "./dispatcher";
-import { sweepRecipientHashes } from "./textAlertGuard";
+import { sweepRecipientHashesThrottled } from "./textAlertGuard";
 
 /**
  * Sends "your turn is near" alerts once the response has gone out (QM-70), so a desk action never
@@ -39,10 +39,10 @@ export function notifyCalledAfterResponse(prisma: PrismaClient, queueEntryId: st
   });
 }
 
-/** QM-213: clears recipient hashes past their 48 hours; reported, never thrown. */
+/** QM-213: clears recipient hashes past their 48 hours, at most every 10 minutes per process (ADR-008); reported, never thrown. */
 async function sweepAfterDispatch(prisma: PrismaClient): Promise<void> {
   try {
-    await sweepRecipientHashes(prisma);
+    await sweepRecipientHashesThrottled(prisma);
   } catch (err) {
     Sentry.captureException(err);
   }

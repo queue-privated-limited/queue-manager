@@ -3,14 +3,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runAfterTasks } from "@/test/after-response";
 import { notifyCalledAfterResponse, notifyTurnApproachingAfterResponse } from "./after-response";
 import { dispatchCalledNotification, dispatchTurnApproachingNotifications } from "./dispatcher";
-import { sweepRecipientHashes } from "./textAlertGuard";
+import { sweepRecipientHashesThrottled } from "./textAlertGuard";
 
 vi.mock("@sentry/nextjs", () => ({ captureException: vi.fn(), captureMessage: vi.fn() }));
 vi.mock("./dispatcher", () => ({
   dispatchTurnApproachingNotifications: vi.fn(),
   dispatchCalledNotification: vi.fn(),
 }));
-vi.mock("./textAlertGuard", () => ({ sweepRecipientHashes: vi.fn() }));
+vi.mock("./textAlertGuard", () => ({ sweepRecipientHashesThrottled: vi.fn() }));
 
 const prisma = {} as never;
 const queueDate = new Date("2026-12-18T00:00:00.000Z");
@@ -23,19 +23,19 @@ describe("the recipient-hash sweep after alert dispatches", () => {
   beforeEach(() => {
     vi.mocked(dispatchTurnApproachingNotifications).mockReset().mockResolvedValue({ notifiedCount: 0, entryIds: [] });
     vi.mocked(dispatchCalledNotification).mockReset().mockResolvedValue({ channels: [] });
-    vi.mocked(sweepRecipientHashes).mockReset().mockResolvedValue(0);
+    vi.mocked(sweepRecipientHashesThrottled).mockReset().mockResolvedValue(0);
     vi.mocked(Sentry.captureException).mockClear();
   });
 
   it("runs after a turn-approaching dispatch and after a called dispatch", async () => {
     notifyTurnApproachingAfterResponse(prisma, "loc_1", queueDate);
     notifyCalledAfterResponse(prisma, "qe_1", queueDate);
-    expect(sweepRecipientHashes).not.toHaveBeenCalled();
+    expect(sweepRecipientHashesThrottled).not.toHaveBeenCalled();
 
     await runAfterTasks();
 
-    expect(sweepRecipientHashes).toHaveBeenCalledTimes(2);
-    expect(sweepRecipientHashes).toHaveBeenCalledWith(prisma);
+    expect(sweepRecipientHashesThrottled).toHaveBeenCalledTimes(2);
+    expect(sweepRecipientHashesThrottled).toHaveBeenCalledWith(prisma);
   });
 
   it("still runs when the dispatch throws, and both failures are reported, never thrown", async () => {
@@ -43,13 +43,13 @@ describe("the recipient-hash sweep after alert dispatches", () => {
     const sweepError = new Error("sweep failed");
     vi.mocked(dispatchTurnApproachingNotifications).mockRejectedValue(dispatchError);
     vi.mocked(dispatchCalledNotification).mockRejectedValue(dispatchError);
-    vi.mocked(sweepRecipientHashes).mockRejectedValue(sweepError);
+    vi.mocked(sweepRecipientHashesThrottled).mockRejectedValue(sweepError);
     notifyTurnApproachingAfterResponse(prisma, "loc_1", queueDate);
     notifyCalledAfterResponse(prisma, "qe_1", queueDate);
 
     await expect(runAfterTasks()).resolves.toBeUndefined();
 
-    expect(sweepRecipientHashes).toHaveBeenCalledTimes(2);
+    expect(sweepRecipientHashesThrottled).toHaveBeenCalledTimes(2);
     expect(Sentry.captureException).toHaveBeenCalledWith(dispatchError);
     expect(Sentry.captureException).toHaveBeenCalledWith(sweepError);
     expect(Sentry.captureException).toHaveBeenCalledTimes(4);

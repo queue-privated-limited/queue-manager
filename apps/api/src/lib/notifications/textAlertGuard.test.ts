@@ -55,12 +55,12 @@ describe("text alert guard settings", () => {
       }),
     ).toEqual({ ticket: 2, phone: 0, account: 0, organization: 0, global: 0 });
     expect(error).toHaveBeenCalledWith(
-      "[notifications] TEXT_ALERT_CAP_GLOBAL_DAY is not a whole number, so no text alert goes out until it is fixed",
+      "[notifications] TEXT_ALERT_CAP_GLOBAL_DAY is not a whole number, so nothing it caps goes out until it is fixed",
     );
-    expect(Sentry.captureMessage).toHaveBeenCalledWith("Text alert cap misconfigured", {
+    expect(Sentry.captureMessage).toHaveBeenCalledWith("Send cap misconfigured", {
       level: "error",
       tags: { variable: "TEXT_ALERT_CAP_ORGANIZATION_DAY" },
-      fingerprint: ["text-alert-cap-misconfigured", "TEXT_ALERT_CAP_ORGANIZATION_DAY"],
+      fingerprint: ["send-cap-misconfigured", "TEXT_ALERT_CAP_ORGANIZATION_DAY"],
     });
     expect(JSON.stringify([error.mock.calls, vi.mocked(Sentry.captureMessage).mock.calls])).not.toContain("1,000");
   });

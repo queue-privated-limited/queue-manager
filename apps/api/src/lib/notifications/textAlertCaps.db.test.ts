@@ -8,6 +8,7 @@ import { callNext, findEntryToMove, moveEntry } from "@/lib/queue/lifecycle";
 import { dropAfterTasks, runAfterTasks } from "@/test/after-response";
 import { testDatabaseUrl } from "@/test/testDatabase";
 import { dispatchCalledNotification, dispatchTurnApproachingNotifications } from "./dispatcher";
+import { resetSendCapStateForTests } from "./sendCaps";
 import type { NotificationProviders } from "./providers";
 
 vi.mock("@/lib/queue/events", () => ({ publishQueueUpdate: vi.fn() }));
@@ -76,6 +77,7 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
   beforeEach(() => {
     dropAfterTasks();
     vi.mocked(Sentry.captureMessage).mockClear();
+    resetSendCapStateForTests();
     // A Restricted API Key, never the account's Auth Token (QM-213).
     vi.stubEnv("TWILIO_ACCOUNT_SID", "AC213");
     vi.stubEnv("TWILIO_API_KEY_SID", "SK213");
