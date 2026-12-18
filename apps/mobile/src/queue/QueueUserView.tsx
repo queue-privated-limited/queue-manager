@@ -25,7 +25,14 @@ import {
 import { clinicListRereadRequests, createClinicListRefresher } from "./clinicListRefresh";
 import { createClinicListStore, type FetchClinicPage } from "./clinicListStore";
 import { BrowserAlertsControl } from "./BrowserAlertsControl";
-import { aheadCountLabel, aheadOfYouText, joinAlertsLabel, leaveQueueLabel, stayInQueueLabel } from "./ticketLabels";
+import {
+  aheadCountLabel,
+  aheadOfYouText,
+  joinAlertsLabel,
+  leaveQueueLabel,
+  stayInQueueLabel,
+  ticketAlertsLabel,
+} from "./ticketLabels";
 import { activeTickets, firstSeenAheadOf, visitorLoadErrorShown } from "./visitorController";
 import { useVisitorController } from "./useVisitorController";
 
@@ -37,6 +44,9 @@ const CLINIC_LOAD_FAILED = {
 
 /** Shown under the alerts switch, and read as its hint: on Android its label stands for the whole row (QM-208). */
 const JOIN_ALERTS_NOTE = "SMS and WhatsApp to the phone number on your profile, for the next queue you join";
+
+/** Under a ticket's own alerts switch (QM-75), and read as its hint, as the join switch's note is. */
+const TICKET_ALERTS_NOTE = "SMS and WhatsApp to the phone number on your profile, for this visit";
 
 /** One page of open clinics through the app's API client (timeouts, retries, wake banner). */
 const fetchClinicPage: FetchClinicPage = async ({ search, cursor, limit, purpose }) => {
@@ -77,7 +87,20 @@ export function QueueUserView() {
     announce,
     clinics: clinicRefresher,
   });
-  const { loading, entries, error, joiningId, cancellingId, confirmLeaveId, leaveError, joinError, alertsOn, smsAlerts } = state;
+  const {
+    loading,
+    entries,
+    error,
+    joiningId,
+    cancellingId,
+    confirmLeaveId,
+    leaveError,
+    joinError,
+    alertsOn,
+    smsAlerts,
+    ticketAlerts,
+    ticketAlertsError,
+  } = state;
 
   const confirmLeaveRef = useRef<ComponentRef<typeof View>>(null);
   const reveal = useRevealInScreen();
@@ -229,6 +252,28 @@ export function QueueUserView() {
           </FocusGroup>
           <StatusPill status={entry.status} style={styles.centered} />
           <Text style={styles.muted}>{alertNote(entry.smsConsent)}</Text>
+          {/* QM-75: consent can be withdrawn, and given again, on the ticket itself. Shown only while the
+              API can send SMS (QM-212). While a change is on its way the switch shows the value asked for. */}
+          {smsAlerts ? (
+            <SwitchRow
+              style={[styles.switchRow, styles.ticketSwitchRow]}
+              value={ticketAlerts?.entryId === entry.id ? ticketAlerts.smsConsent : entry.smsConsent === true}
+              onValueChange={(on) => void visitor.setTicketAlerts(entry.id, on)}
+              accessibilityLabel={ticketAlertsLabel(entry)}
+              accessibilityHint={TICKET_ALERTS_NOTE}
+              trackColor={{ true: colors.ink, false: colors.controlBorder }}
+            >
+              <View style={styles.switchText}>
+                <Text style={styles.rowTitle}>Text me when my turn is near</Text>
+                <Text style={styles.rowMuted}>{TICKET_ALERTS_NOTE}</Text>
+              </View>
+            </SwitchRow>
+          ) : null}
+          {smsAlerts && ticketAlertsError?.entryId === entry.id ? (
+            <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
+              {ticketAlertsError.message}
+            </Text>
+          ) : null}
           <BrowserAlertsControl state={alertState} onAllow={askForAlerts} />
           {confirmLeaveId === entry.id ? (
             // QM-97: on a phone this opened below the fold, hiding "Stay in the queue". It scrolls into
@@ -446,6 +491,8 @@ const styles = StyleSheet.create({
     paddingVertical: space.m,
     minHeight: 56,
   },
+  // Inside the ticket card: full width, on the paper tone so the row reads as one control (QM-75).
+  ticketSwitchRow: { alignSelf: "stretch", backgroundColor: colors.paper },
   // flex: 1 starts the text at zero width, so this minimum is what makes the row wrap: on a phone a long
   // clinic name keeps the full width and the button or pill moves below it, instead of the name breaking mid-word (QM-99).
   // List rows only: the switch row doesn't wrap, so it uses switchText and no minimum.

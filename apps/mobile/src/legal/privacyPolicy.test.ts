@@ -36,6 +36,14 @@ describe("privacyPolicy", () => {
     expect(allText()).toMatch(/also deletes any note our reviewer left/);
   });
 
+  // QM-75: withdrawing alert consent is as easy as giving it (DPDP): the ticket's own switch, not an email.
+  it("says alerts for a visit in progress are turned off on the ticket, not by email", () => {
+    const sms = privacyPolicy.sections.find((s) => s.heading.toLowerCase().includes("sms"));
+    const text = sms?.paragraphs.join("\n") ?? "";
+    expect(text).toMatch(/turn alerts off, or back on, for a visit already in progress with the same switch on your ticket/);
+    expect(text).not.toMatch(/to stop alerts[^.]*email us/);
+  });
+
   it("has an effective date", () => {
     expect(privacyPolicy.effectiveDate).toMatch(/^\d{1,2} [A-Z][a-z]+ \d{4}$/);
   });

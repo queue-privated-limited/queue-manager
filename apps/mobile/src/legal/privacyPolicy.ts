@@ -11,7 +11,7 @@ export const PRIVACY_CONTACT_EMAIL = "qprivatelimitedcompany@gmail.com";
 export type PolicySection = { heading: string; paragraphs: string[]; bullets?: string[] };
 
 export const privacyPolicy: { effectiveDate: string; intro: string; sections: PolicySection[] } = {
-  effectiveDate: "11 December 2026",
+  effectiveDate: "18 December 2026",
   intro: `Queue Manager is run by ${PRIVACY_LEGAL_NAME} ("we", "us"). This policy explains what we collect when you use the Queue Manager app or website, why, and the choices you have.`,
   sections: [
     {
@@ -46,7 +46,7 @@ export const privacyPolicy: { effectiveDate: string; intro: string; sections: Po
     {
       heading: "SMS and WhatsApp alerts",
       paragraphs: [
-        "When your turn is near, we can send an SMS and a WhatsApp message to your phone number. We send them only if you agree: in the app, you turn on “Text me when my turn is near” before joining; walk-in visitors agree at the desk. You choose each time you join; to stop alerts for a visit already in progress, email us. Each message contains your name, token number and the location. We send them through our messaging provider, Twilio, which uses this information only to deliver the messages. We keep a delivery log (channel, status, time and any error) to check that alerts arrive.",
+        "When your turn is near, we can send an SMS and a WhatsApp message to your phone number. We send them only if you agree: in the app, you turn on “Text me when my turn is near” before joining; walk-in visitors agree at the desk. You choose each time you join, and you can turn alerts off, or back on, for a visit already in progress with the same switch on your ticket. Each message contains your name, token number and the location. We send them through our messaging provider, Twilio, which uses this information only to deliver the messages. We keep a delivery log (channel, status, time and any error) to check that alerts arrive.",
       ],
     },
     {

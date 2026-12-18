@@ -21,6 +21,7 @@ import * as locations from "./locations/route";
 import * as location from "./locations/[id]/route";
 import * as locationOperators from "./locations/[id]/operators/route";
 import * as locationOperator from "./locations/[id]/operators/[userId]/route";
+import * as alerts from "./queue/[id]/alerts/route";
 import * as cancel from "./queue/[id]/cancel/route";
 import * as notifications from "./queue/[id]/notifications/route";
 import * as status from "./queue/[id]/status/route";
@@ -113,6 +114,8 @@ const cases: RouteCase[] = [
     limit: { key: `queue-stream:${SUB}:${IP}`, budget: 30, windowMs: MIN, message: "Too many stream connections", before: "none" } },
   { name: "POST /queue/:id/cancel", method: "POST", handler: h(cancel.POST), roles: ["USER"],
     limit: { key: `queue-cancel:${SUB}:${IP}`, budget: 20, windowMs: MIN, message: "Too many cancel requests", before: "none" } },
+  { name: "PATCH /queue/:id/alerts", method: "PATCH", handler: h(alerts.PATCH), roles: ["USER"],
+    limit: { key: `queue-alerts:${SUB}`, budget: 20, windowMs: MIN, message: "Too many alert changes", before: "none" } },
   { name: "GET /insights", method: "GET", handler: h(insights.GET), roles: ["SERVICE_PROVIDER"],
     limit: { key: `insights:${SUB}:${IP}`, budget: 60, windowMs: MIN, message: "Too many insights requests", before: "none" } },
   { name: "GET /locations/:id/operators", method: "GET", handler: h(locationOperators.GET), roles: ["SERVICE_PROVIDER"],
@@ -173,7 +176,7 @@ describe("route declarations (QM-190)", () => {
       .filter((file) => file.endsWith("route.ts") && !file.startsWith("health"))
       .sort();
     // The health checks take no input, sign-in or rate limit, so they have nothing to declare.
-    expect(routes).toHaveLength(27);
+    expect(routes).toHaveLength(28);
     for (const file of routes) {
       const source = readFileSync(join(root, file), "utf8");
       expect({ file, declared: source.includes("defineRoute(") }).toEqual({ file, declared: true });

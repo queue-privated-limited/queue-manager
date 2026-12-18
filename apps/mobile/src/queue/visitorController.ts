@@ -37,6 +37,10 @@ export type VisitorState = {
   alertsOn: boolean;
   /** QM-212: SMS alerts can be turned on (GET /auth/me); until read, or when it can't be, they can't. */
   smsAlerts: boolean;
+  /** QM-75: a ticket's alerts change on its way to the API; its switch shows the value asked for. */
+  ticketAlerts: { entryId: string; smsConsent: boolean } | null;
+  /** QM-75: a failed change is reported beside that ticket's switch, which shows the stored value again. */
+  ticketAlertsError: { entryId: string; message: string } | null;
 };
 
 export type VisitorDeps = {
@@ -59,6 +63,8 @@ const INITIAL: VisitorState = {
   joinError: null,
   alertsOn: DEFAULT_ALERTS_ON,
   smsAlerts: false,
+  ticketAlerts: null,
+  ticketAlertsError: null,
 };
 
 /**
@@ -211,6 +217,28 @@ export function createVisitorController(initialDeps: VisitorDeps) {
 
     setAlertsOn(alertsOn: boolean) {
       set({ alertsOn });
+    },
+
+    /**
+     * QM-75: turns SMS alerts on or off for one of the visitor's tickets. One change at a time; a
+     * refused or lost one leaves the ticket as stored and says why beside its switch.
+     */
+    async setTicketAlerts(entryId: string, smsConsent: boolean) {
+      if (!deps.signedIn || state.ticketAlerts) return;
+      set({ ticketAlerts: { entryId, smsConsent }, ticketAlertsError: null });
+      try {
+        const res = await deps.api.queue.setAlerts(entryId, { smsConsent });
+        if (!res.ok) {
+          set({ ticketAlertsError: { entryId, message: refusalMessage(res, "Couldn't change alerts for this ticket.") } });
+          return;
+        }
+        const stored = res.data.entry.smsConsent;
+        set({ entries: state.entries.map((e) => (e.id === entryId ? { ...e, smsConsent: stored } : e)) });
+      } catch {
+        set({ ticketAlertsError: { entryId, message: "No connection. Check your internet and try again." } });
+      } finally {
+        set({ ticketAlerts: null });
+      }
     },
 
     /** QM-212: reads whether SMS alerts can be turned on; the screen shows the switch only then. */
