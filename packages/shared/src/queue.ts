@@ -186,6 +186,37 @@ export const JoinQueueErrorCodeSchema = z.enum([
 ]);
 export type JoinQueueErrorCode = z.infer<typeof JoinQueueErrorCodeSchema>;
 
+/**
+ * `PATCH /queue/{id}/alerts` (QM-75): the visitor turns SMS turn alerts on or off for one of their
+ * own active tickets. Withdrawing consent is as easy as giving it (DPDP): off always works, on only
+ * while the API can send SMS (`alerts.sms` on `GET /auth/me`, QM-212). Sending what is already
+ * stored changes nothing and answers the same.
+ */
+export const UpdateTicketAlertsRequestSchema = z.object({ smsConsent: z.boolean() });
+export type UpdateTicketAlertsRequest = z.infer<typeof UpdateTicketAlertsRequestSchema>;
+
+/** The ticket's consent as stored after the change. */
+export const TicketAlertsResponseSchema = z.object({
+  entry: z.object({ id: z.string(), smsConsent: z.boolean() }),
+});
+export type TicketAlertsResponse = z.infer<typeof TicketAlertsResponseSchema>;
+
+/**
+ * The error codes `PATCH /queue/{id}/alerts` can answer with, besides authentication, validation
+ * and rate-limit errors. ENTRY_NOT_FOUND (404) also answers another visitor's ticket and a walk-in
+ * (QM-150). ENTRY_NOT_ACTIVE (409): the visit has ended. SMS_NOT_CONFIGURED (409): alerts can't be
+ * turned on while no SMS provider is configured. PHONE_INVALID (409): turning alerts on needs a
+ * valid phone number on the profile. The envelope's `code` is a plain string, so installed apps,
+ * which never call this route, read these as any other refusal.
+ */
+export const TicketAlertsErrorCodeSchema = z.enum([
+  "ENTRY_NOT_FOUND",
+  "ENTRY_NOT_ACTIVE",
+  "SMS_NOT_CONFIGURED",
+  "PHONE_INVALID",
+]);
+export type TicketAlertsErrorCode = z.infer<typeof TicketAlertsErrorCodeSchema>;
+
 /** Close day and Reopen at the desk (QM-67). */
 export const QueueDayRequestSchema = z.object({
   locationId: z.string().trim().min(1),
