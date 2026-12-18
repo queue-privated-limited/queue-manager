@@ -59,10 +59,17 @@ function entry(overrides: Partial<QueueEntryDto> & Pick<QueueEntryDto, "id" | "t
 const live = (entries: QueueEntryDto[]) =>
   json({ location: MAIN, queueDate: "2026-12-18", entries, missed: [], serverTime: "2026-12-18T05:00:00.000Z" });
 
+// QM-216: the fixtures are set on 2026-12-18 at this server time, and the desk compares them with
+// the clock (bringBackPlacement), so the tests run on that clock, not on the day they run.
+const SERVER_TIME = "2026-12-18T05:00:00.000Z";
+
 let api: FakeApi;
 let announce: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
+  // Only Date: the desk's timers and the fake API's promises run as they do on a device.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(SERVER_TIME);
   api = createFakeApi();
   auth.state.api = api;
   auth.state.user.role = "OPERATOR";
@@ -75,11 +82,8 @@ afterEach(() => {
   expect(api.unrouted).toEqual([]);
   expect(api.contractErrors).toEqual([]);
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
-
-// QM-216: the fixtures are set on 2026-12-18 at this server time, and the desk compares them with
-// the clock (bringBackPlacement), so the tests run on that clock, not on the day they run.
-const SERVER_TIME = "2026-12-18T05:00:00.000Z";
 
 it("runs on the fixtures' clock, not the device's (QM-216)", () => {
   expect(new Date().toISOString()).toBe(SERVER_TIME);
