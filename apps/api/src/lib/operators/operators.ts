@@ -7,14 +7,11 @@ import { lockUserRow } from "../account/lockUser";
 import { ERASED_ADDRESS, INVITE_ADDRESS_ENTITY, INVITE_REFUSED_ACTION, inviteAddressHash } from "../audit/inviteRefusal";
 import { renewedInvite, unknownPassword } from "../auth/accountPassword";
 import { deleteLapsedPendingSignups } from "../auth/pendingSignupSweep";
-import { issuePasswordToken, retirePasswordToken, retirePasswordTokens } from "../auth/passwordToken";
+import { issuePasswordToken, retirePasswordToken, retirePasswordTokens, usableLinkWhere } from "../auth/passwordToken";
 import { buildOperatorInviteEmail, INVITE_TTL_MS } from "../email/operatorInvite";
 import { sendEmail } from "../email/resend";
 import { isUniqueConstraintError } from "../prismaErrors";
 import { workingAssignmentWhere, workingOperatorsWhere } from "../queue/access";
-
-/** A set-password link that still works. */
-const usableLinkWhere = (now: Date) => ({ usedAt: null, expiresAt: { gt: now } }) satisfies Prisma.PasswordResetTokenWhereInput;
 
 async function hasUsableLink(db: Pick<Prisma.TransactionClient, "passwordResetToken">, userId: string, now: Date): Promise<boolean> {
   return (await db.passwordResetToken.count({ where: { userId, ...usableLinkWhere(now) } })) > 0;
