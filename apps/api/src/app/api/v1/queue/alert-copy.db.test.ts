@@ -47,7 +47,8 @@ describe.skipIf(!url)("alert texts carry only the fixed copy (QM-129)", () => {
       data: ["walkin", "join", "rename"].map((name) => ({
         id: id(name),
         organizationId: id("org"),
-        name: `SBI KYC blocked call 9876543210 ${name}`,
+        // The rename case starts benign, so its rename is what would change the text.
+        name: name === "rename" ? "City Clinic OPD" : `SBI KYC blocked call 9876543210 ${name}`,
         timezone: "Asia/Kolkata",
       })),
     });

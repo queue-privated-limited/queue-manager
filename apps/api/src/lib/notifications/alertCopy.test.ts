@@ -8,19 +8,20 @@ vi.mock("@/lib/queue/events", () => ({ publishQueueUpdate: vi.fn() }));
  * QM-129: whatever a visitor or staff typed as a name, and whatever the owner named the location,
  * none of it reaches Twilio. The dispatcher runs with the real providers; only `fetch` is faked.
  */
+const [RLO, ZWSP, CYRILLIC_A] = [0x202e, 0x200b, 0x0410].map((c) => String.fromCodePoint(c));
 const HOSTILE = [
   "Pay Rs 500 at https://evil.example/pay",
   "bit.ly/x9Kq to unblock",
   "Call 9876543210 now",
   "SBI KYC blocked",
   "अ".repeat(120),
-  "Asha‮txt.exe",
-  "As​ha",
+  `Asha${RLO}txt.exe`,
+  `As${ZWSP}ha`,
   "Asha\nPay at bit.ly/x",
-  "Аpollo Clinic", // Cyrillic А
+  `${CYRILLIC_A}pollo Clinic`,
 ];
-/** A piece of each hostile value that must not appear in anything sent to Twilio. */
-const HOSTILE_FRAGMENTS = ["evil", "http", "bit.ly", "9876543210", "SBI", "अ", "‮", "​", "\n", "А", "Asha", "Pay"];
+/** A piece of each hostile value that must not appear in anything sent to Twilio (checked decoded). */
+const HOSTILE_FRAGMENTS = ["evil", "http", "bit.ly", "9876543210", "SBI", "अ", RLO, ZWSP, "\n", CYRILLIC_A, "Asha", "Pay"];
 
 const COPY = {
   next: (t: number) => `Queue Manager: token ${t} is next. Please go to the counter.`,
@@ -104,7 +105,8 @@ describe("alert texts carry no typed text (QM-129)", () => {
     expectFixed(COPY.next(7), "HXnext", { 1: "7" });
     const [push] = pushes();
     expect(push!.title).toBe("Token #7 approaching");
-    expect(JSON.stringify(push)).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+    // On the decoded text: JSON would escape C0 characters itself and hide them from the check.
+    expect(push!.body).not.toMatch(/[\p{Cc}\p{Cf}]/u);
     expect(Array.from(pushedBodyLabel()).length).toBeLessThanOrEqual(60);
   });
 
@@ -134,7 +136,8 @@ describe("alert texts carry no typed text (QM-129)", () => {
     expectFixed(COPY.called(99999), "HXcalled", { 1: "99999" });
     const [push] = pushes();
     expect(push!.title).toBe("Token #99999: it's your turn");
-    expect(JSON.stringify(push)).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+    expect(push!.body).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+    expect(Array.from(pushedBodyLabel()).length).toBeLessThanOrEqual(60);
   });
 
   it("never pushes the patient's name", async () => {

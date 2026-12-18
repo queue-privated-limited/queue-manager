@@ -92,13 +92,15 @@ describe("buildPushNotification (QM-129)", () => {
 
   it("strips control and format characters from the location and caps it at 60 characters", () => {
     const label = (locationName: string) => buildPushNotification({ ...pushAlert, kind: "CALLED", locationName }).body.split(": token")[0]!;
-    expect(label("OPD\nCounter‮ 1​\u0007")).toBe("OPDCounter 1");
-    expect(label(" OPD  1\r\n")).toBe("OPD 1");
+    const [RLO, ZWSP, LS, PS, IDEOGRAPHIC_SPACE] = [0x202e, 0x200b, 0x2028, 0x2029, 0x3000].map((c) => String.fromCodePoint(c));
+    expect(label(`OPD\nCounter${RLO} 1${ZWSP}\u0007`)).toBe("OPDCounter 1");
+    expect(label(`${LS}OPD${PS} 1\r\n`)).toBe("OPD 1");
+    expect(label(`OPD${IDEOGRAPHIC_SPACE}   ${ZWSP} 1`)).toBe("OPD 1");
     expect(Array.from(label("अ".repeat(120)))).toHaveLength(60);
     expect(Array.from(label("😀".repeat(80)))).toHaveLength(60);
     expect(label("x".repeat(200))).toBe("x".repeat(60));
     // Nothing left to show: the alert names the app instead.
-    expect(label("​‮\n")).toBe("Queue Manager");
+    expect(label(`${ZWSP}${RLO}\n`)).toBe("Queue Manager");
   });
 });
 
@@ -194,12 +196,15 @@ describe("defaultNotificationProviders", () => {
     configureTwilio();
     vi.stubEnv("TWILIO_WHATSAPP_CONTENT_SID_CALLED", "");
     const fetchMock = vi.spyOn(globalThis, "fetch");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     expect(await defaultNotificationProviders.sendWhatsApp({ ...textAlert, kind: "CALLED", positionAhead: 0 })).toEqual({
       ok: false,
       errorCode: "WHATSAPP_PROVIDER_NOT_CONFIGURED",
     });
     expect(fetchMock).not.toHaveBeenCalled();
+    // The variable's name, never a value, so a misconfigured production shows in the server log.
+    expect(warn).toHaveBeenCalledWith("[notifications] WHATSAPP not sent: TWILIO_WHATSAPP_CONTENT_SID_CALLED is not set");
   });
 
   it("pushes the fixed title and the location-only body, and handles HTTP errors", async () => {

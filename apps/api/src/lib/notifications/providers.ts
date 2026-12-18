@@ -108,11 +108,12 @@ const PUSH_LOCATION_MAX = 60;
 
 /**
  * The location as a push shows it: control and format characters (`\p{Cc}\p{Cf}`: line breaks,
- * bidi overrides, zero-width characters) and line and paragraph separators removed, then at most
- * 60 characters (code points, so a pair is never split). The app's name when nothing is left.
+ * bidi overrides, zero-width characters) and line and paragraph separators removed, runs of spaces
+ * made one, then at most 60 characters (code points, so a pair is never split). The app's name when
+ * nothing is left.
  */
 function pushLocationLabel(name: string): string {
-  const cleaned = name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").trim();
+  const cleaned = name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").replace(/\s+/gu, " ").trim();
   return Array.from(cleaned).slice(0, PUSH_LOCATION_MAX).join("").trim() || ALERT_BRAND;
 }
 
@@ -141,8 +142,12 @@ const WHATSAPP_CONTENT_SID_ENV: Record<AlertTemplate["name"], string> = {
 function messageContent(channel: "SMS" | "WHATSAPP", alert: TextAlert): Record<string, string> | null {
   if (channel === "SMS") return { Body: buildTextAlertBody(alert) };
   const template = alertTemplate(alert);
-  const contentSid = process.env[WHATSAPP_CONTENT_SID_ENV[template.name]];
-  if (!contentSid) return null;
+  const envName = WHATSAPP_CONTENT_SID_ENV[template.name];
+  const contentSid = process.env[envName];
+  if (!contentSid) {
+    console.warn(`[notifications] WHATSAPP not sent: ${envName} is not set`);
+    return null;
+  }
   const variables = Object.fromEntries(template.variables.map((value, i) => [String(i + 1), value]));
   return { ContentSid: contentSid, ContentVariables: JSON.stringify(variables) };
 }

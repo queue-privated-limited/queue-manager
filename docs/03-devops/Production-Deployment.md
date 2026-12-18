@@ -715,8 +715,9 @@ The three texts (`{t}` is the token number, `{n}` the number ahead, both digits 
   - `TWILIO_WHATSAPP_CONTENT_SID_NEXT`
   - `TWILIO_WHATSAPP_CONTENT_SID_CALLED`
 
-  They are declared in `render.yaml` with `sync: false` (values only in the dashboard), and in `.env.example` without values. Dev doesn't send SMS or WhatsApp, so `render.dev.yaml` doesn't declare them. With Twilio configured but the SID an alert needs unset, that WhatsApp message isn't sent and is logged `FAILED` with `WHATSAPP_PROVIDER_NOT_CONFIGURED`; SMS and push are unaffected.
+  They are declared in `render.yaml` with `sync: false` (values only in the dashboard), passed through by `docker-compose.prod.yml`, and listed in `.env.example` without values. Dev doesn't send SMS or WhatsApp, so `render.dev.yaml` doesn't declare them. With Twilio configured but the SID an alert needs unset, that WhatsApp message isn't sent and is logged `FAILED` with `WHATSAPP_PROVIDER_NOT_CONFIGURED`; SMS and push are unaffected.
 - **Push** has no registered template. Its title is fixed apart from the token, and its body is the same sentence after the location's name instead of the brand, with control and invisible format characters removed and at most 60 characters. It never carries the patient's name.
+- **Accepted residual risks (QM-129):** a location renamed after the clinic's approval can still appear in a push, which reaches only that clinic's own joined visitors. Until QM-72 lands, staff can trigger these fixed, one-segment texts to any number they type at the desk (nuisance and cost only; consent and caps are QM-72). SMS and WhatsApp no longer name the clinic, so a visitor with tickets at two clinics tells them apart by token number, the app or push.
 
 ## Password reset email (`QM-56`)
 
