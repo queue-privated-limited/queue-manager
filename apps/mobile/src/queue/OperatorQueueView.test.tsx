@@ -442,6 +442,10 @@ describe("operator desk", () => {
       // A walk-in chip takes no focus from a tap, so Undo keeps it with no blur; the touch is what tells.
       await fireEvent(screen.getByRole("radio", { name: "Male" }), "touchStart");
       await offerRunsOut();
+      // Give a focus move the same renders the test above lets it take, before saying none came.
+      await act(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 50));
+      });
       expect(hasFocus(button("Start token 3"))).toBe(false);
     });
   });

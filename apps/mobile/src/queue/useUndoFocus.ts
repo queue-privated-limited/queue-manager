@@ -90,7 +90,7 @@ export function useUndoFocus({
      * hasTVPreferredFocus stays focusable in touch mode, so Android keeps its focus and sends no blur
      * when touch mode starts. Without this, after a tap (on Undo, a No-show, Call next or a walk-in
      * chip) the expiring offer or the next one would still move focus and show the ring. Touch events
-     * bubble through the React tree, so the root sees them even though its View is flattened.
+     * bubble through the React tree, so the root sees them even if Fabric flattens its View.
      */
     onDeskTouchStart: () => {
       keyboardInQueue.current = false;
