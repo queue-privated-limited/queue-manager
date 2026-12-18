@@ -18,6 +18,7 @@ import {
   DarkSurface,
   FocusGroup,
   FocusPressable,
+  FocusWithin,
   Numeral,
   StatusPill,
   SwitchRow,
@@ -45,6 +46,7 @@ import {
   type UndoOffer,
 } from "./deskController";
 import { useDeskController } from "./useDeskController";
+import { useUndoFocus } from "./useUndoFocus";
 
 const GENDERS: Gender[] = ["MALE", "FEMALE", "OTHER"];
 
@@ -103,6 +105,9 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     revealUndoBar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [undo, undoSettling]);
+
+  // QM-210: keyboard focus moves to Undo after a keyed desk action, and back to the list after it.
+  const { focusTarget, onQueueFocusChange, undoButton } = useUndoFocus({ undo, entries, updatingEntryId });
 
   const [chimeOn, setChimeOn] = useState(() => !(chime?.muted ?? true));
   const [shortcutsOn, setShortcutsOn] = useState(() => !readFlag(browserStorage(), SHORTCUTS_OFF_KEY));
@@ -249,6 +254,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           variant="secondary"
           loading={updatingEntryId === undo.entryId}
           onPress={() => void desk.undo(undo)}
+          {...undoButton}
         />
       </DarkSurface>
     </View>
@@ -285,6 +291,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
             variant="secondary"
             loading={refreshing}
             onPress={() => void desk.refresh()}
+            takeFocus={focusTarget?.to === "refresh"}
           />
         </View>
       </View>
@@ -330,6 +337,8 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         <View style={styles.list} collapsable={false}>
           {entries.flatMap((entry, i) => {
             const isUpdating = updatingEntryId === entry.id;
+            // QM-210: the row's first action (Start or Complete) takes focus back from a gone Undo bar.
+            const takesFocus = focusTarget?.to === "row" && focusTarget.entryId === entry.id;
             const details = [
               entry.entryType === "WALK_IN" ? "Walk-in" : "Online",
               entry.gender ? GENDER_LABELS[entry.gender] : null,
@@ -379,6 +388,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                       accessibilityLabel={`Start token ${entry.tokenNumber}`}
                       loading={isUpdating}
                       onPress={() => void desk.setStatus(entry, "IN_PROGRESS")}
+                      takeFocus={takesFocus}
                     />
                   ) : null}
                   {entry.status === "IN_PROGRESS" ? (
@@ -387,6 +397,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                       accessibilityLabel={`Complete token ${entry.tokenNumber}`}
                       loading={isUpdating}
                       onPress={() => void desk.setStatus(entry, "COMPLETED")}
+                      takeFocus={takesFocus}
                     />
                   ) : null}
                   <Button
@@ -484,6 +495,8 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       ) : null}
     </View>
   );
+  // QM-210: tells the desk when keyboard focus is in the queue section.
+  const queueSection = <FocusWithin onFocusChange={onQueueFocusChange}>{queue}</FocusWithin>;
 
   // QM-133: alerts don't go out until the clinic is approved, so the consent switch says so.
   const alertsNote = walkInAlertsNote(reviewStatus);
@@ -642,11 +655,11 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       {wide ? (
         <View style={styles.columns}>
           {intake}
-          <View style={styles.queueColumn}>{queue}</View>
+          <View style={styles.queueColumn}>{queueSection}</View>
         </View>
       ) : (
         <>
-          {queue}
+          {queueSection}
           {intake}
         </>
       )}

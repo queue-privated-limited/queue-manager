@@ -212,7 +212,7 @@ describe("Button takeFocus (QM-210)", () => {
     Platform.OS = os;
   });
 
-  it.each(["android", "web"])("on %s, takes keyboard focus each time takeFocus turns true", async (platform) => {
+  it.each(["android", "web"] as const)("on %s, takes keyboard focus each time takeFocus turns true", async (platform) => {
     Platform.OS = platform;
     const onFocus = vi.fn();
     const undo = (takeFocus: boolean) => (
