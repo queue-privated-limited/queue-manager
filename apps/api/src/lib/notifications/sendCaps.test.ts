@@ -1,5 +1,5 @@
 import * as Sentry from "@sentry/nextjs";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CAP_LOCK_ORDER,
   lockCapKey,
@@ -19,6 +19,9 @@ describe("send cap machinery", () => {
     vi.mocked(Sentry.captureMessage).mockClear();
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
   it("locks the namespaced key in the two-key class 213", async () => {
     const queryRaw = vi.fn().mockResolvedValue([]);
@@ -33,7 +36,15 @@ describe("send cap machinery", () => {
     expect(readCapEnv({}, "X_CAP", 5)).toBe(5);
     expect(readCapEnv({ X_CAP: "12" }, "X_CAP", 5)).toBe(12);
     expect(readCapEnv({ X_CAP: "twelve" }, "X_CAP", 5)).toBe(0);
-    expect(Sentry.captureMessage).toHaveBeenCalledTimes(1);
+    // Read on every send: still 0 each time, reported once per variable.
+    expect(readCapEnv({ X_CAP: "twelve" }, "X_CAP", 5)).toBe(0);
+    expect(readCapEnv({ Y_CAP: "-1" }, "Y_CAP", 5)).toBe(0);
+    expect(Sentry.captureMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the budget's own name in its tag whatever tags the caller passes", () => {
+    reportBudgetSpent("text-alert", { budget: "spoofed", channel: "SMS" }, new Date("2026-12-18T01:00:00.000Z"));
+    expect(vi.mocked(Sentry.captureMessage).mock.calls[0]![1]).toMatchObject({ tags: { budget: "text-alert", channel: "SMS" } });
   });
 
   it("reports a spent global budget once per process per UTC day, with fixed tags only", () => {

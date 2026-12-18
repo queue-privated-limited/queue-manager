@@ -202,8 +202,7 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
     expect(await textRows({ queueEntryId: { in: ids } })).toHaveLength(6);
     const refused = await suppressions(ids);
     expect(refused).toEqual(Array.from({ length: 14 }, () => ({ channel: "SMS", kind: "CALLED", reason: "PHONE_CAP" })));
-    // Every reservation queues on the global lock; under a loaded shared database that takes time.
-  }, 30_000);
+  });
 
   it("refuses the 7th send for one account across different phones", async () => {
     const userId = await account("acct", phone(9));
@@ -218,7 +217,7 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
 
     expect(providers.sendSms).toHaveBeenCalledTimes(6);
     expect(await suppressions(sent)).toEqual([{ channel: "SMS", kind: "CALLED", reason: "ACCOUNT_CAP" }]);
-  }, 30_000);
+  });
 
   it("refuses a send past the organization's daily cap", async () => {
     // A clinic of its own, so only its rows count; the cap is set to what this test sends.
@@ -236,7 +235,7 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
 
     expect(providers.sendSms).toHaveBeenCalledTimes(2);
     expect(await suppressions(entries)).toEqual([{ channel: "SMS", kind: "CALLED", reason: "ORGANIZATION_CAP" }]);
-  }, 30_000);
+  });
 
   it("call, undo, call sends one CALLED SMS", async () => {
     const p = phone(1);
@@ -254,7 +253,7 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
     expect(await textRows({ queueEntryId: t.id, kind: "CALLED" })).toHaveLength(1);
     expect(twilioBodies().filter((f) => f.Body?.includes("your turn now"))).toHaveLength(1);
     expect(await suppressions([t.id])).toContainEqual({ channel: "SMS", kind: "CALLED", reason: "TICKET_CAP" });
-  }, 30_000);
+  });
 
   it("move to end, then reaching the threshold again, sends no second APPROACHING", async () => {
     const p = phone(2);
@@ -279,7 +278,7 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
     expect((await db.queueEntry.findUniqueOrThrow({ where: { id: t.id } })).status).toBe("NOTIFIED");
     expect(await textRows({ queueEntryId: t.id, kind: "APPROACHING" })).toHaveLength(1);
     expect(await suppressions([t.id])).toContainEqual({ channel: "SMS", kind: "APPROACHING", reason: "TICKET_CAP" });
-  }, 30_000);
+  });
 
   it("refuses the 7th send to one phone across two accounts and a walk-in", async () => {
     const p = phone(3);

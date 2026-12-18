@@ -47,7 +47,10 @@ export function recipientHash(phoneNumber: string): string {
   return createHmac("sha256", key).update(phoneNumber).digest("hex");
 }
 
-/** Failure codes for a send that never reached the provider: nothing sent or billed, so not counted. */
+/**
+ * Failure codes for a send that never reached the provider: nothing sent or billed, so not counted.
+ * A ledger whose provider has its own "not configured" code (QM-214's Verify) adds it here.
+ */
 export const PROVIDER_NOT_REACHED_CODES: readonly string[] = [
   "SMS_PROVIDER_NOT_CONFIGURED",
   "WHATSAPP_PROVIDER_NOT_CONFIGURED",
@@ -68,15 +71,20 @@ export function readCapEnv(env: Record<string, string | undefined>, name: string
   const raw = env[name]?.trim();
   if (!raw) return fallback;
   if (/^\d{1,9}$/.test(raw)) return Number(raw);
-  console.error(`[notifications] ${name} is not a whole number, so nothing it caps goes out until it is fixed`);
-  Sentry.captureMessage("Send cap misconfigured", {
-    level: "error",
-    tags: { variable: name },
-    fingerprint: ["send-cap-misconfigured", name],
-  });
+  // Caps are read on every send: report each bad variable once per process, not once per send.
+  if (!misconfiguredReported.has(name)) {
+    misconfiguredReported.add(name);
+    console.error(`[notifications] ${name} is not a whole number, so nothing it caps goes out until it is fixed`);
+    Sentry.captureMessage("Send cap misconfigured", {
+      level: "error",
+      tags: { variable: name },
+      fingerprint: ["send-cap-misconfigured", name],
+    });
+  }
   return 0;
 }
 
+const misconfiguredReported = new Set<string>();
 const budgetReported = new Map<string, string>();
 
 /**
@@ -88,10 +96,10 @@ export function reportBudgetSpent(budget: string, tags: Record<string, string>, 
   const day = now.toISOString().slice(0, 10);
   if (budgetReported.get(budget) === day) return;
   budgetReported.set(budget, day);
-  console.error(`[notifications] global ${budget} budget reached; nothing more is sent today`);
+  console.error(`[notifications] global ${budget} budget reached; nothing more is sent until the 24-hour window frees`);
   Sentry.captureMessage("Global send budget reached", {
     level: "error",
-    tags: { budget, ...tags },
+    tags: { ...tags, budget },
     fingerprint: ["send-budget-spent", budget],
   });
 }
@@ -100,7 +108,10 @@ export function reportBudgetSpent(budget: string, tags: Record<string, string>, 
 export const SWEEP_INTERVAL_MS = 10 * 60 * 1000;
 let lastSweepAt: number | null = null;
 
-/** True, and remembered, when this process hasn't swept in the last 10 minutes. */
+/**
+ * True, and remembered, when this process hasn't swept in the last 10 minutes. The time is taken
+ * before the sweep runs, so a sweep that throws (reported by its caller) waits 10 minutes too.
+ */
 export function shouldSweepNow(now: Date = new Date()): boolean {
   if (lastSweepAt !== null && now.getTime() - lastSweepAt < SWEEP_INTERVAL_MS) return false;
   lastSweepAt = now.getTime();
@@ -109,6 +120,7 @@ export function shouldSweepNow(now: Date = new Date()): boolean {
 
 /** Test-only: forget the once-a-day reports and the sweep throttle. */
 export function resetSendCapStateForTests(): void {
+  misconfiguredReported.clear();
   budgetReported.clear();
   lastSweepAt = null;
 }
