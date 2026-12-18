@@ -508,16 +508,12 @@ describe("dispatchCalledNotification", () => {
 
     expect(summary.channels).toEqual(["PUSH", "SMS", "WHATSAPP"]);
     expect(findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "qe_1" } }));
-    const payload = expect.objectContaining({
-      kind: "CALLED",
-      queueEntryId: "qe_1",
-      phoneNumber: "+919811111111",
-      userId: "u_1",
-      positionAhead: 0,
-    });
-    expect(providers.sendSms).toHaveBeenCalledWith(payload);
-    expect(providers.sendWhatsApp).toHaveBeenCalledWith(payload);
-    expect(providers.sendPush).toHaveBeenCalledWith(payload);
+    // QM-129: the text alert has no names at all; push has the location but not the patient.
+    const facts = { kind: "CALLED", queueEntryId: "qe_1", tokenNumber: 4, positionAhead: 0 };
+    const text = { ...facts, phoneNumber: "+919811111111" };
+    expect(providers.sendSms).toHaveBeenCalledWith(text);
+    expect(providers.sendWhatsApp).toHaveBeenCalledWith(text);
+    expect(providers.sendPush).toHaveBeenCalledWith({ ...facts, userId: "u_1", locationName: "OPD Counter 1" });
     expect(logCreate).toHaveBeenCalledTimes(3);
     for (const [arg] of logCreate.mock.calls) {
       expect(arg.data).toMatchObject({ queueEntryId: "qe_1", kind: "CALLED", status: "SENT" });
