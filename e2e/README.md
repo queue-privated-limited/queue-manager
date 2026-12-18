@@ -185,7 +185,7 @@ or the gate, which run only the runner's offline unit tests.
 | Flow | Journey | Account |
 | --- | --- | --- |
 | `visitor-join-leave.yaml` | A visitor signs in, searches for the run's clinic, joins, sees the ticket (token 1, "0 people ahead of you") and leaves, then signs out | the suite's own visitor (`QM-200`) |
-| `desk-walk-in-no-show-undo.yaml` | The desk signs in, picks the run's location, issues two walk-ins, calls next (token 1 is "In progress"), marks token 2 a no-show, takes it back with Undo (token 2 is "Waiting" again), completes token 1, then signs out | the demo front desk, assigned to the run's own location (as in `QM-155`) |
+| `desk-walk-in-no-show-undo.yaml` | The desk signs in, picks the run's location, issues two walk-ins, calls next (token 1 is "In progress"), marks token 2 a no-show, takes it back with Undo (token 2 is "Waiting" again), completes token 1, then starts and completes token 2, then signs out | the demo front desk, assigned to the run's own location (as in `QM-155`) |
 
 `subflows/` holds the steps the flows share (sign in, sign out, issue a walk-in); they never run on
 their own.
@@ -206,7 +206,8 @@ npm run e2e:android
 `npm run e2e:android` (`src/android/runAndroid.ts`):
 
 1. picks the device and checks the app is installed, before touching dev; deletes earlier runs'
-   folders under `e2e/maestro-results/` (a run that was killed never cleaned its own);
+   folders under `e2e/maestro-results/` at least an hour old (a run that was killed never cleaned
+   its own; a younger one may be another device's run going on now);
 2. sets up as the web suite's global setup does, with its own run id `android-<random>`: two
    locations at Aarey Hospital, `E2E android-<id> visit` and `E2E android-<id> desk` (fresh queues,
    so the tickets are tokens 1 and 2), the demo front desk assigned to the desk one, the suite
@@ -216,7 +217,7 @@ npm run e2e:android
    `MAESTRO_CLI_NO_ANALYTICS=1` and the update check off, printing Maestro's output with the
    password replaced;
 4. always deletes the run's locations (their walk-ins go with them), then cleans and scans what
-   Maestro wrote in `e2e/maestro-results/<run id>/` (git-ignored), which the next run deletes.
+   Maestro wrote in `e2e/maestro-results/<run id>/` (git-ignored), which a run an hour or more later deletes.
 
 It exits 1 if a flow fails, the teardown fails or a secret is left in the results. Ctrl-C, a
 closed terminal or SIGTERM stops Maestro (or keeps it from starting) and the runner still tears
@@ -227,8 +228,10 @@ whoever used it (testers use the demo visitor). The flows never clear the app's 
 run the build's older bundle. On your own phone, turn on Do Not Disturb first: a failure's
 screenshot shows the status bar and any notification.
 
-A web run and an Android run can go on at the same time: each keeps the other's recent `E2E `
-locations, but both sign in as the suite's visitor, so a failure from both at once is worth a re-run.
+Two Android runs (on two devices) or a web and an Android run can go on at the same time: each
+keeps the other's recent `E2E ` locations and an Android run keeps result folders younger than an
+hour, but they share the suite's visitor and demo desk, so a failure from both at once is worth a
+re-run.
 
 ### Passwords (`QM-143`)
 
@@ -255,7 +258,7 @@ locations, but both sign in as the suite's visitor, so a failure from both at on
   before failing, so the failure's screenshot and screen dump hold no typed password. The demo
   password must be at least 8 characters, or the scan couldn't find it.
 - Accepted: the password is in Maestro's files, in a git-ignored folder only you can read, from
-  when Maestro writes them until the end of the run (or the next run, if the runner was killed);
+  when Maestro writes them until the end of the run (or a run an hour or more later, if the runner was killed);
   redaction rewrites a file in place, so the old bytes may stay on the disk until reused. The demo
   password opens only dev's demo accounts; it must never be a production password.
 

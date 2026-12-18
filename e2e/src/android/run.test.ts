@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -157,6 +157,8 @@ describe("an Android run (QM-145)", () => {
     const parent = join(dir, "..");
     mkdirSync(join(parent, "android-killed"), { recursive: true });
     writeFileSync(join(parent, "android-killed", "maestro.log"), `MAESTRO_PASSWORD=${SECRET}`);
+    const hourAgo = new Date(Date.now() - 61 * 60_000);
+    utimesSync(join(parent, "android-killed"), hourAgo, hourAgo);
     expect(await runAndroidSuite(deps())).toBe(0);
     expect(existsSync(join(parent, "android-killed"))).toBe(false);
     expect(existsSync(dir)).toBe(true);

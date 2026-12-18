@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { redact } from "../redactingReporter";
 import { encodings, type Secret } from "../scanArtifacts";
@@ -100,6 +100,14 @@ const INHERITED = [
   "ANDROID_SDK_ROOT",
   "ANDROID_SERIAL",
   "MAESTRO_DRIVER_STARTUP_TIMEOUT",
+  // Behind a proxy, Maestro and the JVM need these to start.
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
+  "JAVA_TOOL_OPTIONS",
 ];
 
 /**
@@ -138,19 +146,22 @@ export function lineRedactor(secrets: Secret[], write: (text: string) => void): 
   };
 }
 
+/** Longer than a run lasts: a younger folder may belong to another Android run going on now (another device). */
+export const RESULTS_IN_USE_MS = 60 * 60_000;
+
 /**
- * Deletes every earlier run's folder under `resultsDir` (all but `keep`). A run stopped by a crash,
- * SIGKILL or a closed terminal never redacted its folder, so it may still hold the password.
- * Returns the names deleted.
+ * Deletes earlier runs' folders under `resultsDir` (all but `keep`) last changed at least
+ * RESULTS_IN_USE_MS ago. A run stopped by a crash, SIGKILL or a closed terminal never redacted its
+ * folder, so it may still hold the password. Returns the names deleted.
  */
-export function deleteEarlierResults(resultsDir: string, keep: string): string[] {
+export function deleteEarlierResults(resultsDir: string, keep: string, now = Date.now()): string[] {
   let names: string[];
   try {
     names = readdirSync(resultsDir);
   } catch {
     return []; // No results yet.
   }
-  const earlier = names.filter((name) => name !== keep);
+  const earlier = names.filter((name) => name !== keep && now - statSync(join(resultsDir, name)).mtimeMs >= RESULTS_IN_USE_MS);
   for (const name of earlier) rmSync(join(resultsDir, name), { recursive: true, force: true });
   return earlier;
 }

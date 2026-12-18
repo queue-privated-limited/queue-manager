@@ -1,10 +1,10 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { scanDirectories } from "../scanArtifacts";
-import { APP_ID, PASSWORD_VARIABLE, androidRunId, deleteEarlierResults, lineRedactor, maestroArgs, maestroEnv, pickDevice, redactDirectory } from "./maestro";
+import { APP_ID, PASSWORD_VARIABLE, RESULTS_IN_USE_MS, androidRunId, deleteEarlierResults, lineRedactor, maestroArgs, maestroEnv, pickDevice, redactDirectory } from "./maestro";
 
 const SECRET = "Demo-Secret-123";
 const secrets = [{ label: "the demo password", value: SECRET }];
@@ -65,13 +65,16 @@ describe("Android runs (QM-145)", () => {
     );
   });
 
-  it("deletes earlier runs' folders, which a killed run may have left unredacted, and keeps this run's", () => {
+  it("deletes earlier runs' folders an hour old, which a killed run may have left unredacted, and keeps this run's and a younger one", () => {
     const results = mkdtempSync(join(tmpdir(), "qm145-results-"));
     try {
-      for (const name of ["android-old1", "android-old2", "android-now"]) mkdirSync(join(results, name));
+      for (const name of ["android-old1", "android-old2", "android-other-device", "android-now"]) mkdirSync(join(results, name));
       writeFileSync(join(results, "android-old1", "maestro.log"), `MAESTRO_PASSWORD=${SECRET}`);
+      const hourAgo = new Date(Date.now() - RESULTS_IN_USE_MS - 1000);
+      for (const name of ["android-old1", "android-old2", "android-now"]) utimesSync(join(results, name), hourAgo, hourAgo);
       expect(deleteEarlierResults(results, "android-now").sort()).toEqual(["android-old1", "android-old2"]);
-      expect(readdirSync(results)).toEqual(["android-now"]);
+      // Another Android run (another device) may still be writing a younger folder.
+      expect(readdirSync(results).sort()).toEqual(["android-now", "android-other-device"]);
       expect(deleteEarlierResults(join(results, "missing"), "android-now")).toEqual([]);
     } finally {
       rmSync(results, { recursive: true, force: true });

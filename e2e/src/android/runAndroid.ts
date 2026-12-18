@@ -50,6 +50,8 @@ function runMaestro(cwd: string, args: string[], env: NodeJS.ProcessEnv, secrets
 
 // Ctrl-C (and a closed terminal's SIGHUP) reach Maestro too, as it shares the process group; a SIGTERM
 // is passed on. This process stays to tear down, redact and scan; Maestro doesn't start after one.
+// After a closed terminal, writing to it fails (EIO, EPIPE): ignore that, so cleanup still runs.
+for (const stream of [process.stdout, process.stderr]) stream.on("error", () => undefined);
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   process.on(signal, () => {
     interrupted = true;
