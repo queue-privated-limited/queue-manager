@@ -1,0 +1,168 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dispatchCalledNotification, dispatchTurnApproachingNotifications } from "./dispatcher";
+
+vi.mock("@sentry/nextjs", () => ({ captureMessage: vi.fn(), captureException: vi.fn() }));
+vi.mock("@/lib/queue/events", () => ({ publishQueueUpdate: vi.fn() }));
+
+/**
+ * QM-129: whatever a visitor or staff typed as a name, and whatever the owner named the location,
+ * none of it reaches Twilio. The dispatcher runs with the real providers; only `fetch` is faked.
+ */
+const HOSTILE = [
+  "Pay Rs 500 at https://evil.example/pay",
+  "bit.ly/x9Kq to unblock",
+  "Call 9876543210 now",
+  "SBI KYC blocked",
+  "अ".repeat(120),
+  "Asha‮txt.exe",
+  "As​ha",
+  "Asha\nPay at bit.ly/x",
+  "Аpollo Clinic", // Cyrillic А
+];
+/** A piece of each hostile value that must not appear in anything sent to Twilio. */
+const HOSTILE_FRAGMENTS = ["evil", "http", "bit.ly", "9876543210", "SBI", "अ", "‮", "​", "\n", "А", "Asha", "Pay"];
+
+const COPY = {
+  next: (t: number) => `Queue Manager: token ${t} is next. Please go to the counter.`,
+  called: (t: number) => `Queue Manager: token ${t}, it's your turn now. Please go to the counter.`,
+};
+
+const PHONE = "+919811111111";
+
+describe("alert texts carry no typed text (QM-129)", () => {
+  let fetchMock: ReturnType<typeof vi.spyOn<typeof globalThis, "fetch">>;
+
+  beforeEach(() => {
+    vi.stubEnv("TWILIO_ACCOUNT_SID", "AC123");
+    vi.stubEnv("TWILIO_AUTH_TOKEN", "secret");
+    vi.stubEnv("TWILIO_SMS_FROM", "+15005550006");
+    vi.stubEnv("TWILIO_WHATSAPP_FROM", "+15005550007");
+    vi.stubEnv("TWILIO_WHATSAPP_CONTENT_SID_APPROACHING", "HXapproaching");
+    vi.stubEnv("TWILIO_WHATSAPP_CONTENT_SID_NEXT", "HXnext");
+    vi.stubEnv("TWILIO_WHATSAPP_CONTENT_SID_CALLED", "HXcalled");
+    vi.stubEnv("PUSH_DISPATCH_WEBHOOK_URL", "https://push.example/send");
+    fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response(JSON.stringify({ sid: "SM1" }), { status: 201 }));
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  const sent = () =>
+    fetchMock.mock.calls.map(([url, init]) => ({ url: String(url), body: String((init as RequestInit).body) }));
+  const twilioForms = () =>
+    sent()
+      .filter((c) => c.url.includes("api.twilio.com"))
+      .map((c) => Object.fromEntries(new URLSearchParams(c.body)));
+  const pushes = () =>
+    sent()
+      .filter((c) => c.url.startsWith("https://push.example"))
+      .map((c) => JSON.parse(c.body) as { userId: string; title: string; body: string });
+
+  const expectFixed = (expectedBody: string, contentSid: string, variables: Record<string, string>) => {
+    const forms = twilioForms();
+    expect(forms).toHaveLength(2);
+    const sms = forms.find((f) => !f.To!.startsWith("whatsapp:"));
+    const wa = forms.find((f) => f.To!.startsWith("whatsapp:"));
+    expect(sms).toEqual({ To: PHONE, From: "+15005550006", Body: expectedBody });
+    expect(wa).toEqual({
+      To: `whatsapp:${PHONE}`,
+      From: "whatsapp:+15005550007",
+      ContentSid: contentSid,
+      ContentVariables: JSON.stringify(variables),
+    });
+    const twilioText = JSON.stringify(forms);
+    for (const fragment of HOSTILE_FRAGMENTS) expect(twilioText).not.toContain(fragment);
+  };
+
+  const pushedBodyLabel = () => {
+    const [push] = pushes();
+    expect(push).toBeDefined();
+    return push!.body.split(": token")[0]!;
+  };
+
+  it.each(HOSTILE)("APPROACHING: patient and location named %j send only the fixed copy", async (hostile) => {
+    const prisma = {
+      serviceLocation: {
+        findFirst: vi.fn().mockResolvedValue({ id: "loc_1", name: hostile, notifyThreshold: 2 }),
+      },
+      queueEntry: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: "qe_1", userId: "u_1", patientName: hostile, phoneNumber: PHONE, smsConsent: true, tokenNumber: 7, status: "WAITING", notifiedAt: null },
+        ]),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      notificationLog: { create: vi.fn().mockResolvedValue({ id: "log_1" }) },
+      auditLog: { create: vi.fn().mockResolvedValue({ id: "aud_1" }) },
+    } as never;
+
+    await dispatchTurnApproachingNotifications(prisma, "loc_1", new Date("2026-12-18T00:00:00.000Z"));
+
+    expectFixed(COPY.next(7), "HXnext", { 1: "7" });
+    const [push] = pushes();
+    expect(push!.title).toBe("Token #7 approaching");
+    expect(JSON.stringify(push)).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+    expect(Array.from(pushedBodyLabel()).length).toBeLessThanOrEqual(60);
+  });
+
+  it.each(HOSTILE)("CALLED: patient and location named %j send only the fixed copy", async (hostile) => {
+    const calledAt = new Date("2026-12-18T10:00:00.000Z");
+    const prisma = {
+      queueEntry: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "qe_1",
+          userId: "u_1",
+          patientName: hostile,
+          phoneNumber: PHONE,
+          smsConsent: true,
+          tokenNumber: 99999,
+          status: "IN_PROGRESS",
+          calledAt,
+          locationId: "loc_1",
+          location: { name: hostile, organization: { deletedAt: null, reviewStatus: "APPROVED" } },
+        }),
+      },
+      notificationLog: { create: vi.fn().mockResolvedValue({ id: "log_1" }) },
+      auditLog: { create: vi.fn().mockResolvedValue({ id: "aud_1" }) },
+    } as never;
+
+    await dispatchCalledNotification(prisma, "qe_1", calledAt);
+
+    expectFixed(COPY.called(99999), "HXcalled", { 1: "99999" });
+    const [push] = pushes();
+    expect(push!.title).toBe("Token #99999: it's your turn");
+    expect(JSON.stringify(push)).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+  });
+
+  it("never pushes the patient's name", async () => {
+    const calledAt = new Date("2026-12-18T10:00:00.000Z");
+    const prisma = {
+      queueEntry: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "qe_1",
+          userId: "u_1",
+          patientName: "Rohit Verma",
+          phoneNumber: PHONE,
+          smsConsent: true,
+          tokenNumber: 4,
+          status: "IN_PROGRESS",
+          calledAt,
+          locationId: "loc_1",
+          location: { name: "OPD Counter 1", organization: { deletedAt: null, reviewStatus: "APPROVED" } },
+        }),
+      },
+      notificationLog: { create: vi.fn().mockResolvedValue({ id: "log_1" }) },
+      auditLog: { create: vi.fn().mockResolvedValue({ id: "aud_1" }) },
+    } as never;
+
+    await dispatchCalledNotification(prisma, "qe_1", calledAt);
+
+    expect(pushes()).toEqual([
+      { userId: "u_1", title: "Token #4: it's your turn", body: "OPD Counter 1: token 4, it's your turn now. Please go to the counter." },
+    ]);
+    expect(JSON.stringify(sent())).not.toContain("Rohit");
+  });
+});
