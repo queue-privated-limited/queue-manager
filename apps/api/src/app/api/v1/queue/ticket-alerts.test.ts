@@ -85,7 +85,6 @@ function production(credentials: boolean) {
   vi.stubEnv("NODE_ENV", "production");
   vi.stubEnv("JWT_SECRET", "qm75-test-secret-at-least-32-characters!");
   vi.stubEnv("TWILIO_ACCOUNT_SID", credentials ? "AC123" : "");
-  // QM-213: Twilio authenticates with a Restricted API Key; the main Auth Token isn't read.
   vi.stubEnv("TWILIO_API_KEY_SID", credentials ? "SK123" : "");
   vi.stubEnv("TWILIO_API_KEY_SECRET", credentials ? "key-secret" : "");
   vi.stubEnv("TWILIO_SMS_FROM", credentials ? "+15550001111" : "");
