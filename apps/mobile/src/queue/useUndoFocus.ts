@@ -22,8 +22,9 @@ function browserFocus(): unknown {
  * or Refresh with no rows left.
  *
  * The screen gives `focusTarget` to the matching Button's takeFocus, `undoButton` to the Undo button,
- * `onQueueFocusChange` to a FocusWithin around the queue and `onQueueTouchStart` to its View. A request ends once focus lands in the
- * queue, or when the action it waited on settles without its row.
+ * `onQueueFocusChange` to a FocusWithin around the queue and `onDeskTouchStart` to the screen's root
+ * View. A request ends once focus lands in the queue, or when the action it waited on settles without
+ * its row.
  */
 export function useUndoFocus({
   undo,
@@ -85,12 +86,13 @@ export function useUndoFocus({
       if (focused) setFocusTarget(null);
     },
     /**
-     * A touch in the queue: the operator has left the keyboard. A view that took focus through
-     * hasTVPreferredFocus stays focusable in touch mode, so Android keeps its focus and sends no
-     * blur when touch mode starts; without this, a tapped Undo or No-show would still move focus
-     * and show the ring.
+     * A touch anywhere on the desk: the operator has left the keyboard. A view that took focus through
+     * hasTVPreferredFocus stays focusable in touch mode, so Android keeps its focus and sends no blur
+     * when touch mode starts. Without this, after a tap (on Undo, a No-show, Call next or a walk-in
+     * chip) the expiring offer or the next one would still move focus and show the ring. Touch events
+     * bubble through the React tree, so the root sees them even though its View is flattened.
      */
-    onQueueTouchStart: () => {
+    onDeskTouchStart: () => {
       keyboardInQueue.current = false;
     },
     undoButton: {

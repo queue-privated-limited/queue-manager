@@ -107,7 +107,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   }, [undo, undoSettling]);
 
   // QM-210: keyboard focus moves to Undo after a keyed desk action, and back to the list after it.
-  const { focusTarget, onQueueFocusChange, onQueueTouchStart, undoButton } = useUndoFocus({ undo, entries, updatingEntryId });
+  const { focusTarget, onQueueFocusChange, onDeskTouchStart, undoButton } = useUndoFocus({ undo, entries, updatingEntryId });
 
   const [chimeOn, setChimeOn] = useState(() => !(chime?.muted ?? true));
   const [shortcutsOn, setShortcutsOn] = useState(() => !readFlag(browserStorage(), SHORTCUTS_OFF_KEY));
@@ -264,7 +264,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     // QM-204: one native view holding the queue section. A View that only lays out is flattened, so its
     // content was mounted beside the walk-in panel; side by side, the tall panel overlaps it all, and
     // Android's Tab order read the panel and the column as one row by left edge, the list before Refresh.
-    <View style={[styles.column, wide && styles.columnWide]} collapsable={false} onTouchStart={onQueueTouchStart}>
+    <View style={[styles.column, wide && styles.columnWide]} collapsable={false}>
       <View style={styles.queueHeader}>
         <Text
           style={styles.sectionTitle}
@@ -598,7 +598,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   );
 
   return (
-    <View style={styles.container}>
+    <View style={styles.container} onTouchStart={onDeskTouchStart}>
       {announcer}
       <LiveSyncBanner status={liveStatus} loadErrorShown={deskLoadErrorShown(state)} />
       {error ? (

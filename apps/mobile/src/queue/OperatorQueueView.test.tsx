@@ -330,7 +330,6 @@ describe("operator desk", () => {
     });
     afterEach(() => {
       Platform.OS = os;
-      vi.useRealTimers();
     });
 
     /** Whether the control has keyboard focus: on Android it draws the focus ring only then (QM-206). */
@@ -410,8 +409,11 @@ describe("operator desk", () => {
       expect(hasFocus(button("Start token 2"))).toBe(false);
     });
 
-    it("goes from Undo to the row now in the token's place when the offer runs out", async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+    /** A keyed No-show on token 2, its Undo focused and the row gone; the offer's 10 seconds on fake timers. */
+    async function keyedNoShowOnTimers() {
+      // Date stays on the fixtures' clock (QM-216); the timers advance with real time, so waitFor polls.
+      vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(SERVER_TIME);
       api.on("GET", "/queue/live", live([asha, ravi, meera]), live([asha, meera]));
       api.on("PATCH", "/queue/e2/status", json({ entry: ravi }));
       await render(<OperatorQueueView />);
@@ -420,12 +422,27 @@ describe("operator desk", () => {
       await fireEvent.press(button("Mark token 2 as no-show"));
       await waitFor(() => expect(hasFocus(button("Undo: Token 2 marked as missed."))).toBe(true));
       await waitFor(() => expect(screen.queryByRole("button", { name: "Start token 2" })).toBeNull());
+    }
 
+    async function offerRunsOut() {
       await act(async () => {
         vi.advanceTimersByTime(10_000);
       });
       expect(screen.queryByText("Token 2 marked as missed.")).toBeNull();
+    }
+
+    it("goes from Undo to the row now in the token's place when the offer runs out", async () => {
+      await keyedNoShowOnTimers();
+      await offerRunsOut();
       await waitFor(() => expect(hasFocus(button("Start token 3"))).toBe(true));
+    });
+
+    it("stays put when the offer runs out after a tap outside the queue", async () => {
+      await keyedNoShowOnTimers();
+      // A walk-in chip takes no focus from a tap, so Undo keeps it with no blur; the touch is what tells.
+      await fireEvent(screen.getByRole("radio", { name: "Male" }), "touchStart");
+      await offerRunsOut();
+      expect(hasFocus(button("Start token 3"))).toBe(false);
     });
   });
 
