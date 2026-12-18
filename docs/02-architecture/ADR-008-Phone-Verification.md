@@ -1,6 +1,6 @@
 # ADR-008: Verify the Account Phone with a One-Time Code Before Sending SMS (`QM-214`)
 
-> **Status**: Accepted (design). Implemented by QM-214's code PR; nothing in this ADR is built yet.
+> **Status**: Proposed. Becomes Accepted when the security review and the code review of QM-214's PR close. Nothing in this ADR is built yet.
 > **Date**: 2026-12-18
 
 ---
@@ -44,7 +44,9 @@ What stays ours, because Verify can't do it:
 
 ### 2. Data model (all additive; expand and contract)
 
-**`User.phoneVerifiedAt DateTime?`**: when the account's current `phone` was last proved by a code. Null means unverified. Set only by a successful check, in the same transaction that writes `User.phone` from the pending row. Cleared in the same transaction as any change to `User.phone` by `PATCH /auth/me`. A save of the same normalized phone keeps it. Existing accounts start null: nobody is verified until they verify. That is the intent, since sign-up phones were never checked.
+**`User.phoneVerifiedAt DateTime?`**: when the account's current `phone` was last proved by a code. Null means unverified. Set only by a successful check, in the same transaction that writes `User.phone` from the pending row. Cleared in the same transaction as any change to `User.phone` by `PATCH /auth/me`. A save of the same normalized phone keeps it.
+
+**The database enforces the clearing** (security review), so no writer of `User.phone` can forget it: the trigger `User_clear_phone_verification` (`BEFORE UPDATE OF phone`) sets `NEW.phoneVerifiedAt = NULL` when `NEW.phone IS DISTINCT FROM OLD.phone` and the same update didn't change `phoneVerifiedAt`. A successful check sets both, so it keeps its time. Seeds, scripts, QM-75 and any future writer are covered. Like ADR-006's trigger, it lives in the migration; a database test shows that a raw `user.update({ phone })` loses verification. Existing accounts start null: nobody is verified until they verify. That is the intent, since sign-up phones were never checked.
 
 **`PhoneVerification`**, one row per start: the pending verification and the OTP send ledger in one table. Columns:
 
@@ -53,11 +55,11 @@ What stays ours, because Verify can't do it:
 | `id` | `String @id @default(cuid())` | |
 | `purpose` | enum `PhoneVerificationPurpose { ACCOUNT, WALK_IN }` | `WALK_IN` is for QM-215. It ships in this migration and nothing writes it until QM-215, as `EXPIRED` did (System-Architecture.md, expand/contract for enum values). |
 | `userId` | `String?`, FK `User`, **`onDelete: SetNull`** | The account being verified (`ACCOUNT`). SetNull, not Cascade: deleting the account must not delete the rows the per-phone and global caps count (QM-213's "delete the account and rejoin: still refused"). |
-| `phone` | `String?` | E.164, `+91[6-9]\d{9}`. Needed to write `User.phone` on success. Nulled as soon as the row closes: consumed, superseded, expired (by the sweep), or its account deleted. |
+| `phone` | `String?` | E.164, `+91[6-9]\d{9}`. Needed to write `User.phone` on success. **Never stored on a `SUPPRESSED` row** (only `phoneHash` is needed to count), and nulled in the same write that sets `FAILED`. Otherwise nulled as soon as the row closes: consumed, superseded, expired (by the sweep), or its account deleted. |
 | `phoneHash` | `String` | QM-213's keyed recipient hash of the E.164 number: the **same function and label** as `NotificationLog.recipientHash`, so one phone hashes the same in both tables. Counts per phone across accounts. |
 | `sendStatus` | enum `PhoneVerificationSendStatus { RESERVED, SENT, FAILED, SUPPRESSED }` | `RESERVED` is written before Verify is called; `SENT` or `FAILED` after. `SUPPRESSED` means a phone or global cap refused the send and nothing went out (decision 3). |
 | `errorCode` | `String?` | A fixed code for `FAILED` (`NotificationErrorCodeSchema` values) or `SUPPRESSED` (`PHONE_CAP`, `GLOBAL_CAP`). Never provider text and never the phone. |
-| `verificationSid` | `String?` | Verify's id for this verification (`VE...`). The check is made by this id, which binds it to exactly this send. Nulled when the row closes, like `providerMessageId` at account deletion (Twilio can look it up and shows the phone). |
+| `verificationSid` | `String?` | Verify's id for this verification (`VE...`). The check is a VerificationCheck by this id **with the submitted code**; success never comes from fetching a verification's status. Verify may reuse one pending verification (same id, same code, one attempt counter) for every start to the same number within its 10 minutes, whichever account asked (open question 2). So rows of different accounts can share an id: a superseded row never cancels its Verify verification, and binding to the account comes from our row, not from the id. Nulled when the row closes, like `providerMessageId` at account deletion (Twilio can look it up and shows the phone). |
 | `checkCount` | `Int @default(0)` | Checks made against this row, counted before Verify is called. |
 | `expiresAt` | `DateTime` | `createdAt` plus 10 minutes, Verify's lifetime. |
 | `consumedAt` | `DateTime?` | When a check succeeded with it. |
@@ -88,7 +90,7 @@ Indexes: `(userId, createdAt)` for the newest row, the account caps and the chec
 
 ### 3. API contracts
 
-Both new routes are declared with `defineRoute` (`lib/route/pipeline.ts`): `roles: ["USER"]` (visitors; staff and owners don't get alerts on their own accounts). Each also has an in-memory per-IP limit as an early filter only (QM-72 accepted risk 5). The durable caps are in the handler, because they depend on the outcome (decision 5).
+Both new routes are declared with `defineRoute` (`lib/route/pipeline.ts`): `roles: ["USER"]` (visitors; staff and owners don't get alerts on their own accounts). Each also has an in-memory per-IP limit as an early filter only (QM-72's accepted risk on in-memory per-IP limits). The durable caps are in the handler, because they depend on the outcome (decision 5).
 
 **`POST /api/v1/auth/phone/verify/start`**
 
@@ -100,6 +102,8 @@ Both new routes are declared with `defineRoute` (`lib/route/pipeline.ts`): `role
   - any Verify refusal, such as a landline or an invalid number.
 
   So nobody can learn whether another account is verifying a phone or has used up its budget. Same timing: the Verify call runs after the response (`after()`, like the alerts), so a suppressed start doesn't answer faster than a sent one. A failure after the response is recorded on the row as `FAILED` with a fixed code, and reported to Sentry as structured facts only (QM-151 pattern).
+
+  **The after-response step is conditional** (security review). A `PATCH` or an account deletion can close the row between the commit and the Verify call. So the step first re-reads the row and calls Verify only if it is still `RESERVED`, not superseded, not consumed and still has its `userId`. It then writes the outcome with `updateMany WHERE id = ? AND sendStatus = 'RESERVED' AND supersededAt IS NULL AND consumedAt IS NULL AND userId IS NOT NULL`. If that matches no row (the row closed while Verify was answering), no `verificationSid` is stored. Database tests: `PATCH`, and `deleteAccountData`, between the start's commit and the Verify call each leave no id stored and, in the first case, make no Verify call.
 - **`429 RATE_LIMITED`**, the pipeline's existing code and envelope, for the caller's **own** limits only:
   - the 60 s resend cooldown;
   - 3 starts an hour and 5 a day per account.
@@ -111,7 +115,8 @@ Both new routes are declared with `defineRoute` (`lib/route/pipeline.ts`): `role
 
 - **Request:** `PhoneVerifyCheckRequestSchema = { code: /^\d{6}$/ }`. Only the code.
 - **`200 ProfileResponseSchema`**, the profile with the newly verified `phone`.
-- **`400 PHONE_CODE_INCORRECT`**: Verify answered "pending", that is, a wrong code. A row still `RESERVED`, `FAILED` or `SUPPRESSED` also answers this, without calling Verify. So a suppressed start looks exactly like a sent one whose code was mistyped.
+- **`400 PHONE_CODE_INCORRECT`**: Verify answered "pending", that is, a wrong code. A row still `RESERVED`, `FAILED` or `SUPPRESSED` also answers this, without calling Verify. So a suppressed start looks exactly like a sent one whose code was mistyped. A check against a `RESERVED` row (the code hasn't been sent yet) doesn't count against the row's 5 checks; it does count toward the account's 10 an hour.
+- **Same timing** (security review): every `400` and `200` answer of check is held to a minimum of **1.5 s** from the request (`PHONE_CHECK_MIN_RESPONSE_MS`), above a typical Verify round trip. Otherwise a wrong code against a suppressed row would answer faster than one Verify had to check, telling a caller that the number's or the service's budget was spent. A unit test shows that both paths clear the floor. Verify answers slower than the floor still differ; that is residual risk 8.
 - **`400 PHONE_CODE_EXPIRED`**: there is no open newest row (none, expired, superseded or consumed); the row's 5 checks are used, so the 6th fails here; Verify answered not found or max attempts; or the success transaction found the row no longer newest and open.
 - **`429 RATE_LIMITED`**: 10 checks an hour per account (decision 5).
 - **`503 PHONE_VERIFICATION_UNAVAILABLE`**: Verify isn't configured, or answered 5xx or timed out. The check still counts.
@@ -160,11 +165,13 @@ For an **online ticket** (`entryType ONLINE` with a `userId`), both dispatchers 
 
 `QueueEntry.phoneNumber` is no longer an SMS destination for online tickets. Otherwise nothing goes by SMS, and QM-213's `NOTIFICATION_SUPPRESSED` audit row records `{channel, kind, reason: "PHONE_NOT_VERIFIED"}` (no phone, no new response enum value). Push is unaffected.
 
-QM-213's per-phone cap and recipient hash are computed on this destination. A **walk-in** (`WALK_IN`) is texted at `QueueEntry.phoneNumber` only once QM-215 sets that ticket's `phoneVerifiedAt`; until QM-215 ships, walk-in SMS stays off (QM-213).
+QM-213's per-phone cap and recipient hash are computed on this destination. The rule covers **every phone channel**, SMS and WhatsApp alike, so enabling WhatsApp later can't skip it.
+
+**Walk-ins fail closed in QM-214's dispatcher change** (security review): a phone channel goes out only for (`ONLINE` and the account's phone verified) or (`WALK_IN` and the ticket's `phoneVerifiedAt` set). The ticket column arrives with QM-215, so until then no walk-in gets SMS or WhatsApp, whatever QM-213 does; a test covers a walk-in with consent. QM-215 then texts `QueueEntry.phoneNumber` once that ticket's code is confirmed.
 
 Impact:
 
-- **QM-75**: its first criterion, alerts follow a phone change to Waiting and Turn-is-near tickets, is met for SMS by this read. A verified change reaches every active ticket's next alert, and an unverified change (`PATCH`) stops SMS on them until the new phone is verified. This settles QM-75's open owner question in favour of "automatically" for alerts (open question 3). QM-75 still owns the per-ticket consent switch, its audit and RBAC. It also owns whether `QueueEntry.phoneNumber`, which staff see, follows the change. Its "valid profile phone" check becomes "verified profile phone".
+- **QM-75**: its first criterion, alerts follow a phone change to Waiting and Turn-is-near tickets, is met for SMS by this read. A verified change reaches every active ticket's next alert, and an unverified change (`PATCH`) stops SMS on them until the new phone is verified. This proposes "automatically" for QM-75's open owner question, pending the owner (open question 3). QM-75 still owns the per-ticket consent switch, its audit and RBAC. It also owns whether `QueueEntry.phoneNumber`, which staff see, follows the change. Its "valid profile phone" check becomes "verified profile phone".
 - **Account deletion**: `deleteAccountData` deletes the `User` row, tickets keep `userId = null` with `smsConsent = false`, and there is no account phone left to read, so nothing is sent. Before the delete, it nulls `phone` and `verificationSid` on the account's `PhoneVerification` rows, and the FK sets their `userId` to null. Their `phoneHash` stays until the 48-hour sweep, so the per-phone cap survives "delete and sign up again" (QM-72 accepted risk 2).
 - **Shared family phones**: a verified phone is **not unique**. Several accounts may verify the same number, and each account's tickets alert it. No answer ever reveals that another account holds a phone. The per-phone caps (5 OTP starts and QM-213's 6 alerts a day) are shared by every account and walk-in that use the number. A family with many tickets on one phone in a day can reach the alert cap, after which push still works.
 
@@ -233,7 +240,7 @@ A cap survives a restart because it is counted from committed rows, not memory (
 
 - `User.phoneVerifiedAt`, a time, kept for the life of the account;
 - per start, a `PhoneVerification` row:
-  - the E.164 `phone` and Verify's `verificationSid` until the row closes: at most 10 minutes plus one sweep interval, or at once on success, supersede, `PATCH` or account deletion;
+  - the E.164 `phone` and Verify's `verificationSid` until the row closes: at most 10 minutes plus one sweep interval, or at once on success, supersede, `PATCH`, account deletion or a `FAILED` send. A `SUPPRESSED` row never holds the phone;
   - the keyed `phoneHash`, `sendStatus`, `errorCode`, `checkCount` and timestamps, until the 48-hour sweep;
 - the audit row `PHONE_VERIFIED`, and `PROFILE_PHONE_UPDATED` with `verificationCleared`, both without the phone.
 
@@ -250,7 +257,7 @@ No code is ever stored, by us or in logs. Logs and Sentry carry row ids and fixe
 ### 8. Rollout order
 
 1. **QM-213** merges first. This ADR's caps reuse its lock helper, recipient hash, counting predicate, sweep and Restricted API Key. QM-212 is merged or merging, since it provides `alerts`.
-2. **QM-214 API**: the migration, the routes, the `PATCH` change, the join change and the dispatcher's send-time lookup, in one PR. Harmless before go-live: SMS isn't configured, so QM-212 keeps consent off and `PHONE_NOT_VERIFIED` can't fire, and start answers `503` until Verify is configured.
+2. **QM-214 API**: the migration, the routes, the `PATCH` change, the join change, the dispatcher's send-time lookup (walk-ins get no phone alerts from here until QM-215) and the `User_clear_phone_verification` trigger, in one PR. Harmless before go-live: SMS isn't configured, so QM-212 keeps consent off and `PHONE_NOT_VERIFIED` can't fire, and start answers `503` until Verify is configured.
 3. **QM-214 app**: the Profile verify flow. It can be the same PR. It ships as a store build because it adds a screen, and the next `MIN_APP_VERSION` is that build's version.
 4. **QM-75**: the per-ticket consent switch, which builds on decision 4.
 5. **QM-215**: the desk code, its migration, and walk-in SMS turned on.
@@ -270,7 +277,7 @@ Verification proves that the holder of the account read a code sent to the phone
 - `phoneVerifiedAt` is read only by the alert dispatchers, the join's consent check and the profile DTO;
 - a verified phone is not unique and identifies no account.
 
-QM-80, phone sign-in, would need its own design and ADR, and may not reuse this table or flag as an authenticator. A guard test fails if any module under `app/api/v1/auth/` other than `me` and `phone/verify` reads `phoneVerifiedAt` or `PhoneVerification`.
+QM-80, phone sign-in, would need its own design and ADR, and may not reuse this table or flag as an authenticator. A guard test (an allowlist over all of `apps/api/src/**`, security review) fails if any module reads `phoneVerifiedAt` or `PhoneVerification` other than: the alert dispatchers, the join route, `auth/me`, `auth/phone/verify/*`, `deleteAccountData`, the sweep and the caps helper. Sign-in, reset and recovery code in `lib/auth/**` is therefore covered.
 
 ### 10. App
 
@@ -297,7 +304,7 @@ The UX states (default, loading, error, rate limited) are specified in QM-214's 
 
 From QM-72, applied here:
 
-1. **Someone typing a victim's number can use up that phone's daily OTP budget** (5 a day). That delays the victim turning on alerts by up to 24 hours; push is unaffected. The silent `202` keeps it from becoming an oracle.
+1. **Someone typing a victim's number can use up that phone's daily OTP budget** (5 a day). That delays the victim turning on alerts by up to 24 hours; push is unaffected. The silent `202` keeps it from becoming an oracle. The holder of the number can also receive up to 5 unwanted code SMS a day from strangers' starts, and, since Verify may share one pending verification per number (decision 2), a stranger's wrong codes can use up the holder's 5 attempts on it; both are bounded by the per-phone cap. The Verify message says "If you didn't ask for this code, ignore this message. Never share it.", which also covers someone asking the holder to read out a code they started.
 2. **`phoneHash` rows outlive account deletion by up to 48 hours**, for fraud prevention: the per-phone cap.
 3. **Rotating `JWT_SECRET` resets the per-phone OTP caps for a day**, because the hash key derives from it. The account and global caps don't depend on it.
 4. **Recycled numbers keep their verification** until a 180-day re-verification ships. The new holder of a recycled number could get the old account's turn alerts. They carry no names (QM-129).
@@ -307,6 +314,8 @@ New in this ADR:
 5. **A start that Verify refuses after the response** (an invalid or unreachable number) looks like a sent one. The visitor waits for a code that doesn't come and tries again after the cooldown. The app's wording says so.
 6. **Sweeps run only while the API gets traffic**, as QM-104's and QM-213's do. With no requests, a closed row's phone can stay past its 10 minutes until the next request. The data is already bounded by the account caps and is swept at the next request.
 7. **The hourly check cap counts by row age**, so it can refuse slightly earlier than "10 in the last 60 minutes" (decision 5).
+8. **A Verify answer slower than the check's 1.5 s floor** still answers later than a suppressed row's check would. Over many tries this can hint that a number's budget was spent. Bounded by 10 checks an hour per account; raise the floor if Sentry's timings show Verify is often slower.
+9. **Anyone can spend the global OTP budget** (security review). At 5 starts per account a day, about 40 confirmed accounts can use the 200 a day and block every new verification for up to 24 hours; alerts on already verified phones and push keep working. Detection: the global-cap Sentry report (decision 5). Response: the owner raises `OTP_GLOBAL_DAILY_CAP` for the day and looks at the accounts behind the rows. A tighter cap for new accounts is open question 6.
 
 ## Consequences
 
@@ -319,7 +328,8 @@ New in this ADR:
 ## Open questions for the owner
 
 1. **How does the dev environment verify phones?** A fake Verify provider on dev only, accepting a fixed code and refusing to start if `TWILIO_VERIFY_SERVICE_SID` is also set, with the production blueprint test asserting it is absent? Or a real Verify service on dev with small caps? The fake is cheaper and lets agents run end-to-end tests.
-2. **Verify in India**: confirm with Twilio that the Verify service delivers to Indian numbers without a DLT OTP template of our own, and that a Restricted API Key can be granted Verify permissions. If the key can't, use a Standard API Key scoped to this project, never the Auth Token.
+2. **Verify in India**: confirm with Twilio that the Verify service delivers to Indian numbers without a DLT OTP template of our own, and that a Restricted API Key can be granted Verify permissions. If the key can't, use a Standard API Key scoped to this project, never the Auth Token. Also confirm how Verify reuses a pending verification for a second start to the same number (same `VE...` id and code across accounts?), which decision 2 and risk 1 assume.
 3. **QM-75's open decision**: this design makes alerts follow a verified phone change automatically. Confirm, or QM-75 must add an "apply to my active tickets?" prompt, which would need a per-ticket destination again.
 4. **Old phone apps at go-live**: raise `MIN_APP_VERSION` to the verify-capable version (recommended), or let installed apps show the `PHONE_NOT_VERIFIED` message and join without alerts?
 5. **Re-verification**: when to schedule the 180-day re-verification (QM-72 accepted risk 4) as its own story.
+6. **New accounts and the global budget** (risk 9): accept it with the Sentry alert, or add a durable cap such as 1 start a day for accounts younger than 24 hours?
