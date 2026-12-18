@@ -331,6 +331,28 @@ describe("visitor queue", () => {
       expect(screen.getByText("Turn alerts are off for this visit. Keep this screen open to watch your place.")).toBeTruthy();
     });
 
+    it("disables the other tickets' switches while one change is on its way", async () => {
+      const a = ticket({ tokenNumber: 4, smsConsent: true });
+      const b = ticket({ tokenNumber: 5, smsConsent: true, locationId: HILL.id, locationName: HILL.name });
+      api.on("GET", "/queue/my", mine([a, b]));
+      api.on("GET", "/locations", clinics([]));
+      const pending = deferred();
+      api.on("PATCH", `/queue/${a.id}/alerts`, pending.reply);
+      await render(<QueueUserView />);
+      const other = () =>
+        screen.getByRole("switch", { name: "Text me when my turn is near at Hill Road Clinic, token 5, by SMS and WhatsApp" });
+      await waitFor(() => expect(ticketSwitch(4)).toBeTruthy());
+
+      await fireEvent(ticketSwitch(4), "valueChange", false);
+      await waitFor(() => expect(other().props.disabled).toBe(true));
+      expect(ticketSwitch(4).props.disabled).toBeFalsy();
+      await fireEvent(other(), "valueChange", false);
+      expect(api.callsTo("PATCH", `/queue/${b.id}/alerts`)).toEqual([]);
+
+      pending.resolve(json({ entry: { id: a.id, smsConsent: false } }));
+      await waitFor(() => expect(other().props.disabled).toBeFalsy());
+    });
+
     it("isn't shown once the visitor is called", async () => {
       api.on("GET", "/queue/my", mine([ticket({ tokenNumber: 8, status: "IN_PROGRESS", positionAhead: 0, smsConsent: true })]));
       api.on("GET", "/locations", clinics([]));

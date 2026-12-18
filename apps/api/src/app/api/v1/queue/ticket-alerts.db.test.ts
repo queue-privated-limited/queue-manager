@@ -110,15 +110,31 @@ describe.skipIf(!url)("ticket alert consent reaches the dispatcher (QM-75)", () 
   });
 
   it("audits each change once, without the phone number", async () => {
+    // Its own ticket, so it doesn't depend on the tests above.
+    await db.queueEntry.create({
+      data: {
+        id: id("audit"),
+        locationId: id("loc"),
+        userId: id("rohit"),
+        patientName: "Rohit",
+        phoneNumber: PHONE,
+        smsConsent: true,
+        tokenNumber: 3,
+        queueDate: getLocationQueueDate("Asia/Kolkata"),
+        status: "WAITING",
+      },
+    });
+    expect((await setAlerts("audit", false)).status).toBe(200);
     // A repeat changes nothing and adds no row.
-    expect((await setAlerts("off", false)).status).toBe(200);
+    expect((await setAlerts("audit", false)).status).toBe(200);
+    expect((await setAlerts("audit", true)).status).toBe(200);
     const audits = await db.auditLog.findMany({
-      where: { entityId: { startsWith: run }, action: "QUEUE_ALERTS_CONSENT_CHANGED" },
+      where: { entityId: id("audit"), action: "QUEUE_ALERTS_CONSENT_CHANGED" },
       orderBy: { createdAt: "asc" },
     });
-    expect(audits.map((a) => [a.entityId, a.actorId, a.metadata])).toEqual([
-      [id("off"), id("rohit"), { locationId: id("loc"), channels: ["SMS", "WHATSAPP"], smsConsent: false }],
-      [id("on"), id("rohit"), { locationId: id("loc"), channels: ["SMS", "WHATSAPP"], smsConsent: true }],
+    expect(audits.map((a) => [a.actorId, a.metadata])).toEqual([
+      [id("rohit"), { locationId: id("loc"), channels: ["SMS", "WHATSAPP"], smsConsent: false }],
+      [id("rohit"), { locationId: id("loc"), channels: ["SMS", "WHATSAPP"], smsConsent: true }],
     ]);
     expect(JSON.stringify(audits)).not.toContain("9811111111");
   });

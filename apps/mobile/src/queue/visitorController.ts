@@ -224,6 +224,8 @@ export function createVisitorController(initialDeps: VisitorDeps) {
      * refused or lost one leaves the ticket as stored and says why beside its switch.
      */
     async setTicketAlerts(entryId: string, smsConsent: boolean) {
+      // One change at a time. A second tap on the same ticket's switch is ignored too: the switch
+      // already shows the value asked for while the change is on its way.
       if (!deps.signedIn || state.ticketAlerts) return;
       set({ ticketAlerts: { entryId, smsConsent }, ticketAlertsError: null });
       try {
@@ -234,6 +236,8 @@ export function createVisitorController(initialDeps: VisitorDeps) {
             // SMS stopped being configured since /auth/me was read: no switch offers to turn it on (QM-212).
             ...(res.code === TicketAlertsErrorCodeSchema.enum.SMS_NOT_CONFIGURED ? { smsAlerts: false } : {}),
           });
+          // The ticket may have ended (ENTRY_NOT_ACTIVE) or changed: show what is stored now.
+          void load();
           return;
         }
         const stored = res.data.entry.smsConsent;
@@ -243,6 +247,8 @@ export function createVisitorController(initialDeps: VisitorDeps) {
         void load();
       } catch {
         set({ ticketAlertsError: { entryId, message: "No connection. Check your internet and try again." } });
+        // The change may have been stored before the answer was lost: re-read rather than guess.
+        void load();
       } finally {
         set({ ticketAlerts: null });
       }

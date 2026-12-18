@@ -357,6 +357,52 @@ describe("visitor controller: a ticket's alerts", () => {
     await vi.waitFor(() => expect(visitor.getState().entries[0]?.smsConsent).toBe(true));
   });
 
+  it("re-reads the tickets after a refusal, so a ticket that ended leaves the screen", async () => {
+    const t = ticket({ smsConsent: true });
+    api.queue.my.mockResolvedValueOnce(mine([t])).mockResolvedValue(mine([{ ...t, status: "COMPLETED" }]));
+    const visitor = await openQueue();
+    api.queue.setAlerts.mockResolvedValueOnce(refused(409, "ENTRY_NOT_ACTIVE", "This visit has ended."));
+
+    await visitor.setTicketAlerts(t.id, false);
+    expect(visitor.getState().ticketAlertsError).toEqual({ entryId: t.id, message: "This visit has ended." });
+    await vi.waitFor(() => expect(activeTickets(visitor.getState().entries)).toEqual([]));
+    expect(api.queue.my).toHaveBeenCalledTimes(2);
+  });
+
+  it("re-reads the tickets after a lost answer, so a change that was stored shows", async () => {
+    const t = ticket({ smsConsent: true });
+    api.queue.my.mockResolvedValueOnce(mine([t])).mockResolvedValue(mine([{ ...t, smsConsent: false }]));
+    const visitor = await openQueue();
+    api.queue.setAlerts.mockRejectedValueOnce(new TypeError("Network request failed"));
+
+    await visitor.setTicketAlerts(t.id, false);
+    expect(visitor.getState().ticketAlertsError).toEqual({
+      entryId: t.id,
+      message: "No connection. Check your internet and try again.",
+    });
+    await vi.waitFor(() => expect(visitor.getState().entries[0]?.smsConsent).toBe(false));
+    expect(api.queue.my).toHaveBeenCalledTimes(2);
+  });
+
+  it("makes one change at a time: a tap while one is on its way sends nothing", async () => {
+    const a = ticket({ smsConsent: true });
+    const b = ticket({ smsConsent: true, locationId: "loc-2" });
+    api.queue.my.mockResolvedValue(mine([a, b]));
+    const visitor = await openQueue();
+    const pending = later<ApiResult<{ entry: { id: string; smsConsent: boolean } }>>();
+    api.queue.setAlerts.mockReturnValueOnce(pending.promise);
+
+    const first = visitor.setTicketAlerts(a.id, false);
+    expect(visitor.getState().ticketAlerts).toEqual({ entryId: a.id, smsConsent: false });
+    await visitor.setTicketAlerts(b.id, false);
+    await visitor.setTicketAlerts(a.id, true);
+    expect(api.queue.setAlerts).toHaveBeenCalledTimes(1);
+
+    pending.resolve(ok({ entry: { id: a.id, smsConsent: false } }));
+    await first;
+    expect(visitor.getState().ticketAlerts).toBeNull();
+  });
+
   it("hides the switch's way to turn alerts on once the API says SMS isn't configured", async () => {
     const t = ticket({ smsConsent: false });
     api.queue.my.mockResolvedValue(mine([t]));
