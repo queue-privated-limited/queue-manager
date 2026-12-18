@@ -1,6 +1,6 @@
 # ADR-008: Verify the Account Phone with a One-Time Code Before Sending SMS (`QM-214`)
 
-> **Status**: Proposed. Becomes Accepted when the security review and the code review of QM-214's PR close. Nothing in this ADR is built yet.
+> **Status**: Accepted (design; security review approved 2026-12-18). Implemented by QM-214's code PR; nothing in this ADR is built yet.
 > **Date**: 2026-12-18
 
 ---
@@ -238,7 +238,7 @@ A cap survives a restart because it is counted from committed rows, not memory (
   - (a) **Positive opt-in only**: the fake is selected only when `PHONE_VERIFY_FAKE=1` **and** the variable `SENTRY_ENVIRONMENT` itself equals `development` exactly (dev's value in `render.dev.yaml`). Not the environment Sentry computes (`sentry.ts` falls back to `NODE_ENV`), so `next dev` plus the opt-in doesn't open it. Otherwise an unconfigured Verify always answers `503 PHONE_VERIFICATION_UNAVAILABLE`.
   - (b) **Refuses next to real credentials**: with the opt-in set, start and check answer `503` and report to Sentry if **any** variable whose name starts with `TWILIO_` is set, meaning present and non-empty (today `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_API_KEY_*`, `TWILIO_SMS_FROM`, `TWILIO_WHATSAPP_*`, `TWILIO_VERIFY_SERVICE_SID`), so a future Twilio variable can't be missed. Dev declares none (`render.dev.yaml`, QM-146).
   - (c) `renderBlueprints.test.ts` asserts that `render.yaml` (production) declares neither `PHONE_VERIFY_FAKE` nor `PHONE_VERIFY_FAKE_CODE`, nor a `SENTRY_ENVIRONMENT` of `development`. `TWILIO_VERIFY_SERVICE_SID` joins `PRODUCTION_ONLY_API_KEYS` there, so the parity test doesn't ask for it on dev.
-  - (d) A unit test covers each combination: opt-in with and without `SENTRY_ENVIRONMENT=development`, with each Twilio variable set, and unset.
+  - (d) A unit test covers each combination: opt-in with and without `SENTRY_ENVIRONMENT=development`, with each Twilio variable set, and unset, plus a `TWILIO_` variable set to an empty string (the fake still opens) and a made-up `TWILIO_FUTURE_X` (the fake refuses).
   - (e) **The fake code comes from env**, `PHONE_VERIFY_FAKE_CODE` (6 digits, `sync: false` on dev), and the fake refuses (`503`) without it. A literal would be public in this repository; dev holds test accounts only, but a secret code keeps strangers on dev from verifying arbitrary numbers in our records. The fake sends nothing and logs no phone.
 
 ### 7. Privacy (DPDP)
