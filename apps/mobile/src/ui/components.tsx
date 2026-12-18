@@ -188,6 +188,8 @@ type SwitchRowProps = {
   value: boolean;
   onValueChange: (value: boolean) => void;
   accessibilityLabel: string;
+  /** Read after the label, for visible text beside the switch that the label doesn't say. */
+  accessibilityHint?: string;
   disabled?: boolean;
   trackColor?: SwitchProps["trackColor"];
   style?: StyleProp<ViewStyle>;
@@ -205,7 +207,7 @@ type SwitchRowProps = {
  * Elsewhere the native Switch takes focus: iOS draws its own ring, and the web its :focus-visible one.
  * collapsable={false} keeps the row one native view, so its place in the focus order never moves.
  */
-export function SwitchRow({ style, children, value, onValueChange, disabled, accessibilityLabel, trackColor }: SwitchRowProps) {
+export function SwitchRow({ style, children, value, onValueChange, disabled, accessibilityLabel, accessibilityHint, trackColor }: SwitchRowProps) {
   if (Platform.OS !== "android") {
     return (
       <View style={style} collapsable={false}>
@@ -215,6 +217,7 @@ export function SwitchRow({ style, children, value, onValueChange, disabled, acc
           onValueChange={onValueChange}
           disabled={disabled}
           accessibilityLabel={accessibilityLabel}
+          accessibilityHint={accessibilityHint}
           trackColor={trackColor}
         />
       </View>
@@ -224,11 +227,13 @@ export function SwitchRow({ style, children, value, onValueChange, disabled, acc
   return (
     <FocusPressable
       style={style}
+      // Pressable already keeps itself one native view; said here too, as the focus order depends on it.
       collapsable={false}
       onPress={() => onValueChange(!value)}
       disabled={disabled}
       accessibilityRole="switch"
       accessibilityLabel={accessibilityLabel}
+      accessibilityHint={accessibilityHint}
       accessibilityState={{ checked: value, disabled }}
     >
       {children}

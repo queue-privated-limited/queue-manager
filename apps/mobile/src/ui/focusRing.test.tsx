@@ -122,6 +122,27 @@ describe("keyboard focus ring (QM-206)", () => {
       expect(onValueChange).toHaveBeenCalledWith(true);
     });
 
+    it("SwitchRow on Android turns an on switch off, keeps its hint, and ignores presses while disabled (QM-208)", async () => {
+      const onValueChange = vi.fn();
+      const row = (disabled: boolean) => (
+        <SwitchRow value onValueChange={onValueChange} disabled={disabled} accessibilityLabel="Alerts" accessibilityHint="By SMS">
+          <Text>Alerts</Text>
+        </SwitchRow>
+      );
+      await render(row(false));
+      const stop = screen.getByRole("switch", { name: "Alerts" });
+      expect(stop.props.accessibilityState).toMatchObject({ checked: true });
+      expect(stop.props.accessibilityHint).toBe("By SMS");
+      await fireEvent.press(stop);
+      expect(onValueChange).toHaveBeenCalledWith(false);
+
+      onValueChange.mockClear();
+      await screen.rerender(row(true));
+      expect(screen.getByRole("switch", { name: "Alerts" }).props.accessibilityState).toMatchObject({ disabled: true });
+      await fireEvent.press(screen.getByRole("switch", { name: "Alerts" }));
+      expect(onValueChange).not.toHaveBeenCalled();
+    });
+
     it("keeps a caller's own style beside the ring", async () => {
       await render(<Button label="Refresh" variant="secondary" onPress={() => undefined} style={{ marginTop: 8 }} />);
       await fireEvent(screen.getByRole("button", { name: "Refresh" }), "focus");
