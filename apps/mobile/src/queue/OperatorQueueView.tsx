@@ -27,7 +27,8 @@ import {
 } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { statusPill } from "../ui/statusPill";
-import { tokenRowLabel, WALK_IN_ALERTS_SWITCH_TEXT, walkInAlertsLabel } from "./ticketLabels";
+import { walkInPhoneHint } from "./alertCopy";
+import { tokenRowLabel, walkInAlertsLabel, walkInAlertsSwitchText } from "./ticketLabels";
 import { LiveSyncBanner } from "./LiveSyncBanner";
 import { QueueDayControls } from "./QueueDayControls";
 import { boardEntry } from "./boardEntry";
@@ -68,6 +69,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     locations,
     reviewStatus,
     smsAlerts,
+    alertChannel,
     selectedLocationId,
     entries,
     missed,
@@ -523,7 +525,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       <TextField ref={nameField} label="Name" value={walkIn.patientName} onChangeText={(patientName) => desk.editWalkIn({ patientName })} autoComplete="off" />
       <TextField
         label="Phone number (optional)"
-        hint="Needed only for SMS and WhatsApp alerts. Indian numbers don't need +91."
+        hint={walkInPhoneHint(alertChannel)}
         value={walkIn.phoneNumber}
         onChangeText={(phoneNumber) => desk.editWalkIn({ phoneNumber })}
         keyboardType="phone-pad"
@@ -552,11 +554,11 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           style={styles.switchRow}
           value={walkIn.smsConsent}
           onValueChange={(smsConsent) => desk.editWalkIn({ smsConsent })}
-          accessibilityLabel={walkInAlertsLabel(alertsNote)}
+          accessibilityLabel={walkInAlertsLabel(alertsNote, alertChannel)}
           trackColor={{ true: colors.ink, false: colors.controlBorder }}
         >
           <View style={styles.switchText}>
-            <Text style={styles.switchLabel}>{WALK_IN_ALERTS_SWITCH_TEXT}</Text>
+            <Text style={styles.switchLabel}>{walkInAlertsSwitchText(alertChannel)}</Text>
             {alertsNote ? (
               // Read with the switch (its label ends with the note), so screen readers skip it here.
               <Text

@@ -57,7 +57,7 @@ function entry(overrides: Partial<QueueEntryDto> & Pick<QueueEntryDto, "id" | "t
 }
 
 // QM-212: GET /auth/me says whether SMS alerts can be turned on.
-const profile = (alerts: { sms: boolean }) =>
+const profile = (alerts: { sms: boolean; channel?: "SMS" | "WHATSAPP" }) =>
   json({
     user: { id: "op-1", name: "Desk", email: "desk@example.test", role: "OPERATOR", phone: null, organizationId: null, organizationName: null },
     alerts,
@@ -584,6 +584,22 @@ describe("walk-in intake", () => {
     await fireEvent.press(button("Issue token"));
     expect(await screen.findByText("Token issued")).toBeTruthy();
     expect(api.call("POST", "/queue/walk-in").body).toMatchObject({ phoneNumber: "+919876543210", smsConsent: false });
+  });
+
+  // QM-222: the phone hint names the one channel alerts use, never "SMS and WhatsApp". The walk-in
+  // switch is hidden until QM-215 (QM-221), so its channel label is checked in ticketLabels.test.ts;
+  // QM-215 brings back the half of this test that finds the switch by that label.
+  it.each([
+    ["SMS", { sms: true, channel: "SMS" } as const, "SMS"],
+    ["no channel, from an older API", { sms: true }, "text message"],
+  ])("names the alert channel (%s) on the walk-in phone hint, with no switch until QM-215", async (_case, alerts, name) => {
+    api.on("GET", "/auth/me", profile(alerts));
+    api.on("GET", "/queue/live", live([]));
+    await render(<OperatorQueueView />);
+
+    expect(await screen.findByText(`Needed only for turn alerts by ${name}. Indian numbers don't need +91.`)).toBeTruthy();
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByText(/WhatsApp/)).toBeNull();
   });
 
   it("issues a token and shows it, with the form cleared", async () => {

@@ -76,7 +76,7 @@ function ticket(overrides: Partial<QueueEntryDto> = {}): QueueEntryDto {
 
 const mine = (entries: QueueEntryDto[]) => json({ entries });
 // QM-212: GET /auth/me says whether SMS alerts can be turned on; `alerts` is absent from an older API.
-const profile = (alerts?: { sms: boolean }) =>
+const profile = (alerts?: { sms: boolean; channel?: "SMS" | "WHATSAPP" }) =>
   json({
     user: { id: "user-1", name: "Visitor", email: "visitor@example.test", role: "USER", phone: "+919876543210", organizationId: null, organizationName: null },
     ...(alerts ? { alerts } : {}),
@@ -90,7 +90,7 @@ beforeEach(() => {
   auth.state.api = api;
   api.on("GET", "/queue/my", mine([]));
   api.on("GET", "/locations", clinics([MAIN, HILL]));
-  api.on("GET", "/auth/me", profile({ sms: true }));
+  api.on("GET", "/auth/me", profile({ sms: true, channel: "SMS" }));
 });
 
 afterEach(() => {
@@ -176,6 +176,26 @@ describe("visitor queue", () => {
     expect(api.callsTo("GET", "/auth/me")).toHaveLength(1);
   });
 
+  // QM-222: launch sends one SMS per alert; the copy and the switches' labels say so.
+  it.each([
+    ["SMS", { sms: true, channel: "SMS" } as const, "SMS", "an SMS"],
+    ["no channel, from an older API", { sms: true }, "text message", "a text message"],
+  ])("names the alert channel (%s) on the switches, their notes and the ticket", async (_case, alerts, name, message) => {
+    api.on("GET", "/auth/me", profile(alerts));
+    api.on("GET", "/queue/my", mine([ticket({ smsConsent: true })]));
+    api.on("GET", "/locations", clinics([HILL]));
+    await render(<QueueUserView />);
+
+    const join = await screen.findByRole("switch", { name: `Text me when my turn is near, at Hill Road Clinic, by ${name}` });
+    expect(join.props.accessibilityHint).toBe(`By ${name} to the phone number on your profile, for the next queue you join`);
+    expect(screen.getByText(`By ${name} to the phone number on your profile, for the next queue you join`)).toBeTruthy();
+    const own = screen.getByRole("switch", { name: `Text me when my turn is near at Main Street Clinic, token 4, by ${name}` });
+    expect(own.props.accessibilityHint).toBe(`By ${name} to the phone number on your profile, for this visit`);
+    expect(screen.getByText(`By ${name} to the phone number on your profile, for this visit`)).toBeTruthy();
+    expect(screen.getByText(`We'll send ${message} when your turn is near, and again when you're called.`)).toBeTruthy();
+    expect(screen.queryByText(/WhatsApp/)).toBeNull();
+  });
+
   it("shows the visitor's place as it changes, and when they are called", async () => {
     const t = ticket({ positionAhead: 1 });
     api.on(
@@ -252,7 +272,7 @@ describe("visitor queue", () => {
   // QM-75: alerts can be turned off, and back on, on the ticket itself.
   describe("the ticket's alerts switch", () => {
     const ticketSwitch = (token: number) =>
-      screen.getByRole("switch", { name: `Text me when my turn is near at Main Street Clinic, token ${token}, by SMS and WhatsApp` });
+      screen.getByRole("switch", { name: `Text me when my turn is near at Main Street Clinic, token ${token}, by SMS` });
 
     it("turns alerts off and back on for this ticket", async () => {
       const t = ticket({ tokenNumber: 6, smsConsent: true });
@@ -315,7 +335,7 @@ describe("visitor queue", () => {
 
     // Security review: consent stored before QM-212 can still be withdrawn when SMS isn't configured.
     it("is shown while the ticket holds consent even when SMS isn't configured, so it can be turned off", async () => {
-      api.on("GET", "/auth/me", profile({ sms: false }));
+      api.on("GET", "/auth/me", profile({ sms: false, channel: "SMS" }));
       const t = ticket({ tokenNumber: 9, smsConsent: true });
       api.on("GET", "/queue/my", mine([t]), mine([{ ...t, smsConsent: false }]));
       api.on("GET", "/locations", clinics([]));
@@ -340,7 +360,7 @@ describe("visitor queue", () => {
       api.on("PATCH", `/queue/${a.id}/alerts`, pending.reply);
       await render(<QueueUserView />);
       const other = () =>
-        screen.getByRole("switch", { name: "Text me when my turn is near at Hill Road Clinic, token 5, by SMS and WhatsApp" });
+        screen.getByRole("switch", { name: "Text me when my turn is near at Hill Road Clinic, token 5, by SMS" });
       await waitFor(() => expect(ticketSwitch(4)).toBeTruthy());
 
       await fireEvent(ticketSwitch(4), "valueChange", false);

@@ -18,7 +18,8 @@ import {
   WALK_IN_SMS_CONSENT,
 } from "@qm/shared";
 import { refusalMessage, type ApiClient, type ApiRefusal } from "../api/qmApi";
-import { loadProfile, smsAlertsAvailable } from "../clinic/clinicProfile";
+import { alertChannel, loadProfile, smsAlertsAvailable } from "../clinic/clinicProfile";
+import type { AlertChannel } from "./alertCopy";
 import type { ReviewStatus } from "../clinic/reviewBanner";
 import {
   accessLostBannerVisible,
@@ -61,6 +62,8 @@ export type DeskState = {
    * until QM-215 turns WALK_IN_SMS_CONSENT on, so the switch stays hidden and no consent is sent.
    */
   smsAlerts: boolean;
+  /** QM-222: the one text channel alerts use (GET /auth/me), for the walk-in form's copy; null until read or when it says none. */
+  alertChannel: AlertChannel;
   selectedLocationId: string | null;
   entries: QueueEntryDto[];
   missed: MissedEntry[];
@@ -110,6 +113,7 @@ const INITIAL: DeskState = {
   locations: [],
   reviewStatus: undefined,
   smsAlerts: false,
+  alertChannel: null,
   selectedLocationId: null,
   entries: [],
   missed: [],
@@ -247,9 +251,16 @@ export function createDeskController(initialDeps: DeskDeps) {
   // QM-138: read on every location load and on pull-to-refresh, so an approval or suspension
   // shows without reopening the desk. QM-212: so is whether SMS alerts can be turned on; a failed
   // re-read keeps what was last read (the API refuses consent on its own while SMS isn't configured).
+  // QM-222: and the channel alerts go out on, which the walk-in form's copy names.
   async function loadReviewStatus() {
     const profile = await loadProfile(deps.api);
-    if (profile) set({ reviewStatus: profile.user.organizationReviewStatus, smsAlerts: WALK_IN_SMS_CONSENT && smsAlertsAvailable(profile) });
+    if (profile) {
+      set({
+        reviewStatus: profile.user.organizationReviewStatus,
+        smsAlerts: WALK_IN_SMS_CONSENT && smsAlertsAvailable(profile),
+        alertChannel: alertChannel(profile),
+      });
+    }
   }
 
   /** Resolves to the reloaded list, or null when it could not be loaded. */

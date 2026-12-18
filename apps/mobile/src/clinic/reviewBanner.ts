@@ -73,7 +73,7 @@ export function firstLocationLead(status: ReviewStatus): string {
 export const WALK_IN_ALERTS_NOTE = "Text alerts start once your clinic is approved.";
 
 /**
- * QM-133: the note shown beside the walk-in form's SMS and WhatsApp switch, or null when there is
+ * QM-133: the note shown beside the walk-in form's alerts switch, or null when there is
  * none. A clinic visitors can't see sends no alerts (QM-81), so the note shows for a pending,
  * rejected or suspended clinic. The switch stays enabled: the visitor's consent is still recorded
  * and used for their later alerts once the clinic is approved. Until the status is read, or if it

@@ -44,7 +44,7 @@ export const privacyPolicy: { effectiveDate: string; intro: string; sections: Po
       ],
     },
     {
-      heading: "SMS and WhatsApp alerts",
+      heading: "SMS alerts",
       paragraphs: [
         "When your turn is near, and when the desk calls you, we can send one SMS to your phone number, if it is an Indian mobile number. We send it only if you agree: in the app, you turn on “Text me when my turn is near” before joining. You choose each time you join, and you can turn alerts off, or back on, for a visit already in progress with the same switch on your ticket. We don't text visitors added at the desk as walk-ins yet. Each message contains only your token number and, when your turn is near, how many people are ahead of you: never your name or the clinic's name. We send them through our messaging provider, Twilio, which receives your phone number and the message only to deliver it. We keep a delivery log (channel, status, time and any error) to check that alerts arrive.",
         "To stop our alerts being misused, we limit how many go to one phone number, one account and one clinic each day. To count them per phone number, we keep a coded form of the number, which can only be matched to it with our secret key. We keep it for about 48 hours after each message, also if you delete your account in that time, and then erase it at the next alert we send; our database backups keep copies for up to about 31 days.",
@@ -57,7 +57,7 @@ export const privacyPolicy: { effectiveDate: string; intro: string; sections: Po
       ],
       bullets: [
         "the clinic or counter whose queue you join, and its staff, who see your name, token, status and times, your age and gender if given, and any visit notes, so they can serve you. The clinic also sees totals for its own queues;",
-        "service providers that run Queue Manager for us: Render (hosting; our servers are in Singapore and the website is served through its global network), Neon (database, in Singapore), Twilio (SMS and WhatsApp) and Resend (account emails, and clinic review emails to our reviewer). They may only use the data to provide their service to us;",
+        "service providers that run Queue Manager for us: Render (hosting; our servers are in Singapore and the website is served through its global network), Neon (database, in Singapore), Twilio (SMS) and Resend (account emails, and clinic review emails to our reviewer). They may only use the data to provide their service to us;",
         "authorities, if the law requires it.",
       ],
     },

@@ -9,6 +9,7 @@ import { colors, fonts, radius, space, type } from "../ui/theme";
 import { LiveSyncBanner } from "./LiveSyncBanner";
 import { ringProgress } from "./ringProgress";
 import { TokenRing } from "./TokenRing";
+import { joinAlertsNote, ticketAlertsNote } from "./alertCopy";
 import { alertNote } from "./joinRequest";
 import { useAnnouncer } from "../ui/useAnnouncer";
 import { formatVisitDate, recentVisits, visitOutcome } from "./outcome";
@@ -41,12 +42,6 @@ const CLINIC_LOAD_FAILED = {
   more: "Couldn't load more clinics. Try again.",
   refresh: "Couldn't refresh clinics.",
 } as const;
-
-/** Shown under the alerts switch, and read as its hint: on Android its label stands for the whole row (QM-208). */
-const JOIN_ALERTS_NOTE = "SMS and WhatsApp to the phone number on your profile, for the next queue you join";
-
-/** Under a ticket's own alerts switch (QM-75), and read as its hint, as the join switch's note is. */
-const TICKET_ALERTS_NOTE = "SMS and WhatsApp to the phone number on your profile, for this visit";
 
 /** One page of open clinics through the app's API client (timeouts, retries, wake banner). */
 const fetchClinicPage: FetchClinicPage = async ({ search, cursor, limit, purpose }) => {
@@ -98,6 +93,7 @@ export function QueueUserView() {
     joinError,
     alertsOn,
     smsAlerts,
+    alertChannel,
     ticketAlerts,
     ticketAlertsError,
   } = state;
@@ -251,7 +247,7 @@ export function QueueUserView() {
             <Text style={styles.aheadLabel}>{aheadOfYouText(entry.positionAhead)}</Text>
           </FocusGroup>
           <StatusPill status={entry.status} style={styles.centered} />
-          <Text style={styles.muted}>{alertNote(entry.smsConsent)}</Text>
+          <Text style={styles.muted}>{alertNote(entry.smsConsent, alertChannel)}</Text>
           {/* QM-75: consent can be withdrawn, and given again, on the ticket itself. Shown while the API can
               send SMS (QM-212), and always while the ticket holds consent (one stored before QM-212, say), so
               it can always be turned off. While a change is on its way the switch shows the value asked for. */}
@@ -262,13 +258,13 @@ export function QueueUserView() {
               onValueChange={(on) => void visitor.setTicketAlerts(entry.id, on)}
               // One change at a time: another ticket's switch waits for it rather than ignoring a tap.
               disabled={ticketAlerts !== null && ticketAlerts.entryId !== entry.id}
-              accessibilityLabel={ticketAlertsLabel(entry)}
-              accessibilityHint={TICKET_ALERTS_NOTE}
+              accessibilityLabel={ticketAlertsLabel(entry, alertChannel)}
+              accessibilityHint={ticketAlertsNote(alertChannel)}
               trackColor={{ true: colors.ink, false: colors.controlBorder }}
             >
               <View style={styles.switchText}>
                 <Text style={styles.rowTitle}>Text me when my turn is near</Text>
-                <Text style={styles.rowMuted}>{TICKET_ALERTS_NOTE}</Text>
+                <Text style={styles.rowMuted}>{ticketAlertsNote(alertChannel)}</Text>
               </View>
             </SwitchRow>
           ) : null}
@@ -365,13 +361,13 @@ export function QueueUserView() {
                   style={styles.switchRow}
                   value={alertsOn}
                   onValueChange={visitor.setAlertsOn}
-                  accessibilityLabel={joinAlertsLabel(joinable.map((loc) => loc.name), hasMore)}
-                  accessibilityHint={JOIN_ALERTS_NOTE}
+                  accessibilityLabel={joinAlertsLabel(joinable.map((loc) => loc.name), hasMore, alertChannel)}
+                  accessibilityHint={joinAlertsNote(alertChannel)}
                   trackColor={{ true: colors.ink, false: colors.controlBorder }}
                 >
                   <View style={styles.switchText}>
                     <Text style={styles.rowTitle}>Text me when my turn is near</Text>
-                    <Text style={styles.rowMuted}>{JOIN_ALERTS_NOTE}</Text>
+                    <Text style={styles.rowMuted}>{joinAlertsNote(alertChannel)}</Text>
                   </View>
                 </SwitchRow>
               ) : null}
