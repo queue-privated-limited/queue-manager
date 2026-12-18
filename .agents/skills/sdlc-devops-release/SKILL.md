@@ -56,7 +56,7 @@ Full procedure: `docs/03-devops/Production-Deployment.md` §3. Production builds
 7. Production verified: `/api/v1/health` `commit` equals the tagged commit, `/health/ready` is 200, and the web app's `/version.json` or a new string in its live bundle confirms the release.
 8. Jira, on tag day:
    - The version `vX.Y.Z` is marked released with today's date, and every shipped issue carries it as its fix version. The next version is created for ongoing sprint work.
-   - The sprint closes with its release (`QM-157`). Create the next sprint (`twg jira sprint create --board-id 3 ...`), move every open issue to it (`twg jira workitem update --id QM-N --sprint <new id>`; `sprint complete --incomplete-issues-destination-id` answers HTTP 400), complete the old sprint, then start the new one. Two sprints are never active at once, and work filed after the tag goes into the new sprint.
+   - The sprint closes with its release (`QM-157`), but only after step 7 has verified production and the "Prepare and release" issue, and any issue waiting on a production check, is Done (`QM-211`). Jira can't add an issue to a closed sprint ("Issue can be assigned only active or future sprints"), so an issue moved out at close never returns to the sprint it belongs to. Create the next sprint (`twg jira sprint create --board-id 3 ...`), move every open issue to it (`twg jira workitem update --id QM-N --sprint <new id>`; `sprint complete --incomplete-issues-destination-id` answers HTTP 400), complete the old sprint, then start the new one. Two sprints are never active at once, and work filed after the tag goes into the new sprint.
 9. Android over-the-air update for the release, if any: `mobile-eas-update.yml` from the tag to `preview`/`production` (§3b).
 
 ## Output Format
