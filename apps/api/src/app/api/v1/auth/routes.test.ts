@@ -317,13 +317,7 @@ describe("Auth & RBAC API routes", () => {
   it("rejects concurrent reset-password replay atomically", async () => {
     const mockPrisma = {
       passwordResetToken: {
-        findUnique: vi.fn().mockResolvedValue({
-          id: "prt_1",
-          userId: "u_1",
-          usedAt: null,
-          expiresAt: new Date(Date.now() + 60_000),
-          user: { id: "u_1", deletedAt: null },
-        }),
+        findFirst: vi.fn().mockResolvedValue({ id: "prt_1", userId: "u_1" }),
       },
       $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
         fn({
@@ -365,13 +359,7 @@ describe("Auth & RBAC API routes", () => {
     };
     fencePrisma({
       passwordResetToken: {
-        findUnique: vi.fn().mockResolvedValue({
-          id: "prt_1",
-          userId: "u_1",
-          usedAt: null,
-          expiresAt: new Date(Date.now() + 60_000),
-          user: { id: "u_1", deletedAt: null },
-        }),
+        findFirst: vi.fn().mockResolvedValue({ id: "prt_1", userId: "u_1" }),
       },
       $transaction: vi.fn(async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx)),
     } as never);
@@ -526,13 +514,7 @@ describe("Passwords that are too common or breached (QM-100)", () => {
     const $transaction = vi.fn();
     fencePrisma({
       passwordResetToken: {
-        findUnique: vi.fn().mockResolvedValue({
-          id: "prt_1",
-          userId: "u_1",
-          usedAt: null,
-          expiresAt: new Date(Date.now() + 60_000),
-          user: { id: "u_1", deletedAt: null },
-        }),
+        findFirst: vi.fn().mockResolvedValue({ id: "prt_1", userId: "u_1" }),
       },
       $transaction,
     } as never);
@@ -551,7 +533,7 @@ describe("Passwords that are too common or breached (QM-100)", () => {
 
   it("does not ask the breach service for a reset without a valid link", async () => {
     fencePrisma({
-      passwordResetToken: { findUnique: vi.fn().mockResolvedValue(null) },
+      passwordResetToken: { findFirst: vi.fn().mockResolvedValue(null) },
     } as never);
     const res = await resetPost(
       new Request("http://localhost/api/v1/auth/reset-password", {

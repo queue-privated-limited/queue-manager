@@ -21,6 +21,19 @@ export async function issuePasswordToken(
   return rawToken;
 }
 
+/**
+ * The set-password link with this hash, if it can still be spent: unused, unexpired, and its account
+ * still there and not deleted. One `where`, so the link and its account are checked by a single
+ * statement: reading the link and then its account (`include`) is two statements, and an account
+ * deleted between them (QM-219: a confirmed sign-up cancelling the invite, or account deletion)
+ * left a link with no account. Its `userId` can only name the account the link was issued for: a
+ * deleted account's links go with it (onDelete: Cascade), so an account made later at the same
+ * address never inherits one.
+ */
+export function spendableLinkWhere(tokenHash: string, now: Date) {
+  return { tokenHash, usedAt: null, expiresAt: { gt: now }, user: { deletedAt: null } } satisfies Prisma.PasswordResetTokenWhereInput;
+}
+
 /** Makes every unused set-password link for `userId` stop working. */
 export async function retirePasswordTokens(db: TokenStore, userId: string, now: Date = new Date()): Promise<void> {
   await db.passwordResetToken.updateMany({ where: { userId, usedAt: null }, data: { usedAt: now } });
