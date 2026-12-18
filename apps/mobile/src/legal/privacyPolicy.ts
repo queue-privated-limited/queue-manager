@@ -46,7 +46,7 @@ export const privacyPolicy: { effectiveDate: string; intro: string; sections: Po
     {
       heading: "SMS and WhatsApp alerts",
       paragraphs: [
-        "When your turn is near, we can send an SMS and a WhatsApp message to your phone number. We send them only if you agree: in the app, you turn on “Text me when my turn is near” before joining; walk-in visitors agree at the desk. You choose each time you join; to stop alerts for a visit already in progress, email us. Each message contains only your token number and, when your turn is near, how many people are ahead of you: never your name or the clinic's name. We send them through our messaging provider, Twilio, which receives your phone number and the message only to deliver it. We keep a delivery log (channel, status, time and any error) to check that alerts arrive.",
+        "When your turn is near, we can send an SMS and a WhatsApp message to your phone number. We send them only if you agree: in the app, you turn on “Text me when my turn is near” before joining; walk-in visitors agree at the desk. You choose each time you join, and you can turn alerts off, or back on, for a visit already in progress with the same switch on your ticket. Each message contains only your token number and, when your turn is near, how many people are ahead of you: never your name or the clinic's name. We send them through our messaging provider, Twilio, which receives your phone number and the message only to deliver it. We keep a delivery log (channel, status, time and any error) to check that alerts arrive.",
       ],
     },
     {
