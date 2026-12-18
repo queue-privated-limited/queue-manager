@@ -94,5 +94,6 @@ export const nonTextPairs: ReadonlyArray<readonly [string, string, string]> = [
   ["input border on paper", colors.controlBorder, colors.paper],
   ["focus ring (ink) on surface", colors.ink, colors.surface],
   ["focus ring (ink) on paper", colors.ink, colors.paper],
+  ["focus ring on a DarkSurface (onInk) on ink", colors.onInk, colors.ink],
   ["mix bar: walk-in (controlBorder) next to online (ink)", colors.controlBorder, colors.ink],
 ];
