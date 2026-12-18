@@ -1,5 +1,8 @@
+import * as Sentry from "@sentry/nextjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isAllowedTextDestination, recipientHash, textAlertCaps, textAlertChannel } from "./textAlertGuard";
+
+vi.mock("@sentry/nextjs", () => ({ captureMessage: vi.fn() }));
 
 // QM-213. The reservation, caps and sweep run against Postgres in textAlertCaps.db.test.ts.
 describe("text alert guard settings", () => {
@@ -54,7 +57,12 @@ describe("text alert guard settings", () => {
     expect(error).toHaveBeenCalledWith(
       "[notifications] TEXT_ALERT_CAP_GLOBAL_DAY is not a whole number, so no text alert goes out until it is fixed",
     );
-    expect(JSON.stringify(error.mock.calls)).not.toContain("1,000");
+    expect(Sentry.captureMessage).toHaveBeenCalledWith("Text alert cap misconfigured", {
+      level: "error",
+      tags: { variable: "TEXT_ALERT_CAP_ORGANIZATION_DAY" },
+      fingerprint: ["text-alert-cap-misconfigured", "TEXT_ALERT_CAP_ORGANIZATION_DAY"],
+    });
+    expect(JSON.stringify([error.mock.calls, vi.mocked(Sentry.captureMessage).mock.calls])).not.toContain("1,000");
   });
 
   it("hashes a number with a key of its own, never returning the number", () => {

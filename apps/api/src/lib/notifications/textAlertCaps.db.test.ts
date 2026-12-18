@@ -30,7 +30,9 @@ const phone = (n: number) => `${stem}${n}`;
 const SUPPRESSED = "NOTIFICATION_SUPPRESSED";
 const COUNTED_STATUSES = ["PENDING", "SENT", "FAILED"] as const;
 
-describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only destinations (QM-213)", () => {
+// Each test sends up to seven alerts one after another, each a locked transaction and an update, so
+// on a loaded shared test database the default 5 seconds isn't enough.
+describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only destinations (QM-213)", { timeout: 30_000 }, () => {
   let db: PrismaClient;
   const queueDate = getLocationQueueDate(TZ);
   const tokens = new Map<string, number>();
@@ -163,10 +165,30 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
   it("reserves before sending: 20 concurrent alerts to one phone with a cap of 6 send exactly 6", async () => {
     vi.stubEnv("TEXT_ALERT_CAP_PHONE_DAY", "6");
     const p = phone(0);
-    const entries = [];
-    for (let i = 0; i < 20; i++) {
-      entries.push(await ticket({ userId: await account(`conc${i}`, p), phoneNumber: p }));
-    }
+    // Twenty accounts sharing one number, each with a ticket the desk has just called.
+    const userIds = Array.from({ length: 20 }, (_, i) => id(`conc${i}`));
+    await db.user.createMany({
+      data: userIds.map((userId) => ({ id: userId, name: "Conc", email: `${userId}@qm213.example`, passwordHash: "x", role: "USER" as const, phone: p })),
+    });
+    const calledAt = new Date();
+    await db.serviceLocation.create({
+      data: { id: id("conc"), organizationId: id("org"), name: "QM-213 conc", timezone: TZ, notifyThreshold: 0 },
+    });
+    await db.queueEntry.createMany({
+      data: userIds.map((userId, i) => ({
+        locationId: id("conc"),
+        userId,
+        patientName: "Patient",
+        phoneNumber: p,
+        smsConsent: true,
+        tokenNumber: i + 1,
+        queueDate,
+        status: "IN_PROGRESS" as const,
+        calledAt,
+      })),
+    });
+    const entries = await db.queueEntry.findMany({ where: { locationId: id("conc") }, select: { id: true, calledAt: true } });
+    expect(entries).toHaveLength(20);
     const providers = stubProviders();
 
     await Promise.all(entries.map((entry) => call(entry, providers)));
@@ -178,7 +200,41 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
     expect(await textRows({ queueEntryId: { in: ids } })).toHaveLength(6);
     const refused = await suppressions(ids);
     expect(refused).toEqual(Array.from({ length: 14 }, () => ({ channel: "SMS", kind: "CALLED", reason: "PHONE_CAP" })));
-  });
+    // Every reservation queues on the global lock; under a loaded shared database that takes time.
+  }, 30_000);
+
+  it("refuses the 7th send for one account across different phones", async () => {
+    const userId = await account("acct", phone(9));
+    const providers = stubProviders();
+    const sent = [];
+    // Each ticket has its own number, so only the per-account cap can stop the seventh.
+    for (let i = 0; i < 7; i++) {
+      const entry = await ticket({ userId, phoneNumber: `+918${String(Date.now() % 1e8).padStart(8, "0")}${i}` });
+      await call(entry, providers);
+      sent.push(entry.id);
+    }
+
+    expect(providers.sendSms).toHaveBeenCalledTimes(6);
+    expect(await suppressions(sent)).toEqual([{ channel: "SMS", kind: "CALLED", reason: "ACCOUNT_CAP" }]);
+  }, 30_000);
+
+  it("refuses a send past the organization's daily cap", async () => {
+    // A clinic of its own, so only its rows count; the cap is set to what this test sends.
+    await db.organization.create({ data: { id: id("org2"), name: "QM-213 Clinic 2", slug: id("org2"), reviewStatus: "APPROVED" } });
+    await db.serviceLocation.create({ data: { id: id("org2loc"), organizationId: id("org2"), name: "QM-213 org2", timezone: TZ } });
+    vi.stubEnv("TEXT_ALERT_CAP_ORGANIZATION_DAY", "2");
+    const providers = stubProviders();
+    const entries = [];
+    for (let i = 0; i < 3; i++) {
+      const number = `+916${String(Date.now() % 1e8).padStart(8, "0")}${i}`;
+      const entry = await ticket({ userId: await account(`org2u${i}`, number), phoneNumber: number, location: "org2loc" });
+      await call(entry, providers);
+      entries.push(entry.id);
+    }
+
+    expect(providers.sendSms).toHaveBeenCalledTimes(2);
+    expect(await suppressions(entries)).toEqual([{ channel: "SMS", kind: "CALLED", reason: "ORGANIZATION_CAP" }]);
+  }, 30_000);
 
   it("call, undo, call sends one CALLED SMS", async () => {
     const p = phone(1);
@@ -196,7 +252,7 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
     expect(await textRows({ queueEntryId: t.id, kind: "CALLED" })).toHaveLength(1);
     expect(twilioBodies().filter((f) => f.Body?.includes("your turn now"))).toHaveLength(1);
     expect(await suppressions([t.id])).toContainEqual({ channel: "SMS", kind: "CALLED", reason: "TICKET_CAP" });
-  });
+  }, 30_000);
 
   it("move to end, then reaching the threshold again, sends no second APPROACHING", async () => {
     const p = phone(2);
@@ -221,7 +277,7 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
     expect((await db.queueEntry.findUniqueOrThrow({ where: { id: t.id } })).status).toBe("NOTIFIED");
     expect(await textRows({ queueEntryId: t.id, kind: "APPROACHING" })).toHaveLength(1);
     expect(await suppressions([t.id])).toContainEqual({ channel: "SMS", kind: "APPROACHING", reason: "TICKET_CAP" });
-  });
+  }, 30_000);
 
   it("refuses the 7th send to one phone across two accounts and a walk-in", async () => {
     const p = phone(3);

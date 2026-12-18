@@ -213,6 +213,11 @@ async function sendViaTwilio(channel: "SMS" | "WHATSAPP", alert: TextAlert): Pro
   return { ok: true, providerMessageId: json.sid };
 }
 
+/**
+ * The providers. `sendSms` and `sendWhatsApp` enforce only the destination (QM-213): the caps, the
+ * one-channel rule and the walk-in rule live in `textAlertGuard.ts`, which the dispatcher runs
+ * before calling them. Never call them from anywhere else without `reserveTextAlert` first.
+ */
 export const defaultNotificationProviders: NotificationProviders = {
   async sendPush(alert) {
     const webhookUrl = process.env.PUSH_DISPATCH_WEBHOOK_URL;

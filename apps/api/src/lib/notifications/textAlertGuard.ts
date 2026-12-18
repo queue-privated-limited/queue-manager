@@ -81,7 +81,7 @@ const CAP_ENV: Record<keyof TextAlertCaps, [name: string, fallback: number]> = {
 /**
  * The caps, from env with the defaults above when a variable is unset or empty. A value that isn't
  * a whole number fails closed: it counts as 0, so nothing goes out until it is fixed, and the
- * server log names the variable.
+ * server log and Sentry name the variable (never its value), so the stop isn't silent.
  */
 export function textAlertCaps(env: Record<string, string | undefined> = process.env): TextAlertCaps {
   const read = ([name, fallback]: [string, number]): number => {
@@ -89,6 +89,11 @@ export function textAlertCaps(env: Record<string, string | undefined> = process.
     if (!raw) return fallback;
     if (/^\d{1,9}$/.test(raw)) return Number(raw);
     console.error(`[notifications] ${name} is not a whole number, so no text alert goes out until it is fixed`);
+    Sentry.captureMessage("Text alert cap misconfigured", {
+      level: "error",
+      tags: { variable: name },
+      fingerprint: ["text-alert-cap-misconfigured", name],
+    });
     return 0;
   };
   return {

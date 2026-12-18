@@ -51,4 +51,25 @@ describe("isSmsConfigured", () => {
     const sent = await defaultNotificationProviders.sendSms(payload);
     expect(sent.errorCode === "SMS_PROVIDER_NOT_CONFIGURED").toBe(!configured);
   });
+
+  // QM-213: alerts go on one channel; with TEXT_ALERT_CHANNEL=WHATSAPP that channel decides.
+  const WHATSAPP = {
+    TWILIO_WHATSAPP_FROM: "+15550002222",
+    TWILIO_WHATSAPP_CONTENT_SID_APPROACHING: "HXa",
+    TWILIO_WHATSAPP_CONTENT_SID_NEXT: "HXn",
+    TWILIO_WHATSAPP_CONTENT_SID_CALLED: "HXc",
+  };
+  it.each([
+    ["SMS credentials only", {}, false],
+    ["no WhatsApp sender", { ...WHATSAPP, TWILIO_WHATSAPP_FROM: "" }, false],
+    ["a template SID missing", { ...WHATSAPP, TWILIO_WHATSAPP_CONTENT_SID_CALLED: "" }, false],
+    ["sender and every template", WHATSAPP, true],
+  ] as const)("with TEXT_ALERT_CHANNEL=WHATSAPP in production and %s is %s", (_label, whatsApp, configured) => {
+    setEnv("production", CREDENTIALS);
+    vi.stubEnv("TEXT_ALERT_CHANNEL", "WHATSAPP");
+    for (const [name, value] of Object.entries({ ...Object.fromEntries(Object.keys(WHATSAPP).map((k) => [k, ""])), ...whatsApp })) {
+      vi.stubEnv(name, value);
+    }
+    expect(isSmsConfigured()).toBe(configured);
+  });
 });

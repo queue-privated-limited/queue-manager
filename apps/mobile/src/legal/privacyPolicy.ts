@@ -47,7 +47,7 @@ export const privacyPolicy: { effectiveDate: string; intro: string; sections: Po
       heading: "SMS and WhatsApp alerts",
       paragraphs: [
         "When your turn is near, and when the desk calls you, we can send one SMS to your phone number, if it is an Indian mobile number. We send it only if you agree: in the app, you turn on “Text me when my turn is near” before joining. You choose each time you join; to stop alerts for a visit already in progress, email us. We don't text visitors added at the desk as walk-ins yet. Each message contains only your token number and, when your turn is near, how many people are ahead of you: never your name or the clinic's name. We send them through our messaging provider, Twilio, which receives your phone number and the message only to deliver it. We keep a delivery log (channel, status, time and any error) to check that alerts arrive.",
-        "To stop our alerts being misused, we limit how many go to one phone number, one account and one clinic each day. To count them per phone number, we keep a coded form of the number that can't be turned back into it, for 48 hours after each message, also if you delete your account in that time; then we erase it.",
+        "To stop our alerts being misused, we limit how many go to one phone number, one account and one clinic each day. To count them per phone number, we keep a coded form of the number, which can only be matched to it with our secret key. We keep it for about 48 hours after each message, also if you delete your account in that time, and then erase it at the next alert we send; our database backups keep copies for up to about 31 days.",
       ],
     },
     {

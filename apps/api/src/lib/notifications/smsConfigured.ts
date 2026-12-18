@@ -1,3 +1,5 @@
+import { textAlertChannel } from "./textAlertGuard";
+
 export type TwilioChannel = "SMS" | "WHATSAPP";
 
 /**
@@ -16,17 +18,26 @@ export function twilioCredentials(
   return accountSid && keySid && keySecret && from ? { accountSid, keySid, keySecret, from } : null;
 }
 
+/** The WhatsApp templates an alert may need (QM-129): without all three, some alert can't go out. */
+const WHATSAPP_TEMPLATE_ENV = [
+  "TWILIO_WHATSAPP_CONTENT_SID_APPROACHING",
+  "TWILIO_WHATSAPP_CONTENT_SID_NEXT",
+  "TWILIO_WHATSAPP_CONTENT_SID_CALLED",
+] as const;
+
 /**
- * "SMS configured" (QM-212): the SMS provider would send a message rather than refuse it with
- * `SMS_PROVIDER_NOT_CONFIGURED`. That is when its credentials are set, or outside production,
- * where the provider simulates a send without them. While it is false, join and walk-in store no
- * SMS consent and `GET /auth/me` tells the app to hide its alerts switches, so consent is never
- * kept for alerts that couldn't be sent and would start once Twilio is turned on. It checks the SMS
- * channel only: each alert goes by SMS unless `TEXT_ALERT_CHANNEL=WHATSAPP` (QM-213), under the
- * same consent, and WhatsApp needs `TWILIO_WHATSAPP_FROM` and its `TWILIO_WHATSAPP_CONTENT_SID_*`
- * templates (until then the provider logs `WHATSAPP_PROVIDER_NOT_CONFIGURED`). SMS needs no
- * template SID, so none is checked.
+ * "SMS configured" (QM-212): the text channel alerts use would send a message rather than refuse it
+ * with `<CHANNEL>_PROVIDER_NOT_CONFIGURED`. That is when its credentials are set, or outside
+ * production, where the provider simulates a send without them. While it is false, join and walk-in
+ * store no SMS consent and `GET /auth/me` tells the app to hide its alerts switches, so consent is
+ * never kept for alerts that couldn't be sent and would start once Twilio is turned on. The channel
+ * is SMS unless `TEXT_ALERT_CHANNEL=WHATSAPP` (QM-213, one channel per alert, under the same
+ * consent); WhatsApp also needs `TWILIO_WHATSAPP_FROM` and all three Content template SIDs. SMS
+ * needs no template SID.
  */
 export function isSmsConfigured(): boolean {
-  return twilioCredentials("SMS") !== null || process.env.NODE_ENV !== "production";
+  if (process.env.NODE_ENV !== "production") return true;
+  const channel = textAlertChannel();
+  if (twilioCredentials(channel) === null) return false;
+  return channel === "SMS" || WHATSAPP_TEMPLATE_ENV.every((name) => Boolean(process.env[name]));
 }
