@@ -73,7 +73,7 @@ describe("alert copy names the one channel", () => {
 
   // The privacy policy says one SMS per alert; no copy may promise a second channel.
   it("never promises SMS and WhatsApp together, matching the privacy policy", () => {
-    const policy = privacyPolicy.sections.flatMap((s) => [s.heading, ...s.paragraphs]).join("\n");
+    const policy = privacyPolicy.sections.flatMap((s) => [s.heading, ...s.paragraphs, ...(s.bullets ?? [])]).join("\n");
     expect(policy).toMatch(/one SMS to your phone number/);
     expect(policy).not.toMatch(/SMS and WhatsApp|SMS or WhatsApp/);
     for (const channel of ["SMS", "WHATSAPP", null] as const) {
