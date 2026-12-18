@@ -43,6 +43,11 @@ export function resendLabel(secondsLeft: number): string {
   return secondsLeft > 0 ? `Resend code in ${secondsLeft} s` : "Resend code";
 }
 
+/** The number step's button: after "Change number" inside the cooldown, it waits too. */
+export function sendLabel(secondsLeft: number): string {
+  return secondsLeft > 0 ? `Send code in ${secondsLeft} s` : "Send code";
+}
+
 /** The saved phone's verification, under the field; null when the API doesn't say (an older one). */
 export function verifyStatusText(profile: { phone: string | null; phoneVerified?: boolean }): string | null {
   if (profile.phoneVerified === undefined) return null;

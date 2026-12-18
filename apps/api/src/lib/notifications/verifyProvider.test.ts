@@ -200,6 +200,11 @@ describe("the Twilio Verify provider", () => {
     expect(await twilio().check("VE123", "000000")).toBe("NOT_FOUND");
     answer(429, { code: 60202 });
     expect(await twilio().check("VE123", "000000")).toBe("NOT_FOUND");
+    // A credential or permission fault isn't a wrong code.
+    for (const status of [400, 401, 403]) {
+      answer(status, {});
+      expect(await twilio().check("VE123", "000000"), String(status)).toBe("UNAVAILABLE");
+    }
     answer(500, {});
     expect(await twilio().check("VE123", "000000")).toBe("UNAVAILABLE");
     fetchMock.mockRejectedValueOnce(Object.assign(new Error("timed out"), { name: "TimeoutError" }));

@@ -51,10 +51,10 @@ export async function setTicketSmsConsent(
     if (!isSmsConfigured()) {
       return refuse("SMS_NOT_CONFIGURED", "Text alerts aren't available yet. Keep this screen open to watch your place.");
     }
-    // The story's rule is the profile phone. Until QM-214 makes the dispatcher send to the account's
-    // verified phone at send time, texts still go to the number stored on the ticket at join, which
-    // can differ from the profile's. QM-214 is a go-live prerequisite (QM-72: no Twilio credentials
-    // before it is Done), so this mismatch can't reach a real send; it is recorded as a residual risk.
+    // The story's rule is the profile phone. Since QM-214 the dispatcher texts only the account's
+    // verified phone, read at send time, so consent turned on here for an unverified phone sends
+    // nothing (NOTIFICATION_SUPPRESSED, PHONE_NOT_VERIFIED). ADR-008 decision 4 makes this check
+    // "verified profile phone"; that change is a follow-up, outside QM-214's scope.
     const user = await prisma.user.findUnique({ where: { id: userId }, select: { phone: true } });
     if (!normalizePhone(user?.phone ?? "")) {
       return refuse("PHONE_INVALID", "Add a valid phone number on the Profile tab to get text alerts.");

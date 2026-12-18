@@ -10,7 +10,7 @@ import {
 import { useApi } from "../api/useApi";
 import { Button, TextField } from "../ui/components";
 import { colors, fonts, space, type } from "../ui/theme";
-import { checkFailure, resendLabel, startFailure, verifyStatusText } from "./phoneVerify";
+import { checkFailure, resendLabel, sendLabel, startFailure, verifyStatusText } from "./phoneVerify";
 
 const OFFLINE = "No connection. Check your internet and try again.";
 
@@ -174,7 +174,14 @@ export function PhoneVerifyFlow({ profile, onVerified }: { profile: ProfileDto; 
         </Text>
       ) : null}
       {status ? <Text style={styles.body}>{status}</Text> : null}
-      <Button label="Send code" loadingLabel="Sending..." loading={busy} onPress={sendCode} />
+      {/* Back from the code step inside the cooldown: say when a new code can be asked for. */}
+      <Button
+        label={sendLabel(secondsLeft)}
+        loadingLabel="Sending..."
+        loading={busy}
+        disabled={counting}
+        onPress={sendCode}
+      />
     </View>
   );
 }

@@ -372,6 +372,11 @@ describe.skipIf(!url)("phone verification (QM-214, ADR-008)", { timeout: 60_000 
       await runAfterTasks();
       const [failedRow] = await rows(failed);
       expect(failedRow).toMatchObject({ sendStatus: "FAILED", errorCode: "PROVIDER_REJECTED", phone: null, verificationSid: null });
+      // Reported, with the row's id and our code only.
+      expect(Sentry.captureMessage).toHaveBeenCalledWith(
+        "Phone verification send failed",
+        expect.objectContaining({ tags: { phone_verification_id: failedRow!.id, code: "PROVIDER_REJECTED" } }),
+      );
       sequences.failed = await sixChecks(failed);
 
       const expected = [INCORRECT, INCORRECT, INCORRECT, INCORRECT, INCORRECT, EXPIRED];

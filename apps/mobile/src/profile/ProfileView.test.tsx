@@ -126,8 +126,10 @@ describe("Profile phone verification (QM-214)", () => {
     await fireEvent.press(button("Verify"));
     expect(await screen.findByText("That code has expired or can't be used any more. Ask for a new code.")).toBeTruthy();
 
+    // Back on the number inside the cooldown, a new code waits too.
     await fireEvent.press(button("Change number"));
-    expect(await screen.findByRole("button", { name: "Send code" })).toBeTruthy();
+    const send = await screen.findByRole("button", { name: /^Send code in \d+ s$/ });
+    expect(send.props.accessibilityState?.disabled).toBe(true);
   });
 
   it("asks for six digits before checking", async () => {

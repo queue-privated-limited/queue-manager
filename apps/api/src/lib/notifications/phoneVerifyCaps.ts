@@ -151,12 +151,11 @@ export async function reservePhoneVerification(
       const since = { gte: new Date(now.getTime() - CAP_WINDOW_MS) };
       const counted = (where: Prisma.PhoneVerificationWhereInput) =>
         tx.phoneVerification.count({ where: { AND: [COUNTED_SENDS, where] } });
+      // Both counts always run, so a suppressed start does the same work as a reserved one.
+      const phoneCount = await counted({ phoneHash, createdAt: since });
+      const globalCount = await counted({ createdAt: since });
       const suppressed: "PHONE_CAP" | "GLOBAL_CAP" | null =
-        (await counted({ phoneHash, createdAt: since })) >= caps.phoneDay
-          ? "PHONE_CAP"
-          : (await counted({ createdAt: since })) >= caps.globalDay
-            ? "GLOBAL_CAP"
-            : null;
+        phoneCount >= caps.phoneDay ? "PHONE_CAP" : globalCount >= caps.globalDay ? "GLOBAL_CAP" : null;
 
       await tx.phoneVerification.updateMany({
         where: { userId, purpose: "ACCOUNT", ...OPEN },
@@ -236,9 +235,11 @@ export async function sendReservedVerification(
   if (!row?.phone) return;
 
   let result: Awaited<ReturnType<PhoneVerifyProvider["start"]>>;
+  let thrown = false;
   try {
     result = await provider.start(row.phone);
   } catch (err) {
+    thrown = true;
     const facts = thrownErrorFacts(err);
     const code = thrownErrorCode(err);
     console.error(`[phone-verify] start failed ${JSON.stringify({ phoneVerificationId: verificationId, code, ...facts })}`);
@@ -248,6 +249,16 @@ export async function sendReservedVerification(
       fingerprint: ["phone-verify-send", facts.errorName],
     });
     result = { ok: false, errorCode: code };
+  }
+  if (!result.ok && !thrown) {
+    // Verify refused the start (a 4xx such as a key without Verify permission, or a 5xx): without a
+    // report every code would quietly fail. Fixed facts only: the row's id and our code.
+    console.error(`[phone-verify] start refused ${JSON.stringify({ phoneVerificationId: verificationId, code: result.errorCode })}`);
+    Sentry.captureMessage("Phone verification send failed", {
+      level: "error",
+      tags: { phone_verification_id: verificationId, code: result.errorCode },
+      fingerprint: ["phone-verify-send", result.errorCode],
+    });
   }
 
   await prisma.phoneVerification.updateMany({
@@ -399,6 +410,8 @@ export async function sweepPhoneVerifications(prisma: PrismaClient, now: Date = 
  */
 export async function sweepSendLedgersThrottled(prisma: PrismaClient, now: Date = new Date()): Promise<void> {
   if (!shouldSweepNow(now)) return;
-  await sweepRecipientHashes(prisma, now);
-  await sweepPhoneVerifications(prisma, now);
+  // Each sweep runs whatever the other does; the first failure is rethrown for the caller to report.
+  const results = await Promise.allSettled([sweepRecipientHashes(prisma, now), sweepPhoneVerifications(prisma, now)]);
+  const failed = results.find((r) => r.status === "rejected");
+  if (failed) throw failed.reason;
 }

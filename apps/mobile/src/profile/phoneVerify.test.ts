@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkFailure, resendLabel, retryAfterText, startFailure, verifyStatusText } from "./phoneVerify";
+import { checkFailure, resendLabel, retryAfterText, sendLabel, startFailure, verifyStatusText } from "./phoneVerify";
 
 // QM-214: what Profile's verify flow says for each answer (ADR-008 decision 10).
 describe("phone verify messages", () => {
@@ -44,6 +44,8 @@ describe("phone verify messages", () => {
     expect(resendLabel(60)).toBe("Resend code in 60 s");
     expect(resendLabel(1)).toBe("Resend code in 1 s");
     expect(resendLabel(0)).toBe("Resend code");
+    expect(sendLabel(12)).toBe("Send code in 12 s");
+    expect(sendLabel(0)).toBe("Send code");
   });
 
   it("says whether the saved phone is verified", () => {

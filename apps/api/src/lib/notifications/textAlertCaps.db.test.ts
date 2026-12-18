@@ -207,7 +207,7 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
     expect(refused).toEqual(Array.from({ length: 14 }, () => ({ channel: "SMS", kind: "CALLED", reason: "PHONE_CAP" })));
   });
 
-  it("refuses the 7th send for one account across different phones", async () => {
+  it("refuses the 7th send for one account, whatever number each ticket stored", async () => {
     // QM-214: every alert goes to the account's one verified phone, whatever number each ticket
     // stored, so the per-phone cap is raised here and only the per-account cap can stop the seventh.
     vi.stubEnv("TEXT_ALERT_CAP_PHONE_DAY", "100");

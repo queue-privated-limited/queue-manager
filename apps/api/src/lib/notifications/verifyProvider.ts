@@ -144,8 +144,13 @@ function twilioVerify(config: { serviceSid: string; keySid: string; keySecret: s
         return "UNAVAILABLE";
       }
       // 404: expired, approved or cancelled; 429 (60202): its attempts are spent. Either way it
-      // can't be approved any more.
-      if (!res.ok) return "NOT_FOUND";
+      // can't be approved any more. Any other 4xx (401/403: the key lacks Verify permission) is our
+      // fault, not the visitor's code: answered as unavailable, never as a wrong code.
+      if (res.status === 404 || res.status === 429) return "NOT_FOUND";
+      if (!res.ok) {
+        console.warn(`[phone-verify] Verify answered HTTP ${res.status} to a check`);
+        return "UNAVAILABLE";
+      }
       let status: unknown;
       try {
         status = ((await res.json()) as { status?: unknown }).status;
