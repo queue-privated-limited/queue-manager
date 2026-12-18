@@ -47,6 +47,8 @@ describe("privacyPolicy", () => {
     expect(allText()).not.toMatch(/an SMS and a WhatsApp message/);
     expect(allText()).toMatch(/one SMS to your phone number, if it is an Indian mobile number/);
     expect(allText()).toMatch(/don't text visitors added at the desk as walk-ins/);
+    // QM-221: and so no consent is taken from them at the desk until QM-215.
+    expect(allText()).not.toMatch(/agree at the desk/);
     expect(allText()).toMatch(/coded form of the number, which can only be matched to it with our secret key/);
     expect(allText()).toMatch(/about 48 hours after each message, also if you delete your account/);
     expect(allText()).toMatch(/backups keep copies for up to about 31 days/);

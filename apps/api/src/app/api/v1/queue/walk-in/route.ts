@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { type WalkInRequest, WalkInRequestSchema } from "@qm/shared";
+import { WALK_IN_SMS_CONSENT, type WalkInRequest, WalkInRequestSchema } from "@qm/shared";
 import { apiError } from "@/lib/http";
 import { isSmsConfigured } from "@/lib/notifications/smsConfigured";
 import { getPrisma } from "@/lib/prisma";
@@ -28,7 +28,8 @@ async function addWalkIn({ user, body }: RouteInput<WalkInRequest, ServiceLocati
     // No phone: stored as "" (the column is required; account deletion uses the same convention).
     phoneNumber: body.phoneNumber ?? "",
     // QM-212: no consent is stored while SMS isn't configured; the answer's smsConsent says so.
-    smsConsent: body.smsConsent && isSmsConfigured(),
+    // QM-221: walk-ins: false until QM-215, which turns WALK_IN_SMS_CONSENT on.
+    smsConsent: WALK_IN_SMS_CONSENT && body.smsConsent && isSmsConfigured(),
     entryType: "WALK_IN",
     actorId: user.sub,
     // Scoped to the staff member, so two desks can't collide on a key.

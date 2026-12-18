@@ -264,8 +264,9 @@ describe("desk controller: answers after a location switch (QM-153)", () => {
   it.each([
     ["SMS isn't configured", ok({ user: { id: "op-1" }, alerts: { sms: false } }), false],
     ["the profile can't be read", refused(404, "NOT_FOUND"), false],
-    ["SMS is configured", ok({ user: { id: "op-1" }, alerts: { sms: true } }), true],
-  ])("QM-212: sends a walk-in's consent only when %s", async (_case, profile, consent) => {
+    // QM-221: walk-ins get no SMS or WhatsApp alert until QM-215's desk code (QM-213), so no consent.
+    ["SMS is configured, until QM-215 (QM-221)", ok({ user: { id: "op-1" }, alerts: { sms: true } }), false],
+  ])("QM-212: sends no walk-in consent when %s", async (_case, profile, consent) => {
     api.me.get.mockResolvedValue(profile as never);
     api.queue.walkIn.mockResolvedValue(ok({ entry: entry({ id: "w7", tokenNumber: 7 }) }));
     const desk = await openDesk();

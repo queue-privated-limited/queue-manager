@@ -191,7 +191,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
         queueDate: new Date("2026-12-04T00:00:00.000Z"),
         entryType: "WALK_IN",
         status: "WAITING",
-        smsConsent: true,
+        smsConsent: false,
         notifiedAt: null,
         createdAt: new Date("2026-12-04T12:10:00.000Z"),
       },
@@ -217,7 +217,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
     expect(res.status).toBe(201);
     const body = await res.json();
     // QM-189: the exact JSON, key order included, so the shared entry mapper changes nothing.
-    expect(JSON.stringify(body.entry)).toMatchInlineSnapshot(`"{"id":"qe_walkin","locationId":"loc_1","locationName":"OPD Counter 1","patientName":"Meera","gender":"FEMALE","age":29,"tokenNumber":2,"queueDate":"2026-12-04","entryType":"WALK_IN","status":"WAITING","positionAhead":1,"smsConsent":true,"notifiedAt":null,"createdAt":"2026-12-04T12:10:00.000Z"}"`);
+    expect(JSON.stringify(body.entry)).toMatchInlineSnapshot(`"{"id":"qe_walkin","locationId":"loc_1","locationName":"OPD Counter 1","patientName":"Meera","gender":"FEMALE","age":29,"tokenNumber":2,"queueDate":"2026-12-04","entryType":"WALK_IN","status":"WAITING","positionAhead":1,"smsConsent":false,"notifiedAt":null,"createdAt":"2026-12-04T12:10:00.000Z"}"`);
     expect(body.entry).toMatchObject({
       tokenNumber: 2,
       entryType: "WALK_IN",
@@ -226,8 +226,9 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
       positionAhead: 1,
     });
     expect(body.entry.phoneNumber).toBeUndefined();
-    // QM-212: the consent stored, which is false while SMS isn't configured.
-    expect(body.entry.smsConsent).toBe(true);
+    // QM-212 and QM-221: the consent stored, which is false for every walk-in until QM-215.
+    expect(vi.mocked(lifecycleModule.admitEntry).mock.calls[0]![1].smsConsent).toBe(false);
+    expect(body.entry.smsConsent).toBe(false);
   });
 
   it("validates locationId and returns ordered active queue on GET /api/v1/queue/live", async () => {
