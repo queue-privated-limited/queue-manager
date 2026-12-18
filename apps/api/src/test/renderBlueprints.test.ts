@@ -18,6 +18,8 @@ const PRODUCTION_ONLY_API_KEYS: Record<string, string> = {
   TWILIO_WHATSAPP_CONTENT_SID_APPROACHING: "dev sends no SMS or WhatsApp",
   TWILIO_WHATSAPP_CONTENT_SID_NEXT: "dev sends no SMS or WhatsApp",
   TWILIO_WHATSAPP_CONTENT_SID_CALLED: "dev sends no SMS or WhatsApp",
+  // QM-214: dev verifies phones with the fake provider (ADR-008 decision 6), never Twilio Verify.
+  TWILIO_VERIFY_SERVICE_SID: "dev verifies phones with the fake provider",
   PUSH_DISPATCH_WEBHOOK_URL: "dev sends no push notifications",
   PUSH_DISPATCH_WEBHOOK_SECRET: "dev sends no push notifications",
 };
@@ -40,6 +42,15 @@ function serviceEnvKeys(file: string, service: string): string[] {
   return [...body.matchAll(/^ {6}- key: ([A-Z0-9_]+)/gm)].map((m) => m[1] as string);
 }
 
+/** The line after a key in a service's envVars: its `value: ...` or `sync: false`, or undefined. */
+function serviceEnvValue(file: string, service: string, key: string): string | undefined {
+  const text = readFileSync(`${ROOT}${file}`, "utf8");
+  const block = text.split(/^ {2}- type:/m).find((b) => new RegExp(`^ {4}name: ${service}\\s*$`, "m").test(b)) ?? "";
+  const match = new RegExp(`^ {6}- key: ${key}\\b.*\\n {8}(value: (.*?)|sync: false)\\s*(#.*)?$`, "m").exec(block);
+  if (!match) return undefined;
+  return match[2] !== undefined ? match[2] : "sync: false";
+}
+
 describe("Render Blueprints (QM-146)", () => {
   const production = serviceEnvKeys("render.yaml", "queue-manager-api");
   const dev = serviceEnvKeys("render.dev.yaml", "queue-manager-api-dev");
@@ -53,6 +64,18 @@ describe("Render Blueprints (QM-146)", () => {
   it("declares every production API key in the dev Blueprint, except the production-only ones", () => {
     const missing = production.filter((key) => !dev.includes(key) && !(key in PRODUCTION_ONLY_API_KEYS));
     expect(missing).toEqual([]);
+  });
+
+  // QM-214, ADR-008 decision 6 (c): the fake Verify provider can't be switched on in production.
+  it("never declares the fake Verify provider, or a development Sentry environment, in production", () => {
+    expect(production).not.toContain("PHONE_VERIFY_FAKE");
+    expect(production).not.toContain("PHONE_VERIFY_FAKE_CODE");
+    expect(serviceEnvValue("render.yaml", "queue-manager-api", "SENTRY_ENVIRONMENT")).not.toBe("development");
+    expect(production).toContain("TWILIO_VERIFY_SERVICE_SID");
+    // Dev declares the fake's opt-in and its code, set in the dashboard (sync: false), so a
+    // Blueprint sync never writes a known code.
+    expect(dev).toEqual(expect.arrayContaining(["PHONE_VERIFY_FAKE", "PHONE_VERIFY_FAKE_CODE"]));
+    expect(serviceEnvValue("render.dev.yaml", "queue-manager-api-dev", "PHONE_VERIFY_FAKE_CODE")).toBe("sync: false");
   });
 
   it("lists as production-only only keys production still declares and dev doesn't", () => {

@@ -11,11 +11,15 @@ import {
   type ProviderDeliveryResult,
 } from "./providers";
 import {
+  isAllowedTextDestination,
+  recordTextAlertSuppressed,
   reserveTextAlert,
   settleTextAlert,
   textAlertChannel,
+  type SuppressionReason,
   type TextAlertOutcome,
   type TextAlertRequest,
+  type TextChannel,
 } from "./textAlertGuard";
 
 export interface DispatchSummary {
@@ -63,6 +67,7 @@ export async function dispatchTurnApproachingNotifications(
       entryType: true,
       status: true,
       notifiedAt: true,
+      user: { select: ACCOUNT_PHONE_SELECT },
     },
     orderBy: { tokenNumber: "asc" },
     take: 200,
@@ -152,9 +157,8 @@ export interface CalledDispatchSummary {
  * undone or superseded before this runs no longer matches `calledAt`, so nothing goes out for it.
  *
  * Push goes to the ticket's own account; the text alert (SMS, or WhatsApp once enabled; never both)
- * only to the number stored on the ticket, only if its holder agreed to alerts when joining, and
+ * only to the account's verified phone read now (QM-214), only if the ticket holds consent, and
  * only past the guard (`textAlertGuard.ts`), which also stops a second CALLED text after an undo.
- * Nobody else's number is ever looked up.
  */
 export async function dispatchCalledNotification(
   prisma: PrismaClient,
@@ -174,6 +178,7 @@ export async function dispatchCalledNotification(
       status: true,
       calledAt: true,
       locationId: true,
+      user: { select: ACCOUNT_PHONE_SELECT },
       location: {
         select: { name: true, organizationId: true, organization: { select: { deletedAt: true, reviewStatus: true } } },
       },
@@ -208,11 +213,47 @@ export async function dispatchCalledNotification(
   return { channels: tried };
 }
 
-interface Channel {
-  channel: NotificationChannel;
-  send: () => Promise<ProviderDeliveryResult>;
-  /** A text alert: reserved through the guard before `send` runs (QM-213). Absent for push. */
-  text?: TextAlertRequest;
+type Channel =
+  | {
+      channel: NotificationChannel;
+      send: () => Promise<ProviderDeliveryResult>;
+      /** A text alert: reserved through the guard before `send` runs (QM-213). Absent for push. */
+      text?: TextAlertRequest;
+    }
+  /** A text alert with no destination it may go to (QM-214): recorded as suppressed, never sent. */
+  | { channel: TextChannel; refused: SuppressionReason };
+
+/** What the dispatcher reads of a ticket's account, when it sends (QM-214, ADR-008 decision 4). */
+const ACCOUNT_PHONE_SELECT = { phone: true, phoneVerifiedAt: true, deletedAt: true } as const;
+
+interface AccountPhone {
+  phone: string | null;
+  phoneVerifiedAt: Date | null;
+  deletedAt: Date | null;
+}
+
+/**
+ * Where a consented ticket's text alert may go, on every phone channel (SMS and WhatsApp alike), or
+ * why it can't (ADR-008 decision 4):
+ *
+ * - an online ticket: the account's current phone, read now, only while it is verified, the account
+ *   isn't deleted and the phone is an Indian mobile. Never `QueueEntry.phoneNumber`, which was
+ *   typed at join and may no longer be the account's: a verified phone change reaches every active
+ *   ticket's next alert, and an unverified one stops texts until it is verified;
+ * - a walk-in: nowhere yet. Its number is typed by staff and nobody has proved it is the visitor's;
+ *   it fails closed here, whatever the guard does, until QM-215's desk code adds
+ *   `QueueEntry.phoneVerifiedAt`. A walk-in with no number stored ("", QM-65) is simply not texted.
+ */
+function textDestination(entry: {
+  entryType: EntryType;
+  phoneNumber: string;
+  user: AccountPhone | null;
+}): { phoneNumber: string } | { refused: SuppressionReason } | null {
+  if (entry.entryType === "WALK_IN") return entry.phoneNumber ? { refused: "WALK_IN" } : null;
+  const account = entry.user;
+  if (!account || account.deletedAt || !account.phoneVerifiedAt || !account.phone) return { refused: "PHONE_NOT_VERIFIED" };
+  // Verification takes Indian mobiles only, so this holds unless a row was written by hand.
+  return isAllowedTextDestination(account.phone) ? { phoneNumber: account.phone } : { refused: "DESTINATION_NOT_ALLOWED" };
 }
 
 /** What every channel's alert is built from: no names (QM-129). */
@@ -224,9 +265,10 @@ interface AlertFacts {
 }
 
 /**
- * Push to the ticket's own account; one text alert to its own number, only with consent (QM-213:
- * SMS, or WhatsApp when `TEXT_ALERT_CHANNEL` says so, never both and no fallback).
- * Only push gets the location's name (QM-129); the SMS/WhatsApp alert's type has no place for one.
+ * Push to the ticket's own account; one text alert, only with consent, to the destination
+ * `textDestination` allows (QM-213: SMS, or WhatsApp when `TEXT_ALERT_CHANNEL` says so, never both
+ * and no fallback). Only push gets the location's name (QM-129); the SMS/WhatsApp alert's type has
+ * no place for one.
  */
 function alertChannels(
   entry: {
@@ -236,6 +278,7 @@ function alertChannels(
     phoneNumber: string;
     entryType: EntryType;
     organizationId: string;
+    user: AccountPhone | null;
   },
   alert: AlertFacts,
   locationName: string,
@@ -251,24 +294,27 @@ function alertChannels(
     });
   }
 
-  // A walk-in without a phone is stored with "" (QM-65): never text an empty number.
-  if (entry.smsConsent && entry.phoneNumber) {
-    const text = { ...alert, phoneNumber: entry.phoneNumber };
-    const channel = textAlertChannel();
-    channels.push({
-      channel,
-      send: () => (channel === "WHATSAPP" ? providers.sendWhatsApp(text) : providers.sendSms(text)),
-      text: {
-        queueEntryId: entry.id,
-        kind: alert.kind,
-        channel,
-        phoneNumber: entry.phoneNumber,
-        userId: entry.userId,
-        organizationId: entry.organizationId,
-        entryType: entry.entryType,
-      },
-    });
+  const destination = entry.smsConsent ? textDestination(entry) : null;
+  if (!destination) return channels;
+  const channel = textAlertChannel();
+  if ("refused" in destination) {
+    channels.push({ channel, refused: destination.refused });
+    return channels;
   }
+  const text = { ...alert, phoneNumber: destination.phoneNumber };
+  channels.push({
+    channel,
+    send: () => (channel === "WHATSAPP" ? providers.sendWhatsApp(text) : providers.sendSms(text)),
+    text: {
+      queueEntryId: entry.id,
+      kind: alert.kind,
+      channel,
+      phoneNumber: destination.phoneNumber,
+      userId: entry.userId,
+      organizationId: entry.organizationId,
+      entryType: entry.entryType,
+    },
+  });
   return channels;
 }
 
@@ -279,8 +325,8 @@ async function deliverAll(prisma: PrismaClient, alert: AlertFacts, channels: Cha
 }
 
 /**
- * Sends one channel and records the outcome; null when the guard refused a text alert, which then
- * sends and logs nothing (its audit row is the record). A text alert's row is reserved as PENDING
+ * Sends one channel and records the outcome; null when a text alert was refused, for want of a
+ * destination (QM-214) or by the guard, which then sends and logs nothing (its audit row is the record). A text alert's row is reserved as PENDING
  * before the send and updated here (QM-213); push's row is written after the send.
  * A provider that throws is logged as FAILED.
  * The row holds a fixed code only (QM-151): the visitor and staff read it, and an error's text can
@@ -293,6 +339,10 @@ async function sendAndLog(
   kind: NotificationKind,
   item: Channel,
 ): Promise<NotificationChannel | null> {
+  if ("refused" in item) {
+    await recordTextAlertSuppressed(prisma, { queueEntryId, channel: item.channel, kind }, item.refused);
+    return null;
+  }
   let logId: string | null = null;
   if (item.text) {
     const reservation = await reserveTextAlert(prisma, item.text);

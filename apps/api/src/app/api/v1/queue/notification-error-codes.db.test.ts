@@ -20,6 +20,7 @@ vi.mock("@/lib/queue/events", () => ({ publishQueueUpdate: vi.fn() }));
  * Runs only when TEST_DATABASE_URL names a migrated test database; CI sets it.
  */
 const url = testDatabaseUrl();
+const ROHIT_PHONE = uniqueIndianMobile();
 const run = `qm151${Date.now().toString(36)}`;
 const id = (name: string) => `${run}_${name}`;
 const LEAK =
@@ -36,9 +37,11 @@ describe.skipIf(!url)("failed sends answer fixed error codes (QM-151)", () => {
     await db.user.createMany({
       data: [
         { id: id("owner"), name: "Owner", email: `${id("owner")}@qm151.example`, passwordHash: "x", role: "SERVICE_PROVIDER" },
-        { id: id("rohit"), name: "Rohit", email: `${id("rohit")}@qm151.example`, passwordHash: "x", role: "USER" },
+        { id: id("rohit"), name: "Rohit", email: `${id("rohit")}@qm151.example`, passwordHash: "x", role: "USER", phone: ROHIT_PHONE },
       ],
     });
+    // QM-214: text alerts go to the account's verified phone, read at send time; an insert can't start verified.
+    await db.user.update({ where: { id: id("rohit") }, data: { phoneVerifiedAt: new Date() } });
     await db.serviceLocation.create({
       data: { id: id("loc"), organizationId: id("org"), name: "QM-151 OPD", timezone: "Asia/Kolkata", notifyThreshold: 0 },
     });
@@ -48,7 +51,7 @@ describe.skipIf(!url)("failed sends answer fixed error codes (QM-151)", () => {
         locationId: id("loc"),
         userId: id("rohit"),
         patientName: "Rohit",
-        phoneNumber: uniqueIndianMobile(),
+        phoneNumber: ROHIT_PHONE,
         smsConsent: true,
         tokenNumber: 1,
         queueDate: getLocationQueueDate("Asia/Kolkata"),

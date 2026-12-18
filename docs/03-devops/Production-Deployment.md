@@ -739,7 +739,31 @@ Part of the go-live checklist QM-72. Every SMS or WhatsApp alert passes `apps/ap
   Reserved, sent, and failed-after-reaching-Twilio rows count; a send refused as `*_PROVIDER_NOT_CONFIGURED` doesn't. Reaching the global cap sends nothing more that day and raises a Sentry issue, "Global send budget reached" (tags: `budget` = `text-alert`, channel and kind only; once per API process per day). Treat it as an incident: a pumping attack or a bug, never a reason to raise the cap without finding out which.
 - **Refusals** write an audit row `NOTIFICATION_SUPPRESSED` with `{ channel, kind, reason }` (`WALK_IN`, `DESTINATION_NOT_ALLOWED`, `TICKET_CAP`, `PHONE_CAP`, `ACCOUNT_CAP`, `ORGANIZATION_CAP`, `GLOBAL_CAP`), never the number. The visitor's notification list shows no row for a refused text.
 - **Credentials:** a Twilio **Restricted API Key** limited to Messages and Verify: set `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID` (`SK...`) and `TWILIO_API_KEY_SECRET` in Render. The account's main Auth Token is never set anywhere, and the API doesn't read `TWILIO_AUTH_TOKEN`. To rotate: create a new key, set both values, deploy, then delete the old key in the console. They are declared in `render.yaml` with `sync: false`, passed through by `docker-compose.prod.yml` and listed in `.env.example`. Removing `TWILIO_AUTH_TOKEN` from `render.yaml` doesn't delete a value already set in the dashboard: before go-live, confirm it is absent from `queue-manager-api-q4co` → Environment, and delete it if it is there.
-- **Accepted residual risks (QM-213, recorded on QM-72):** (1) until QM-214's verified phones ship, join accepts any phone, so many accounts with many Indian numbers can use up an organization's 300 or the global 1000 a day; the global cap then blocks every SMS for up to 24 hours (push unaffected, cost bounded). QM-214 must ship before go-live. (2) Until then, a stranger joining with a victim's number on about three tickets uses up that phone's 6 a day. (3) The 48-hour sweep runs after alert dispatches, so a quiet period delays it, and nightly backups keep hashes for about 31 days. (4) Every reservation waits on one global advisory lock while holding a database connection; a burst of dispatches can briefly use up the connection pool (availability only; the caps hold).
+- **Accepted residual risks (QM-213, recorded on QM-72):** (1) until QM-214's verified phones ship (now built: alerts go only to the account's verified phone and join ignores a typed phone), join accepts any phone, so many accounts with many Indian numbers can use up an organization's 300 or the global 1000 a day; the global cap then blocks every SMS for up to 24 hours (push unaffected, cost bounded). QM-214 must ship before go-live. (2) Until then, a stranger joining with a victim's number on about three tickets uses up that phone's 6 a day. (3) The 48-hour sweep runs after alert dispatches, so a quiet period delays it, and nightly backups keep hashes for about 31 days. (4) Every reservation waits on one global advisory lock while holding a database connection; a burst of dispatches can briefly use up the connection pool (availability only; the caps hold).
+
+## Phone verification (`QM-214`, ADR-008)
+
+Part of the go-live checklist QM-72. Text alerts go only to the account's phone once its holder has read back a one-time code (Twilio Verify). Until `TWILIO_VERIFY_SERVICE_SID` and the API key are set, `POST /auth/phone/verify/start` and `/check` answer `503 PHONE_VERIFICATION_UNAVAILABLE`, `GET /auth/me` answers `alerts.phoneVerification: false`, and the app saves the phone without verifying it as before. Nobody is verified on day one, so SMS starts as people verify.
+
+Owner actions before go-live, in this order:
+
+1. In the Twilio console, create a **Verify service**: 6-digit codes, 10-minute lifetime, Fraud Guard on, and India only in Verify Geo Permissions. Confirm with Twilio that it delivers to Indian numbers without a DLT OTP template of ours, and how it reuses a pending verification for a second start to the same number (ADR-008 open question 1).
+2. Grant the Restricted API Key (above) **Verify** permissions as well as Messages. If a Restricted key can't hold them, use a Standard API Key scoped to this project, never the Auth Token.
+3. Raise `MIN_APP_VERSION` to the first app version with the verify flow (section 3c), so phone apps that can't verify are asked to update.
+4. Set `TWILIO_VERIFY_SERVICE_SID` (`VA...`) on `queue-manager-api-q4co` in Render: **Save only**, then deploy, together with the other Twilio values, no earlier than the queue day after QM-212 is in production.
+5. Dev only: set `PHONE_VERIFY_FAKE=1` and a secret 6-digit `PHONE_VERIFY_FAKE_CODE` on the dev API (`render.dev.yaml` declares both with `sync: false`), so e2e suites can complete verification without SMS. The fake opens only beside `SENTRY_ENVIRONMENT=development` and refuses (503, and a Sentry issue "Fake phone verification set beside Twilio") if any `TWILIO_` variable is set. Never set either variable on production; `renderBlueprints.test.ts` fails if `render.yaml` declares them.
+
+Caps, counted from `PhoneVerification` rows (so they survive restarts and account deletion), under the same rules as the text alert caps above (unset or empty: the default; not a whole number: 0):
+
+| Variable | Default | Counts | Answer when reached |
+| --- | --- | --- | --- |
+| `OTP_CAP_ACCOUNT_HOUR` | 3 | codes one account asks for, rolling hour; also a 60 s resend cooldown | `429` with `retryAfterSeconds` |
+| `OTP_CAP_ACCOUNT_DAY` | 5 | codes one account asks for, rolling 24 hours | `429` |
+| `OTP_CAP_CHECKS_HOUR` | 10 | code checks by one account, about an hour | `429` |
+| `OTP_CAP_PHONE_DAY` | 5 | codes sent to one number across accounts, rolling 24 hours | `202`, nothing sent |
+| `OTP_CAP_GLOBAL_DAY` | 200 | all codes sent, rolling 24 hours | `202`, nothing sent; Sentry "Global send budget reached" with `budget: otp` |
+
+Treat the global report as an incident (ADR-008 residual risk 9): look at the accounts behind the rows, and raise `OTP_CAP_GLOBAL_DAY` for the day only if the traffic is real. Verification is never a sign-in or recovery factor.
 
 ## Password reset email (`QM-56`)
 

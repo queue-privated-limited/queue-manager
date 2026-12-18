@@ -157,6 +157,10 @@ export type WalkInRequest = z.infer<typeof WalkInRequestSchema>;
 
 export const JoinQueueRequestSchema = z.object({
   locationId: z.string().min(1),
+  /**
+   * @deprecated Ignored since QM-214 (ADR-008): the ticket takes the account's phone. Still
+   * accepted so older apps' requests parse; removed once no supported app sends it.
+   */
   phoneNumber: PhoneSchema.optional(),
   smsConsent: z.boolean().default(false),
   idempotencyKey: z.string().min(8).max(128),
@@ -173,7 +177,8 @@ export const ACTIVE_TICKET_LIMIT_MESSAGE = `You can hold up to ${MAX_ACTIVE_TICK
 
 /**
  * The error codes POST /queue/join can answer with, besides authentication, validation and
- * rate-limit errors. ACTIVE_TICKET_LIMIT (QM-74) comes with `details: { limit }`.
+ * rate-limit errors. ACTIVE_TICKET_LIMIT (QM-74) comes with `details: { limit }`. PHONE_NOT_VERIFIED
+ * (QM-214) refuses alerts until the account's phone is verified on Profile.
  */
 export const JoinQueueErrorCodeSchema = z.enum([
   "PHONE_REQUIRED",
@@ -183,6 +188,8 @@ export const JoinQueueErrorCodeSchema = z.enum([
   "QUEUE_CLOSED",
   "ALREADY_IN_QUEUE",
   "ACTIVE_TICKET_LIMIT",
+  // QM-214: alerts asked for while the account's phone isn't verified.
+  "PHONE_NOT_VERIFIED",
 ]);
 export type JoinQueueErrorCode = z.infer<typeof JoinQueueErrorCodeSchema>;
 

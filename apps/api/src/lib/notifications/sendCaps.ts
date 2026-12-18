@@ -6,7 +6,7 @@ import { getJwtAccessSecret } from "../auth/jwt";
 /**
  * The machinery behind durable send caps (QM-213), shared by every ledger that caps paid messages
  * to a phone: text alerts (`textAlertGuard.ts`, ledger `NotificationLog`) and, per ADR-008
- * decision 5, phone verification codes (QM-214, ledger `PhoneVerification`). Each ledger keeps its
+ * decision 5, phone verification codes (QM-214, `phoneVerifyCaps.ts`). Each ledger keeps its
  * own rows, budgets and lock namespace; what is shared is here, so the two can't drift apart:
  *
  * - `lockCapKey`: a transaction-scoped advisory lock, taken in the fixed order global, then

@@ -104,10 +104,12 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
     sendWhatsApp: vi.fn(async () => ({ ok: true, providerMessageId: "WA-stub" })),
   });
 
+  /** An account whose phone is verified (QM-214: alerts go to it); an insert can't start verified. */
   const account = async (name: string, phoneNumber: string) => {
     await db.user.create({
       data: { id: id(name), name, email: `${id(name)}@qm213.example`, passwordHash: "x", role: "USER", phone: phoneNumber },
     });
+    await db.user.update({ where: { id: id(name) }, data: { phoneVerifiedAt: new Date() } });
     return id(name);
   };
 
@@ -172,6 +174,7 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
     await db.user.createMany({
       data: userIds.map((userId) => ({ id: userId, name: "Conc", email: `${userId}@qm213.example`, passwordHash: "x", role: "USER" as const, phone: p })),
     });
+    await db.user.updateMany({ where: { id: { in: userIds } }, data: { phoneVerifiedAt: new Date() } });
     const calledAt = new Date();
     await db.serviceLocation.create({
       data: { id: id("conc"), organizationId: id("org"), name: "QM-213 conc", timezone: TZ, notifyThreshold: 0 },
@@ -204,11 +207,13 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
     expect(refused).toEqual(Array.from({ length: 14 }, () => ({ channel: "SMS", kind: "CALLED", reason: "PHONE_CAP" })));
   });
 
-  it("refuses the 7th send for one account across different phones", async () => {
+  it("refuses the 7th send for one account, whatever number each ticket stored", async () => {
+    // QM-214: every alert goes to the account's one verified phone, whatever number each ticket
+    // stored, so the per-phone cap is raised here and only the per-account cap can stop the seventh.
+    vi.stubEnv("TEXT_ALERT_CAP_PHONE_DAY", "100");
     const userId = await account("acct", phone(9));
     const providers = stubProviders();
     const sent = [];
-    // Each ticket has its own number, so only the per-account cap can stop the seventh.
     for (let i = 0; i < 7; i++) {
       const entry = await ticket({ userId, phoneNumber: `+918${String(Date.now() % 1e8).padStart(8, "0")}${i}` });
       await call(entry, providers);

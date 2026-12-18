@@ -25,7 +25,7 @@ export type VisitorState = {
    * `from` says who may clear it: a failed load is cleared by the next load that works, and a
    * failed join or leave stays until the visitor acts again, whatever re-reads run meanwhile.
    */
-  error: { from: "load" | "action"; message: string } | null;
+  error: { from: "load" | "action"; message: string; toProfile?: true } | null;
   joiningId: string | null;
   cancellingId: string | null;
   /** QM-64: leaving loses your place, so it asks first. */
@@ -278,7 +278,7 @@ export function createVisitorController(initialDeps: VisitorDeps) {
         if (!res.ok) {
           const failure = joinFailure(res, "Couldn't join the queue. You may already have an active token.");
           if (failure.atClinic) set({ joinError: { locationId, message: failure.message } });
-          else set({ error: { from: "action", message: failure.message } });
+          else set({ error: { from: "action", message: failure.message, ...(failure.toProfile ? { toProfile: true } : {}) } });
           return;
         }
         await refresh();

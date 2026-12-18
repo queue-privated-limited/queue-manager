@@ -91,6 +91,8 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
         { id: id("visitor"), name: "Visitor", email: `${id("visitor")}@qm81.example`, passwordHash: "x", role: "USER", phone: VISITOR_PHONE },
       ],
     });
+    // QM-214: joining with alerts needs a verified phone; an insert can't start verified.
+    await db.user.update({ where: { id: id("visitor") }, data: { phoneVerifiedAt: new Date() } });
     await db.serviceProviderProfile.create({
       data: { userId: id("owner"), organizationId: orgs.rejected, category: "Clinic" },
     });

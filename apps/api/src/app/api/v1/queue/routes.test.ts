@@ -59,6 +59,8 @@ describe("USER Queue API routes", () => {
           id: "u_1",
           name: "Rohit",
           phone: "+919876543210",
+          // QM-214: alerts need the account's phone verified.
+          phoneVerifiedAt: new Date("2026-12-01T00:00:00.000Z"),
           deletedAt: null,
         }),
       },

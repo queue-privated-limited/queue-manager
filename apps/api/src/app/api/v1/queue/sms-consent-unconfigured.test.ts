@@ -50,7 +50,7 @@ describe("SMS consent while SMS isn't configured (QM-212)", () => {
     resetRateLimiterForTests();
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
       user: {
-        findUnique: vi.fn(async () => ({ id: "u_1", name: "Rohit", phone: "+919876543210", deletedAt: null })),
+        findUnique: vi.fn(async () => ({ id: "u_1", name: "Rohit", phone: "+919876543210", phoneVerifiedAt: new Date(), deletedAt: null })),
       },
     } as never);
     vi.mocked(admitEntry).mockImplementation(async (_db, input: CreateQueueEntryInput) => ({

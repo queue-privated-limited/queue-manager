@@ -55,6 +55,12 @@ describe("joinFailure", () => {
     });
   });
 
+  // QM-214: alerts need a verified phone; the refusal points to Profile, where the phone is verified.
+  it("offers Profile for an unverified phone, with the server's message", () => {
+    const message = "Verify your phone on the Profile tab to get text alerts, or join without them.";
+    expect(joinFailure({ code: "PHONE_NOT_VERIFIED", message }, fallback)).toEqual({ message, atClinic: false, toProfile: true });
+  });
+
   it("falls back when the answer has no usable message", () => {
     expect(joinFailure({ code: null, message: "" }, fallback)).toEqual({ message: fallback, atClinic: false });
     expect(joinFailure({ code: "X", message: "" }, fallback)).toEqual({ message: fallback, atClinic: false });

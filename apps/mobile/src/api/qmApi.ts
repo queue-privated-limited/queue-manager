@@ -17,6 +17,7 @@ import {
   LocationResponseSchema,
   MyQueueResponseSchema,
   OperatorListResponseSchema,
+  PhoneVerifyStartResponseSchema,
   ProfileResponseSchema,
   QueueDayResponseSchema,
   QueueEntryResponseSchema,
@@ -36,6 +37,9 @@ import {
   type LocationResponse,
   type MyQueueResponse,
   type OperatorListResponse,
+  type PhoneVerifyCheckRequest,
+  type PhoneVerifyStartRequest,
+  type PhoneVerifyStartResponse,
   type ProfileResponse,
   type QueueDayResponse,
   type QueueEntryResponse,
@@ -160,6 +164,8 @@ export const RESPONSE_SCHEMAS: ReadonlyArray<{ method: string; path: RegExp; sch
   { method: "GET", path: /^\/insights$/, schema: InsightsResponseSchema },
   { method: "GET", path: /^\/auth\/me$/, schema: ProfileResponseSchema },
   { method: "PATCH", path: /^\/auth\/me$/, schema: ProfileResponseSchema },
+  { method: "POST", path: /^\/auth\/phone\/verify\/start$/, schema: PhoneVerifyStartResponseSchema },
+  { method: "POST", path: /^\/auth\/phone\/verify\/check$/, schema: ProfileResponseSchema },
   { method: "POST", path: /^\/auth\/login$/, schema: AuthResponseSchema },
 ];
 
@@ -260,6 +266,12 @@ export function createApiClient({ authFetch, publicFetch }: { authFetch: Fetch; 
         call(authFetch, "/auth/me", json("PATCH", body), ProfileResponseSchema),
       delete: async (body: DeleteAccountRequest): Promise<ApiResult<null>> =>
         done(await authFetch("/auth/me", json("DELETE", body))),
+      /** Sends a one-time code to the phone (QM-214); 202 whether or not one could be sent. */
+      startPhoneVerification: (body: PhoneVerifyStartRequest): Promise<ApiResult<PhoneVerifyStartResponse>> =>
+        call(authFetch, "/auth/phone/verify/start", json("POST", body), PhoneVerifyStartResponseSchema),
+      /** Checks the code; on success the profile, its phone verified. */
+      checkPhoneVerification: (body: PhoneVerifyCheckRequest): Promise<ApiResult<ProfileResponse>> =>
+        call(authFetch, "/auth/phone/verify/check", json("POST", body), ProfileResponseSchema),
     },
     auth: publicApi.auth,
   };

@@ -50,6 +50,11 @@ services:
         sync: false
       - key: TWILIO_WHATSAPP_CONTENT_SID_CALLED
         sync: false
+      # Phone verification (QM-214, ADR-008): the Twilio Verify service's SID (VA...), set to 6 digits,
+      # 10 minutes, Fraud Guard on and India only. Unset: start and check answer 503. The API key above
+      # needs Verify permissions. Never PHONE_VERIFY_FAKE here (renderBlueprints.test.ts).
+      - key: TWILIO_VERIFY_SERVICE_SID
+        sync: false
       - key: PUSH_DISPATCH_WEBHOOK_URL
         sync: false
       - key: PUSH_DISPATCH_WEBHOOK_SECRET

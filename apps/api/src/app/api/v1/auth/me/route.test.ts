@@ -10,6 +10,7 @@ const dbUser = {
   email: "rohit@example.com",
   role: "USER",
   phone: null as string | null,
+  phoneVerifiedAt: null as Date | null,
   deletedAt: null,
   serviceProfile: null,
 };
@@ -21,9 +22,13 @@ async function bearer(sub = "u_1") {
 
 function mockPrisma(user: typeof dbUser | null = dbUser) {
   const tx = {
+    // The account's row lock (QM-214: PATCH locks the user before comparing phones).
+    $queryRaw: vi.fn(async () => [{ id: "u_1" }]),
     user: {
+      findUniqueOrThrow: vi.fn(async () => ({ phone: user?.phone ?? null })),
       update: vi.fn(async ({ data }: { data: { phone: string } }) => ({ ...dbUser, ...data })),
     },
+    phoneVerification: { updateMany: vi.fn(async () => ({ count: 0 })) },
     auditLog: { create: vi.fn(async (_args: { data: Record<string, unknown> }) => ({})) },
   };
   const prisma = {
@@ -61,6 +66,8 @@ describe("/api/v1/auth/me profile (QM-31)", () => {
       email: "rohit@example.com",
       role: "USER",
       phone: "+919876543210",
+      // QM-214: not verified until a code is checked.
+      phoneVerified: false,
       organizationId: null,
       organizationName: null,
       // QM-81: a visitor has no clinic under review, and never gets a reason or note.
@@ -71,8 +78,9 @@ describe("/api/v1/auth/me profile (QM-31)", () => {
   // QM-212: the app hides its alerts switches unless SMS is configured (the provider's own check).
   // QM-222: and names the one text channel alerts use, so its copy promises only that channel.
   it.each([
-    [false, { sms: false, channel: "SMS" }],
-    [true, { sms: true, channel: "SMS" }],
+    // QM-214: phone verification also needs the Verify service, which isn't set here.
+    [false, { sms: false, channel: "SMS", phoneVerification: false }],
+    [true, { sms: true, channel: "SMS", phoneVerification: false }],
   ])("GET says whether SMS alerts can be turned on (credentials set: %s)", async (credentials, alerts) => {
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("JWT_SECRET", "qm212-test-secret-at-least-32-characters");
@@ -126,11 +134,20 @@ describe("/api/v1/auth/me profile (QM-31)", () => {
     const res = await patch({ phone: " +919800001111 ", role: "SERVICE_PROVIDER" }, await bearer());
     expect(res.status).toBe(200);
     expect((await res.json()).user.phone).toBe("+919800001111");
+    // QM-214: a new phone isn't verified, and the account's pending codes are closed.
     expect(tx.user.update).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: "u_1" }, data: { phone: "+919800001111" } }),
+      expect.objectContaining({ where: { id: "u_1" }, data: { phone: "+919800001111", phoneVerifiedAt: null } }),
+    );
+    expect(tx.phoneVerification.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ userId: "u_1", consumedAt: null, supersededAt: null }) }),
     );
     const audit = tx.auditLog.create.mock.calls[0]![0];
-    expect(audit.data).toMatchObject({ actorId: "u_1", action: "PROFILE_PHONE_UPDATED", entityId: "u_1" });
+    expect(audit.data).toMatchObject({
+      actorId: "u_1",
+      action: "PROFILE_PHONE_UPDATED",
+      entityId: "u_1",
+      metadata: { verificationCleared: true },
+    });
     expect(JSON.stringify(audit.data)).not.toContain("919800001111");
   });
 

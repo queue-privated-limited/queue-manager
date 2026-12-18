@@ -36,6 +36,8 @@ describe.skipIf(!url)("ticket alert consent reaches the dispatcher (QM-75)", () 
     await db.user.create({
       data: { id: id("rohit"), name: "Rohit", email: `${id("rohit")}@qm75.example`, passwordHash: "x", role: "USER", phone: PHONE },
     });
+    // QM-214: text alerts go to the account's verified phone, read at send time; an insert can't start verified.
+    await db.user.update({ where: { id: id("rohit") }, data: { phoneVerifiedAt: new Date() } });
     await db.serviceLocation.create({
       data: { id: id("loc"), organizationId: id("org"), name: "QM-75 OPD", timezone: "Asia/Kolkata", notifyThreshold: 0 },
     });

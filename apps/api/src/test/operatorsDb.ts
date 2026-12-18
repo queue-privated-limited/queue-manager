@@ -232,6 +232,7 @@ export function createOperatorsDb() {
       updateMany: async () => ({ count: 0 }),
     },
     notificationLog: { updateMany: async () => ({ count: 0 }) },
+    phoneVerification: { updateMany: async () => ({ count: 0 }) },
     locationOperator: {
       findFirst: async ({ where, include }: { where: LinkWhere; include?: { location?: boolean } }) => {
         const link = links.find((l) => matchLink(l, where));

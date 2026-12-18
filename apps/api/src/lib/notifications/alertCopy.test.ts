@@ -4,6 +4,9 @@ import { dispatchCalledNotification, dispatchTurnApproachingNotifications } from
 vi.mock("@sentry/nextjs", () => ({ captureMessage: vi.fn(), captureException: vi.fn() }));
 vi.mock("@/lib/queue/events", () => ({ publishQueueUpdate: vi.fn() }));
 // QM-213: the guard's caps need Postgres (textAlertCaps.db.test.ts); here every text alert passes it.
+// QM-214: alerts go to the account's verified phone, read at send time.
+const VERIFIED_ACCOUNT = { phone: "+919811111111", phoneVerifiedAt: new Date("2026-12-18T00:00:00.000Z"), deletedAt: null };
+
 vi.mock("./textAlertGuard", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./textAlertGuard")>()),
   reserveTextAlert: vi.fn(async () => ({ ok: true, logId: "log_text" })),
@@ -105,7 +108,7 @@ describe("alert texts carry no typed text (QM-129)", () => {
       },
       queueEntry: {
         findMany: vi.fn().mockResolvedValue([
-          { id: "qe_1", userId: "u_1", patientName: hostile, phoneNumber: PHONE, smsConsent: true, tokenNumber: 7, status: "WAITING", notifiedAt: null },
+          { id: "qe_1", userId: "u_1", patientName: hostile, phoneNumber: PHONE, smsConsent: true, tokenNumber: 7, status: "WAITING", notifiedAt: null, user: VERIFIED_ACCOUNT },
         ]),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
@@ -137,6 +140,7 @@ describe("alert texts carry no typed text (QM-129)", () => {
           tokenNumber: 99999,
           status: "IN_PROGRESS",
           calledAt,
+          user: VERIFIED_ACCOUNT,
           locationId: "loc_1",
           location: { name: hostile, organization: { deletedAt: null, reviewStatus: "APPROVED" } },
         }),
@@ -167,6 +171,7 @@ describe("alert texts carry no typed text (QM-129)", () => {
           tokenNumber: 4,
           status: "IN_PROGRESS",
           calledAt,
+          user: VERIFIED_ACCOUNT,
           locationId: "loc_1",
           location: { name: "OPD Counter 1", organization: { deletedAt: null, reviewStatus: "APPROVED" } },
         }),

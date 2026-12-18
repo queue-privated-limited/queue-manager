@@ -8,7 +8,6 @@ import {
   RECIPIENT_HASH_RETENTION_MS,
   recipientHash,
   reportBudgetSpent,
-  shouldSweepNow,
 } from "./sendCaps";
 
 /**
@@ -49,7 +48,9 @@ export type SuppressionReason =
   | "PHONE_CAP"
   | "ACCOUNT_CAP"
   | "ORGANIZATION_CAP"
-  | "GLOBAL_CAP";
+  | "GLOBAL_CAP"
+  // QM-214 (ADR-008 decision 4): an online ticket's account has no verified phone to text.
+  | "PHONE_NOT_VERIFIED";
 
 /** An Indian mobile number in E.164: the only destination a text alert may have. */
 export const INDIAN_MOBILE = /^\+91[6-9]\d{9}$/;
@@ -197,6 +198,22 @@ export async function settleTextAlert(prisma: PrismaClient, logId: string, outco
 }
 
 async function suppress(prisma: PrismaClient, req: TextAlertRequest, reason: SuppressionReason): Promise<TextAlertReservation> {
+  await recordTextAlertSuppressed(prisma, req, reason);
+  // Fixed fields only: no number, account or ticket. Once per process per day.
+  if (reason === "GLOBAL_CAP") reportBudgetSpent("text-alert", { channel: req.channel, kind: req.kind });
+  return { ok: false, reason };
+}
+
+/**
+ * The record of a refused text alert: the audit row `NOTIFICATION_SUPPRESSED` with
+ * `{ channel, kind, reason }`, never the number. The dispatcher also writes it itself for a ticket it
+ * has no destination to text (QM-214: an unverified account phone, a walk-in), before any reservation.
+ */
+export async function recordTextAlertSuppressed(
+  prisma: PrismaClient,
+  req: Pick<TextAlertRequest, "queueEntryId" | "channel" | "kind">,
+  reason: SuppressionReason,
+): Promise<void> {
   await prisma.auditLog.create({
     data: {
       actorId: null,
@@ -206,9 +223,6 @@ async function suppress(prisma: PrismaClient, req: TextAlertRequest, reason: Sup
       metadata: { channel: req.channel, kind: req.kind, reason },
     },
   });
-  // Fixed fields only: no number, account or ticket. Once per process per day.
-  if (reason === "GLOBAL_CAP") reportBudgetSpent("text-alert", { channel: req.channel, kind: req.kind });
-  return { ok: false, reason };
 }
 
 /**
@@ -222,9 +236,4 @@ export async function sweepRecipientHashes(prisma: PrismaClient, now: Date = new
     data: { recipientHash: null },
   });
   return swept.count;
-}
-
-/** The after-response sweep (ADR-008: at most once every 10 minutes per API process). */
-export async function sweepRecipientHashesThrottled(prisma: PrismaClient, now: Date = new Date()): Promise<number> {
-  return shouldSweepNow(now) ? sweepRecipientHashes(prisma, now) : 0;
 }
