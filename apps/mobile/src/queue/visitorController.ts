@@ -9,6 +9,7 @@
  */
 import { isActiveStatus, MAX_ACTIVE_TICKETS, type QueueEntryDto } from "@qm/shared";
 import { refusalMessage, type ApiClient } from "../api/qmApi";
+import { loadProfile, smsAlertsAvailable } from "../clinic/clinicProfile";
 import { buildJoinRequest, DEFAULT_ALERTS_ON, joinFailure } from "./joinRequest";
 import { createLatestRequestGuard } from "./latestRequest";
 import type { LiveRefresh } from "./liveSync";
@@ -34,10 +35,12 @@ export type VisitorState = {
   joinError: { locationId: string; message: string } | null;
   /** Turn alerts for the next queue joined. */
   alertsOn: boolean;
+  /** QM-212: SMS alerts can be turned on (GET /auth/me); until read, or when it can't be, they can't. */
+  smsAlerts: boolean;
 };
 
 export type VisitorDeps = {
-  api: Pick<ApiClient, "queue">;
+  api: Pick<ApiClient, "queue" | "me">;
   signedIn: boolean;
   /** Read out to screen readers. */
   announce: (message: string) => void;
@@ -55,6 +58,7 @@ const INITIAL: VisitorState = {
   leaveError: null,
   joinError: null,
   alertsOn: DEFAULT_ALERTS_ON,
+  smsAlerts: false,
 };
 
 /**
@@ -209,12 +213,18 @@ export function createVisitorController(initialDeps: VisitorDeps) {
       set({ alertsOn });
     },
 
+    /** QM-212: reads whether SMS alerts can be turned on; the screen shows the switch only then. */
+    async loadAlerts() {
+      if (!deps.signedIn) return;
+      set({ smsAlerts: smsAlertsAvailable(await loadProfile(deps.api)) });
+    },
+
     async join(locationId: string) {
       if (!deps.signedIn) return;
       set({ error: null, joinError: null, joiningId: locationId });
       try {
         const res = await deps.api.queue.join(
-          buildJoinRequest(locationId, state.alertsOn, createIdempotencyKey(locationId)),
+          buildJoinRequest(locationId, state.alertsOn && state.smsAlerts, createIdempotencyKey(locationId)),
         );
         if (!res.ok) {
           const failure = joinFailure(res, "Couldn't join the queue. You may already have an active token.");

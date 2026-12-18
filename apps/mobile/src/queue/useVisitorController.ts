@@ -22,6 +22,7 @@ export function useVisitorController({ announce, clinics }: Pick<VisitorDeps, "a
   // Declared after setDeps, so the load runs on the session it was started for.
   useEffect(() => {
     void visitor.load();
+    void visitor.loadAlerts();
   }, [visitor, api, signedIn]);
   useEffect(() => () => visitor.dispose(), [visitor]);
 

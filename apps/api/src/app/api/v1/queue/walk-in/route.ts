@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { type WalkInRequest, WalkInRequestSchema } from "@qm/shared";
 import { apiError } from "@/lib/http";
+import { isSmsConfigured } from "@/lib/notifications/smsConfigured";
 import { getPrisma } from "@/lib/prisma";
 import { toQueueEntryDto } from "@/lib/queue/entryDto";
 import { staffLocationAccess } from "@/lib/route/declarations";
@@ -26,7 +27,8 @@ async function addWalkIn({ user, body }: RouteInput<WalkInRequest, ServiceLocati
     age: body.age ?? null,
     // No phone: stored as "" (the column is required; account deletion uses the same convention).
     phoneNumber: body.phoneNumber ?? "",
-    smsConsent: body.smsConsent,
+    // QM-212: no consent is stored while SMS isn't configured; the answer's smsConsent says so.
+    smsConsent: body.smsConsent && isSmsConfigured(),
     entryType: "WALK_IN",
     actorId: user.sub,
     // Scoped to the staff member, so two desks can't collide on a key.
@@ -42,7 +44,7 @@ async function addWalkIn({ user, body }: RouteInput<WalkInRequest, ServiceLocati
 
   return NextResponse.json(
     {
-      entry: toQueueEntryDto("desk", { ...result.entry, gender: result.entry.gender ?? null, age: result.entry.age ?? null }, {
+      entry: toQueueEntryDto("walkedIn", { ...result.entry, gender: result.entry.gender ?? null, age: result.entry.age ?? null }, {
         locationName: result.entry.locationName,
         positionAhead: result.positionAhead,
       }),
