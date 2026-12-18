@@ -34,10 +34,11 @@ function deps(overrides: Partial<AndroidRunDeps> = {}): AndroidRunDeps {
     },
     setUp: async () => void calls.push("setUp"),
     tearDown: async () => void calls.push("tearDown"),
-    maestro: async (args) => {
+    baseEnv: { PATH: "/bin", E2E_DEMO_PASSWORD: SECRET },
+    maestro: async (_args, env) => {
       calls.push("maestro");
       // What Maestro writes: the evaluated password in its log.
-      writeFileSync(join(dir, "maestro.log"), `env={${args.find((arg) => arg.startsWith("PASSWORD="))}}`);
+      writeFileSync(join(dir, "maestro.log"), `env={MAESTRO_PASSWORD=${env.MAESTRO_PASSWORD}}`);
       return 0;
     },
     log: (line) => logs.push(line),
@@ -56,12 +57,14 @@ describe("an Android run (QM-145)", () => {
 
   it("sets up, runs the flows with the run's values, tears down, and leaves no password in what Maestro wrote", async () => {
     let args: string[] = [];
+    let env: NodeJS.ProcessEnv = {};
     const status = await runAndroidSuite(
       deps({
-        maestro: async (given) => {
-          args = given;
+        maestro: async (givenArgs, givenEnv) => {
+          args = givenArgs;
+          env = givenEnv;
           calls.push("maestro");
-          writeFileSync(join(dir, "maestro.log"), `env={PASSWORD=${SECRET}}`);
+          writeFileSync(join(dir, "maestro.log"), `env={MAESTRO_PASSWORD=${givenEnv.MAESTRO_PASSWORD}}`);
           return 0;
         },
       }),
@@ -69,8 +72,13 @@ describe("an Android run (QM-145)", () => {
     expect(status).toBe(0);
     expect(calls).toEqual(["adb devices", "adb -s RZCW30R0ZCY shell pm path com.queuemanager.app", "mkdir", "setUp", "maestro", "tearDown"]);
     expect(args).toEqual(expect.arrayContaining(["VISIT_LOCATION=E2E android-ab12cd34 visit", "DESK_LOCATION=E2E android-ab12cd34 desk"]));
-    expect(args).toEqual(expect.arrayContaining([`VISITOR_EMAIL=${cfg.visitorEmail}`, `DESK_EMAIL=${cfg.deskEmail}`, `PASSWORD=${SECRET}`]));
-    expect(readFileSync(join(dir, "maestro.log"), "utf8")).toBe("env={PASSWORD=[redacted]}");
+    expect(args).toEqual(expect.arrayContaining([`VISITOR_EMAIL=${cfg.visitorEmail}`, `DESK_EMAIL=${cfg.deskEmail}`]));
+    // The password reaches Maestro only through its environment: argv is readable by other processes.
+    expect(args.some((arg) => arg.includes(SECRET))).toBe(false);
+    expect(env.MAESTRO_PASSWORD).toBe(SECRET);
+    expect(env).not.toHaveProperty("E2E_DEMO_PASSWORD");
+    expect(env.MAESTRO_CLI_NO_ANALYTICS).toBe("1");
+    expect(readFileSync(join(dir, "maestro.log"), "utf8")).toBe("env={MAESTRO_PASSWORD=[redacted]}");
     expect(logs.join("\n")).not.toContain(SECRET);
     expect(logs.at(-1)).toMatch(/no secret found/);
   });

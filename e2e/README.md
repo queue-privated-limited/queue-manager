@@ -210,9 +210,9 @@ npm run e2e:android
    locations at Aarey Hospital, `E2E android-<id> visit` and `E2E android-<id> desk` (fresh queues,
    so the tickets are tokens 1 and 2), the demo front desk assigned to the desk one, the suite
    visitor's other tickets cancelled, and `E2E ` leftovers at least 45 minutes old deleted;
-3. runs `maestro test -e PASSWORD=... -e VISIT_LOCATION=... .maestro/` with
-   `MAESTRO_CLI_NO_ANALYTICS=1` (and the update check off), printing Maestro's output with the
-   password replaced;
+3. runs `maestro test -e VISIT_LOCATION=... .maestro/` with the password only in Maestro's
+   environment as `MAESTRO_PASSWORD` (never on its command line), `MAESTRO_CLI_NO_ANALYTICS=1` and the
+   update check off, printing Maestro's output with the password replaced;
 4. always deletes the run's locations (their walk-ins go with them), then cleans and scans what
    Maestro wrote in `e2e/maestro-results/<run id>/` (git-ignored).
 
@@ -227,18 +227,21 @@ locations, but both sign in as the suite's visitor, so a failure from both at on
 
 ### Passwords (`QM-143`)
 
-- The flows type the password only as `inputText: ${PASSWORD}`, in `subflows/sign-in.yaml`, after
+- The flows type the password only as `inputText: ${MAESTRO_PASSWORD}`, in `subflows/sign-in.yaml`, after
   checking the password field has focus and emptying it without reading it. It is never in the YAML,
   and the flows take no screenshot, recording or screen dump (a unit test holds every flow to this).
-- Maestro prints `${PASSWORD}` unevaluated, but its own files hold the value: `commands.json` and
-  `maestro.log` record each command with its values filled in, and the log records every `-e` value.
+- Maestro prints `${MAESTRO_PASSWORD}` unevaluated, but its own files hold the value: `commands.json` and
+  `maestro.log` record each command with its values filled in, and the log records every flow variable, the password included.
   So the runner redacts the password in every text file Maestro wrote, and the artifact scan
   (`src/scanArtifacts.ts`, the web suite's) then fails the run if any password or token is left.
   Screenshots aren't scanned: Maestro takes one only when a step fails, and a password field shows
   dots. If sign-in fails, the flow empties the password field before failing, so the failure's
   screenshot and screen dump hold no typed password.
-- The `-e PASSWORD=...` argument is visible to other processes of the same user while Maestro runs
-  (`ps`), as `maestro test -e` is how Maestro takes it; run the suite only on your own machine.
+- The password never goes on Maestro's command line (`maestro test -e PASSWORD=...`): any process
+  on the machine or CI runner can read a command line (`ps`, `/proc/<pid>/cmdline`). Maestro reads
+  every `MAESTRO_*` variable in its environment as a flow variable, and an environment is readable
+  only by the same user. The runner sets `MAESTRO_PASSWORD` in Maestro's environment alone and
+  drops `E2E_DEMO_PASSWORD` from it; a unit test checks no argument holds the password.
 
 ### In CI: a follow-up, not added yet
 

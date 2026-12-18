@@ -9,9 +9,9 @@ import { encodings, type Secret } from "../scanArtifacts";
  * emulator; src/android/runAndroid.ts sets up the run's data through the API (as the web suite's
  * global setup does), runs Maestro, tears the data down, then cleans and scans what Maestro wrote.
  *
- * Maestro prints a typed value only as the flow wrote it (`${PASSWORD}`), but its own files hold
- * it evaluated: `commands.json` and `maestro.log` record every command after `${...}` is filled in,
- * and the log also records the `-e` values. So every text file Maestro writes is redacted when the
+ * Maestro prints a typed value only as the flow wrote it (`${MAESTRO_PASSWORD}`), but its own files
+ * hold it evaluated: `commands.json` and `maestro.log` record every command after `${...}` is filled
+ * in, and the log also records the flows' variables, MAESTRO_PASSWORD included. So every text file Maestro writes is redacted when the
  * run ends, and the artifact scan then proves no secret is left.
  */
 export const APP_ID = "com.queuemanager.app";
@@ -41,9 +41,12 @@ export function pickDevice(adbDevices: string, wanted?: string): string {
   throw new Error(`${ready.length} Android devices are connected: set ANDROID_SERIAL to the one to use.`);
 }
 
-/** The values the flows read as `${NAME}`. PASSWORD is typed only with `inputText: ${PASSWORD}`. */
+/**
+ * The values the flows read as `${NAME}`, passed as `-e NAME=value`. None is secret: the password
+ * never goes on the command line, which other processes can read (`ps`, `/proc/<pid>/cmdline`); it
+ * goes only in Maestro's environment (maestroEnv).
+ */
 export type FlowEnv = {
-  PASSWORD: string;
   VISITOR_EMAIL: string;
   DESK_EMAIL: string;
   VISIT_LOCATION: string;
@@ -70,12 +73,16 @@ export function maestroArgs({ device, flowsDir, outputDir, env }: { device: stri
   ];
 }
 
+/** The flows type the password as `${MAESTRO_PASSWORD}`: Maestro reads `MAESTRO_*` variables from its environment. */
+export const PASSWORD_VARIABLE = "MAESTRO_PASSWORD";
+
 /**
- * Maestro's environment: telemetry and the update check off, and without the demo password, which
- * Maestro needs only as the flows' PASSWORD.
+ * Maestro's environment: telemetry and the update check off, and the password only as
+ * MAESTRO_PASSWORD. The demo password's own variable is dropped; an environment, unlike the command
+ * line, is readable only by the same user (and root).
  */
-export function maestroEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...base, MAESTRO_CLI_NO_ANALYTICS: "1", MAESTRO_DISABLE_UPDATE_CHECK: "true" };
+export function maestroEnv(base: NodeJS.ProcessEnv, password: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base, MAESTRO_CLI_NO_ANALYTICS: "1", MAESTRO_DISABLE_UPDATE_CHECK: "true", [PASSWORD_VARIABLE]: password };
   delete env.E2E_DEMO_PASSWORD;
   return env;
 }

@@ -1,7 +1,7 @@
 import type { ApiConfig } from "../env";
 import { runLocationName } from "../globalSetup";
 import { scanDirectories, type Secret } from "../scanArtifacts";
-import { APP_ID, maestroArgs, pickDevice, redactDirectory } from "./maestro";
+import { APP_ID, maestroArgs, maestroEnv, pickDevice, redactDirectory } from "./maestro";
 
 /**
  * QM-145: one Android run, with the outside world passed in (src/android/runAndroid.ts wires the
@@ -18,8 +18,10 @@ export type AndroidRunDeps = {
   makeOutputDir: (dir: string) => void;
   setUp: (cfg: ApiConfig) => Promise<unknown>;
   tearDown: (cfg: ApiConfig) => Promise<void>;
-  /** Runs `maestro` with these arguments, printing its output redacted; resolves with its exit code. */
-  maestro: (args: string[], secrets: Secret[]) => Promise<number>;
+  /** The environment Maestro starts from (process.env); maestroEnv adds the password and drops E2E_DEMO_PASSWORD. */
+  baseEnv: NodeJS.ProcessEnv;
+  /** Runs `maestro` with these arguments and environment, printing its output redacted; resolves with its exit code. */
+  maestro: (args: string[], env: NodeJS.ProcessEnv, secrets: Secret[]) => Promise<number>;
   log: (line: string) => void;
   error: (line: string) => void;
 };
@@ -44,13 +46,13 @@ export async function runAndroidSuite(deps: AndroidRunDeps): Promise<number> {
         flowsDir: deps.flowsDir,
         outputDir,
         env: {
-          PASSWORD: cfg.demoPassword,
           VISITOR_EMAIL: cfg.visitorEmail,
           DESK_EMAIL: cfg.deskEmail,
           VISIT_LOCATION: runLocationName(cfg.runId, "visit"),
           DESK_LOCATION: runLocationName(cfg.runId, "desk"),
         },
       }),
+      maestroEnv(deps.baseEnv, cfg.demoPassword),
       secrets,
     );
   } catch (error) {

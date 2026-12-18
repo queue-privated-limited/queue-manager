@@ -5,7 +5,7 @@ import { apiConfig } from "../env";
 import { setUpRun } from "../globalSetup";
 import { tearDownRun } from "../globalTeardown";
 import type { Secret } from "../scanArtifacts";
-import { androidRunId, lineRedactor, maestroEnv } from "./maestro";
+import { androidRunId, lineRedactor } from "./maestro";
 import { runAndroidSuite } from "./run";
 
 /**
@@ -15,15 +15,16 @@ import { runAndroidSuite } from "./run";
  *   2. sets up as the web suite does: this run's `E2E android-<id> visit` and `... desk` locations at
  *      the demo clinic, the demo front desk assigned to the desk one, and the suite visitor's other
  *      tickets cancelled;
- *   3. runs `maestro test -e PASSWORD=... .maestro/`, telemetry off, printing its output redacted;
+ *   3. runs `maestro test .maestro/` with the password only in its environment (MAESTRO_PASSWORD, never
+ *      on the command line), telemetry off, printing its output redacted;
  *   4. always deletes the run's locations, then redacts what Maestro wrote and scans it (src/android/run.ts).
  * Exits 1 if a flow failed, the teardown failed or a secret is left in the results.
  */
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 
-function runMaestro(args: string[], secrets: Secret[]): Promise<number> {
+function runMaestro(args: string[], env: NodeJS.ProcessEnv, secrets: Secret[]): Promise<number> {
   return new Promise((resolve) => {
-    const child = spawn("maestro", args, { cwd: ROOT, env: maestroEnv(process.env), stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("maestro", args, { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
     const out = lineRedactor(secrets, (text) => process.stdout.write(text));
     const err = lineRedactor(secrets, (text) => process.stderr.write(text));
     child.stdout.setEncoding("utf8").on("data", out.push);
@@ -54,6 +55,7 @@ async function main(): Promise<number> {
     makeOutputDir: (dir) => mkdirSync(dir, { recursive: true, mode: 0o700 }),
     setUp: setUpRun,
     tearDown: tearDownRun,
+    baseEnv: process.env,
     maestro: runMaestro,
     log: (line) => console.log(line),
     error: (line) => console.error(line),

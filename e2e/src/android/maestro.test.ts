@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { scanDirectories } from "../scanArtifacts";
-import { APP_ID, androidRunId, lineRedactor, maestroArgs, maestroEnv, pickDevice, redactDirectory } from "./maestro";
+import { APP_ID, PASSWORD_VARIABLE, androidRunId, lineRedactor, maestroArgs, maestroEnv, pickDevice, redactDirectory } from "./maestro";
 
 const SECRET = "Demo-Secret-123";
 const secrets = [{ label: "the demo password", value: SECRET }];
@@ -30,25 +30,25 @@ describe("Android runs (QM-145)", () => {
     expect(pickDevice(two, "emulator-5554")).toBe("emulator-5554");
   });
 
-  it("passes the flows' values with -e and keeps every output in the run's folder", () => {
+  it("passes the flows' (non-secret) values with -e and keeps every output in the run's folder", () => {
     const args = maestroArgs({
       device: "RZCW30R0ZCY",
       flowsDir: "/repo/.maestro",
       outputDir: "/repo/e2e/maestro-results/android-x",
-      env: { PASSWORD: SECRET, VISITOR_EMAIL: "v@x", DESK_EMAIL: "d@x", VISIT_LOCATION: "E2E android-x visit", DESK_LOCATION: "E2E android-x desk" },
+      env: { VISITOR_EMAIL: "v@x", DESK_EMAIL: "d@x", VISIT_LOCATION: "E2E android-x visit", DESK_LOCATION: "E2E android-x desk" },
     });
     expect(args.slice(0, 4)).toEqual(["test", "--no-ansi", "--device", "RZCW30R0ZCY"]);
-    expect(args).toContain(`PASSWORD=${SECRET}`);
-    expect(args[args.indexOf(`PASSWORD=${SECRET}`) - 1]).toBe("-e");
-    expect(args).toContain("VISIT_LOCATION=E2E android-x visit");
+    expect(args[args.indexOf("VISIT_LOCATION=E2E android-x visit") - 1]).toBe("-e");
     for (const flag of ["--test-output-dir", "--debug-output", "--output"]) {
       expect(args[args.indexOf(flag) + 1]).toMatch(/^\/repo\/e2e\/maestro-results\/android-x/);
     }
     expect(args.at(-1)).toBe("/repo/.maestro");
   });
 
-  it("turns Maestro's telemetry and update check off, and doesn't hand it the demo password variable", () => {
-    const env = maestroEnv({ PATH: "/bin", E2E_DEMO_PASSWORD: SECRET, MAESTRO_CLI_NO_ANALYTICS: "0" });
+  it("turns telemetry and the update check off, and gives Maestro the password only as MAESTRO_PASSWORD", () => {
+    const env = maestroEnv({ PATH: "/bin", E2E_DEMO_PASSWORD: SECRET, MAESTRO_CLI_NO_ANALYTICS: "0", MAESTRO_PASSWORD: "stale" }, SECRET);
+    expect(PASSWORD_VARIABLE).toBe("MAESTRO_PASSWORD");
+    expect(env.MAESTRO_PASSWORD).toBe(SECRET);
     expect(env.MAESTRO_CLI_NO_ANALYTICS).toBe("1");
     expect(env.MAESTRO_DISABLE_UPDATE_CHECK).toBe("true");
     expect(env.PATH).toBe("/bin");
@@ -76,7 +76,7 @@ describe("Maestro's files are cleaned before anyone reads them (QM-143, QM-145)"
     mkdirSync(join(dir, "flow", "logs"), { recursive: true });
     // What Maestro 2.13 wrote in a probe: the evaluated command, and the -e values in its log.
     writeFileSync(join(dir, "flow", "commands.json"), JSON.stringify([{ command: { inputTextCommand: { text: SECRET } } }]));
-    writeFileSync(join(dir, "flow", "logs", "maestro.log"), `DefineVariablesCommand(env={PASSWORD=${SECRET}, VISITOR_EMAIL=v@x})\n`);
+    writeFileSync(join(dir, "flow", "logs", "maestro.log"), `DefineVariablesCommand(env={MAESTRO_PASSWORD=${SECRET}, VISITOR_EMAIL=v@x})\n`);
     writeFileSync(join(dir, "report.xml"), "<testsuite/>");
     const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0]), Buffer.from("not text")]);
     writeFileSync(join(dir, "flow", "shot.png"), png);
@@ -84,7 +84,7 @@ describe("Maestro's files are cleaned before anyone reads them (QM-143, QM-145)"
     expect(scanDirectories([dir], secrets).length).toBeGreaterThan(0);
     expect(redactDirectory(dir, secrets).sort()).toEqual([join("flow", "commands.json"), join("flow", "logs", "maestro.log")]);
     expect(scanDirectories([dir], secrets)).toEqual([]);
-    expect(readFileSync(join(dir, "flow", "logs", "maestro.log"), "utf8")).toContain("PASSWORD=[redacted], VISITOR_EMAIL=v@x");
+    expect(readFileSync(join(dir, "flow", "logs", "maestro.log"), "utf8")).toContain("MAESTRO_PASSWORD=[redacted], VISITOR_EMAIL=v@x");
     expect(readFileSync(join(dir, "flow", "shot.png")).equals(png)).toBe(true);
   });
 
@@ -114,16 +114,18 @@ describe("the flows in .maestro/ (QM-143, QM-145)", () => {
     }
   });
 
-  it("type a password only as ${PASSWORD}, in the sign-in subflow, after checking its field has focus", () => {
-    const typed = flows.filter(({ text }) => text.includes("${PASSWORD}"));
+  it("type a password only as ${MAESTRO_PASSWORD}, in the sign-in subflow, after checking its field has focus", () => {
+    const typed = flows.filter(({ text }) => text.replace(/^\s*#.*$/gm, "").includes("${MAESTRO_PASSWORD}"));
     expect(typed.map(({ name }) => name)).toEqual([join("subflows", "sign-in.yaml")]);
     const signIn = typed[0]!.text;
     expect(signIn.indexOf("focused: true")).toBeGreaterThan(0);
-    expect(signIn.indexOf("focused: true")).toBeLessThan(signIn.indexOf("text: ${PASSWORD}"));
-    // No other value is typed where a password could go, and no flow names a password.
+    expect(signIn.indexOf("focused: true")).toBeLessThan(signIn.indexOf("text: ${MAESTRO_PASSWORD}"));
+    // No other value is typed where a password could go, and no flow names a password, and none
+    // reads the old command-line variable ${PASSWORD}.
     for (const { name, text } of flows) {
       const steps = text.replace(/^\s*#.*$/gm, "");
-      expect(steps, name).not.toMatch(/password\s*[:=]\s*(?!\$\{PASSWORD\})\S/i);
+      expect(steps, name).not.toMatch(/password\s*[:=]\s*(?!\$\{MAESTRO_PASSWORD\})\S/i);
+      expect(steps, name).not.toContain("${PASSWORD}");
     }
   });
 });
