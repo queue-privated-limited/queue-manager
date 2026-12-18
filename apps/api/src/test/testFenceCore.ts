@@ -7,7 +7,10 @@ import { test, type TestContext } from "vitest";
  */
 const testRun = new AsyncLocalStorage<AbortSignal>();
 
-/** Vitest's `it`, with the body run under a signal that aborts when the test ends. */
+/**
+ * Vitest's `it`, with the body run under a signal that aborts when the test ends. It takes only a
+ * name, a body and a timeout: no `.each`, `.skip`, `.only` or options object.
+ */
 export const it = (name: string, fn: (context: TestContext) => unknown, timeout?: number): void =>
   test(
     name,
@@ -24,7 +27,10 @@ export function whileTestRuns(): void {
   testRun.getStore()?.throwIfAborted();
 }
 
-/** `fn`, refusing a call from a test that has ended before `fn` runs. For route handlers and test doubles. */
+/**
+ * `fn`, refusing a call from a test that has ended before `fn` runs. For route handlers and test
+ * doubles. The refusal is thrown synchronously, so an awaited call rejects as usual.
+ */
 export const fenced =
   <A extends unknown[], R>(fn: (...args: A) => R) =>
   (...args: A): R => {

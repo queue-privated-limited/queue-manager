@@ -31,8 +31,11 @@ describe("the per-test fence (QM-198)", () => {
   const leftoverMayRun = new Promise<void>((resolve) => (releaseLeftover = resolve));
   /** What each step of the leftover request did once it ran: "ran" or the error it got. */
   let leftover: Promise<Record<string, string>>;
+  /** The first test's route, which its leftover request tries to call again. */
+  let firstRoute: typeof route;
 
   it("leaves a request running when it ends", async () => {
+    firstRoute = route;
     const guardedRoute = fenced(route);
     const attempt = async (step: () => unknown) => {
       try {
@@ -60,6 +63,8 @@ describe("the per-test fence (QM-198)", () => {
   });
 
   it("refuses everything the previous test's leftover request tries", async () => {
+    // Runs only after the first test, in this order.
+    expect(leftover).toBeDefined();
     releaseLeftover();
     const ended = "This request outlived its test, which has ended";
     expect(await leftover).toEqual({
@@ -70,7 +75,9 @@ describe("the per-test fence (QM-198)", () => {
       refundRateLimit: ended,
       after: ended,
     });
-    // Nothing in this test saw it.
+    // Nothing saw it: not the first test's route (whose history this test's vi.restoreAllMocks()
+    // cleared, so a call now could only be the leftover's), nor anything of this test's.
+    expect(firstRoute).not.toHaveBeenCalled();
     expect(route).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
     expect(bucketCountForTests()).toBe(0);
