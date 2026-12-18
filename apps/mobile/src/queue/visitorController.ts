@@ -7,7 +7,7 @@
  * Plain module (no React or React Native) so it can be tested on its own: the screen reads its
  * state through `subscribe` and `getState` and renders it.
  */
-import { isActiveStatus, MAX_ACTIVE_TICKETS, type QueueEntryDto } from "@qm/shared";
+import { isActiveStatus, MAX_ACTIVE_TICKETS, TicketAlertsErrorCodeSchema, type QueueEntryDto } from "@qm/shared";
 import { refusalMessage, type ApiClient } from "../api/qmApi";
 import { loadProfile, smsAlertsAvailable } from "../clinic/clinicProfile";
 import { buildJoinRequest, DEFAULT_ALERTS_ON, joinFailure } from "./joinRequest";
@@ -37,6 +37,10 @@ export type VisitorState = {
   alertsOn: boolean;
   /** QM-212: SMS alerts can be turned on (GET /auth/me); until read, or when it can't be, they can't. */
   smsAlerts: boolean;
+  /** QM-75: a ticket's alerts change on its way to the API; its switch shows the value asked for. */
+  ticketAlerts: { entryId: string; smsConsent: boolean } | null;
+  /** QM-75: a failed change is reported beside that ticket's switch, which shows the stored value again. */
+  ticketAlertsError: { entryId: string; message: string } | null;
 };
 
 export type VisitorDeps = {
@@ -59,6 +63,8 @@ const INITIAL: VisitorState = {
   joinError: null,
   alertsOn: DEFAULT_ALERTS_ON,
   smsAlerts: false,
+  ticketAlerts: null,
+  ticketAlertsError: null,
 };
 
 /**
@@ -211,6 +217,41 @@ export function createVisitorController(initialDeps: VisitorDeps) {
 
     setAlertsOn(alertsOn: boolean) {
       set({ alertsOn });
+    },
+
+    /**
+     * QM-75: turns SMS alerts on or off for one of the visitor's tickets. One change at a time; a
+     * refused or lost one leaves the ticket as stored and says why beside its switch.
+     */
+    async setTicketAlerts(entryId: string, smsConsent: boolean) {
+      // One change at a time. A second tap on the same ticket's switch is ignored too: the switch
+      // already shows the value asked for while the change is on its way.
+      if (!deps.signedIn || state.ticketAlerts) return;
+      set({ ticketAlerts: { entryId, smsConsent }, ticketAlertsError: null });
+      try {
+        const res = await deps.api.queue.setAlerts(entryId, { smsConsent });
+        if (!res.ok) {
+          set({
+            ticketAlertsError: { entryId, message: refusalMessage(res, "Couldn't change alerts for this ticket.") },
+            // SMS stopped being configured since /auth/me was read: no switch offers to turn it on (QM-212).
+            ...(res.code === TicketAlertsErrorCodeSchema.enum.SMS_NOT_CONFIGURED ? { smsAlerts: false } : {}),
+          });
+          // The ticket may have ended (ENTRY_NOT_ACTIVE) or changed: show what is stored now.
+          void load();
+          return;
+        }
+        const stored = res.data.entry.smsConsent;
+        set({ entries: state.entries.map((e) => (e.id === entryId ? { ...e, smsConsent: stored } : e)) });
+        // A load started before the change would show the old consent when it lands; this newer one
+        // supersedes it (the latest-request guard drops the older answer).
+        void load();
+      } catch {
+        set({ ticketAlertsError: { entryId, message: "No connection. Check your internet and try again." } });
+        // The change may have been stored before the answer was lost: re-read rather than guess.
+        void load();
+      } finally {
+        set({ ticketAlerts: null });
+      }
     },
 
     /** QM-212: reads whether SMS alerts can be turned on; the screen shows the switch only then. */
