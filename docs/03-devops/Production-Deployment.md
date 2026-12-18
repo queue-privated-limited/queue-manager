@@ -697,6 +697,27 @@ To restore production for real, follow the same steps by hand, but restore into 
    ```
 8. **First run:** Actions → Database backup → Run workflow (on `main`). It must end with `Uploaded s3://<bucket>/prod/...`. Then run the restore drill once, and confirm the heartbeat check turned green.
 
+## Turn alerts: SMS and WhatsApp templates (`QM-129`)
+
+SMS and WhatsApp turn alerts carry fixed copy only: the brand, the token number and, for "your turn is near", how many are ahead. No patient, visitor or location name is ever sent on these channels, because those names are typed freely and would let anyone send their own text from our sender. The copy is in `apps/api/src/lib/notifications/providers.ts` (`buildTextAlertBody`), and its tests pin it word for word. It is GSM-7 and one SMS segment (160 characters or fewer). Twilio isn't live yet; register these before setting the Twilio variables in production.
+
+The three texts (`{t}` is the token number, `{n}` the number ahead, both digits only):
+
+| Template | Sent when | Text |
+| --- | --- | --- |
+| Approaching | Turn is near, `n` of 1 or more | `Queue Manager: token {t}, your turn is near ({n} ahead). Please head back to the counter.` |
+| Next | Turn is near, nobody ahead | `Queue Manager: token {t} is next. Please go to the counter.` |
+| Called | The desk calls the ticket | `Queue Manager: token {t}, it's your turn now. Please go to the counter.` |
+
+- **SMS, India (DLT):** register the three texts as content templates on the DLT portal under our principal entity and sender ID (category Service Implicit), with each variable written `{#var#}`, for example `Queue Manager: token {#var#} is next. Please go to the counter.`, and link the sender ID and templates to the Twilio account as Twilio's India guide asks. Operators block SMS whose text doesn't match a registered template, so the registered text must equal the code's copy character for character. Any change to the copy needs new templates first.
+- **WhatsApp (Twilio Content templates):** create three templates in Twilio Console → Messaging → Content Template Builder, category **Utility**, with the same texts and the variables written `{{1}}` (token) and `{{2}}` (number ahead, Approaching only), and submit each for WhatsApp approval. The API sends only `ContentSid` and `ContentVariables` (digit strings), never a free-text `Body`. Set each approved template's SID (`HX...`) in Render → `queue-manager-api-q4co` → Environment:
+  - `TWILIO_WHATSAPP_CONTENT_SID_APPROACHING`
+  - `TWILIO_WHATSAPP_CONTENT_SID_NEXT`
+  - `TWILIO_WHATSAPP_CONTENT_SID_CALLED`
+
+  They are declared in `render.yaml` with `sync: false` (values only in the dashboard), and in `.env.example` without values. Dev doesn't send SMS or WhatsApp, so `render.dev.yaml` doesn't declare them. With Twilio configured but the SID an alert needs unset, that WhatsApp message isn't sent and is logged `FAILED` with `WHATSAPP_PROVIDER_NOT_CONFIGURED`; SMS and push are unaffected.
+- **Push** has no registered template. Its title is fixed apart from the token, and its body is the same sentence after the location's name instead of the brand, with control and invisible format characters removed and at most 60 characters. It never carries the patient's name.
+
 ## Password reset email (`QM-56`)
 
 Forgot-password emails a one-time link (valid 15 minutes) to the web app's `/reset-password` screen through [Resend](https://resend.com). Until `RESEND_API_KEY`, `EMAIL_FROM` and `WEB_APP_URL` are all set, no email is sent and the API logs `reset email not sent: EMAIL_NOT_CONFIGURED`.

@@ -67,7 +67,7 @@ Screenshots, in listing order:
 | App activity: other actions (queue joins, timestamps) | Yes | No | App functionality, analytics (provider insights) | Required |
 | Other user-generated content (non-clinical visit notes, written by staff) | Yes | No | App functionality | Optional |
 
-¹ Name, phone number, token number and location name go to the SMS/WhatsApp provider (Twilio) only to deliver the user's own alerts. Under Play's definitions, transfers to a service provider acting on our behalf are **not** "sharing".
+¹ Only the phone number goes to the SMS/WhatsApp provider (Twilio), with a fixed message holding the token number and the count ahead, only to deliver the user's own alerts. No name, the user's or the location's, is sent (QM-129). Under Play's definitions, transfers to a service provider acting on our behalf are **not** "sharing".
 
 Not collected: location, contacts, photos, health or medical records, financial info, device IDs or advertising IDs.
 

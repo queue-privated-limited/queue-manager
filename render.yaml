@@ -38,6 +38,14 @@ services:
         sync: false
       - key: TWILIO_WHATSAPP_FROM
         sync: false
+      # WhatsApp turn alerts (QM-129): each approved Twilio Content template's SID (HX...).
+      # Texts to register: Production-Deployment.md, "Turn alerts".
+      - key: TWILIO_WHATSAPP_CONTENT_SID_APPROACHING
+        sync: false
+      - key: TWILIO_WHATSAPP_CONTENT_SID_NEXT
+        sync: false
+      - key: TWILIO_WHATSAPP_CONTENT_SID_CALLED
+        sync: false
       - key: PUSH_DISPATCH_WEBHOOK_URL
         sync: false
       - key: PUSH_DISPATCH_WEBHOOK_SECRET

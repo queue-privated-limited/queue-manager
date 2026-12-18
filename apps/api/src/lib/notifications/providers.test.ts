@@ -91,7 +91,7 @@ describe("buildPushNotification (QM-129)", () => {
   });
 
   it("strips control and format characters from the location and caps it at 60 characters", () => {
-    const label = (locationName: string) => buildPushNotification({ ...pushAlert, kind: "CALLED", locationName }).body.split(": token")[0];
+    const label = (locationName: string) => buildPushNotification({ ...pushAlert, kind: "CALLED", locationName }).body.split(": token")[0]!;
     expect(label("OPD\nCounter‮ 1​\u0007")).toBe("OPDCounter 1");
     expect(label(" OPD  1\r\n")).toBe("OPD 1");
     expect(Array.from(label("अ".repeat(120)))).toHaveLength(60);

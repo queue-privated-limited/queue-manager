@@ -1,5 +1,5 @@
 import { PrismaPg } from "@prisma/adapter-pg";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { PrismaClient } from "../../../../../generated/prisma/client";
 import { signAccessToken } from "@/lib/auth/jwt";
 import * as prismaModule from "@/lib/prisma";
@@ -31,7 +31,7 @@ const COPY = {
 
 describe.skipIf(!url)("alert texts carry only the fixed copy (QM-129)", () => {
   let db: PrismaClient;
-  let fetchMock: ReturnType<typeof vi.spyOn<typeof globalThis, "fetch">>;
+  let fetchMock: MockInstance<typeof fetch>;
 
   beforeAll(async () => {
     db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });

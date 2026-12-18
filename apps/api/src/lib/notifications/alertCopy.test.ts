@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { dispatchCalledNotification, dispatchTurnApproachingNotifications } from "./dispatcher";
 
 vi.mock("@sentry/nextjs", () => ({ captureMessage: vi.fn(), captureException: vi.fn() }));
@@ -30,7 +30,7 @@ const COPY = {
 const PHONE = "+919811111111";
 
 describe("alert texts carry no typed text (QM-129)", () => {
-  let fetchMock: ReturnType<typeof vi.spyOn<typeof globalThis, "fetch">>;
+  let fetchMock: MockInstance<typeof fetch>;
 
   beforeEach(() => {
     vi.stubEnv("TWILIO_ACCOUNT_SID", "AC123");

@@ -7,7 +7,6 @@ import { thrownErrorCode, thrownErrorFacts, toNotificationErrorCode, type Thrown
 import {
   defaultNotificationProviders,
   type NotificationKind,
-  type NotificationPayload,
   type NotificationProviders,
   type ProviderDeliveryResult,
 } from "./providers";
@@ -30,8 +29,9 @@ export async function dispatchTurnApproachingNotifications(
   providers: NotificationProviders = defaultNotificationProviders,
 ): Promise<DispatchSummary> {
   // QM-81: a clinic visitors can't see sends no alerts and logs none; its tickets stay WAITING.
-  // Accepted risk (ADR-007): an approved clinic's alert text still carries the names its staff
-  // typed (patient and location). Fixed separately: QM-129.
+  // QM-129: SMS and WhatsApp carry fixed copy with only the token and the count ahead, never a
+  // typed name; push drops the patient's name and shows the location cleaned and capped
+  // (`buildPushNotification`). The location's name is read here, at send time, for push only.
   const location = await prisma.serviceLocation.findFirst({
     where: { id: locationId, ...VISITOR_VISIBLE_LOCATION },
     select: { id: true, name: true, notifyThreshold: true },
@@ -50,7 +50,6 @@ export async function dispatchTurnApproachingNotifications(
     select: {
       id: true,
       userId: true,
-      patientName: true,
       phoneNumber: true,
       smsConsent: true,
       tokenNumber: true,
@@ -95,18 +94,8 @@ export async function dispatchTurnApproachingNotifications(
 
       notifiedIds.push(entry.id);
 
-      const payload: NotificationPayload = {
-        kind: "APPROACHING",
-        queueEntryId: entry.id,
-        locationName: location.name,
-        patientName: entry.patientName,
-        tokenNumber: entry.tokenNumber,
-        positionAhead,
-        phoneNumber: entry.phoneNumber,
-        userId: entry.userId,
-      };
-
-      const channels = alertChannels(entry, payload, providers);
+      const alert: AlertFacts = { kind: "APPROACHING", queueEntryId: entry.id, tokenNumber: entry.tokenNumber, positionAhead };
+      const channels = alertChannels(entry, alert, location.name, providers);
 
       deliveries.push(async () => {
         await settleAll(channels.map((item) => sendAndLog(prisma, entry.id, "APPROACHING", item)));
@@ -168,7 +157,6 @@ export async function dispatchCalledNotification(
     select: {
       id: true,
       userId: true,
-      patientName: true,
       phoneNumber: true,
       smsConsent: true,
       tokenNumber: true,
@@ -184,17 +172,8 @@ export async function dispatchCalledNotification(
   // QM-81: nothing goes out, and nothing is logged, for a clinic visitors can't see.
   if (!isOrganizationVisibleToVisitors(entry.location.organization)) return { channels: [] };
 
-  const payload: NotificationPayload = {
-    kind: "CALLED",
-    queueEntryId: entry.id,
-    locationName: entry.location.name,
-    patientName: entry.patientName,
-    tokenNumber: entry.tokenNumber,
-    positionAhead: 0,
-    phoneNumber: entry.phoneNumber,
-    userId: entry.userId,
-  };
-  const channels = alertChannels(entry, payload, providers);
+  const alert: AlertFacts = { kind: "CALLED", queueEntryId: entry.id, tokenNumber: entry.tokenNumber, positionAhead: 0 };
+  const channels = alertChannels(entry, alert, entry.location.name, providers);
   if (channels.length === 0) return { channels: [] };
 
   await settleAll(channels.map((item) => sendAndLog(prisma, entry.id, "CALLED", item)));
@@ -219,26 +198,40 @@ interface Channel {
   send: () => Promise<ProviderDeliveryResult>;
 }
 
-/** Push to the ticket's own account; SMS and WhatsApp to its own number, only with consent. */
+/** What every channel's alert is built from: no names (QM-129). */
+interface AlertFacts {
+  kind: NotificationKind;
+  queueEntryId: string;
+  tokenNumber: number;
+  positionAhead: number;
+}
+
+/**
+ * Push to the ticket's own account; SMS and WhatsApp to its own number, only with consent.
+ * Only push gets the location's name (QM-129); the SMS/WhatsApp alert's type has no place for one.
+ */
 function alertChannels(
   entry: { userId: string | null; smsConsent: boolean; phoneNumber: string },
-  payload: NotificationPayload,
+  alert: AlertFacts,
+  locationName: string,
   providers: NotificationProviders,
 ): Channel[] {
   const channels: Channel[] = [];
 
-  if (entry.userId) {
+  const userId = entry.userId;
+  if (userId) {
     channels.push({
       channel: "PUSH",
-      send: () => providers.sendPush(payload),
+      send: () => providers.sendPush({ ...alert, userId, locationName }),
     });
   }
 
   // A walk-in without a phone is stored with "" (QM-65): never text an empty number.
   if (entry.smsConsent && entry.phoneNumber) {
+    const text = { ...alert, phoneNumber: entry.phoneNumber };
     channels.push(
-      { channel: "SMS", send: () => providers.sendSms(payload) },
-      { channel: "WHATSAPP", send: () => providers.sendWhatsApp(payload) },
+      { channel: "SMS", send: () => providers.sendSms(text) },
+      { channel: "WHATSAPP", send: () => providers.sendWhatsApp(text) },
     );
   }
   return channels;
