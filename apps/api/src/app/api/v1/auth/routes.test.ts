@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 import { fenced, fenceEmail, fencePrisma, fenceRateLimits, it } from "@/test/testFence";
 import { signAccessToken } from "@/lib/auth/jwt";
-import { hashPassword } from "@/lib/auth/password";
+import { hashPassword, hashToken } from "@/lib/auth/password";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import * as prismaModule from "@/lib/prisma";
 import * as register_ from "./register/route";
@@ -357,10 +357,9 @@ describe("Auth & RBAC API routes", () => {
       user: { update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
       refreshToken: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
     };
+    const findFirst = vi.fn().mockResolvedValue({ id: "prt_1", userId: "u_1" });
     fencePrisma({
-      passwordResetToken: {
-        findFirst: vi.fn().mockResolvedValue({ id: "prt_1", userId: "u_1" }),
-      },
+      passwordResetToken: { findFirst },
       $transaction: vi.fn(async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx)),
     } as never);
 
@@ -372,6 +371,11 @@ describe("Auth & RBAC API routes", () => {
       }),
     );
     expect(res.status).toBe(200);
+    // QM-219: the link is looked up, and then claimed under the account's lock, only while it is
+    // unused, unexpired and its account not deleted.
+    const spendable = { tokenHash: hashToken("c".repeat(32)), usedAt: null, expiresAt: { gt: expect.any(Date) }, user: { deletedAt: null } };
+    expect(findFirst).toHaveBeenCalledWith({ where: spendable, select: { id: true, userId: true } });
+    expect(tokenUpdateMany).toHaveBeenNthCalledWith(1, { where: { id: "prt_1", ...spendable }, data: { usedAt: expect.any(Date) } });
     expect(tokenUpdateMany).toHaveBeenNthCalledWith(2, {
       where: { userId: "u_1", usedAt: null },
       data: { usedAt: expect.any(Date) },

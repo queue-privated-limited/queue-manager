@@ -109,6 +109,9 @@ export function createOperatorsDb() {
     if (where.tokenHash !== undefined && token.tokenHash !== where.tokenHash) return false;
     if (where.expiresAt !== undefined && !(token.expiresAt > where.expiresAt.gt)) return false;
     if (where.user !== undefined) {
+      if (Object.keys(where.user).join() !== "deletedAt" || where.user.deletedAt !== null) {
+        throw new Error("operatorsDb: the only account filter on tokens is { deletedAt: null }");
+      }
       const account = users.find((u) => u.id === token.userId);
       if (!account || account.deletedAt !== null) return false;
     }

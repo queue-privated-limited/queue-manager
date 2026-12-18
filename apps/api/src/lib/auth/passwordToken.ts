@@ -21,17 +21,24 @@ export async function issuePasswordToken(
   return rawToken;
 }
 
+/** A set-password link that still works: unused and unexpired (QM-104 lapsed invites, QM-219). */
+export function usableLinkWhere(now: Date) {
+  return { usedAt: null, expiresAt: { gt: now } } satisfies Prisma.PasswordResetTokenWhereInput;
+}
+
 /**
- * The set-password link with this hash, if it can still be spent: unused, unexpired, and its account
- * still there and not deleted. One `where`, so the link and its account are checked by a single
+ * The set-password link with this hash, if it can still be spent: usable, and its account still
+ * there and not deleted. One `where`, so each read checks the link and its account in a single
  * statement: reading the link and then its account (`include`) is two statements, and an account
  * deleted between them (QM-219: a confirmed sign-up cancelling the invite, or account deletion)
- * left a link with no account. Its `userId` can only name the account the link was issued for: a
- * deleted account's links go with it (onDelete: Cascade), so an account made later at the same
- * address never inherits one.
+ * left a link with no account. A single statement only answers for its own moment: what makes
+ * spending safe is that `POST /auth/reset-password` claims the link with this `where` again while
+ * it holds the account's row lock (`lockUserRow`). Its `userId` can only name the account the link
+ * was issued for: a deleted account's links go with it (onDelete: Cascade), so an account made
+ * later at the same address never inherits one.
  */
 export function spendableLinkWhere(tokenHash: string, now: Date) {
-  return { tokenHash, usedAt: null, expiresAt: { gt: now }, user: { deletedAt: null } } satisfies Prisma.PasswordResetTokenWhereInput;
+  return { tokenHash, ...usableLinkWhere(now), user: { deletedAt: null } } satisfies Prisma.PasswordResetTokenWhereInput;
 }
 
 /** Makes every unused set-password link for `userId` stop working. */

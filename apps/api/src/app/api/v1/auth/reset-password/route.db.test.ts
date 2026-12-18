@@ -116,13 +116,30 @@ describe.skipIf(!url)("reset-password when the link's account changes meanwhile 
     });
     const token = await issuePasswordToken(db, user.id, TTL_MS);
     const consoleError = vi.spyOn(console, "error");
-    afterTokenRead = () => db.$transaction((tx) => deleteAccountData(tx, user.id));
+    let deletedByHook = false;
+    afterTokenRead = async () => {
+      await db.$transaction((tx) => deleteAccountData(tx, user.id));
+      deletedByHook = true;
+    };
 
     const response = await resetPassword(token);
 
+    // The account was deleted in the gap, not before the request.
+    expect(deletedByHook).toBe(true);
     await expectInvalidLinkRefusal(response);
     expect(consoleError).not.toHaveBeenCalled();
     expect(await db.user.findUnique({ where: { id: user.id } })).toBeNull();
+  });
+
+  it("refuses the link of an account marked deleted, and changes nothing on it", async () => {
+    const user = await db.user.create({
+      data: { id: `${run}_softdeleted`, name: "Gone", email: address("softdeleted"), role: "USER", ...knownPassword("x"), deletedAt: new Date() },
+    });
+    const token = await issuePasswordToken(db, user.id, TTL_MS);
+
+    await expectInvalidLinkRefusal(await resetPassword(token));
+    expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).passwordHash).toBe("x");
+    expect(breachedPasswordModule.isBreachedPassword).not.toHaveBeenCalled();
   });
 
   it("refuses an invite's link, and leaves the new account alone, when a confirmed sign-up replaces the invite right after the link is read", async () => {
@@ -145,9 +162,10 @@ describe.skipIf(!url)("reset-password when the link's account changes meanwhile 
 
     const response = await resetPassword(inviteToken);
 
+    // The sign-up was confirmed in the gap (the hook ran), not before the request.
+    expect(confirmed).toMatchObject({ ok: true });
     await expectInvalidLinkRefusal(response);
     expect(consoleError).not.toHaveBeenCalled();
-    expect(confirmed).toMatchObject({ ok: true });
     // The address now belongs to the sign-up's account, with the sign-up's password: the invite's
     // link set nothing on it.
     const account = await db.user.findUniqueOrThrow({ where: { email } });
