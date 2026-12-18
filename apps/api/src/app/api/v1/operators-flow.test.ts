@@ -1,21 +1,17 @@
-import { AsyncLocalStorage } from "node:async_hooks";
-import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance, type TestContext } from "vitest";
+import { afterEach, beforeEach, describe, expect, vi, type Mock } from "vitest";
 import type { InviteOperatorResponse, OperatorDto } from "@qm/shared";
 import { signAccessToken } from "@/lib/auth/jwt";
 import * as passwordModule from "@/lib/auth/password";
 import { verifyPassword } from "@/lib/auth/password";
 import { INVITE_LINK_HOURS } from "@/lib/email/operatorInvite";
-import * as resendModule from "@/lib/email/resend";
-import * as prismaModule from "@/lib/prisma";
-import * as rateLimitModule from "@/lib/rate-limit";
-
-// The real limiter, kept before any spy replaces the module's exports (QM-195).
-const { checkRateLimit, refundRateLimit, resetRateLimiterForTests } = rateLimitModule;
+import type * as resendModule from "@/lib/email/resend";
+import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { deleteAccountData } from "@/lib/account/deleteAccount";
 import { inviteAddressHash } from "@/lib/audit/inviteRefusal";
 import { resetInviteSweepForTests } from "@/lib/operators/operators";
 import { runAfterTasks } from "@/test/after-response";
 import { createOperatorsDb } from "@/test/operatorsDb";
+import { fenced, fenceEmail, fencePrisma, fenceRateLimits, it } from "@/test/testFence";
 import * as invite_ from "./auth/invite-operator/route";
 import * as forgot_ from "./auth/forgot-password/route";
 import * as register_ from "./auth/register/route";
@@ -30,48 +26,22 @@ import * as stream_ from "./queue/stream/route";
 const HOUR_MS = 60 * 60 * 1000;
 const START = new Date("2026-12-07T06:00:00.000Z");
 
-/**
- * QM-195: vitest doesn't stop a test that times out; it starts the next one while the late test's
- * requests run on. Each test body runs with a signal that aborts when the test ends (passed,
- * failed or timed out), and work started from it, however late it runs, carries that signal, so
- * `whileTestRuns` refuses it before it can touch the next test's database, email spy or rate
- * limits. (A `test.extend` fixture can't carry it: the test body doesn't run in its async context.)
- * Hooks run outside any test body, so `whileTestRuns` lets their setup through.
- */
-const testRun = new AsyncLocalStorage<AbortSignal>();
-const it = (name: string, fn: (context: TestContext) => unknown, timeout?: number) =>
-  test(
-    name,
-    (context) => {
-      const ended = new AbortController();
-      context.onTestFinished(() => ended.abort(new Error("This request outlived its test, which has ended")));
-      return testRun.run(ended.signal, () => fn(context));
-    },
-    timeout,
-  );
-const whileTestRuns = () => testRun.getStore()?.throwIfAborted();
-/** A route that refuses a request from a test that has ended, before any rate limit counts it. */
-const guarded =
-  <A extends unknown[], R>(route: (...args: A) => Promise<R>) =>
-  (...args: A): Promise<R> => {
-    whileTestRuns();
-    return route(...args);
-  };
-
-const invitePost = guarded(invite_.POST);
-const forgotPost = guarded(forgot_.POST);
-const registerPost = guarded(register_.POST);
-const resetPasswordPost = guarded(resetPassword_.POST);
-const verifyEmailPost = guarded(verifyEmail_.POST);
-const operatorDelete = guarded(operator_.DELETE);
-const operatorsGet = guarded(operators_.GET);
-const staffLocationsGet = guarded(staffLocations_.GET);
-const reopenPost = guarded(reopen_.POST);
-const streamGet = guarded(stream_.GET);
+// QM-195: each test is fenced (see test/testFence.ts), so a request that outlives its test, as
+// one from a timed-out test does, is refused before it reaches the next test.
+const invitePost = fenced(invite_.POST);
+const forgotPost = fenced(forgot_.POST);
+const registerPost = fenced(register_.POST);
+const resetPasswordPost = fenced(resetPassword_.POST);
+const verifyEmailPost = fenced(verifyEmail_.POST);
+const operatorDelete = fenced(operator_.DELETE);
+const operatorsGet = fenced(operators_.GET);
+const staffLocationsGet = fenced(staffLocations_.GET);
+const reopenPost = fenced(reopen_.POST);
+const streamGet = fenced(stream_.GET);
 
 type Db = ReturnType<typeof createOperatorsDb>;
 let state: Db;
-let send: MockInstance<typeof resendModule.sendEmail>;
+let send: Mock<typeof resendModule.sendEmail>;
 
 async function bearer(sub: string, role: "USER" | "OPERATOR" | "SERVICE_PROVIDER", organizationId?: string) {
   const { token } = await signAccessToken({ sub, email: `${sub}@clinic.example`, role, organizationId });
@@ -145,11 +115,9 @@ describe("operator management", () => {
     state.addLocation("loc_other", "org_2");
     // A request already under way when its test ended stops at its next database, email or rate
     // limit call.
-    const db = state.db as unknown as ReturnType<typeof prismaModule.getPrisma>;
-    vi.spyOn(prismaModule, "getPrisma").mockImplementation(() => (whileTestRuns(), db));
-    send = vi.spyOn(resendModule, "sendEmail").mockImplementation(async () => (whileTestRuns(), { ok: true, id: "email_1" }));
-    vi.spyOn(rateLimitModule, "checkRateLimit").mockImplementation((...args) => (whileTestRuns(), checkRateLimit(...args)));
-    vi.spyOn(rateLimitModule, "refundRateLimit").mockImplementation((...args) => (whileTestRuns(), refundRateLimit(...args)));
+    fencePrisma(state.db);
+    send = fenceEmail();
+    fenceRateLimits();
   });
 
   afterEach(() => {

@@ -36,6 +36,12 @@ describe("privacyPolicy", () => {
     expect(allText()).toMatch(/also deletes any note our reviewer left/);
   });
 
+  // QM-129: SMS and WhatsApp alerts carry the token and the count ahead, never a name.
+  it("says alert messages carry no name", () => {
+    expect(allText()).not.toMatch(/contains your name/);
+    expect(allText()).toMatch(/never your name or the clinic's name/);
+  });
+
   it("has an effective date", () => {
     expect(privacyPolicy.effectiveDate).toMatch(/^\d{1,2} [A-Z][a-z]+ \d{4}$/);
   });

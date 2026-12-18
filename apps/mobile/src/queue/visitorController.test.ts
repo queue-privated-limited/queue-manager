@@ -51,6 +51,8 @@ function stubApi() {
       join: vi.fn(async () => ok({ entry: ticket() })),
       cancel: vi.fn(async () => ok({ entry: ticket({ status: "CANCELLED" }) })),
     },
+    // QM-212: whether SMS alerts can be turned on.
+    me: { get: vi.fn(async () => ok({ user: { id: "user-1" }, alerts: { sms: true } })) },
   };
 }
 
@@ -197,6 +199,7 @@ describe("visitor controller: joining", () => {
     const answer = later<ApiResult<{ entry: QueueEntryDto }>>();
     api.queue.join.mockImplementationOnce(() => answer.promise);
     const visitor = await openQueue();
+    await visitor.loadAlerts();
     visitor.setAlertsOn(true);
 
     const joining = visitor.join("loc-1");
@@ -209,6 +212,21 @@ describe("visitor controller: joining", () => {
     expect(clinics.now).toHaveBeenCalledTimes(1);
     expect(api.queue.my).toHaveBeenCalledTimes(2);
     expect(visitor.getState().joiningId).toBeNull();
+  });
+
+  it.each([
+    ["before it is read", null],
+    ["when SMS isn't configured", ok({ user: { id: "user-1" }, alerts: { sms: false } })],
+    ["when the API predates alerts", ok({ user: { id: "user-1" } })],
+    ["when the profile can't be read", refused(500, "INTERNAL")],
+  ])("QM-212: joins without consent %s, whatever the switch held", async (_case, answer) => {
+    if (answer) api.me.get.mockResolvedValueOnce(answer as never);
+    const visitor = await openQueue();
+    if (answer) await visitor.loadAlerts();
+    visitor.setAlertsOn(true);
+    await visitor.join("loc-1");
+    expect(visitor.getState().smsAlerts).toBe(false);
+    expect(api.queue.join).toHaveBeenCalledWith(expect.objectContaining({ smsConsent: false }));
   });
 
   it("QM-74: shows the ticket limit beside the clinic, until a ticket ends", async () => {

@@ -1,15 +1,19 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, vi } from "vitest";
+import { fenced, fencePrisma, fenceRateLimits, it } from "@/test/testFence";
 import { signAccessToken } from "@/lib/auth/jwt";
-import * as prismaModule from "@/lib/prisma";
-import { GET as listLocations, POST as createLocation } from "./route";
-import {
-  DELETE as deleteLocation,
-  GET as getLocationById,
-  PATCH as updateLocation,
-} from "./[id]/route";
+import * as route_ from "./route";
+import * as id_ from "./[id]/route";
 import { expireLocationEntries } from "@/lib/queue/expire";
 import { getLocationQueueDate } from "@/lib/queue/date";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
+
+// QM-198: these tests send many requests, so each is fenced (see test/testFence.ts): a request that
+// outlives its test, as one from a timed-out test does, is refused before it reaches the next test.
+const listLocations = fenced(route_.GET);
+const createLocation = fenced(route_.POST);
+const deleteLocation = fenced(id_.DELETE);
+const getLocationById = fenced(id_.GET);
+const updateLocation = fenced(id_.PATCH);
 
 // Day-close expiry (QM-62) has its own tests (lib/queue/expire.test.ts); stub it here.
 vi.mock("@/lib/queue/expire", () => ({
@@ -21,6 +25,7 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     resetRateLimiterForTests();
+    fenceRateLimits();
   });
 
   it("lists active locations and coerces float/empty limit to integer", async () => {
@@ -38,8 +43,8 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
       },
     ]);
     const mockPrisma = { serviceLocation: { findMany } };
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue(
-      mockPrisma as unknown as ReturnType<typeof prismaModule.getPrisma>,
+    fencePrisma(
+      mockPrisma,
     );
 
     const res = await listLocations(
@@ -63,9 +68,9 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
       .fn()
       .mockResolvedValueOnce([{ timezone: "Asia/Kolkata" }])
       .mockResolvedValueOnce([]);
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       serviceLocation: { findMany },
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    });
 
     const res = await listLocations(new Request("http://localhost/api/v1/locations?openOnly=true"));
     expect(res.status).toBe(200);
@@ -97,9 +102,9 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
       { ...row, id: "loc_2", name: "Bright Dental" },
       { ...row, id: "loc_3", name: "City Dental" },
     ]);
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       serviceLocation: { findMany },
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    });
 
     const first = await listLocations(new Request("http://localhost/api/v1/locations?q=Dental%20AAREY&limit=2"));
     const firstBody = (await first.json()) as { locations: Array<{ id: string }>; hasMore: boolean; nextCursor: string };
@@ -120,9 +125,9 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
 
   it("refuses an over-long search and a cursor it did not issue", async () => {
     const findMany = vi.fn();
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       serviceLocation: { findMany },
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    });
 
     const longSearch = await listLocations(new Request(`http://localhost/api/v1/locations?q=${"a".repeat(81)}`));
     expect(longSearch.status).toBe(400);
@@ -139,9 +144,9 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
   // QM-86: the list is public, so one address cannot hammer the search.
   it("limits the list to 600 requests a minute per client address", async () => {
     const findMany = vi.fn().mockResolvedValue([]);
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       serviceLocation: { findMany },
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    });
     const from = (ip: string) =>
       listLocations(new Request("http://localhost/api/v1/locations?q=dental", { headers: { "cf-connecting-ip": ip } }));
 
@@ -175,9 +180,9 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
     });
 
     const findMany = vi.fn().mockResolvedValue([]);
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       serviceLocation: { findMany },
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    });
 
     const res = await listLocations(
       new Request(
@@ -205,9 +210,9 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
       notifyThreshold: 2,
       createdAt: new Date(),
     });
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       serviceLocation: { findFirst },
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    });
 
     const notFound = await getLocationById(
       new Request("http://localhost/api/v1/locations/missing"),
@@ -265,14 +270,14 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
       createdAt: new Date(),
     });
 
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
         fn({
           serviceLocation: { create: locCreate },
           auditLog: { create: auditCreate },
         }),
       ),
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    });
 
     const res = await createLocation(
       new Request("http://localhost/api/v1/locations", {
@@ -310,7 +315,7 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
       createdAt: new Date(),
     });
 
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       serviceLocation: {
         findFirst: vi.fn().mockResolvedValue({
           id: "loc_1",
@@ -329,7 +334,7 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
         }
         return Promise.all(arg as Promise<unknown>[]);
       }),
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    });
 
     const patchRes = await updateLocation(
       new Request("http://localhost/api/v1/locations/loc_1", {
@@ -367,7 +372,7 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
       organizationId: "org_other",
     });
 
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       serviceLocation: {
         findFirst: vi.fn().mockResolvedValue({
           id: "loc_1",
@@ -375,7 +380,7 @@ describe("ServiceLocation CRUD & RBAC routes", () => {
           deletedAt: null,
         }),
       },
-    } as unknown as ReturnType<typeof prismaModule.getPrisma>);
+    });
 
     const patchRes = await updateLocation(
       new Request("http://localhost/api/v1/locations/loc_1", {

@@ -14,6 +14,9 @@ const PRODUCTION_ONLY_API_KEYS: Record<string, string> = {
   TWILIO_AUTH_TOKEN: "dev sends no SMS or WhatsApp",
   TWILIO_SMS_FROM: "dev sends no SMS or WhatsApp",
   TWILIO_WHATSAPP_FROM: "dev sends no SMS or WhatsApp",
+  TWILIO_WHATSAPP_CONTENT_SID_APPROACHING: "dev sends no SMS or WhatsApp",
+  TWILIO_WHATSAPP_CONTENT_SID_NEXT: "dev sends no SMS or WhatsApp",
+  TWILIO_WHATSAPP_CONTENT_SID_CALLED: "dev sends no SMS or WhatsApp",
   PUSH_DISPATCH_WEBHOOK_URL: "dev sends no push notifications",
   PUSH_DISPATCH_WEBHOOK_SECRET: "dev sends no push notifications",
 };

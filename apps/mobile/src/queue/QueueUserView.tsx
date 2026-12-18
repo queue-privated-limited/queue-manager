@@ -77,7 +77,7 @@ export function QueueUserView() {
     announce,
     clinics: clinicRefresher,
   });
-  const { loading, entries, error, joiningId, cancellingId, confirmLeaveId, leaveError, joinError, alertsOn } = state;
+  const { loading, entries, error, joiningId, cancellingId, confirmLeaveId, leaveError, joinError, alertsOn, smsAlerts } = state;
 
   const confirmLeaveRef = useRef<ComponentRef<typeof View>>(null);
   const reveal = useRevealInScreen();
@@ -311,19 +311,22 @@ export function QueueUserView() {
         <>
           {joinable.length > 0 ? (
             <>
-              <SwitchRow
-                style={styles.switchRow}
-                value={alertsOn}
-                onValueChange={visitor.setAlertsOn}
-                accessibilityLabel={joinAlertsLabel(joinable.map((loc) => loc.name), hasMore)}
-                accessibilityHint={JOIN_ALERTS_NOTE}
-                trackColor={{ true: colors.ink, false: colors.controlBorder }}
-              >
-                <View style={styles.switchText}>
-                  <Text style={styles.rowTitle}>Text me when my turn is near</Text>
-                  <Text style={styles.rowMuted}>{JOIN_ALERTS_NOTE}</Text>
-                </View>
-              </SwitchRow>
+              {/* QM-212: consent is asked for only when the API can send SMS alerts. */}
+              {smsAlerts ? (
+                <SwitchRow
+                  style={styles.switchRow}
+                  value={alertsOn}
+                  onValueChange={visitor.setAlertsOn}
+                  accessibilityLabel={joinAlertsLabel(joinable.map((loc) => loc.name), hasMore)}
+                  accessibilityHint={JOIN_ALERTS_NOTE}
+                  trackColor={{ true: colors.ink, false: colors.controlBorder }}
+                >
+                  <View style={styles.switchText}>
+                    <Text style={styles.rowTitle}>Text me when my turn is near</Text>
+                    <Text style={styles.rowMuted}>{JOIN_ALERTS_NOTE}</Text>
+                  </View>
+                </SwitchRow>
+              ) : null}
               <View style={styles.list}>
                 {joinable.map((loc, i) => (
                   <View key={loc.id} style={[styles.row, i > 0 && styles.rowDivider]}>

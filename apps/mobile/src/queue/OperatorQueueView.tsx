@@ -67,6 +67,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     loading,
     locations,
     reviewStatus,
+    smsAlerts,
     selectedLocationId,
     entries,
     missed,
@@ -544,28 +545,31 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           })}
         </View>
       </View>
-      <SwitchRow
-        style={styles.switchRow}
-        value={walkIn.smsConsent}
-        onValueChange={(smsConsent) => desk.editWalkIn({ smsConsent })}
-        accessibilityLabel={walkInAlertsLabel(alertsNote)}
-        trackColor={{ true: colors.ink, false: colors.controlBorder }}
-      >
-        <View style={styles.switchText}>
-          <Text style={styles.switchLabel}>{WALK_IN_ALERTS_SWITCH_TEXT}</Text>
-          {alertsNote ? (
-            // Read with the switch (its label ends with the note), so screen readers skip it here.
-            <Text
-              style={styles.switchNote}
-              importantForAccessibility="no-hide-descendants"
-              accessibilityElementsHidden
-              aria-hidden
-            >
-              {alertsNote}
-            </Text>
-          ) : null}
-        </View>
-      </SwitchRow>
+      {/* QM-212: consent is asked for only when the API can send SMS alerts. */}
+      {smsAlerts ? (
+        <SwitchRow
+          style={styles.switchRow}
+          value={walkIn.smsConsent}
+          onValueChange={(smsConsent) => desk.editWalkIn({ smsConsent })}
+          accessibilityLabel={walkInAlertsLabel(alertsNote)}
+          trackColor={{ true: colors.ink, false: colors.controlBorder }}
+        >
+          <View style={styles.switchText}>
+            <Text style={styles.switchLabel}>{WALK_IN_ALERTS_SWITCH_TEXT}</Text>
+            {alertsNote ? (
+              // Read with the switch (its label ends with the note), so screen readers skip it here.
+              <Text
+                style={styles.switchNote}
+                importantForAccessibility="no-hide-descendants"
+                accessibilityElementsHidden
+                aria-hidden
+              >
+                {alertsNote}
+              </Text>
+            ) : null}
+          </View>
+        </SwitchRow>
+      ) : null}
       {intakeError ? (
         <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
           {intakeError}

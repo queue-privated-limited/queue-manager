@@ -56,6 +56,13 @@ function entry(overrides: Partial<QueueEntryDto> & Pick<QueueEntryDto, "id" | "t
   };
 }
 
+// QM-212: GET /auth/me says whether SMS alerts can be turned on.
+const profile = (alerts: { sms: boolean }) =>
+  json({
+    user: { id: "op-1", name: "Desk", email: "desk@example.test", role: "OPERATOR", phone: null, organizationId: null, organizationName: null },
+    alerts,
+  });
+
 const live = (entries: QueueEntryDto[]) =>
   json({ location: MAIN, queueDate: "2026-12-18", entries, missed: [], serverTime: "2026-12-18T05:00:00.000Z" });
 
@@ -529,6 +536,7 @@ describe("walk-in intake", () => {
     json({ entry: entry({ id: `w${tokenNumber}`, tokenNumber, patientName: "Asha", positionAhead }) }, 201);
 
   it("keeps the form's controls in the panel's own keyboard focus order on Android (QM-201)", async () => {
+    api.on("GET", "/auth/me", profile({ sms: true }));
     api.on("GET", "/queue/live", live([]));
     await render(<OperatorQueueView />);
 
@@ -542,6 +550,39 @@ describe("walk-in intake", () => {
       button("Issue token"),
     ];
     for (const control of controls) expect(boxesSortedWith(control)).toEqual([]);
+  });
+
+  // QM-212: consent can't be given while no SMS provider is configured.
+  it.each([
+    ["SMS isn't configured", profile({ sms: false })],
+    ["the profile can't be read", apiError(404, "NOT_FOUND", "No profile.")],
+  ])("hides the alerts switch when %s, keeping the form's focus order", async (_case, reply) => {
+    api.on("GET", "/auth/me", reply);
+    api.on("GET", "/queue/live", live([]));
+    await render(<OperatorQueueView />);
+
+    const controls = [
+      await screen.findByLabelText("Name"),
+      screen.getByRole("radio", { name: "Male" }),
+      screen.getByRole("radio", { name: "Female" }),
+      button("Issue token"),
+    ];
+    expect(screen.queryByRole("switch")).toBeNull();
+    for (const control of controls) expect(boxesSortedWith(control)).toEqual([]); // QM-201
+  });
+
+  it("shows the alerts switch once SMS is configured, and sends the consent given", async () => {
+    api.on("GET", "/auth/me", profile({ sms: true }));
+    api.on("GET", "/queue/live", live([]), live([entry({ id: "w7", tokenNumber: 7, patientName: "Asha" })]));
+    api.on("POST", "/queue/walk-in", issuedEntry(7, 0));
+    await render(<OperatorQueueView />);
+
+    await fireEvent.changeText(await screen.findByLabelText("Name"), "Asha");
+    await fireEvent.changeText(screen.getByLabelText("Phone number (optional)"), "9876543210");
+    await fireEvent(await screen.findByRole("switch"), "valueChange", true);
+    await fireEvent.press(button("Issue token"));
+    expect(await screen.findByText("Token issued")).toBeTruthy();
+    expect(api.call("POST", "/queue/walk-in").body).toMatchObject({ phoneNumber: "+919876543210", smsConsent: true });
   });
 
   it("issues a token and shows it, with the form cleared", async () => {
