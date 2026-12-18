@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -41,6 +41,7 @@ function deps(overrides: Partial<AndroidRunDeps> = {}): AndroidRunDeps {
       writeFileSync(join(dir, "maestro.log"), `env={MAESTRO_PASSWORD=${env.MAESTRO_PASSWORD}}`);
       return 0;
     },
+    interrupted: () => false,
     log: (line) => logs.push(line),
     error: (line) => logs.push(`ERROR ${line}`),
     ...overrides,
@@ -133,7 +134,49 @@ describe("an Android run (QM-145)", () => {
     await expect(runAndroidSuite(deps({ adb: (args) => (args[0] === "devices" ? "List of devices attached\nX\tdevice\n" : "") }))).rejects.toThrow(
       /com.queuemanager.app isn't installed on X/,
     );
+    // Android 7 and later: `pm path` exits 1 for a missing app, so adb throws.
+    const failing = (args: string[]) => {
+      if (args[0] === "devices") return "List of devices attached\nX\tdevice\n";
+      throw new Error("Command failed: adb -s X shell pm path com.queuemanager.app");
+    };
+    await expect(runAndroidSuite(deps({ adb: failing }))).rejects.toThrow(/com.queuemanager.app isn't installed on X/);
     await expect(runAndroidSuite(deps({ adb: () => "List of devices attached\n\n" }))).rejects.toThrow(/No Android phone or emulator/);
     expect(calls).not.toContain("setUp");
+  });
+
+  it("doesn't start Maestro once interrupted during setup, and still tears down and scans", async () => {
+    const status = await runAndroidSuite(deps({ interrupted: () => true }));
+    expect(status).toBe(1);
+    expect(calls).not.toContain("maestro");
+    expect(calls.at(-1)).toBe("tearDown");
+    expect(logs).toContain("ERROR android e2e: interrupted before the flows started");
+    expect(logs.at(-1)).toMatch(/no secret found/);
+  });
+
+  it("deletes earlier runs' folders, which a killed run may have left unredacted, before it starts", async () => {
+    const parent = join(dir, "..");
+    mkdirSync(join(parent, "android-killed"), { recursive: true });
+    writeFileSync(join(parent, "android-killed", "maestro.log"), `MAESTRO_PASSWORD=${SECRET}`);
+    expect(await runAndroidSuite(deps())).toBe(0);
+    expect(existsSync(join(parent, "android-killed"))).toBe(false);
+    expect(existsSync(dir)).toBe(true);
+    expect(logs).toContain(`android e2e: deleted 1 earlier run folder(s) from ${parent}`);
+  });
+
+  it("still scans, and fails, when redacting fails", async () => {
+    const status = await runAndroidSuite(
+      deps({
+        maestro: async () => {
+          // A file Maestro left unreadable: neither the redaction nor the scan can read it.
+          writeFileSync(join(dir, "commands.json"), `{"text":"${SECRET}"}`);
+          chmodSync(join(dir, "commands.json"), 0o200);
+          return 0;
+        },
+      }),
+    );
+    chmodSync(join(dir, "commands.json"), 0o600);
+    expect(status).toBe(1);
+    expect(logs.some((line) => line.startsWith("ERROR android e2e: redacting"))).toBe(true);
+    expect(logs.some((line) => line.includes("holds an unreadable file (EACCES)"))).toBe(true);
   });
 });

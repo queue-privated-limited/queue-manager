@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { redact } from "../redactingReporter";
 import { encodings, type Secret } from "../scanArtifacts";
@@ -77,14 +77,40 @@ export function maestroArgs({ device, flowsDir, outputDir, env }: { device: stri
 export const PASSWORD_VARIABLE = "MAESTRO_PASSWORD";
 
 /**
- * Maestro's environment: telemetry and the update check off, and the password only as
- * MAESTRO_PASSWORD. The demo password's own variable is dropped; an environment, unlike the command
- * line, is readable only by the same user (and root).
+ * What Maestro may take from the caller's environment: what its launcher, Java and adb need, and
+ * nothing else. Maestro's log records the variables it reads (and a JVM crash log the whole
+ * environment), so a secret elsewhere in the caller's environment, such as a CI token, must not
+ * reach it.
+ */
+const INHERITED = [
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TERM",
+  "JAVA_HOME",
+  "ANDROID_HOME",
+  "ANDROID_SDK_ROOT",
+  "ANDROID_SERIAL",
+  "MAESTRO_DRIVER_STARTUP_TIMEOUT",
+];
+
+/**
+ * Maestro's environment: the allowlisted variables above, telemetry and the update check off, and
+ * the password only as MAESTRO_PASSWORD. An environment, unlike the command line, is readable only
+ * by the same user (and root).
  */
 export function maestroEnv(base: NodeJS.ProcessEnv, password: string): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...base, MAESTRO_CLI_NO_ANALYTICS: "1", MAESTRO_DISABLE_UPDATE_CHECK: "true", [PASSWORD_VARIABLE]: password };
-  delete env.E2E_DEMO_PASSWORD;
-  return env;
+  const env: NodeJS.ProcessEnv = {};
+  for (const name of INHERITED) if (base[name] !== undefined) env[name] = base[name];
+  return { ...env, MAESTRO_CLI_NO_ANALYTICS: "1", MAESTRO_DISABLE_UPDATE_CHECK: "true", [PASSWORD_VARIABLE]: password };
 }
 
 /** Every form of the secrets a file may hold (raw, JSON-escaped, URL-encoded, base64). */
@@ -110,6 +136,23 @@ export function lineRedactor(secrets: Secret[], write: (text: string) => void): 
       pending = "";
     },
   };
+}
+
+/**
+ * Deletes every earlier run's folder under `resultsDir` (all but `keep`). A run stopped by a crash,
+ * SIGKILL or a closed terminal never redacted its folder, so it may still hold the password.
+ * Returns the names deleted.
+ */
+export function deleteEarlierResults(resultsDir: string, keep: string): string[] {
+  let names: string[];
+  try {
+    names = readdirSync(resultsDir);
+  } catch {
+    return []; // No results yet.
+  }
+  const earlier = names.filter((name) => name !== keep);
+  for (const name of earlier) rmSync(join(resultsDir, name), { recursive: true, force: true });
+  return earlier;
 }
 
 /** True for a file that looks binary (a NUL byte near its start): screenshots and recordings. */

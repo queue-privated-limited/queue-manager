@@ -2,14 +2,19 @@
 # card to say ${ISSUED} (a regular expression).
 appId: com.queuemanager.app
 ---
+# To the Name field first: on a small screen or with large text, the form is taller than the screen.
 - scrollUntilVisible:
-    element: "Issue token"
+    element: "Name"
     direction: DOWN
     timeout: 15000
 - tapOn: "Name"
 - eraseText: 80
 - inputText: ${WALK_IN}
 - hideKeyboard
+- scrollUntilVisible:
+    element: "Issue token"
+    direction: DOWN
+    timeout: 15000
 - tapOn: "Issue token"
 - scrollUntilVisible:
     element: ${ISSUED}

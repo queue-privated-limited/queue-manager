@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { apiConfig } from "../env";
@@ -22,9 +22,15 @@ import { runAndroidSuite } from "./run";
  */
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 
-function runMaestro(args: string[], env: NodeJS.ProcessEnv, secrets: Secret[]): Promise<number> {
+let maestro: ChildProcess | null = null;
+let interrupted = false;
+
+// Maestro runs in the run's own folder, so anything the JVM writes to its working directory (a crash
+// log holds its environment) is redacted and scanned with the rest.
+function runMaestro(cwd: string, args: string[], env: NodeJS.ProcessEnv, secrets: Secret[]): Promise<number> {
   return new Promise((resolve) => {
-    const child = spawn("maestro", args, { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("maestro", args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    maestro = child;
     const out = lineRedactor(secrets, (text) => process.stdout.write(text));
     const err = lineRedactor(secrets, (text) => process.stderr.write(text));
     child.stdout.setEncoding("utf8").on("data", out.push);
@@ -34,6 +40,7 @@ function runMaestro(args: string[], env: NodeJS.ProcessEnv, secrets: Secret[]): 
       resolve(1);
     });
     child.on("close", (code) => {
+      maestro = null;
       out.flush();
       err.flush();
       resolve(code ?? 1);
@@ -41,22 +48,31 @@ function runMaestro(args: string[], env: NodeJS.ProcessEnv, secrets: Secret[]): 
   });
 }
 
-// Ctrl-C reaches Maestro too (same process group); this process stays to tear down and clean up.
-process.on("SIGINT", () => console.error("android e2e: interrupted; cleaning up..."));
+// Ctrl-C (and a closed terminal's SIGHUP) reach Maestro too, as it shares the process group; a SIGTERM
+// is passed on. This process stays to tear down, redact and scan; Maestro doesn't start after one.
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+  process.on(signal, () => {
+    interrupted = true;
+    console.error(`android e2e: ${signal}; cleaning up...`);
+    if (signal === "SIGTERM") maestro?.kill("SIGTERM");
+  });
+}
 
 async function main(): Promise<number> {
   const cfg = { ...apiConfig(), runId: androidRunId(process.env.E2E_RUN_ID) };
+  const outputDir = `${ROOT}e2e/maestro-results/${cfg.runId}`;
   return runAndroidSuite({
     cfg,
     wantedDevice: process.env.ANDROID_SERIAL || undefined,
     flowsDir: `${ROOT}.maestro`,
-    outputDir: `${ROOT}e2e/maestro-results/${cfg.runId}`,
+    outputDir,
     adb: (args) => execFileSync("adb", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }),
     makeOutputDir: (dir) => mkdirSync(dir, { recursive: true, mode: 0o700 }),
     setUp: setUpRun,
     tearDown: tearDownRun,
     baseEnv: process.env,
-    maestro: runMaestro,
+    maestro: (args, env, secrets) => runMaestro(outputDir, args, env, secrets),
+    interrupted: () => interrupted,
     log: (line) => console.log(line),
     error: (line) => console.error(line),
   });

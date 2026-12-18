@@ -41,6 +41,9 @@ appId: com.queuemanager.app
     when:
       notVisible: "Profile"
     commands:
-      - tapOn: "Password"
+      # Optional: if an error hides the field, the field typed into last still has focus.
+      - tapOn:
+          text: "Password"
+          optional: true
       - eraseText: 80
       - assertVisible: "Profile"

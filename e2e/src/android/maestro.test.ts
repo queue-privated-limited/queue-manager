@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { scanDirectories } from "../scanArtifacts";
-import { APP_ID, PASSWORD_VARIABLE, androidRunId, lineRedactor, maestroArgs, maestroEnv, pickDevice, redactDirectory } from "./maestro";
+import { APP_ID, PASSWORD_VARIABLE, androidRunId, deleteEarlierResults, lineRedactor, maestroArgs, maestroEnv, pickDevice, redactDirectory } from "./maestro";
 
 const SECRET = "Demo-Secret-123";
 const secrets = [{ label: "the demo password", value: SECRET }];
@@ -53,6 +53,29 @@ describe("Android runs (QM-145)", () => {
     expect(env.MAESTRO_DISABLE_UPDATE_CHECK).toBe("true");
     expect(env.PATH).toBe("/bin");
     expect(env).not.toHaveProperty("E2E_DEMO_PASSWORD");
+  });
+
+  it("passes Maestro only the variables it needs, never another secret such as a CI token", () => {
+    const env = maestroEnv(
+      { PATH: "/bin", HOME: "/h", JAVA_HOME: "/j", ANDROID_SERIAL: "X", EXPO_DEV_TOKEN: "tok-123456", GITHUB_TOKEN: "gh-123456", DEV_DATABASE_URL: "postgres://u:p@h/d" },
+      SECRET,
+    );
+    expect(Object.keys(env).sort()).toEqual(
+      ["ANDROID_SERIAL", "HOME", "JAVA_HOME", "MAESTRO_CLI_NO_ANALYTICS", "MAESTRO_DISABLE_UPDATE_CHECK", "MAESTRO_PASSWORD", "PATH"].sort(),
+    );
+  });
+
+  it("deletes earlier runs' folders, which a killed run may have left unredacted, and keeps this run's", () => {
+    const results = mkdtempSync(join(tmpdir(), "qm145-results-"));
+    try {
+      for (const name of ["android-old1", "android-old2", "android-now"]) mkdirSync(join(results, name));
+      writeFileSync(join(results, "android-old1", "maestro.log"), `MAESTRO_PASSWORD=${SECRET}`);
+      expect(deleteEarlierResults(results, "android-now").sort()).toEqual(["android-old1", "android-old2"]);
+      expect(readdirSync(results)).toEqual(["android-now"]);
+      expect(deleteEarlierResults(join(results, "missing"), "android-now")).toEqual([]);
+    } finally {
+      rmSync(results, { recursive: true, force: true });
+    }
   });
 
   it("redacts the password from Maestro's output, even when it arrives split across chunks", () => {

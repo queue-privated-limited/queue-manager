@@ -1,7 +1,8 @@
+import { basename, dirname } from "node:path";
 import type { ApiConfig } from "../env";
 import { runLocationName } from "../globalSetup";
-import { scanDirectories, type Secret } from "../scanArtifacts";
-import { APP_ID, maestroArgs, maestroEnv, pickDevice, redactDirectory } from "./maestro";
+import { scanDirectories, type Finding, type Secret } from "../scanArtifacts";
+import { APP_ID, deleteEarlierResults, maestroArgs, maestroEnv, pickDevice, redactDirectory } from "./maestro";
 
 /**
  * QM-145: one Android run, with the outside world passed in (src/android/runAndroid.ts wires the
@@ -13,15 +14,18 @@ export type AndroidRunDeps = {
   /** ANDROID_SERIAL, if set. */
   wantedDevice?: string;
   flowsDir: string;
+  /** This run's folder, `e2e/maestro-results/<run id>`; its parent holds only run folders. */
   outputDir: string;
   adb: (args: string[]) => string;
   makeOutputDir: (dir: string) => void;
   setUp: (cfg: ApiConfig) => Promise<unknown>;
   tearDown: (cfg: ApiConfig) => Promise<void>;
-  /** The environment Maestro starts from (process.env); maestroEnv adds the password and drops E2E_DEMO_PASSWORD. */
+  /** The caller's environment; maestroEnv keeps only what Maestro needs and adds the password. */
   baseEnv: NodeJS.ProcessEnv;
   /** Runs `maestro` with these arguments and environment, printing its output redacted; resolves with its exit code. */
   maestro: (args: string[], env: NodeJS.ProcessEnv, secrets: Secret[]) => Promise<number>;
+  /** True once the run was interrupted (Ctrl-C, SIGTERM, SIGHUP): Maestro doesn't start after that. */
+  interrupted: () => boolean;
   log: (line: string) => void;
   error: (line: string) => void;
 };
@@ -30,15 +34,26 @@ export type AndroidRunDeps = {
 export async function runAndroidSuite(deps: AndroidRunDeps): Promise<number> {
   const { cfg, outputDir } = deps;
   const device = pickDevice(deps.adb(["devices"]), deps.wantedDevice);
-  if (!deps.adb(["-s", device, "shell", "pm", "path", APP_ID]).trim()) {
+  // `pm path` prints nothing and, on Android 7 and later, exits 1 (adb throws) for a missing app.
+  let installed = "";
+  try {
+    installed = deps.adb(["-s", device, "shell", "pm", "path", APP_ID]).trim();
+  } catch {
+    installed = "";
+  }
+  if (!installed) {
     throw new Error(`${APP_ID} isn't installed on ${device}: install the dev build (eas.json profile "dev").`);
   }
+  // A run that was killed before it cleaned up left its folder unredacted: delete it.
+  const earlier = deleteEarlierResults(dirname(outputDir), basename(outputDir));
+  if (earlier.length > 0) deps.log(`android e2e: deleted ${earlier.length} earlier run folder(s) from ${dirname(outputDir)}`);
   deps.makeOutputDir(outputDir);
   const secrets: Secret[] = [{ label: "the demo password", value: cfg.demoPassword }];
 
   let status = 1;
   try {
     await deps.setUp(cfg);
+    if (deps.interrupted()) throw new Error("interrupted before the flows started");
     deps.log(`android e2e: run ${cfg.runId} on ${device}`);
     status = await deps.maestro(
       maestroArgs({
@@ -67,9 +82,20 @@ export async function runAndroidSuite(deps: AndroidRunDeps): Promise<number> {
       );
       status = 1;
     }
-    const redacted = redactDirectory(outputDir, secrets);
-    if (redacted.length > 0) deps.log(`android e2e: removed the password from ${redacted.length} file(s) Maestro wrote`);
-    const findings = scanDirectories([outputDir], secrets);
+    try {
+      const redacted = redactDirectory(outputDir, secrets);
+      if (redacted.length > 0) deps.log(`android e2e: removed the password from ${redacted.length} file(s) Maestro wrote`);
+    } catch (error) {
+      // The scan below still runs, and fails the run on whatever is left.
+      deps.error(`android e2e: redacting ${outputDir} failed (${(error as NodeJS.ErrnoException).code ?? "error"})`);
+      status = 1;
+    }
+    let findings: Finding[];
+    try {
+      findings = scanDirectories([outputDir], secrets);
+    } catch (error) {
+      findings = [{ file: outputDir, label: `an unreadable file (${(error as NodeJS.ErrnoException).code ?? "error"})` }];
+    }
     for (const { file, label, where } of findings) deps.error(`scan-artifacts: ${file} holds ${label}${where ? ` at ${where}` : ""}`);
     if (findings.length > 0) {
       deps.error(`scan-artifacts: FAILED. Delete ${outputDir} and don't share it.`);

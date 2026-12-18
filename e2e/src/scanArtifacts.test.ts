@@ -111,6 +111,18 @@ describe("artifact scan (QM-142, QM-143)", () => {
     expect(JSON.stringify(findings)).not.toContain("Pass");
   });
 
+  it("finds a password with XML entities or JVM JSON escapes in it (QM-145: Maestro's JUnit report and logs)", () => {
+    const tricky = [{ label: "the demo password", value: "a&b<c'=d/é-123" }];
+    for (const written of [
+      "<failure message=\"text=a&amp;b&lt;c&apos;=d/é-123\"/>",
+      "<failure message=\"a&#38;b&#60;c&#39;=d/é-123\"/>",
+      '{"text":"a\\u0026b\\u003cc\\u0027\\u003dd\\/\\u00e9-123"}',
+      '{"text":"a&b<c\'=d\\/é-123"}',
+    ]) {
+      expect(scanBuffer("report.xml", Buffer.from(written), tricky).map((f) => f.label), written).toContain("the demo password");
+    }
+  });
+
   it("checks no encoding so short that it would match by chance", () => {
     expect(encodings("abc")).toEqual([]);
     expect(encodings("abcdefgh").every((form) => form.length >= 6)).toBe(true);

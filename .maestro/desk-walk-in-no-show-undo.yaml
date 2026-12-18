@@ -1,7 +1,7 @@
 # QM-145: the desk journey. The demo front desk (${DESK_EMAIL}, an OPERATOR the runner assigned to
 # this run's own location ${DESK_LOCATION}, a fresh queue: tokens 1 and 2) issues two walk-ins named
 # "E2E ..." with no phone number, calls next, marks the second a no-show, takes that back with Undo,
-# then signs out. The runner deletes the location, and its walk-ins with it, afterwards.
+# completes the first, then signs out. The runner deletes the location, and its walk-ins with it, afterwards.
 appId: com.queuemanager.app
 name: The desk issues a walk-in, calls next, marks a no-show and uses Undo
 tags:
@@ -58,5 +58,15 @@ tags:
     visible: "Token 2, E2E android walk-in two, Walk-in, Waiting"
     timeout: 30000
 - assertNotVisible: "Undo: Token 2 marked as missed\\."
+
+# Complete finishes token 1's visit: it leaves the live queue.
+- scrollUntilVisible:
+    element: "Complete token 1"
+    direction: UP
+    timeout: 15000
+- tapOn: "Complete token 1"
+- extendedWaitUntil:
+    notVisible: "Token 1, E2E android walk-in one, .*"
+    timeout: 30000
 
 - runFlow: subflows/sign-out.yaml

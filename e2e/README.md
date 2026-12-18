@@ -185,7 +185,7 @@ or the gate, which run only the runner's offline unit tests.
 | Flow | Journey | Account |
 | --- | --- | --- |
 | `visitor-join-leave.yaml` | A visitor signs in, searches for the run's clinic, joins, sees the ticket (token 1, "0 people ahead of you") and leaves, then signs out | the suite's own visitor (`QM-200`) |
-| `desk-walk-in-no-show-undo.yaml` | The desk signs in, picks the run's location, issues two walk-ins, calls next (token 1 is "In progress"), marks token 2 a no-show, takes it back with Undo (token 2 is "Waiting" again), then signs out | the demo front desk, assigned to the run's own location (as in `QM-155`) |
+| `desk-walk-in-no-show-undo.yaml` | The desk signs in, picks the run's location, issues two walk-ins, calls next (token 1 is "In progress"), marks token 2 a no-show, takes it back with Undo (token 2 is "Waiting" again), completes token 1, then signs out | the demo front desk, assigned to the run's own location (as in `QM-155`) |
 
 `subflows/` holds the steps the flows share (sign in, sign out, issue a walk-in); they never run on
 their own.
@@ -205,54 +205,72 @@ npm run e2e:android
 
 `npm run e2e:android` (`src/android/runAndroid.ts`):
 
-1. picks the device and checks the app is installed, before touching dev;
+1. picks the device and checks the app is installed, before touching dev; deletes earlier runs'
+   folders under `e2e/maestro-results/` (a run that was killed never cleaned its own);
 2. sets up as the web suite's global setup does, with its own run id `android-<random>`: two
    locations at Aarey Hospital, `E2E android-<id> visit` and `E2E android-<id> desk` (fresh queues,
    so the tickets are tokens 1 and 2), the demo front desk assigned to the desk one, the suite
    visitor's other tickets cancelled, and `E2E ` leftovers at least 45 minutes old deleted;
-3. runs `maestro test -e VISIT_LOCATION=... .maestro/` with the password only in Maestro's
-   environment as `MAESTRO_PASSWORD` (never on its command line), `MAESTRO_CLI_NO_ANALYTICS=1` and the
-   update check off, printing Maestro's output with the password replaced;
+3. runs `maestro test -e VISIT_LOCATION=... .maestro/` in the run's folder, with the password only
+   in Maestro's environment as `MAESTRO_PASSWORD` (never on its command line),
+   `MAESTRO_CLI_NO_ANALYTICS=1` and the update check off, printing Maestro's output with the
+   password replaced;
 4. always deletes the run's locations (their walk-ins go with them), then cleans and scans what
-   Maestro wrote in `e2e/maestro-results/<run id>/` (git-ignored).
+   Maestro wrote in `e2e/maestro-results/<run id>/` (git-ignored), which the next run deletes.
 
-It exits 1 if a flow fails, the teardown fails or a secret is left in the results. Each flow ends by
-signing out; a run that stopped half-way leaves an account signed in, and the next run's sign-in
-signs it out first. Afterwards, sign the phone back in as whoever used it (testers use the demo
-visitor). The flows never clear the app's data (`clearState`): that would also drop the dev channel's
-downloaded update, and the next launch would run the build's older bundle.
+It exits 1 if a flow fails, the teardown fails or a secret is left in the results. Ctrl-C, a
+closed terminal or SIGTERM stops Maestro (or keeps it from starting) and the runner still tears
+down, cleans and scans. Each flow ends by signing out; a run that stopped half-way leaves an account
+signed in, and the next run's sign-in signs it out first. Afterwards, sign the phone back in as
+whoever used it (testers use the demo visitor). The flows never clear the app's data
+(`clearState`): that would also drop the dev channel's downloaded update, and the next launch would
+run the build's older bundle. On your own phone, turn on Do Not Disturb first: a failure's
+screenshot shows the status bar and any notification.
 
 A web run and an Android run can go on at the same time: each keeps the other's recent `E2E `
 locations, but both sign in as the suite's visitor, so a failure from both at once is worth a re-run.
 
 ### Passwords (`QM-143`)
 
-- The flows type the password only as `inputText: ${MAESTRO_PASSWORD}`, in `subflows/sign-in.yaml`, after
-  checking the password field has focus and emptying it without reading it. It is never in the YAML,
-  and the flows take no screenshot, recording or screen dump (a unit test holds every flow to this).
-- Maestro prints `${MAESTRO_PASSWORD}` unevaluated, but its own files hold the value: `commands.json` and
-  `maestro.log` record each command with its values filled in, and the log records every flow variable, the password included.
-  So the runner redacts the password in every text file Maestro wrote, and the artifact scan
-  (`src/scanArtifacts.ts`, the web suite's) then fails the run if any password or token is left.
-  Screenshots aren't scanned: Maestro takes one only when a step fails, and a password field shows
-  dots. If sign-in fails, the flow empties the password field before failing, so the failure's
-  screenshot and screen dump hold no typed password.
+- The flows type the password only as `inputText: ${MAESTRO_PASSWORD}`, in `subflows/sign-in.yaml`,
+  after checking the password field has focus and emptying it without reading it. It is never in the
+  YAML, and the flows take no screenshot, recording or screen dump (a unit test holds every flow to
+  this).
 - The password never goes on Maestro's command line (`maestro test -e PASSWORD=...`): any process
   on the machine or CI runner can read a command line (`ps`, `/proc/<pid>/cmdline`). Maestro reads
   every `MAESTRO_*` variable in its environment as a flow variable, and an environment is readable
-  only by the same user. The runner sets `MAESTRO_PASSWORD` in Maestro's environment alone and
-  drops `E2E_DEMO_PASSWORD` from it; a unit test checks no argument holds the password.
+  only by the same user (and root). The runner builds Maestro's environment from a short allowlist
+  (`PATH`, `HOME`, `JAVA_HOME`, the Android SDK variables and a few more, `maestroEnv` in
+  `src/android/maestro.ts`) plus `MAESTRO_PASSWORD`, so no other secret in the caller's environment,
+  `E2E_DEMO_PASSWORD` or a CI token, reaches Maestro; unit tests check both.
+- Maestro prints `${MAESTRO_PASSWORD}` unevaluated, but its own files hold the value: `commands.json`
+  and `maestro.log` record each command with its values filled in, and the log records every flow
+  variable, the password included. Maestro 2.13 wrote nothing holding it outside the folders the
+  runner names (checked in `~/.maestro/` and `~/Library/Logs/maestro/`, whose zips held empty logs).
+  So the runner redacts the password, raw and in every escaping its scan knows (JSON as JavaScript
+  and JVM writers do it, XML entities, URL encoding, base64), in every text file Maestro wrote, and
+  the artifact scan (`src/scanArtifacts.ts`, the web suite's) then fails the run if any password or
+  token is left. Screenshots are scanned but can't be redacted: Maestro takes one only when a step
+  fails, and a password field shows dots. If sign-in fails, the flow empties the password field
+  before failing, so the failure's screenshot and screen dump hold no typed password. The demo
+  password must be at least 8 characters, or the scan couldn't find it.
+- Accepted: the password is in Maestro's files, in a git-ignored folder only you can read, from
+  when Maestro writes them until the end of the run (or the next run, if the runner was killed);
+  redaction rewrites a file in place, so the old bytes may stay on the disk until reused. The demo
+  password opens only dev's demo accounts; it must never be a production password.
 
 ### In CI: a follow-up, not added yet
 
 Designed, not added (see the QM-145 PR): a `workflow_dispatch` job on `ubuntu-latest` (free for this
 public repository) in the `dev` environment that downloads the latest finished `dev`-profile APK
-from EAS (`eas build:list --platform android --build-profile dev --status finished --limit 1 --json`,
-which includes the x86_64 ABI), boots an API 34 x86_64 emulator with KVM
-(`reactivecircus/android-emulator-runner`, pinned by commit), launches the app once to fetch the dev
-update, then runs `npm run e2e:android` and uploads `e2e/maestro-results/` only after its scan
-passes. About 15 minutes a run (2 to 5 to boot, 1 for the APK, 5 to 8 for the flows), at no cost.
-It needs no new secret, but it would hand `EXPO_DEV_TOKEN`, which can publish over-the-air updates
-to the dev channel, to a job that runs the emulator and Maestro, and whether that token may read
-builds is unchecked; and the `dev` environment admits only `main`, so it can't be tried before it
-merges. Those are for the owner to decide first.
+from EAS (`eas build:list --platform android --build-profile dev --status finished --limit 1 --json`;
+whether those builds include the x86_64 ABI an emulator needs is still to check), boots an API 34
+x86_64 emulator with KVM (`reactivecircus/android-emulator-runner`, pinned by commit), launches the
+app once to fetch the dev update, then runs `npm run e2e:android` and uploads `e2e/maestro-results/`
+(public for 7 days) only if the run's scan passed. About 15 minutes a run (2 to 5 to boot, 1 for the
+APK, 5 to 8 for the flows), at no cost. It needs no new secret, but it would use `EXPO_DEV_TOKEN`,
+which can publish over-the-air updates to the dev channel, in a job that runs the emulator and
+Maestro: it would go only in the download step's `env`, never the job's, and be added to the
+runner's redacted and scanned secrets. Whether that token may read builds is unchecked, and the
+`dev` environment admits only `main`, so the job can't be tried before it merges. Those are for the
+owner to decide first.

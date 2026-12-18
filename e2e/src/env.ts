@@ -48,19 +48,29 @@ export const runId = (process.env.E2E_RUN_ID ?? "").replace(/[^a-z0-9-]/gi, "").
 export const E2E_PREFIX = "E2E ";
 
 export function config() {
-  const api = apiConfig();
-  return { webUrl: checkTargetUrl("web", process.env.E2E_BASE_URL), ...api };
+  demoPasswordFromEnv();
+  // The web URL before the API's, so a missing variable is reported in the same order as before QM-145.
+  const webUrl = checkTargetUrl("web", process.env.E2E_BASE_URL);
+  return { webUrl, ...apiConfig() };
 }
 
 export type E2eConfig = ReturnType<typeof config>;
+
+function demoPasswordFromEnv(): string {
+  const demoPassword = process.env.E2E_DEMO_PASSWORD ?? "";
+  if (!demoPassword) throw new Error("E2E_DEMO_PASSWORD is not set (the dev demo accounts' password).");
+  // QM-145: the redaction and the artifact scan ignore values under 6 characters, so a shorter one
+  // would pass them unseen.
+  if (demoPassword.length < 8) throw new Error("E2E_DEMO_PASSWORD is shorter than 8 characters, too short for the artifact scan to find.");
+  return demoPassword;
+}
 
 /**
  * What a run needs without the web app: the API, the demo password, the run id and the accounts.
  * QM-145: the Android suite (src/android/) drives the installed app, so it has no E2E_BASE_URL.
  */
 export function apiConfig() {
-  const demoPassword = process.env.E2E_DEMO_PASSWORD ?? "";
-  if (!demoPassword) throw new Error("E2E_DEMO_PASSWORD is not set (the dev demo accounts' password).");
+  const demoPassword = demoPasswordFromEnv();
   return {
     apiUrl: checkTargetUrl("api", process.env.E2E_API_URL),
     demoPassword,
