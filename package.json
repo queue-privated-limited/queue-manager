@@ -14,7 +14,8 @@
     "test": "npm run test --workspaces --if-present",
     "test:coverage": "npm run test:coverage --workspaces --if-present",
     "build": "npm run build --workspaces --if-present",
-    "e2e": "npm run e2e --workspace=@qm/e2e"
+    "e2e": "npm run e2e --workspace=@qm/e2e",
+    "e2e:android": "npm run e2e:android --workspace=@qm/e2e"
   },
   "devDependencies": {
     "typescript": "~6.0.3",

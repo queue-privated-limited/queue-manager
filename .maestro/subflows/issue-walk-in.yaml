@@ -1,0 +1,17 @@
+# QM-145: the desk issues a walk-in named ${WALK_IN} (no phone number) and waits for the issued
+# card to say ${ISSUED} (a regular expression).
+appId: com.queuemanager.app
+---
+- scrollUntilVisible:
+    element: "Issue token"
+    direction: DOWN
+    timeout: 15000
+- tapOn: "Name"
+- eraseText: 80
+- inputText: ${WALK_IN}
+- hideKeyboard
+- tapOn: "Issue token"
+- scrollUntilVisible:
+    element: ${ISSUED}
+    direction: UP
+    timeout: 30000

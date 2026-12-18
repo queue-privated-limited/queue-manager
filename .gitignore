@@ -64,3 +64,6 @@ SENTRY_AUTH_TOKEN
 # Playwright e2e output (QM-142): public only after scan-artifacts passes
 e2e/playwright-report/
 e2e/test-results/
+
+# Maestro output of the Android suite (QM-145): redacted and scanned by the runner, never committed
+e2e/maestro-results/

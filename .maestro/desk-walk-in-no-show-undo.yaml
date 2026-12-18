@@ -1,0 +1,62 @@
+# QM-145: the desk journey. The demo front desk (${DESK_EMAIL}, an OPERATOR the runner assigned to
+# this run's own location ${DESK_LOCATION}, a fresh queue: tokens 1 and 2) issues two walk-ins named
+# "E2E ..." with no phone number, calls next, marks the second a no-show, takes that back with Undo,
+# then signs out. The runner deletes the location, and its walk-ins with it, afterwards.
+appId: com.queuemanager.app
+name: The desk issues a walk-in, calls next, marks a no-show and uses Undo
+tags:
+  - desk
+---
+- launchApp
+- runFlow:
+    file: subflows/sign-in.yaml
+    env:
+      EMAIL: ${DESK_EMAIL}
+- extendedWaitUntil:
+    visible: "${DESK_LOCATION}"
+    timeout: 60000
+- tapOn: "${DESK_LOCATION}"
+- extendedWaitUntil:
+    visible: "No one waiting"
+    timeout: 30000
+
+# Two walk-ins.
+- runFlow:
+    file: subflows/issue-walk-in.yaml
+    env:
+      WALK_IN: E2E android walk-in one
+      ISSUED: "E2E android walk-in one, next in line\\..*"
+- runFlow:
+    file: subflows/issue-walk-in.yaml
+    env:
+      WALK_IN: E2E android walk-in two
+      ISSUED: "E2E android walk-in two, 1 ahead\\..*"
+
+# Call next serves token 1 (the QM-141 row label says so).
+- scrollUntilVisible:
+    element: "Call next"
+    direction: UP
+    timeout: 15000
+- tapOn: "Call next"
+- scrollUntilVisible:
+    element: "Token 1, E2E android walk-in one, Walk-in, In progress"
+    direction: DOWN
+    timeout: 30000
+- assertVisible: "Complete token 1"
+
+# No-show for token 2, then Undo (offered for 10 seconds) puts it back in line.
+- scrollUntilVisible:
+    element: "Mark token 2 as no-show"
+    direction: DOWN
+    timeout: 15000
+- tapOn: "Mark token 2 as no-show"
+- extendedWaitUntil:
+    visible: "Undo: Token 2 marked as missed\\."
+    timeout: 8000
+- tapOn: "Undo: Token 2 marked as missed\\."
+- extendedWaitUntil:
+    visible: "Token 2, E2E android walk-in two, Walk-in, Waiting"
+    timeout: 30000
+- assertNotVisible: "Undo: Token 2 marked as missed\\."
+
+- runFlow: subflows/sign-out.yaml

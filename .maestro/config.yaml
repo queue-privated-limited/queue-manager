@@ -1,0 +1,7 @@
+# QM-145: the Android suite's flows. Run them with `npm run e2e:android` (e2e/README.md, "Android"),
+# which sets up the run's own data and passes the values the flows read as ${NAME}. The flows in
+# subflows/ are only called by these, never run on their own.
+flows:
+  - "*.yaml"
+executionOrder:
+  continueOnFailure: true

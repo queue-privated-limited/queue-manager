@@ -1,0 +1,69 @@
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { apiConfig } from "../env";
+import { setUpRun } from "../globalSetup";
+import { tearDownRun } from "../globalTeardown";
+import type { Secret } from "../scanArtifacts";
+import { androidRunId, lineRedactor, maestroEnv } from "./maestro";
+import { runAndroidSuite } from "./run";
+
+/**
+ * QM-145: `npm run e2e:android`. Runs the Maestro flows in `.maestro/` on the connected Android phone
+ * or emulator against dev, with the run's own data (e2e/README.md, "Android suite"):
+ *   1. picks the device (ANDROID_SERIAL, or the only one adb lists) and checks the app is installed;
+ *   2. sets up as the web suite does: this run's `E2E android-<id> visit` and `... desk` locations at
+ *      the demo clinic, the demo front desk assigned to the desk one, and the suite visitor's other
+ *      tickets cancelled;
+ *   3. runs `maestro test -e PASSWORD=... .maestro/`, telemetry off, printing its output redacted;
+ *   4. always deletes the run's locations, then redacts what Maestro wrote and scans it (src/android/run.ts).
+ * Exits 1 if a flow failed, the teardown failed or a secret is left in the results.
+ */
+const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
+
+function runMaestro(args: string[], secrets: Secret[]): Promise<number> {
+  return new Promise((resolve) => {
+    const child = spawn("maestro", args, { cwd: ROOT, env: maestroEnv(process.env), stdio: ["ignore", "pipe", "pipe"] });
+    const out = lineRedactor(secrets, (text) => process.stdout.write(text));
+    const err = lineRedactor(secrets, (text) => process.stderr.write(text));
+    child.stdout.setEncoding("utf8").on("data", out.push);
+    child.stderr.setEncoding("utf8").on("data", err.push);
+    child.on("error", (error: NodeJS.ErrnoException) => {
+      console.error(error.code === "ENOENT" ? "maestro isn't installed: brew install mobile-dev-inc/tap/maestro (needs Java 17+)." : `maestro didn't start: ${error.code ?? "error"}`);
+      resolve(1);
+    });
+    child.on("close", (code) => {
+      out.flush();
+      err.flush();
+      resolve(code ?? 1);
+    });
+  });
+}
+
+// Ctrl-C reaches Maestro too (same process group); this process stays to tear down and clean up.
+process.on("SIGINT", () => console.error("android e2e: interrupted; cleaning up..."));
+
+async function main(): Promise<number> {
+  const cfg = { ...apiConfig(), runId: androidRunId(process.env.E2E_RUN_ID) };
+  return runAndroidSuite({
+    cfg,
+    wantedDevice: process.env.ANDROID_SERIAL || undefined,
+    flowsDir: `${ROOT}.maestro`,
+    outputDir: `${ROOT}e2e/maestro-results/${cfg.runId}`,
+    adb: (args) => execFileSync("adb", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }),
+    makeOutputDir: (dir) => mkdirSync(dir, { recursive: true, mode: 0o700 }),
+    setUp: setUpRun,
+    tearDown: tearDownRun,
+    maestro: runMaestro,
+    log: (line) => console.log(line),
+    error: (line) => console.error(line),
+  });
+}
+
+main().then(
+  (status) => process.exit(status),
+  (error: Error) => {
+    console.error(`android e2e: ${error.message}`);
+    process.exit(1);
+  },
+);

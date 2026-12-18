@@ -10,7 +10,8 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "e2e": "playwright test; status=$?; tsx src/scanArtifactsCli.ts || exit 1; exit $status",
-    "scan-artifacts": "tsx src/scanArtifactsCli.ts"
+    "scan-artifacts": "tsx src/scanArtifactsCli.ts",
+    "e2e:android": "tsx src/android/runAndroid.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",

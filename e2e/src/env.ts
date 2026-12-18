@@ -48,10 +48,20 @@ export const runId = (process.env.E2E_RUN_ID ?? "").replace(/[^a-z0-9-]/gi, "").
 export const E2E_PREFIX = "E2E ";
 
 export function config() {
+  const api = apiConfig();
+  return { webUrl: checkTargetUrl("web", process.env.E2E_BASE_URL), ...api };
+}
+
+export type E2eConfig = ReturnType<typeof config>;
+
+/**
+ * What a run needs without the web app: the API, the demo password, the run id and the accounts.
+ * QM-145: the Android suite (src/android/) drives the installed app, so it has no E2E_BASE_URL.
+ */
+export function apiConfig() {
   const demoPassword = process.env.E2E_DEMO_PASSWORD ?? "";
   if (!demoPassword) throw new Error("E2E_DEMO_PASSWORD is not set (the dev demo accounts' password).");
   return {
-    webUrl: checkTargetUrl("web", process.env.E2E_BASE_URL),
     apiUrl: checkTargetUrl("api", process.env.E2E_API_URL),
     demoPassword,
     runId,
@@ -65,4 +75,4 @@ export function config() {
   };
 }
 
-export type E2eConfig = ReturnType<typeof config>;
+export type ApiConfig = ReturnType<typeof apiConfig>;

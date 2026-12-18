@@ -1,0 +1,131 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ApiConfig } from "../env";
+import { runAndroidSuite, type AndroidRunDeps } from "./run";
+
+const SECRET = "Demo-Secret-123";
+const cfg: ApiConfig = {
+  apiUrl: "https://api.dev.shubham-yadav.in/api/v1",
+  demoPassword: SECRET,
+  runId: "android-ab12cd34",
+  visitorEmail: "e2e-visitor@queue-manager-dev.example",
+  ownerEmail: "owner@aarey-hospital.example",
+  deskEmail: "desk@aarey-hospital.example",
+};
+
+let dir = "";
+let calls: string[];
+let logs: string[];
+
+function deps(overrides: Partial<AndroidRunDeps> = {}): AndroidRunDeps {
+  return {
+    cfg,
+    flowsDir: "/repo/.maestro",
+    outputDir: dir,
+    adb: (args) => {
+      calls.push(`adb ${args.join(" ")}`);
+      return args[0] === "devices" ? "List of devices attached\nRZCW30R0ZCY\tdevice\n" : "package:/data/app/base.apk\n";
+    },
+    makeOutputDir: (path) => {
+      calls.push("mkdir");
+      mkdirSync(path, { recursive: true });
+    },
+    setUp: async () => void calls.push("setUp"),
+    tearDown: async () => void calls.push("tearDown"),
+    maestro: async (args) => {
+      calls.push("maestro");
+      // What Maestro writes: the evaluated password in its log.
+      writeFileSync(join(dir, "maestro.log"), `env={${args.find((arg) => arg.startsWith("PASSWORD="))}}`);
+      return 0;
+    },
+    log: (line) => logs.push(line),
+    error: (line) => logs.push(`ERROR ${line}`),
+    ...overrides,
+  };
+}
+
+describe("an Android run (QM-145)", () => {
+  beforeEach(() => {
+    dir = join(mkdtempSync(join(tmpdir(), "qm145-run-")), "android-ab12cd34");
+    calls = [];
+    logs = [];
+  });
+  afterEach(() => rmSync(join(dir, ".."), { recursive: true, force: true }));
+
+  it("sets up, runs the flows with the run's values, tears down, and leaves no password in what Maestro wrote", async () => {
+    let args: string[] = [];
+    const status = await runAndroidSuite(
+      deps({
+        maestro: async (given) => {
+          args = given;
+          calls.push("maestro");
+          writeFileSync(join(dir, "maestro.log"), `env={PASSWORD=${SECRET}}`);
+          return 0;
+        },
+      }),
+    );
+    expect(status).toBe(0);
+    expect(calls).toEqual(["adb devices", "adb -s RZCW30R0ZCY shell pm path com.queuemanager.app", "mkdir", "setUp", "maestro", "tearDown"]);
+    expect(args).toEqual(expect.arrayContaining(["VISIT_LOCATION=E2E android-ab12cd34 visit", "DESK_LOCATION=E2E android-ab12cd34 desk"]));
+    expect(args).toEqual(expect.arrayContaining([`VISITOR_EMAIL=${cfg.visitorEmail}`, `DESK_EMAIL=${cfg.deskEmail}`, `PASSWORD=${SECRET}`]));
+    expect(readFileSync(join(dir, "maestro.log"), "utf8")).toBe("env={PASSWORD=[redacted]}");
+    expect(logs.join("\n")).not.toContain(SECRET);
+    expect(logs.at(-1)).toMatch(/no secret found/);
+  });
+
+  it("fails when a flow fails, and still tears down and cleans up", async () => {
+    const status = await runAndroidSuite(deps({ maestro: async () => (calls.push("maestro"), 1) }));
+    expect(status).toBe(1);
+    expect(calls.slice(-2)).toEqual(["maestro", "tearDown"]);
+  });
+
+  it("tears down even when setup fails half-way, and reports it without the password", async () => {
+    const status = await runAndroidSuite(
+      deps({
+        setUp: async () => {
+          calls.push("setUp");
+          throw new Error("POST /locations answered 500");
+        },
+      }),
+    );
+    expect(status).toBe(1);
+    expect(calls).not.toContain("maestro");
+    expect(calls.at(-1)).toBe("tearDown");
+    expect(logs).toContain("ERROR android e2e: POST /locations answered 500");
+  });
+
+  it("fails when the teardown fails, even after the flows passed", async () => {
+    const status = await runAndroidSuite(
+      deps({
+        tearDown: async () => {
+          throw new Error("DELETE /locations/x answered 503");
+        },
+      }),
+    );
+    expect(status).toBe(1);
+    expect(logs.some((line) => line.startsWith("ERROR android e2e: deleting the run's E2E locations failed (DELETE"))).toBe(true);
+  });
+
+  it("fails when the scan still finds a secret the redaction can't remove (a token pattern)", async () => {
+    const status = await runAndroidSuite(
+      deps({
+        maestro: async () => {
+          writeFileSync(join(dir, "commands.json"), '{"header":"Bearer abcdefghijklmnopqrstuvwxyz0123"}');
+          return 0;
+        },
+      }),
+    );
+    expect(status).toBe(1);
+    expect(logs).toContain("ERROR scan-artifacts: FAILED. Delete " + dir + " and don't share it.");
+  });
+
+  it("stops before touching dev when the app isn't installed or no device is ready", async () => {
+    await expect(runAndroidSuite(deps({ adb: (args) => (args[0] === "devices" ? "List of devices attached\nX\tdevice\n" : "") }))).rejects.toThrow(
+      /com.queuemanager.app isn't installed on X/,
+    );
+    await expect(runAndroidSuite(deps({ adb: () => "List of devices attached\n\n" }))).rejects.toThrow(/No Android phone or emulator/);
+    expect(calls).not.toContain("setUp");
+  });
+});
