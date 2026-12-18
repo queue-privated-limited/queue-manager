@@ -13,6 +13,7 @@ import * as prismaModule from "@/lib/prisma";
 import { getLocationQueueDate } from "@/lib/queue/date";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { dropAfterTasks, runAfterTasks } from "@/test/after-response";
+import { uniqueIndianMobile } from "@/test/phones";
 import { testDatabaseUrl } from "@/test/testDatabase";
 import { POST as inviteOperatorPost } from "./auth/invite-operator/route";
 import { GET as meGet, PATCH as mePatch } from "./auth/me/route";
@@ -38,6 +39,7 @@ vi.mock("@/lib/queue/events", async (importOriginal) => ({
 const url = testDatabaseUrl();
 const run = `qm81${Date.now().toString(36)}`;
 const id = (name: string) => `${run}_${name}`;
+const VISITOR_PHONE = uniqueIndianMobile();
 const UNKNOWN = id("no_such_location");
 
 it.runIf(!url && process.env.CI)("needs TEST_DATABASE_URL in CI", () => {
@@ -86,7 +88,7 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
       data: [
         { id: id("owner"), name: "Owner", email: `${id("owner")}@qm81.example`, passwordHash: "x", role: "SERVICE_PROVIDER" },
         { id: id("operator"), name: "Desk", email: `${id("operator")}@qm81.example`, passwordHash: "x", role: "OPERATOR", operatorOrganizationId: orgs.rejected },
-        { id: id("visitor"), name: "Visitor", email: `${id("visitor")}@qm81.example`, passwordHash: "x", role: "USER", phone: "+919811111111" },
+        { id: id("visitor"), name: "Visitor", email: `${id("visitor")}@qm81.example`, passwordHash: "x", role: "USER", phone: VISITOR_PHONE },
       ],
     });
     await db.serviceProviderProfile.create({
@@ -241,7 +243,7 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
           locationId: id("approved_a"),
           userId: id("visitor"),
           patientName: "Visitor",
-          phoneNumber: "+919811111111",
+          phoneNumber: VISITOR_PHONE,
           tokenNumber: 900 + i,
           queueDate,
         })),
@@ -338,7 +340,7 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
           locationId: id("suspended_a"),
           userId: id("visitor"),
           patientName: "Visitor",
-          phoneNumber: "+919811111111",
+          phoneNumber: VISITOR_PHONE,
           smsConsent: true,
           tokenNumber: 1,
           queueDate,
@@ -368,8 +370,10 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
     });
 
     // QM-133: the desk's consent switch stays enabled under review, so the consent must be kept
-    // and used once the clinic is approved.
-    it("keeps a walk-in's consent taken under review and texts them once the clinic is approved", async () => {
+    // once the clinic is approved. QM-213: walk-ins get no text until QM-215 ships, so the approved
+    // dispatch claims the ticket and refuses its SMS with WALK_IN, consent or not. When QM-215 lets
+    // confirmed walk-ins be texted, restore the half of this test that proves the kept consent is used.
+    it("keeps a walk-in's consent taken under review; once approved, the walk-in is alerted but not texted", async () => {
       const ok = { ok: true, providerMessageId: "sent" };
       const sms = vi.spyOn(defaultNotificationProviders, "sendSms").mockResolvedValue(ok);
       const whatsApp = vi.spyOn(defaultNotificationProviders, "sendWhatsApp").mockResolvedValue(ok);
@@ -390,13 +394,17 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
         expect(sms).not.toHaveBeenCalled();
         expect(whatsApp).not.toHaveBeenCalled();
 
-        // Approved: the next dispatch (any later queue change) texts the consent given under review.
+        // Approved: the next dispatch (any later queue change) claims the ticket; its text is refused.
         await db.organization.update({ where: { id: orgs.rejected }, data: { reviewStatus: "APPROVED" } });
         const approaching = await dispatchTurnApproachingNotifications(db, id("rejected_a"), held.queueDate);
         expect(approaching.entryIds).toEqual([entry.id]);
-        expect(sms).toHaveBeenCalledWith(expect.objectContaining({ queueEntryId: entry.id, phoneNumber: "+919833333333" }));
-        expect(whatsApp).toHaveBeenCalledWith(expect.objectContaining({ queueEntryId: entry.id }));
+        expect(sms).not.toHaveBeenCalled();
+        expect(whatsApp).not.toHaveBeenCalled();
+        const refused = await db.auditLog.findMany({ where: { action: "NOTIFICATION_SUPPRESSED", entityId: entry.id } });
+        expect(refused.map((r) => r.metadata)).toEqual([{ channel: "SMS", kind: "APPROACHING", reason: "WALK_IN" }]);
       } finally {
+        const tickets = await db.queueEntry.findMany({ where: { locationId: id("rejected_a") }, select: { id: true } });
+        await db.auditLog.deleteMany({ where: { entityId: { in: tickets.map((t) => t.id) } } });
         await db.organization.update({ where: { id: orgs.rejected }, data: { reviewStatus: "REJECTED" } });
         await db.notificationLog.deleteMany({ where: { queueEntry: { locationId: id("rejected_a") } } });
         await db.queueEntry.deleteMany({ where: { locationId: id("rejected_a") } });

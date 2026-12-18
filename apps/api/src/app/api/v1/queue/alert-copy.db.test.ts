@@ -6,6 +6,7 @@ import * as prismaModule from "@/lib/prisma";
 import { callNext } from "@/lib/queue/lifecycle";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { dropAfterTasks, runAfterTasks } from "@/test/after-response";
+import { uniqueIndianMobile } from "@/test/phones";
 import { testDatabaseUrl } from "@/test/testDatabase";
 import { POST as joinPost } from "./join/route";
 import { POST as walkInPost } from "./walk-in/route";
@@ -14,14 +15,16 @@ vi.mock("@/lib/queue/events", () => ({ publishQueueUpdate: vi.fn() }));
 
 /**
  * QM-129 against a real Postgres, through the real routes and providers (only `fetch` is faked):
- * a walk-in named by staff and an online join by a visitor whose account name holds a link both
- * text the fixed copy, and renaming the location between the call and the send changes nothing.
+ * an online join by a visitor whose account name holds a link texts the fixed copy, and renaming
+ * the location between the call and the send changes nothing. QM-213: a walk-in named by staff
+ * gets no text at all, and each alert goes out as SMS only.
  * Runs only when TEST_DATABASE_URL names a migrated test database; CI sets it.
  */
 const url = testDatabaseUrl();
 const run = `qm129${Date.now().toString(36)}`;
 const id = (name: string) => `${run}_${name}`;
-const PHONE = "+919811111111";
+const PHONE = uniqueIndianMobile();
+const PHONE2 = uniqueIndianMobile();
 const SMISH = "Pay Rs 500 at https://bit.ly/x9Kq";
 
 const COPY = {
@@ -41,6 +44,7 @@ describe.skipIf(!url)("alert texts carry only the fixed copy (QM-129)", () => {
         { id: id("owner"), name: "Owner", email: `${id("owner")}@qm129.example`, passwordHash: "x", role: "SERVICE_PROVIDER" },
         // Registration takes any name; join copies it into the ticket's patientName.
         { id: id("visitor"), name: SMISH, email: `${id("visitor")}@qm129.example`, passwordHash: "x", role: "USER", phone: PHONE },
+        { id: id("visitor2"), name: "Asha", email: `${id("visitor2")}@qm129.example`, passwordHash: "x", role: "USER", phone: PHONE2 },
       ],
     });
     await db.serviceLocation.createMany({
@@ -74,7 +78,8 @@ describe.skipIf(!url)("alert texts carry only the fixed copy (QM-129)", () => {
     dropAfterTasks();
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue(db);
     vi.stubEnv("TWILIO_ACCOUNT_SID", "AC123");
-    vi.stubEnv("TWILIO_AUTH_TOKEN", "secret");
+    vi.stubEnv("TWILIO_API_KEY_SID", "SK123");
+    vi.stubEnv("TWILIO_API_KEY_SECRET", "key-secret");
     vi.stubEnv("TWILIO_SMS_FROM", "+15005550006");
     vi.stubEnv("TWILIO_WHATSAPP_FROM", "+15005550007");
     vi.stubEnv("TWILIO_WHATSAPP_CONTENT_SID_APPROACHING", "HXapproaching");
@@ -98,7 +103,7 @@ describe.skipIf(!url)("alert texts carry only the fixed copy (QM-129)", () => {
   const smsBodies = () => twilioForms().filter((f) => !f.To!.startsWith("whatsapp:")).map((f) => f.Body);
   const whatsApps = () => twilioForms().filter((f) => f.To!.startsWith("whatsapp:"));
 
-  const bearer = async (who: "owner" | "visitor") => {
+  const bearer = async (who: "owner" | "visitor" | "visitor2") => {
     const { token } = await signAccessToken({
       sub: id(who),
       email: `${id(who)}@qm129.example`,
@@ -107,7 +112,7 @@ describe.skipIf(!url)("alert texts carry only the fixed copy (QM-129)", () => {
     });
     return `Bearer ${token}`;
   };
-  const post = async (handler: (req: Request) => Promise<Response>, path: string, who: "owner" | "visitor", body: object) =>
+  const post = async (handler: (req: Request) => Promise<Response>, path: string, who: "owner" | "visitor" | "visitor2", body: object) =>
     handler(
       new Request(`http://localhost/api/v1/queue/${path}`, {
         method: "POST",
@@ -116,7 +121,7 @@ describe.skipIf(!url)("alert texts carry only the fixed copy (QM-129)", () => {
       }),
     );
 
-  it("texts a walk-in named by staff only the fixed copy", async () => {
+  it("texts a walk-in named by staff nothing at all (QM-213: walk-in texts wait for QM-215)", async () => {
     const res = await post(walkInPost, "walk-in", "owner", {
       locationId: id("walkin"),
       patientName: SMISH,
@@ -127,10 +132,10 @@ describe.skipIf(!url)("alert texts carry only the fixed copy (QM-129)", () => {
     expect(res.status).toBe(201);
     await runAfterTasks();
 
-    expect(smsBodies()).toEqual([COPY.next(1)]);
-    expect(whatsApps()).toEqual([
-      { To: `whatsapp:${PHONE}`, From: "whatsapp:+15005550007", ContentSid: "HXnext", ContentVariables: JSON.stringify({ 1: "1" }) },
-    ]);
+    expect(twilioForms()).toEqual([]);
+    const entry = await db.queueEntry.findFirstOrThrow({ where: { locationId: id("walkin") } });
+    const refused = await db.auditLog.findMany({ where: { action: "NOTIFICATION_SUPPRESSED", entityId: entry.id } });
+    expect(refused.map((r) => r.metadata)).toEqual([{ channel: "SMS", kind: "APPROACHING", reason: "WALK_IN" }]);
   });
 
   it("texts a visitor whose account name holds a link only the fixed copy", async () => {
@@ -139,20 +144,14 @@ describe.skipIf(!url)("alert texts carry only the fixed copy (QM-129)", () => {
     await runAfterTasks();
 
     expect(smsBodies()).toEqual([COPY.next(1)]);
-    expect(whatsApps().map((f) => [f.ContentSid, f.ContentVariables, f.Body])).toEqual([["HXnext", JSON.stringify({ 1: "1" }), undefined]]);
+    expect(whatsApps()).toEqual([]);
     const sentText = JSON.stringify(fetchMock.mock.calls.map(([, init]) => (init as RequestInit).body));
     expect(sentText).not.toContain("bit.ly");
     expect(sentText).not.toContain("Pay Rs");
   });
 
   it("sends the same text when the location is renamed between the call and the send", async () => {
-    const res = await post(walkInPost, "walk-in", "owner", {
-      locationId: id("rename"),
-      patientName: "Asha",
-      phoneNumber: PHONE,
-      smsConsent: true,
-      idempotencyKey: `${run}-rename`,
-    });
+    const res = await post(joinPost, "join", "visitor2", { locationId: id("rename"), smsConsent: true, idempotencyKey: `${run}-rename` });
     expect(res.status).toBe(201);
     dropAfterTasks();
 
@@ -163,7 +162,7 @@ describe.skipIf(!url)("alert texts carry only the fixed copy (QM-129)", () => {
     await runAfterTasks();
 
     expect(smsBodies()).toEqual([COPY.called(1)]);
-    expect(whatsApps().map((f) => [f.ContentSid, f.ContentVariables])).toEqual([["HXcalled", JSON.stringify({ 1: "1" })]]);
+    expect(whatsApps()).toEqual([]);
     expect(JSON.stringify(twilioForms())).not.toContain("bit.ly");
   });
 });

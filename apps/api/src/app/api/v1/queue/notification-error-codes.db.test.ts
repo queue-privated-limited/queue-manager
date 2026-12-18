@@ -6,6 +6,7 @@ import { dispatchCalledNotification } from "@/lib/notifications/dispatcher";
 import type { NotificationProviders } from "@/lib/notifications/providers";
 import * as prismaModule from "@/lib/prisma";
 import { getLocationQueueDate } from "@/lib/queue/date";
+import { uniqueIndianMobile } from "@/test/phones";
 import { testDatabaseUrl } from "@/test/testDatabase";
 import { GET as notificationsGet } from "./[id]/notifications/route";
 
@@ -47,7 +48,7 @@ describe.skipIf(!url)("failed sends answer fixed error codes (QM-151)", () => {
         locationId: id("loc"),
         userId: id("rohit"),
         patientName: "Rohit",
-        phoneNumber: "+919811111111",
+        phoneNumber: uniqueIndianMobile(),
         smsConsent: true,
         tokenNumber: 1,
         queueDate: getLocationQueueDate("Asia/Kolkata"),
@@ -60,6 +61,8 @@ describe.skipIf(!url)("failed sends answer fixed error codes (QM-151)", () => {
       data: [
         { queueEntryId: id("entry"), kind: "APPROACHING", channel: "PUSH", status: "FAILED", errorMessage: LEAK },
         { queueEntryId: id("entry"), kind: "APPROACHING", channel: "SMS", status: "FAILED", errorMessage: "TWILIO_HTTP_429" },
+        // A sent row from before QM-213, when alerts also went by WhatsApp: it has a provider id.
+        { queueEntryId: id("entry"), kind: "APPROACHING", channel: "WHATSAPP", status: "SENT", providerMessageId: "wa_1" },
       ],
     });
   });
@@ -102,20 +105,17 @@ describe.skipIf(!url)("failed sends answer fixed error codes (QM-151)", () => {
       sendPush: vi.fn().mockRejectedValue(new Error(LEAK)),
       // A provider that returns text of its own, despite the type.
       sendSms: vi.fn().mockResolvedValue({ ok: false, errorCode: LEAK }),
-      sendWhatsApp: vi.fn().mockResolvedValue({ ok: true, providerMessageId: "wa_1" }),
+      sendWhatsApp: vi.fn(),
     } as unknown as NotificationProviders;
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     await dispatchCalledNotification(db, id("entry"), calledAt, providers);
 
     const stored = await db.notificationLog.findMany({ where: { queueEntryId: id("entry"), kind: "CALLED" } });
-    expect(stored.map((l) => [l.channel, l.status, l.errorMessage])).toEqual(
-      expect.arrayContaining([
-        ["PUSH", "FAILED", "SEND_FAILED"],
-        ["SMS", "FAILED", "SEND_FAILED"],
-        ["WHATSAPP", "SENT", null],
-      ]),
-    );
+    expect(stored.map((l) => [l.channel, l.status, l.errorMessage]).sort()).toEqual([
+      ["PUSH", "FAILED", "SEND_FAILED"],
+      ["SMS", "FAILED", "SEND_FAILED"],
+    ]);
     expect(JSON.stringify(stored)).not.toMatch(LEAKED);
 
     for (const text of [await read("rohit", "USER"), await read("owner", "SERVICE_PROVIDER")]) {

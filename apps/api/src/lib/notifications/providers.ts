@@ -1,6 +1,7 @@
 import type { NotificationErrorCode } from "@qm/shared";
 import { httpErrorCode } from "./errorCodes";
 import { twilioCredentials } from "./smsConfigured";
+import { isAllowedTextDestination } from "./textAlertGuard";
 
 /** The turn is near ("2 ahead"), or the desk is calling the ticket now (QM-68). */
 export type NotificationKind = "APPROACHING" | "CALLED";
@@ -154,6 +155,11 @@ function messageContent(channel: "SMS" | "WHATSAPP", alert: TextAlert): Record<s
 }
 
 async function sendViaTwilio(channel: "SMS" | "WHATSAPP", alert: TextAlert): Promise<ProviderDeliveryResult> {
+  // QM-213: the dispatcher's guard already refuses any other destination; this is the last check
+  // before a number leaves the server. It throws (logged as SEND_FAILED, without the number).
+  if (!isAllowedTextDestination(alert.phoneNumber)) {
+    throw new Error("Text alerts go only to Indian mobile numbers");
+  }
   // QM-212: the same check as `isSmsConfigured`, which keeps consent from being stored without it.
   const credentials = twilioCredentials(channel);
   if (!credentials) {
@@ -165,8 +171,8 @@ async function sendViaTwilio(channel: "SMS" | "WHATSAPP", alert: TextAlert): Pro
       providerMessageId: `dev-${channel.toLowerCase()}-${alert.queueEntryId}`,
     };
   }
-  const { sid, token, from } = credentials;
 
+  const { accountSid, keySid, keySecret, from } = credentials;
   const content = messageContent(channel, alert);
   if (!content) {
     return { ok: false, errorCode: `${channel}_PROVIDER_NOT_CONFIGURED` };
@@ -185,9 +191,9 @@ async function sendViaTwilio(channel: "SMS" | "WHATSAPP", alert: TextAlert): Pro
     ...content,
   });
 
-  const authHeader = Buffer.from(`${sid}:${token}`).toString("base64");
+  const authHeader = Buffer.from(`${keySid}:${keySecret}`).toString("base64");
   const res = await fetch(
-    `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`,
+    `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Messages.json`,
     {
       method: "POST",
       headers: {
@@ -207,6 +213,11 @@ async function sendViaTwilio(channel: "SMS" | "WHATSAPP", alert: TextAlert): Pro
   return { ok: true, providerMessageId: json.sid };
 }
 
+/**
+ * The providers. `sendSms` and `sendWhatsApp` enforce only the destination (QM-213): the caps, the
+ * one-channel rule and the walk-in rule live in `textAlertGuard.ts`, which the dispatcher runs
+ * before calling them. Never call them from anywhere else without `reserveTextAlert` first.
+ */
 export const defaultNotificationProviders: NotificationProviders = {
   async sendPush(alert) {
     const webhookUrl = process.env.PUSH_DISPATCH_WEBHOOK_URL;

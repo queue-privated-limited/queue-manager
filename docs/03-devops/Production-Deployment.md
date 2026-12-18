@@ -717,7 +717,29 @@ The three texts (`{t}` is the token number, `{n}` the number ahead, both digits 
 
   They are declared in `render.yaml` with `sync: false` (values only in the dashboard), passed through by `docker-compose.prod.yml`, and listed in `.env.example` without values. Dev doesn't send SMS or WhatsApp, so `render.dev.yaml` doesn't declare them. With Twilio configured but the SID an alert needs unset, that WhatsApp message isn't sent and is logged `FAILED` with `WHATSAPP_PROVIDER_NOT_CONFIGURED`; SMS and push are unaffected.
 - **Push** has no registered template. Its title is fixed apart from the token, and its body is the same sentence after the location's name instead of the brand, with control and invisible format characters removed and at most 60 characters. It never carries the patient's name.
-- **Accepted residual risks (QM-129):** a location renamed after the clinic's approval can still appear in a push, which reaches only that clinic's own joined visitors. Until QM-72 lands, staff can trigger these fixed, one-segment texts to any number they type at the desk (nuisance and cost only; consent and caps are QM-72). SMS and WhatsApp no longer name the clinic, so a visitor with tickets at two clinics tells them apart by token number, the app or push.
+- **Accepted residual risks (QM-129):** a location renamed after the clinic's approval can still appear in a push, which reaches only that clinic's own joined visitors. SMS and WhatsApp no longer name the clinic, so a visitor with tickets at two clinics tells them apart by token number, the app or push. (Staff can no longer text a number they type at the desk: walk-ins get no text since QM-213.)
+
+## Text alert safeguards (`QM-213`)
+
+Part of the go-live checklist QM-72. Every SMS or WhatsApp alert passes `apps/api/src/lib/notifications/textAlertGuard.ts` before the provider is called:
+
+- **One channel per alert.** SMS, unless `TEXT_ALERT_CHANNEL=WHATSAPP`; never both, and no fallback from one to the other. WhatsApp stays off until its templates above are approved and `TWILIO_WHATSAPP_FROM` is set. Switching to WhatsApp also needs the privacy policy (`apps/mobile/src/legal/privacyPolicy.ts`, which now says "one SMS") and the app's alert wording updated and released first.
+- **Walk-ins get no text** until a desk-code confirmation ships (QM-215), even with consent: staff type the number, and nothing proves it is the visitor's. Push isn't affected.
+- **Indian mobiles only:** `+91` then 6 to 9 and nine more digits. Anything else sends nothing. Twilio's Geo Permissions (India only) are the second check; set them in the console.
+- **Caps**, counted from `NotificationLog` (so they survive restarts and account deletion) and reserved before the send under advisory locks, so concurrent sends can't overshoot. Set in Render → Environment only to change a default; unset or empty means the default, and a value that isn't a whole number counts as 0 (nothing sent) and is named in the server log:
+
+  | Variable | Default | Counts |
+  | --- | --- | --- |
+  | `TEXT_ALERT_CAP_TICKET` | 1 | alerts of one kind (Approaching, Called) on one ticket, ever |
+  | `TEXT_ALERT_CAP_PHONE_DAY` | 6 | to one number, rolling 24 hours, across accounts |
+  | `TEXT_ALERT_CAP_ACCOUNT_DAY` | 6 | for one account's tickets, rolling 24 hours |
+  | `TEXT_ALERT_CAP_ORGANIZATION_DAY` | 300 | for one organization's tickets, rolling 24 hours |
+  | `TEXT_ALERT_CAP_GLOBAL_DAY` | 1000 | all text alerts, rolling 24 hours |
+
+  Reserved, sent, and failed-after-reaching-Twilio rows count; a send refused as `*_PROVIDER_NOT_CONFIGURED` doesn't. Reaching the global cap sends nothing more that day and raises a Sentry issue, "Global send budget reached" (tags: `budget` = `text-alert`, channel and kind only; once per API process per day). Treat it as an incident: a pumping attack or a bug, never a reason to raise the cap without finding out which.
+- **Refusals** write an audit row `NOTIFICATION_SUPPRESSED` with `{ channel, kind, reason }` (`WALK_IN`, `DESTINATION_NOT_ALLOWED`, `TICKET_CAP`, `PHONE_CAP`, `ACCOUNT_CAP`, `ORGANIZATION_CAP`, `GLOBAL_CAP`), never the number. The visitor's notification list shows no row for a refused text.
+- **Credentials:** a Twilio **Restricted API Key** limited to Messages and Verify: set `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID` (`SK...`) and `TWILIO_API_KEY_SECRET` in Render. The account's main Auth Token is never set anywhere, and the API doesn't read `TWILIO_AUTH_TOKEN`. To rotate: create a new key, set both values, deploy, then delete the old key in the console. They are declared in `render.yaml` with `sync: false`, passed through by `docker-compose.prod.yml` and listed in `.env.example`. Removing `TWILIO_AUTH_TOKEN` from `render.yaml` doesn't delete a value already set in the dashboard: before go-live, confirm it is absent from `queue-manager-api-q4co` → Environment, and delete it if it is there.
+- **Accepted residual risks (QM-213, recorded on QM-72):** (1) until QM-214's verified phones ship, join accepts any phone, so many accounts with many Indian numbers can use up an organization's 300 or the global 1000 a day; the global cap then blocks every SMS for up to 24 hours (push unaffected, cost bounded). QM-214 must ship before go-live. (2) Until then, a stranger joining with a victim's number on about three tickets uses up that phone's 6 a day. (3) The 48-hour sweep runs after alert dispatches, so a quiet period delays it, and nightly backups keep hashes for about 31 days. (4) Every reservation waits on one global advisory lock while holding a database connection; a burst of dispatches can briefly use up the connection pool (availability only; the caps hold).
 
 ## Password reset email (`QM-56`)
 

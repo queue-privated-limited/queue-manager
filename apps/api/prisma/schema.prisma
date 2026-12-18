@@ -255,9 +255,15 @@ model NotificationLog {
   status           NotificationStatus  @default(PENDING)
   providerMessageId String?
   errorMessage      String?
+  /// QM-213: HMAC-SHA-256 of the SMS or WhatsApp destination (E.164), keyed from JWT_SECRET, so the
+  /// per-phone cap survives account deletion without storing the number. Null for push, and nulled
+  /// 48 hours after the send (`sweepRecipientHashes`).
+  recipientHash     String?
   createdAt         DateTime            @default(now())
 
   @@index([queueEntryId])
+  @@index([recipientHash, createdAt])
+  @@index([createdAt])
 }
 
 model AuditLog {

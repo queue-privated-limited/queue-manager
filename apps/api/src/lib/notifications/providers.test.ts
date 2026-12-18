@@ -110,6 +110,8 @@ describe("defaultNotificationProviders", () => {
     for (const key of [
       "TWILIO_ACCOUNT_SID",
       "TWILIO_AUTH_TOKEN",
+      "TWILIO_API_KEY_SID",
+      "TWILIO_API_KEY_SECRET",
       "TWILIO_SMS_FROM",
       "TWILIO_WHATSAPP_FROM",
       "TWILIO_WHATSAPP_CONTENT_SID_APPROACHING",
@@ -128,7 +130,8 @@ describe("defaultNotificationProviders", () => {
 
   const configureTwilio = () => {
     vi.stubEnv("TWILIO_ACCOUNT_SID", "AC123");
-    vi.stubEnv("TWILIO_AUTH_TOKEN", "secret");
+    vi.stubEnv("TWILIO_API_KEY_SID", "SK123");
+    vi.stubEnv("TWILIO_API_KEY_SECRET", "key-secret");
     vi.stubEnv("TWILIO_SMS_FROM", "+15005550006");
     vi.stubEnv("TWILIO_WHATSAPP_FROM", "+15005550007");
     vi.stubEnv("TWILIO_WHATSAPP_CONTENT_SID_APPROACHING", "HXapproaching");
@@ -169,6 +172,41 @@ describe("defaultNotificationProviders", () => {
     expect(await defaultNotificationProviders.sendSms(textAlert)).toEqual({ ok: true, providerMessageId: "SM999" });
     expect(sentForm(fetchMock)).toEqual({ To: "+919876543210", From: "+15005550006", Body: COPY.approaching(4, 1) });
   });
+
+  it("authenticates with the Restricted API Key, with the account SID in the URL (QM-213)", async () => {
+    configureTwilio();
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ sid: "SM1" }), { status: 201 }));
+
+    await defaultNotificationProviders.sendSms(textAlert);
+
+    const [target, init] = fetchMock.mock.calls[0]!;
+    expect(String(target)).toBe("https://api.twilio.com/2010-04-01/Accounts/AC123/Messages.json");
+    const auth = (init!.headers as Record<string, string>).Authorization!;
+    expect(Buffer.from(auth.replace(/^Basic /, ""), "base64").toString()).toBe("SK123:key-secret");
+  });
+
+  it("never uses the account's main Auth Token: without the API key, production sends nothing", async () => {
+    configureTwilio();
+    vi.stubEnv("TWILIO_API_KEY_SID", "");
+    vi.stubEnv("TWILIO_AUTH_TOKEN", "main-auth-token");
+    vi.stubEnv("NODE_ENV", "production");
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+
+    expect(await defaultNotificationProviders.sendSms(textAlert)).toEqual({ ok: false, errorCode: "SMS_PROVIDER_NOT_CONFIGURED" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each(["+12025550143", "+447700900143", "+911123456789", "+9198765432101"])(
+    "throws before any request for %s, which isn't an Indian mobile (QM-213)",
+    async (phoneNumber) => {
+      configureTwilio();
+      const fetchMock = vi.spyOn(globalThis, "fetch");
+
+      await expect(defaultNotificationProviders.sendSms({ ...textAlert, phoneNumber })).rejects.toThrow("Indian mobile");
+      await expect(defaultNotificationProviders.sendWhatsApp({ ...textAlert, phoneNumber })).rejects.toThrow("Indian mobile");
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     ["APPROACHING", 2, "HXapproaching", { 1: "4", 2: "2" }],

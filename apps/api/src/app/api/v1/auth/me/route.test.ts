@@ -76,7 +76,8 @@ describe("/api/v1/auth/me profile (QM-31)", () => {
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("JWT_SECRET", "qm212-test-secret-at-least-32-characters");
     vi.stubEnv("TWILIO_ACCOUNT_SID", credentials ? "AC123" : "");
-    vi.stubEnv("TWILIO_AUTH_TOKEN", credentials ? "token" : "");
+    vi.stubEnv("TWILIO_API_KEY_SID", credentials ? "SK123" : "");
+    vi.stubEnv("TWILIO_API_KEY_SECRET", credentials ? "key-secret" : "");
     vi.stubEnv("TWILIO_SMS_FROM", credentials ? "+15550001111" : "");
     try {
       mockPrisma();
