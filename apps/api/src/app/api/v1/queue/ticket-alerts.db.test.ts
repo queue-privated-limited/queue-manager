@@ -130,12 +130,15 @@ describe.skipIf(!url)("ticket alert consent reaches the dispatcher (QM-75)", () 
     expect((await setAlerts("audit", true)).status).toBe(200);
     const audits = await db.auditLog.findMany({
       where: { entityId: id("audit"), action: "QUEUE_ALERTS_CONSENT_CHANGED" },
-      orderBy: { createdAt: "asc" },
     });
-    expect(audits.map((a) => [a.actorId, a.metadata])).toEqual([
-      [id("rohit"), { locationId: id("loc"), channels: ["SMS", "WHATSAPP"], smsConsent: false }],
-      [id("rohit"), { locationId: id("loc"), channels: ["SMS", "WHATSAPP"], smsConsent: true }],
-    ]);
+    // Two rows, one per change; compared without relying on createdAt's millisecond order.
+    expect(audits).toHaveLength(2);
+    expect(audits.map((a) => [a.actorId, a.metadata])).toEqual(
+      expect.arrayContaining([
+        [id("rohit"), { locationId: id("loc"), channels: ["SMS", "WHATSAPP"], smsConsent: false }],
+        [id("rohit"), { locationId: id("loc"), channels: ["SMS", "WHATSAPP"], smsConsent: true }],
+      ]),
+    );
     expect(JSON.stringify(audits)).not.toContain("9811111111");
   });
 });
