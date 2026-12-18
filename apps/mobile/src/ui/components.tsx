@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -133,6 +134,18 @@ export function DarkSurface({ dark = true, children }: { dark?: boolean; childre
   return <DarkSurfaceContext.Provider value={dark}>{children}</DarkSurfaceContext.Provider>;
 }
 
+const FocusWithinContext = createContext<((focused: boolean) => void) | null>(null);
+
+/**
+ * Tells a screen when keyboard focus enters or leaves the controls it wraps (QM-210): each control that
+ * draws the focus ring (FocusPressable, Button, Chip, FocusGroup, SwitchRow) reports its focus and blur.
+ * On Android that is also how a screen knows a keyboard is in use: React Native's views take focus
+ * only from keys, the D-pad and switch access, never from a tap. Like DarkSurface, it adds no view.
+ */
+export function FocusWithin({ onFocusChange, children }: { onFocusChange: (focused: boolean) => void; children: ReactNode }) {
+  return <FocusWithinContext.Provider value={onFocusChange}>{children}</FocusWithinContext.Provider>;
+}
+
 /**
  * QM-206: keyboard focus, drawn. Android draws no focus highlight for React Native views, so with a
  * hardware keyboard or switch access (TalkBack off) focus moved with nothing on screen to show it.
@@ -148,14 +161,17 @@ export function DarkSurface({ dark = true, children }: { dark?: boolean; childre
 function useFocusRing<E>(own: { onFocus?: ((e: E) => void) | null; onBlur?: ((e: E) => void) | null }) {
   const [focused, setFocused] = useState(false);
   const onDark = useContext(DarkSurfaceContext);
+  const reportFocus = useContext(FocusWithinContext);
   return {
     ring: focused && Platform.OS === "android" ? (onDark ? styles.focusRingOnDark : styles.focusRing) : null,
     onFocus: (e: E) => {
       setFocused(true);
+      reportFocus?.(true);
       own.onFocus?.(e);
     },
     onBlur: (e: E) => {
       setFocused(false);
+      reportFocus?.(false);
       own.onBlur?.(e);
     },
   };
@@ -271,6 +287,9 @@ export function Button({
   disabled = false,
   style,
   accessibilityLabel,
+  takeFocus = false,
+  onFocus,
+  onBlur,
 }: {
   label: string;
   onPress: () => void;
@@ -282,13 +301,32 @@ export function Button({
   style?: StyleProp<ViewStyle>;
   /** Spoken name when the visible label is ambiguous, e.g. per-row "Start token 3". */
   accessibilityLabel?: string;
+  /**
+   * QM-210: the button takes keyboard focus each time this turns true; set it back to false once it
+   * has (onFocus). On Android, ref.focus() does nothing for a view that isn't a text input (React
+   * Native's enableImperativeFocus flag is off), so there it is hasTVPreferredFocus, whose setter
+   * requests focus when it turns true. That setter also makes the view focusable in touch mode, so
+   * ask for focus only while a keyboard is in use (see FocusWithin), or a tap would show the ring.
+   */
+  takeFocus?: boolean;
+  onFocus?: () => void;
+  onBlur?: () => void;
 }) {
   const inactive = disabled || loading;
   // QM-94: the name and states are always set, never undefined, so Android rewrites the
   // description when loading ends instead of keeping a stale "busy" (see buttonA11y).
   const a11y = buttonA11y({ label, accessibilityLabel, loading, loadingLabel, disabled });
+  const ref = useRef<ComponentRef<typeof Pressable>>(null);
+  const android = Platform.OS === "android";
+  useEffect(() => {
+    if (takeFocus && !android) ref.current?.focus();
+  }, [takeFocus, android]);
   return (
     <FocusPressable
+      ref={ref}
+      hasTVPreferredFocus={android && takeFocus}
+      onFocus={onFocus}
+      onBlur={onBlur}
       onPress={onPress}
       disabled={inactive}
       accessibilityRole="button"
