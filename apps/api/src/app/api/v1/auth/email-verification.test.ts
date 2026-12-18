@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { afterEach, beforeEach, describe, expect, vi, type MockInstance } from "vitest";
+import { fenced, fenceEmail, fencePrisma, fenceRateLimits, it } from "@/test/testFence";
 import { RegisterResponseSchema } from "@qm/shared";
 import { knownPassword } from "@/lib/auth/accountPassword";
 import * as passwordModule from "@/lib/auth/password";
@@ -6,15 +7,22 @@ import { hashToken } from "@/lib/auth/password";
 import { deleteLapsedPendingSignups } from "@/lib/auth/pendingSignupSweep";
 import * as resendModule from "@/lib/email/resend";
 import { signAccessToken } from "@/lib/auth/jwt";
-import * as prismaModule from "@/lib/prisma";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { createOperatorsDb } from "@/test/operatorsDb";
-import { POST as invitePost } from "./invite-operator/route";
-import { POST as loginPost } from "./login/route";
-import { POST as registerPost } from "./register/route";
+import * as inviteOperator_ from "./invite-operator/route";
+import * as login_ from "./login/route";
+import * as register_ from "./register/route";
 import { runAfterTasks } from "@/test/after-response";
-import { POST as resendRoute } from "./resend-verification/route";
-import { POST as verifyEmailPost } from "./verify-email/route";
+import * as resendVerification_ from "./resend-verification/route";
+import * as verifyEmail_ from "./verify-email/route";
+
+// QM-198: these tests send many requests, so each is fenced (see test/testFence.ts): a request that
+// outlives its test, as one from a timed-out test does, is refused before it reaches the next test.
+const invitePost = fenced(inviteOperator_.POST);
+const loginPost = fenced(login_.POST);
+const registerPost = fenced(register_.POST);
+const resendRoute = fenced(resendVerification_.POST);
+const verifyEmailPost = fenced(verifyEmail_.POST);
 
 // QM-126: these tests are about confirmation and its limits, not scrypt's cost; see lowCostPasswordHash.ts.
 vi.mock("@/lib/auth/password", async (importOriginal) => ({
@@ -71,11 +79,12 @@ describe("email confirmation at sign-up (QM-112)", () => {
     vi.restoreAllMocks();
     vi.useFakeTimers({ toFake: ["Date"], now: START });
     resetRateLimiterForTests();
+    fenceRateLimits();
     process.env.WEB_APP_URL = "https://app.example.com";
     state = createOperatorsDb();
     state.addLocation("loc_1", "org_1");
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue(state.db as unknown as ReturnType<typeof prismaModule.getPrisma>);
-    send = vi.spyOn(resendModule, "sendEmail").mockResolvedValue({ ok: true, id: "email_1" });
+    fencePrisma(state.db);
+    send = fenceEmail();
   });
 
   afterEach(() => {

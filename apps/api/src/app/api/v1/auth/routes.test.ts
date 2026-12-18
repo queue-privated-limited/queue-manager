@@ -1,17 +1,27 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, vi } from "vitest";
+import { fenced, fenceEmail, fencePrisma, fenceRateLimits, it } from "@/test/testFence";
 import { signAccessToken } from "@/lib/auth/jwt";
 import { hashPassword } from "@/lib/auth/password";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import * as prismaModule from "@/lib/prisma";
-import { POST as registerPost } from "./register/route";
-import { POST as loginPost } from "./login/route";
-import { POST as forgotPost } from "./forgot-password/route";
-import * as resendModule from "@/lib/email/resend";
-import { POST as refreshPost } from "./refresh/route";
-import { POST as resetPost } from "./reset-password/route";
-import { POST as inviteOperatorPost } from "./invite-operator/route";
-import { GET as meGet } from "./me/route";
+import * as register_ from "./register/route";
+import * as login_ from "./login/route";
+import * as forgotPassword_ from "./forgot-password/route";
+import * as refresh_ from "./refresh/route";
+import * as resetPassword_ from "./reset-password/route";
+import * as inviteOperator_ from "./invite-operator/route";
+import * as me_ from "./me/route";
 import { PASSWORD_BREACHED_MESSAGE, isBreachedPassword } from "@/lib/auth/breachedPassword";
+
+// QM-198: these tests send many requests, so each is fenced (see test/testFence.ts): a request that
+// outlives its test, as one from a timed-out test does, is refused before it reaches the next test.
+const registerPost = fenced(register_.POST);
+const loginPost = fenced(login_.POST);
+const forgotPost = fenced(forgotPassword_.POST);
+const refreshPost = fenced(refresh_.POST);
+const resetPost = fenced(resetPassword_.POST);
+const inviteOperatorPost = fenced(inviteOperator_.POST);
+const meGet = fenced(me_.GET);
 
 // QM-124: these tests are about the rate limits, not scrypt's cost; see lowCostPasswordHash.ts.
 vi.mock("@/lib/auth/password", async (importOriginal) => ({
@@ -23,6 +33,7 @@ describe("Auth & RBAC API routes", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     resetRateLimiterForTests();
+    fenceRateLimits();
   });
 
   it("blocks OPERATOR self-registration at validation boundary", async () => {
@@ -75,7 +86,7 @@ describe("Auth & RBAC API routes", () => {
 
   async function mockLoginUser() {
     const passwordHash = await hashPassword("Password123!");
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       user: {
         findUnique: vi.fn(async ({ where }: { where: { email: string } }) =>
           where.email === "victim@example.com"
@@ -139,10 +150,10 @@ describe("Auth & RBAC API routes", () => {
       passwordResetToken: { create },
       $transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) => work(db)),
     };
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue(db as never);
+    fencePrisma(db as never);
     const previousWebAppUrl = process.env.WEB_APP_URL;
     process.env.WEB_APP_URL = "https://app.example.com";
-    const send = vi.spyOn(resendModule, "sendEmail").mockResolvedValue({ ok: true });
+    const send = fenceEmail(async () => ({ ok: true }));
     const statuses: number[] = [];
     for (let i = 0; i < 6; i++) {
       const res = await forgotPost(
@@ -194,7 +205,7 @@ describe("Auth & RBAC API routes", () => {
       organizationId: "org_1",
     });
 
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       user: {
         findUnique: vi.fn().mockResolvedValue({
           id: "sp_1",
@@ -238,8 +249,8 @@ describe("Auth & RBAC API routes", () => {
         create: vi.fn().mockResolvedValue({ id: "rt_1" }),
       },
     };
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue(
-      mockPrisma as unknown as ReturnType<typeof prismaModule.getPrisma>,
+    fencePrisma(
+      mockPrisma,
     );
 
     const req = new Request("http://localhost/api/v1/auth/login", {
@@ -286,8 +297,8 @@ describe("Auth & RBAC API routes", () => {
         fn({ refreshToken: { updateMany: updateManyMock } }),
       ),
     };
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue(
-      mockPrisma as unknown as ReturnType<typeof prismaModule.getPrisma>,
+    fencePrisma(
+      mockPrisma,
     );
 
     const req = new Request("http://localhost/api/v1/auth/refresh", {
@@ -323,8 +334,8 @@ describe("Auth & RBAC API routes", () => {
         }),
       ),
     };
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue(
-      mockPrisma as unknown as ReturnType<typeof prismaModule.getPrisma>,
+    fencePrisma(
+      mockPrisma,
     );
 
     const req = new Request("http://localhost/api/v1/auth/reset-password", {
@@ -352,7 +363,7 @@ describe("Auth & RBAC API routes", () => {
       user: { update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
       refreshToken: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
     };
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       passwordResetToken: {
         findUnique: vi.fn().mockResolvedValue({
           id: "prt_1",
@@ -410,7 +421,7 @@ describe("Auth & RBAC API routes", () => {
 
   function mockRegisterDb(registered: (email: string) => boolean) {
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       user: {
         findUnique: vi.fn(async ({ where }: { where: { email: string } }) =>
           registered(where.email) ? { id: "u_x", role: "USER", deletedAt: null, pendingInviteAt: null } : null,
@@ -422,7 +433,7 @@ describe("Auth & RBAC API routes", () => {
         return work(prismaModule.getPrisma());
       }),
     } as never);
-    vi.spyOn(resendModule, "sendEmail").mockResolvedValue({ ok: true, id: "email_1" });
+    fenceEmail();
     vi.spyOn(console, "warn").mockImplementation(() => {});
   }
 
@@ -480,6 +491,7 @@ describe("Passwords that are too common or breached (QM-100)", () => {
     vi.restoreAllMocks();
     vi.mocked(isBreachedPassword).mockReset().mockResolvedValue(false);
     resetRateLimiterForTests();
+    fenceRateLimits();
   });
 
   const signUp = (password: string) =>
@@ -502,7 +514,7 @@ describe("Passwords that are too common or breached (QM-100)", () => {
 
   it("refuses a breached password at sign-up before looking up the email", async () => {
     const findUnique = vi.fn();
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({ user: { findUnique } } as never);
+    fencePrisma({ user: { findUnique } } as never);
     vi.mocked(isBreachedPassword).mockResolvedValueOnce(true);
     const res = await signUp("Password123!");
     expect(res.status).toBe(400);
@@ -512,7 +524,7 @@ describe("Passwords that are too common or breached (QM-100)", () => {
 
   it("refuses a breached new password on a valid reset link, and changes nothing", async () => {
     const $transaction = vi.fn();
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       passwordResetToken: {
         findUnique: vi.fn().mockResolvedValue({
           id: "prt_1",
@@ -538,7 +550,7 @@ describe("Passwords that are too common or breached (QM-100)", () => {
   });
 
   it("does not ask the breach service for a reset without a valid link", async () => {
-    vi.spyOn(prismaModule, "getPrisma").mockReturnValue({
+    fencePrisma({
       passwordResetToken: { findUnique: vi.fn().mockResolvedValue(null) },
     } as never);
     const res = await resetPost(
