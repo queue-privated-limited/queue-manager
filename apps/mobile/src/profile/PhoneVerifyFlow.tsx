@@ -66,6 +66,8 @@ export function PhoneVerifyFlow({ profile, onVerified }: { profile: ProfileDto; 
   }
 
   function sendCode() {
+    // Enter in a field bypasses the disabled button: the cooldown holds here too.
+    if (counting) return;
     setError(null);
     setSuccess(null);
     const parsed = IndianMobileSchema.safeParse(phone);
