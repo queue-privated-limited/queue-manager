@@ -7,6 +7,7 @@ import type { NotificationProviders } from "@/lib/notifications/providers";
 import * as prismaModule from "@/lib/prisma";
 import { getLocationQueueDate } from "@/lib/queue/date";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
+import { uniqueIndianMobile } from "@/test/phones";
 import { testDatabaseUrl } from "@/test/testDatabase";
 import { PATCH as alertsPatch } from "./[id]/alerts/route";
 
@@ -22,7 +23,8 @@ vi.mock("@/lib/queue/events", () => ({ publishQueueUpdate: vi.fn() }));
 const url = testDatabaseUrl();
 const run = `qm75${Date.now().toString(36)}`;
 const id = (name: string) => `${run}_${name}`;
-const PHONE = "+919811111111";
+// A number of this run only: QM-213 caps texts per phone across the whole test database.
+const PHONE = uniqueIndianMobile();
 
 describe.skipIf(!url)("ticket alert consent reaches the dispatcher (QM-75)", () => {
   let db: PrismaClient;
@@ -139,6 +141,6 @@ describe.skipIf(!url)("ticket alert consent reaches the dispatcher (QM-75)", () 
         [id("rohit"), { locationId: id("loc"), channels: ["SMS", "WHATSAPP"], smsConsent: true }],
       ]),
     );
-    expect(JSON.stringify(audits)).not.toContain("9811111111");
+    expect(JSON.stringify(audits)).not.toContain(PHONE.slice(3));
   });
 });
