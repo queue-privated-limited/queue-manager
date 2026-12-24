@@ -1,6 +1,7 @@
-# QM-145: brings ${TARGET} (a regular expression) onto the screen, wherever it is. The desk's page grows
-# and shrinks as tickets move, so a step can't know whether its row is now above or below: look down to
-# the end of the page, then up.
+# QM-145: brings ${TARGET} (a regular expression) fully onto the screen, wherever it is. The desk's page
+# grows and shrinks as tickets move, so a step can't know whether its row is now above or below: look
+# down to the end of the page, then up. The last pass down is for a row that changed after the first one
+# went by, or that shows only in part at the top of the page. A target already on screen passes at once.
 appId: com.queuemanager.app
 ---
 - scrollUntilVisible:
@@ -11,4 +12,9 @@ appId: com.queuemanager.app
 - scrollUntilVisible:
     element: ${TARGET}
     direction: UP
+    timeout: 15000
+    optional: true
+- scrollUntilVisible:
+    element: ${TARGET}
+    direction: DOWN
     timeout: 30000

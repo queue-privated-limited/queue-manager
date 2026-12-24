@@ -9,8 +9,9 @@ appId: com.queuemanager.app
       - waitForAnimationToEnd:
           timeout: 10000
       - runFlow:
+          # Not "when Profile is visible": the tabs are off the screen on a scrolled page.
           when:
-            visible: "Profile"
+            notVisible: "Create account"
           commands:
             - scrollUntilVisible:
                 element: "Sign out"

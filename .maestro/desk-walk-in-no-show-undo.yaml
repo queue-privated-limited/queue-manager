@@ -39,6 +39,10 @@ tags:
     direction: UP
     timeout: 15000
 - tapOn: "Call next"
+# On the same card, so wait here for the answer: a sleeping dev server can take up to a minute.
+- extendedWaitUntil:
+    visible: "Now serving"
+    timeout: 90000
 - runFlow:
     file: subflows/find.yaml
     env:
