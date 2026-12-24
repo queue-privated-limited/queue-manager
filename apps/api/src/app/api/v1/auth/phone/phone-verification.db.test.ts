@@ -138,6 +138,15 @@ describe.skipIf(!url)("phone verification (QM-214, ADR-008)", { timeout: 60_000 
     return call(mePatch, userId, "PATCH", { phone });
   };
   const answer = async (res: Response) => ({ status: res.status, code: ((await res.json()) as { error?: { code?: string } }).error?.code });
+  /** Stands for a suite running beside this one: a code it has just sent, which it deletes when it is done (QM-230). */
+  const besideRow = () => {
+    const phone = newPhone();
+    phonesUsed.push(phone);
+    const now = vi.getRealSystemTime();
+    return db.phoneVerification.create({
+      data: { purpose: "ACCOUNT", phoneHash: recipientHash(phone), sendStatus: "SENT", createdAt: new Date(now), expiresAt: new Date(now + 10 * 60_000) },
+    });
+  };
   const rows = (userId: string) =>
     db.phoneVerification.findMany({ where: { userId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
   const userRow = (userId: string) => db.user.findUniqueOrThrow({ where: { id: userId }, select: { phone: true, phoneVerifiedAt: true } });
@@ -457,10 +466,13 @@ describe.skipIf(!url)("phone verification (QM-214, ADR-008)", { timeout: 60_000 
     });
 
     it("suppresses past the global budget, answers 202 and reports it once", async () => {
+      // Two: the count below leaves out the FAILED row an earlier test here made, which the budget counts.
+      const beside = [await besideRow(), await besideRow()];
       const counted = await db.phoneVerification.count({
         where: { createdAt: { gte: new Date(Date.now() - 24 * 3_600_000) }, sendStatus: { in: ["RESERVED", "SENT"] } },
       });
       vi.stubEnv("OTP_CAP_GLOBAL_DAY", String(counted));
+      await db.phoneVerification.deleteMany({ where: { id: { in: beside.map((row) => row.id) } } });
       const userId = await account("global");
       const res = await start(userId, newPhone());
       expect(res.status).toBe(202);
