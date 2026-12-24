@@ -19,6 +19,10 @@ let dir = "";
 let calls: string[];
 let logs: string[];
 
+/** What adb returns for an APK's binary manifest: its strings are UTF-16. */
+const manifest = (channel: string) =>
+  Buffer.from(`\u0003headers\u0000{"expo-channel-name":"${channel}"}\u0000more`, "utf16le").toString("utf8");
+
 function deps(overrides: Partial<AndroidRunDeps> = {}): AndroidRunDeps {
   return {
     cfg,
@@ -26,7 +30,8 @@ function deps(overrides: Partial<AndroidRunDeps> = {}): AndroidRunDeps {
     outputDir: dir,
     adb: (args) => {
       calls.push(`adb ${args.join(" ")}`);
-      return args[0] === "devices" ? "List of devices attached\nRZCW30R0ZCY\tdevice\n" : "package:/data/app/base.apk\n";
+      if (args[0] === "devices") return "List of devices attached\nRZCW30R0ZCY\tdevice\n";
+      return args.includes("unzip") ? manifest("dev") : "package:/data/app/base.apk\n";
     },
     makeOutputDir: (path) => {
       calls.push("mkdir");
@@ -71,7 +76,7 @@ describe("an Android run (QM-145)", () => {
       }),
     );
     expect(status).toBe(0);
-    expect(calls).toEqual(["adb devices", "adb -s RZCW30R0ZCY shell pm path com.queuemanager.app", "mkdir", "setUp", "maestro", "tearDown"]);
+    expect(calls).toEqual(["adb devices", "adb -s RZCW30R0ZCY shell pm path com.queuemanager.app", "adb -s RZCW30R0ZCY exec-out unzip -p /data/app/base.apk AndroidManifest.xml", "mkdir", "setUp", "maestro", "tearDown"]);
     expect(args).toEqual(expect.arrayContaining(["VISIT_LOCATION=E2E android-ab12cd34 visit", "DESK_LOCATION=E2E android-ab12cd34 desk"]));
     expect(args).toEqual(expect.arrayContaining([`VISITOR_EMAIL=${cfg.visitorEmail}`, `DESK_EMAIL=${cfg.deskEmail}`]));
     // The password reaches Maestro only through its environment: argv is readable by other processes.
@@ -142,6 +147,35 @@ describe("an Android run (QM-145)", () => {
     await expect(runAndroidSuite(deps({ adb: failing }))).rejects.toThrow(/com.queuemanager.app isn't installed on X/);
     await expect(runAndroidSuite(deps({ adb: () => "List of devices attached\n\n" }))).rejects.toThrow(/No Android phone or emulator/);
     expect(calls).not.toContain("setUp");
+  });
+
+  it.each([
+    ["a production build", () => manifest("production"), /channel "production"/],
+    ["a preview build", () => manifest("preview"), /channel "preview"/],
+    ["a build with no channel", () => "no channel here", /channel can't be read/],
+    ["a manifest adb can't read", () => { throw new Error("Command failed: unzip"); }, /channel can't be read/],
+  ])("refuses %s before touching dev or typing the password", async (_name, read, message) => {
+    const adb = (args: string[]) => {
+      if (args[0] === "devices") return "List of devices attached\nX\tdevice\n";
+      return args.includes("unzip") ? read() : "package:/data/app/base.apk\n";
+    };
+    await expect(runAndroidSuite(deps({ adb }))).rejects.toThrow(message);
+    expect(calls).toEqual([]);
+  });
+
+  it("fails when interrupted while the flows run, even if Maestro exits 0", async () => {
+    let interrupted = false;
+    const status = await runAndroidSuite(
+      deps({
+        interrupted: () => interrupted,
+        maestro: async () => {
+          interrupted = true;
+          return 0;
+        },
+      }),
+    );
+    expect(status).toBe(1);
+    expect(calls.at(-1)).toBe("tearDown");
   });
 
   it("doesn't start Maestro once interrupted during setup, and still tears down and scans", async () => {
