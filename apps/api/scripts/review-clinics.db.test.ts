@@ -13,6 +13,8 @@ import { DEV_WORKFLOW_AUDIT_BY, E2E_WORKFLOW_AUDIT_BY, SCRIPT_VERSION, databaseF
 const url = testDatabaseUrl();
 const run = `qm81s${Date.now().toString(36)}`;
 const id = (name: string) => `${run}_${name}`;
+// QM-226: a clinic of another suite in the same database, so its id never contains `run`.
+const neighbour = run.replace("qm81s", "qm226n");
 
 it.runIf(!url && process.env.CI)("needs TEST_DATABASE_URL in CI", () => {
   throw new Error("TEST_DATABASE_URL is not set, so the review script database test cannot run");
@@ -48,6 +50,7 @@ describe.skipIf(!url)("review-clinics script (QM-81)", () => {
         { id: id("approved"), name: `${run} Approved Clinic`, slug: id("approved"), reviewStatus: "APPROVED" },
         { id: id("other"), name: `${run} Other Pending`, slug: id("other") },
         { id: id("e2e"), name: `E2E ${run} clinic`, slug: id("e2e") },
+        { id: neighbour, name: "Neighbour Clinic", slug: neighbour, reviewStatus: "APPROVED" },
       ],
     });
     await db.user.create({ data: { id: id("owner"), name: "Owner", email: `${id("owner")}@qm81.example`, passwordHash: "x", role: "SERVICE_PROVIDER" } });
@@ -90,17 +93,24 @@ describe.skipIf(!url)("review-clinics script (QM-81)", () => {
           entityId: id("other_loc"),
           metadata: { organizationId: id("other"), field: "name", from: "Main", to: "Unseen" },
         },
+        // QM-226: what clinic-review.db.test.ts writes when it runs beside this suite.
+        {
+          action: "LOCATION_RENAMED",
+          entityType: "ServiceLocation",
+          entityId: `${neighbour}_loc`,
+          metadata: { organizationId: neighbour, field: "name", from: "Before", to: "After" },
+        },
       ],
     });
   });
 
   afterAll(async () => {
     if (!db) return;
-    await db.auditLog.deleteMany({ where: { entityId: { startsWith: run } } });
+    await db.auditLog.deleteMany({ where: { OR: [{ entityId: { startsWith: run } }, { entityId: { startsWith: neighbour } }] } });
     await db.queueEntry.deleteMany({ where: { id: { startsWith: run } } });
     await db.serviceLocation.deleteMany({ where: { id: { startsWith: run } } });
     await db.user.deleteMany({ where: { id: { startsWith: run } } });
-    await db.organization.deleteMany({ where: { id: { startsWith: run } } });
+    await db.organization.deleteMany({ where: { OR: [{ id: { startsWith: run } }, { id: neighbour }] } });
     await db.$disconnect();
   });
 
@@ -127,7 +137,10 @@ describe.skipIf(!url)("review-clinics script (QM-81)", () => {
   // Security review of QM-81: a dropped founder email loses nothing, because list shows it too.
   it("shows recent location changes of approved clinics, escaped, and not those of clinics under review", async () => {
     expect(await script(["list"]).done).toBe(0);
-    const changes = lines.filter((line) => line.includes("LOCATION_RENAMED"));
+    // QM-226: `list` covers the whole database, so count only this suite's rows, not its neighbours'.
+    const renames = lines.filter((line) => line.includes("LOCATION_RENAMED"));
+    expect(renames.filter((line) => line.includes(`clinic=${neighbour} `))).toHaveLength(1);
+    const changes = renames.filter((line) => line.includes(run));
     expect(changes).toHaveLength(1);
     expect(changes[0]).toContain(`location=${id("approved_loc")}`);
     expect(changes[0]).toContain(`clinic=${id("approved")}`);
