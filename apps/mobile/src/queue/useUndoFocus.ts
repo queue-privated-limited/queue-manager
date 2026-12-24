@@ -44,6 +44,8 @@ export function useUndoFocus({
   const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
   const [undoFocused, setUndoFocused] = useState(false);
   const keyboardInQueue = useRef(false);
+  /** `keyboardInQueue` as it was when `holdFocus` was called, until a touch. */
+  const heldInQueue = useRef(false);
   const shownUndo = useRef<UndoOffer | null>(null);
 
   /**
@@ -81,7 +83,7 @@ export function useUndoFocus({
   // Once the desk's request settles, a row that still isn't listed (its refresh failed) won't take focus later.
   useEffect(() => {
     if (updatingEntryId !== null) return;
-    setFocusTarget((target) => (target?.to === "row" && !entries.some((e) => e.id === target.entryId) ? null : target));
+    setFocusTarget((target) => (target && "entryId" in target && !entries.some((e) => e.id === target.entryId) ? null : target));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [updatingEntryId]);
 
@@ -89,13 +91,14 @@ export function useUndoFocus({
     focusTarget,
     /**
      * QM-227: for a control that goes, or is disabled, while it does its work. Call this as it is pressed, and the
-     * result once that is done: focus moves to the target under the rule above, with the keyboard's
-     * place in the queue as it was at the press, since Android moves focus off a control that goes.
+     * result once that is done: focus moves to the target under the rule above, but natively with the
+     * keyboard's place in the queue as it was at the press, since Android moves focus off such a
+     * control, perhaps to the Name field. A touch in between cancels it.
      */
     holdFocus() {
-      const inQueue = keyboardInQueue.current;
+      heldInQueue.current = keyboardInQueue.current;
       return (target: FocusTarget) => {
-        if ((Platform.OS === "web" || inQueue) && !operatorIsTyping()) setFocusTarget(target);
+        if (Platform.OS === "web" ? !operatorIsTyping() : heldInQueue.current) setFocusTarget(target);
       };
     },
     onQueueFocusChange: (focused: boolean) => {
@@ -111,6 +114,7 @@ export function useUndoFocus({
      */
     onDeskTouchStart: () => {
       keyboardInQueue.current = false;
+      heldInQueue.current = false;
     },
     undoButton: {
       takeFocus: focusTarget?.to === "undo",

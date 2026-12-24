@@ -870,7 +870,7 @@ describe("turning a walk-in's alerts off", () => {
     entry({ id: "w7", tokenNumber: 7, patientName: "Asha", phoneConfirmed, status });
   const done = () => json({ entry: { id: "w7", smsConsent: false } });
   const ASK = "Turn off alerts for token 7";
-  const CONFIRM = "Confirm turning off alerts for token 7";
+  const CONFIRM = "Turn off alerts for token 7, confirm";
   const KEEP = "Keep alerts for token 7";
 
   beforeEach(() => api.on("GET", "/auth/me", profile({ sms: true, channel: "SMS", walkIn: true })));
@@ -988,6 +988,50 @@ describe("turning a walk-in's alerts off", () => {
       await fireEvent.press(await screen.findByRole("button", { name: ASK }));
       await fireEvent.press(button(KEEP));
       await waitFor(() => expect(focusLog).toEqual([ASK]));
+    });
+
+    it("on the web, Esc keeps alerts and goes back to the button that asked, but does nothing while turning off", async () => {
+      Platform.OS = "web";
+      const keys: Array<(e: object) => void> = [];
+      const press = (key: string) => act(async () => keys.forEach((k) => k({ key, target: NOTHING, preventDefault: () => undefined })));
+      page.document = {
+        activeElement: NOTHING,
+        addEventListener: (type: string, listener: (e: object) => void) => type === "keydown" && keys.push(listener),
+        removeEventListener: () => undefined,
+      };
+      api.on("GET", "/queue/live", live([walkIn(true)]), live([walkIn()]));
+      const answer = deferred();
+      api.on("POST", OFF, answer.reply);
+      await render(<OperatorQueueView />);
+      await fireEvent.press(await screen.findByRole("button", { name: ASK }));
+      await press("Escape");
+      expect(screen.queryByRole("button", { name: CONFIRM })).toBeNull();
+      expect(focusLog).toEqual([ASK]);
+
+      focusLog.length = 0;
+      await fireEvent(button(ASK), "focus"); // the browser reports the focus just given
+      await fireEvent.press(button(ASK));
+      await fireEvent.press(button(CONFIRM));
+      await press("Escape");
+      expect(screen.getByText("Turning off...")).toBeTruthy();
+      expect(focusLog).toEqual([]);
+      await act(async () => answer.resolve(done()));
+      await waitFor(() => expect(focusLog).toEqual(["Start token 7"]));
+    });
+
+    it("on Android, stays put when the operator touches the screen while it is turning off", async () => {
+      Platform.OS = "android";
+      api.on("GET", "/queue/live", live([walkIn(true)]), live([walkIn()]));
+      const answer = deferred();
+      api.on("POST", OFF, answer.reply);
+      await render(<OperatorQueueView />);
+      await fireEvent.press(await screen.findByRole("button", { name: ASK }));
+      await fireEvent(button(CONFIRM), "focus");
+      await fireEvent.press(button(CONFIRM));
+      await fireEvent(button("Refresh"), "touchStart");
+      await act(async () => answer.resolve(done()));
+      await waitFor(() => expect(screen.queryByRole("button", { name: ASK })).toBeNull());
+      expect(flatStyle(button("Start token 7")).outlineWidth).not.toBe(2);
     });
 
     it.each([

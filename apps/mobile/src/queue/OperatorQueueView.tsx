@@ -158,6 +158,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
 
   /** The alerts question closed unanswered: focus goes back to the button that asked it. */
   function keepAlerts(entryId: string) {
+    if (alertsOff?.busy) return;
     const moveFocus = holdFocus();
     desk.keepAlerts();
     moveFocus({ to: "alertsOff", entryId });
@@ -499,7 +500,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                       <Button
                         label="Turn off alerts"
                         loadingLabel="Turning off..."
-                        accessibilityLabel={`Confirm turning off alerts for token ${entry.tokenNumber}`}
+                        accessibilityLabel={`Turn off alerts for token ${entry.tokenNumber}, confirm`}
                         variant="danger"
                         loading={alertsOff.busy}
                         takeFocus={focusTarget?.to === "confirmAlertsOff" && focusTarget.entryId === entry.id}

@@ -852,6 +852,57 @@ describe("turning a walk-in's alerts off", () => {
     expect(announce).toHaveBeenLastCalledWith("Turn alerts are off for token 7.");
   });
 
+  it("doesn't outlive its row: a token that comes back, or alerts another desk turned off, ask nothing", async () => {
+    api.queue.setStatus.mockResolvedValue(ok({ entry: confirmed }));
+    const desk = await openWith([confirmed]);
+    desk.askAlertsOff("w7");
+    api.queue.live.mockImplementation(async () => live(MAIN, []));
+    await desk.setStatus(confirmed, "NO_SHOW");
+    api.queue.live.mockImplementation(async () => live(MAIN, [confirmed]));
+    await desk.refresh();
+    expect(desk.getState().entries).toHaveLength(1);
+    expect(desk.getState().alertsOff).toBeNull();
+
+    desk.askAlertsOff("w7");
+    api.queue.live.mockImplementation(async () => live(MAIN, [off]));
+    await desk.refresh();
+    expect(desk.getState().alertsOff).toBeNull();
+  });
+
+  it("asks one question at a time: this or Remove", async () => {
+    const desk = await openWith([confirmed]);
+    desk.askRemove("w7");
+    desk.askAlertsOff("w7");
+    expect(desk.getState()).toMatchObject({ confirmRemoveId: null, alertsOff: { entryId: "w7" } });
+    desk.askRemove("w7");
+    expect(desk.getState()).toMatchObject({ confirmRemoveId: "w7", alertsOff: null });
+  });
+
+  it("answers before the queue is re-read, so focus needn't wait for it", async () => {
+    api.queue.turnOffWalkInAlerts.mockResolvedValue(OFF());
+    const desk = await openWith([confirmed]);
+    desk.askAlertsOff("w7");
+    api.queue.live.mockImplementation(() => new Promise(() => undefined));
+    expect(await desk.turnOffAlerts(confirmed)).toBe(true);
+  });
+
+  it("shows no error for a code check this desk's own turning off refused", async () => {
+    api.queue.startWalkInCode.mockResolvedValue(ok({ status: "CODE_SENT_IF_ALLOWED" }));
+    api.queue.turnOffWalkInAlerts.mockResolvedValue(OFF());
+    const answer = later<ApiResult<unknown>>();
+    api.queue.checkWalkInCode.mockImplementation(() => answer.promise);
+    const desk = await openWith([waiting]);
+    await desk.sendWalkInCode(waiting);
+    desk.editWalkInCode("w7", "123456");
+    const checking = desk.checkWalkInCode(waiting);
+    api.queue.live.mockImplementation(async () => live(MAIN, [off]));
+    desk.askAlertsOff("w7");
+    await desk.turnOffAlerts(waiting);
+    answer.resolve(refused(409, "WALK_IN_ALERTS_OFF", "Turn alerts are off for this ticket."));
+    expect(await checking).toBe(false);
+    expect(desk.getState()).toMatchObject({ error: null, walkInCodes: {} });
+  });
+
   it("re-reads the queue when another desk turned them off while a code was asked for", async () => {
     api.queue.startWalkInCode.mockResolvedValue(refused(409, "WALK_IN_ALERTS_OFF", "Turn alerts are off for this ticket."));
     const desk = await openWith([waiting]);

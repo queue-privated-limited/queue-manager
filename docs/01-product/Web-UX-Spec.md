@@ -71,7 +71,7 @@ The layout is mobile-first and stays usable from 360px up to wide desktop screen
   - *Focus:* after Send code, the code field; on the web after Confirm code, the Name field (from the card) or the row's Start. Never away from a field being typed in.
   The panel is one native view, so keyboard and screen reader order stays row by row (QM-201). When the switch is hidden, the form keeps the order Name, Phone number, Age, Gender, Issue token.
 - **Turning a walk-in's alerts off (`QM-227`):** a walk-in has no ticket on their phone, so they ask the desk. Every active row whose visitor agreed to alerts, confirmed or not, ends its buttons with **Turn off alerts** ("Turn off alerts for token 12"), also when alerts can't be turned on any more. States:
-  - *Asking:* a box under the buttons, as for Remove, since it can't be undone: "Turn off alerts for token 12? They can't be turned on again for this visit. Call them by token number.", with **Turn off alerts** and **Keep**. Esc keeps.
+  - *Asking:* a box under the buttons, as for Remove (one of the two at a time), since it can't be undone: "Turn off alerts for token 12? They can't be turned on again for this visit. Call them by token number.", with **Turn off alerts** and **Keep**. Esc keeps.
   - *Loading:* "Turning off..."; Keep waits.
   - *Error:* in the box, read out, and the box stays open to try again. If the ticket is gone, the box closes and the desk's error line says so.
   - *Done:* the box, the button, "alerts on" and any code panel go, and screen readers hear "Turn alerts are off for token 12." Other desks follow by live sync.

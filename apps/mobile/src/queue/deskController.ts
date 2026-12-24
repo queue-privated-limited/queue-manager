@@ -190,6 +190,11 @@ export function deskLoadErrorShown(state: Pick<DeskState, "queueError">): boolea
   return state.queueError !== null;
 }
 
+/** A listed walk-in whose visitor agreed to alerts and hasn't had them turned off: only it has phoneConfirmed. */
+function holdsConsent(entries: readonly QueueEntryDto[], entryId: string): boolean {
+  return entries.some((e) => e.id === entryId && e.phoneConfirmed !== undefined);
+}
+
 export function createDeskController(initialDeps: DeskDeps) {
   let deps = initialDeps;
   let state = INITIAL;
@@ -217,6 +222,9 @@ export function createDeskController(initialDeps: DeskDeps) {
     let next = { ...state, ...patch };
     // The access-lost line goes once it would no longer show.
     if (next.accessLost && accessLostNote(next) === null) next = { ...next, accessLost: null };
+    // QM-227: so does the alerts question, once its row is gone or its alerts are off.
+    const { alertsOff } = next;
+    if (alertsOff && !alertsOff.busy && !holdsConsent(next.entries, alertsOff.entryId)) next = { ...next, alertsOff: null };
     state = next;
     for (const listener of listeners) listener();
   }
@@ -501,6 +509,10 @@ export function createDeskController(initialDeps: DeskDeps) {
     set({ walkInCodes });
   }
 
+  /** QM-227: the ticket is listed and its alerts are off. */
+  const alertsTurnedOff = (entryId: string) =>
+    state.entries.some((e) => e.id === entryId) && !holdsConsent(state.entries, entryId);
+
   /**
    * One request of a ticket's code (QM-215): one at a time per ticket, its answer shown only at the
    * location it was made at. A refusal shows on the ticket; when it means the ticket changed at
@@ -528,6 +540,8 @@ export function createDeskController(initialDeps: DeskDeps) {
       if (!selection.isCurrent(at)) return false;
       if (ticketChanged(res.code)) {
         setCode(entryId, null);
+        // This desk already shows it: the operator turned them off while the request was on its way.
+        if (res.code === "WALK_IN_ALERTS_OFF" && alertsTurnedOff(entryId)) return false;
         set({ error: message });
         await loadLiveQueue(locationId);
         return false;
@@ -564,8 +578,7 @@ export function createDeskController(initialDeps: DeskDeps) {
     const check = () => deps.api.queue.checkWalkInCode(entry.id, body.data);
     if (!(await codeRequest(entry.id, "check", check, "Couldn't check the code."))) return false;
     // QM-227: the API holds this answer back, so alerts may have been turned off since it confirmed.
-    const listed = state.entries.find((e) => e.id === entry.id);
-    if (listed && listed.phoneConfirmed === undefined) {
+    if (alertsTurnedOff(entry.id)) {
       setCode(entry.id, null);
       return false;
     }
@@ -579,7 +592,8 @@ export function createDeskController(initialDeps: DeskDeps) {
 
   /**
    * Turns a walk-in's alerts off once staff confirmed it (QM-227). A failure shows in the question,
-   * which stays open to try again; when the ticket is gone, the desk's error line says so. True when off.
+   * which stays open to try again; when the ticket is gone, the desk's error line says so. True when
+   * off, without waiting for the re-read, so the screen can move focus as the buttons go.
    */
   async function turnOffAlerts(entry: { id: string; tokenNumber: number }): Promise<boolean> {
     const locationId = state.selectedLocationId;
@@ -616,7 +630,7 @@ export function createDeskController(initialDeps: DeskDeps) {
     });
     setCode(entry.id, null);
     deps.announce(`Turn alerts are off for token ${entry.tokenNumber}.`);
-    await loadLiveQueue(locationId);
+    void loadLiveQueue(locationId);
     return true;
   }
 
@@ -822,7 +836,7 @@ export function createDeskController(initialDeps: DeskDeps) {
       setCode(entryId, { code, error: null });
     },
     askAlertsOff(entryId: string) {
-      if (!state.alertsOff?.busy) set({ alertsOff: { entryId, busy: false, error: null } });
+      if (!state.alertsOff?.busy) set({ alertsOff: { entryId, busy: false, error: null }, confirmRemoveId: null });
     },
     keepAlerts() {
       if (!state.alertsOff?.busy) set({ alertsOff: null });
@@ -838,7 +852,7 @@ export function createDeskController(initialDeps: DeskDeps) {
       set({ notesByEntryId: { ...state.notesByEntryId, [entryId]: text } });
     },
     askRemove(entryId: string) {
-      set({ confirmRemoveId: entryId });
+      set({ confirmRemoveId: entryId, ...(state.alertsOff?.busy ? null : { alertsOff: null }) });
     },
     keepEntry() {
       set({ confirmRemoveId: null });
