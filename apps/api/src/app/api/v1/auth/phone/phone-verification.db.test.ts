@@ -48,7 +48,6 @@ const TWILIO = {
 const ACCEPTED = { status: "CODE_SENT_IF_ALLOWED" };
 const INCORRECT = { status: 400, code: "PHONE_CODE_INCORRECT" };
 const EXPIRED = { status: 400, code: "PHONE_CODE_EXPIRED" };
-const T0 = new Date("2026-12-19T06:00:00.000Z");
 
 describe.skipIf(!url)("phone verification (QM-214, ADR-008)", { timeout: 60_000 }, () => {
   let db: PrismaClient;
@@ -102,7 +101,12 @@ describe.skipIf(!url)("phone verification (QM-214, ADR-008)", { timeout: 60_000 
     vi.restoreAllMocks();
   });
 
-  const at = (date: Date) => vi.useFakeTimers({ toFake: ["Date"], now: date });
+  /**
+   * Freezes the clock at the real time; `later` moves it on. Never a fixed date: other suites share
+   * this database and sweep the whole table on the real clock, which clears a row's phone 10 minutes
+   * after its createdAt and deletes it after 48 hours (QM-225).
+   */
+  const freezeClock = () => vi.useFakeTimers({ toFake: ["Date"], now: vi.getRealSystemTime() });
   const later = (ms: number) => vi.setSystemTime(new Date(Date.now() + ms));
   const verifyStarts = () => fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/Verifications")).length;
   const verifyChecks = () => fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/VerificationCheck")).length;
@@ -207,7 +211,7 @@ describe.skipIf(!url)("phone verification (QM-214, ADR-008)", { timeout: 60_000 
     });
 
     it("a newer start closes the older row: its code no longer verifies", async () => {
-      at(T0);
+      freezeClock();
       const userId = await account("newer");
       const first = newPhone();
       expect((await start(userId, first)).status).toBe(202);
@@ -225,7 +229,7 @@ describe.skipIf(!url)("phone verification (QM-214, ADR-008)", { timeout: 60_000 
     });
 
     it("answers PHONE_CODE_EXPIRED with no row, and after the row's 10 minutes", async () => {
-      at(T0);
+      freezeClock();
       const userId = await account("expired");
       expect(await answer(await check(userId))).toEqual(EXPIRED);
       expect((await start(userId, newPhone())).status).toBe(202);
@@ -236,7 +240,7 @@ describe.skipIf(!url)("phone verification (QM-214, ADR-008)", { timeout: 60_000 
     });
 
     it("answers a row older than the check window EXPIRED without writing to it", async () => {
-      at(T0);
+      freezeClock();
       const userId = await account("stale");
       expect((await start(userId, newPhone())).status).toBe(202);
       later(71 * 60_000);
@@ -316,7 +320,7 @@ describe.skipIf(!url)("phone verification (QM-214, ADR-008)", { timeout: 60_000 
     });
 
     it("answers a 429 the same for every phone, from the account's own rows", async () => {
-      at(T0);
+      freezeClock();
       const cappedPhone = newPhone();
       for (let i = 0; i < 5; i++) expect((await start(await account(`cap${i}`), cappedPhone)).status).toBe(202);
 
@@ -400,7 +404,7 @@ describe.skipIf(!url)("phone verification (QM-214, ADR-008)", { timeout: 60_000 
 
   describe("durable caps", () => {
     it("refuses the 11th check in the hour with 429, also against rows left RESERVED", async () => {
-      at(T0);
+      freezeClock();
       const userId = await account("checks");
       expect((await start(userId, newPhone())).status).toBe(202);
       for (let i = 0; i < 5; i++) expect((await check(userId)).status).toBe(400);
@@ -414,7 +418,7 @@ describe.skipIf(!url)("phone verification (QM-214, ADR-008)", { timeout: 60_000 
     });
 
     it("keeps the account and phone caps across a restart: they are counted from committed rows", async () => {
-      at(T0);
+      freezeClock();
       const userId = await account("restart");
       for (let i = 0; i < 3; i++) {
         expect((await start(userId, newPhone())).status).toBe(202);
@@ -438,7 +442,7 @@ describe.skipIf(!url)("phone verification (QM-214, ADR-008)", { timeout: 60_000 
     });
 
     it("allows 5 a day per account, then 429 until the oldest is 24 hours old", async () => {
-      at(T0);
+      freezeClock();
       const userId = await account("daily");
       for (let i = 0; i < 5; i++) {
         expect((await start(userId, newPhone())).status).toBe(202);
@@ -525,7 +529,7 @@ describe.skipIf(!url)("phone verification (QM-214, ADR-008)", { timeout: 60_000 
     };
 
     it("clears verification and closes open rows when the phone changes, and audits it without the phone", async () => {
-      at(T0);
+      freezeClock();
       const userId = await account("patchclear");
       const phone = newPhone();
       await verify(userId, phone);
@@ -625,7 +629,7 @@ describe.skipIf(!url)("phone verification (QM-214, ADR-008)", { timeout: 60_000 
 
     // QM-225: other suites share this database, and their after-response sweep runs on the real clock.
     it("the suite's frozen clock keeps its rows through another suite's sweep", async () => {
-      at(T0);
+      freezeClock();
       const userId = await account("othersweep");
       const phone = newPhone();
       expect((await start(userId, phone)).status).toBe(202);
