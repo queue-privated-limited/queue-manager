@@ -8,7 +8,7 @@ import {
   dispatchMissedApproachingText,
   dispatchTurnApproachingNotifications,
 } from "@/lib/notifications/dispatcher";
-import { PHONE_CHECK_MIN_RESPONSE_MS, sweepPhoneVerifications } from "@/lib/notifications/phoneVerifyCaps";
+import { PHONE_CHECK_MIN_RESPONSE_MS, PHONE_VERIFICATION_TTL_MS, sweepPhoneVerifications } from "@/lib/notifications/phoneVerifyCaps";
 import type { NotificationProviders, TextAlert } from "@/lib/notifications/providers";
 import { recipientHash, resetSendCapStateForTests } from "@/lib/notifications/sendCaps";
 import { resetVerifyProviderStateForTests } from "@/lib/notifications/verifyProvider";
@@ -29,8 +29,8 @@ vi.mock("@sentry/nextjs", () => ({ captureMessage: vi.fn(), captureException: vi
 // The check's 1.5 s floor is asserted by its argument; waiting it out would add 1.5 s per check.
 vi.mock("@/lib/responseFloor", () => ({ holdResponseUntil: vi.fn(async () => undefined) }));
 
-// The after-response sweep covers the whole table, so on this suite's clock it would delete rows of
-// suites running beside it on an older one. The sweep has its own test below.
+// The after-response sweep covers the whole table, and this suite moves its clock forward, so its
+// sweep could clear rows of suites running beside it early. The sweep has its own test below.
 vi.mock("@/lib/notifications/sendCaps", async (original) => ({
   ...(await original<typeof import("@/lib/notifications/sendCaps")>()),
   shouldSweepNow: () => false,
@@ -333,14 +333,30 @@ describe.skipIf(!url)("walk-in desk code (QM-215, ADR-008)", { timeout: 60_000 }
     });
 
     it("the sweep nulls an expired row's phone and deletes it after 48 hours", async () => {
-      // Years ago, so the sweep, which covers the whole table, finds only this test's row.
-      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2020-01-06T06:00:00.000Z") });
-      const entry = await walkIn({ queueDate: getLocationQueueDate(TZ) });
-      expect((await start(entry.id)).status).toBe(202);
-      await sweepPhoneVerifications(db, new Date(Date.now() + 11 * 60_000));
+      // The sweep covers the whole table and other suites run it too, so the clock stays real and only
+      // this test's row is made older. A past clock would let their sweeps take the row early; a sweep
+      // on a future one would take their live rows (QM-229).
+      const age = (ms: number) => {
+        const createdAt = new Date(Date.now() - ms);
+        return db.phoneVerification.updateMany({
+          where: { queueEntryId: entry.id },
+          data: { createdAt, expiresAt: new Date(createdAt.getTime() + PHONE_VERIFICATION_TTL_MS) },
+        });
+      };
+      const entry = await walkIn();
+      const beside = await walkIn();
+      for (const ticket of [entry, beside]) expect((await start(ticket.id)).status).toBe(202);
+      await sweepPhoneVerifications(db);
+      expect((await rows(entry.id))[0]).toMatchObject({ phone: entry.phoneNumber });
+
+      await age(PHONE_VERIFICATION_TTL_MS + 60_000);
+      await sweepPhoneVerifications(db);
       expect((await rows(entry.id))[0]).toMatchObject({ phone: null });
-      await sweepPhoneVerifications(db, new Date(Date.now() + 48 * 60 * 60_000 + 1000));
+
+      await age(48 * 60 * 60_000 + 1000);
+      await sweepPhoneVerifications(db);
       expect(await rows(entry.id)).toEqual([]);
+      expect((await rows(beside.id))[0]).toMatchObject({ phone: beside.phoneNumber });
     });
   });
 

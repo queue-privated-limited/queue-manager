@@ -446,23 +446,33 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
     const userId = await account("erased", p);
     const entry = await ticket({ userId, phoneNumber: p });
     await call(entry, stubProviders());
-    const hashOf = async () =>
+    // Stands for a row a suite running beside this one has just written (QM-229).
+    const beside = await ticket({ userId: await account("beside", p), phoneNumber: p });
+    await call(beside, stubProviders());
+    const hashOf = async (queueEntryId = entry.id) =>
       (
         await db.$queryRaw<Array<{ recipientHash: string | null }>>`
-          SELECT "recipientHash" FROM "NotificationLog" WHERE "queueEntryId" = ${entry.id} AND channel = 'SMS'`
+          SELECT "recipientHash" FROM "NotificationLog" WHERE "queueEntryId" = ${queueEntryId} AND channel = 'SMS'`
       ).map((r) => r.recipientHash);
-    expect((await hashOf())[0]).toMatch(/^[0-9a-f]{64}$/);
+    const [hash] = await hashOf();
+    expect(hash).toMatch(/^[0-9a-f]{64}$/);
 
     await db.$transaction((tx) => deleteAccountData(tx, userId));
     const { sweepRecipientHashes } = await import("./textAlertGuard");
-    const sentAt = (await db.notificationLog.findFirstOrThrow({ where: { queueEntryId: entry.id, channel: "SMS" } })).createdAt;
+    // Only this row is made older: the sweep covers the whole table, so on a future clock it would
+    // clear the hashes of suites running beside this one (QM-229).
+    const age = (ms: number) =>
+      db.notificationLog.updateMany({ where: { queueEntryId: entry.id, channel: "SMS" }, data: { createdAt: new Date(Date.now() - ms) } });
 
     // Kept up to 48 hours for the caps, an accepted residual risk (QM-72)...
-    await sweepRecipientHashes(db, new Date(sentAt.getTime() + 47 * 3600_000));
+    await age(47 * 3600_000);
+    await sweepRecipientHashes(db);
     expect((await hashOf())[0]).not.toBeNull();
     // ...and gone after.
-    await sweepRecipientHashes(db, new Date(sentAt.getTime() + 48 * 3600_000 + 60_000));
+    await age(48 * 3600_000 + 60_000);
+    await sweepRecipientHashes(db);
     expect(await hashOf()).toEqual([null]);
+    expect(await hashOf(beside.id)).toEqual([hash]);
 
     const left = JSON.stringify([
       await db.queueEntry.findUniqueOrThrow({ where: { id: entry.id } }),
