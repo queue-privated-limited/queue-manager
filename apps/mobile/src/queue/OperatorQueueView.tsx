@@ -48,6 +48,8 @@ import {
 } from "./deskController";
 import { useDeskController } from "./useDeskController";
 import { useUndoFocus } from "./useUndoFocus";
+import { WalkInCodePanel } from "./WalkInCodePanel";
+import { needsWalkInCode } from "./walkInCode";
 
 const GENDERS: Gender[] = ["MALE", "FEMALE", "OTHER"];
 
@@ -87,6 +89,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     duplicatePhone,
     intakeError,
     issued,
+    walkInCodes,
   } = state;
 
   const undoBarRef = useRef<ComponentRef<typeof View>>(null);
@@ -344,6 +347,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
             const takesFocus = focusTarget?.to === "row" && focusTarget.entryId === entry.id;
             const details = [
               entry.entryType === "WALK_IN" ? "Walk-in" : "Online",
+              entry.phoneConfirmed ? "alerts on" : null, // QM-215: only a walk-in has phoneConfirmed
               entry.gender ? GENDER_LABELS[entry.gender] : null,
               entry.age !== null && entry.age !== undefined ? `${entry.age} yrs` : null,
             ]
@@ -383,6 +387,10 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                     onChangeText={(text) => desk.setNote(entry.id, text)}
                     accessibilityLabel={`Visit notes for token ${entry.tokenNumber}`}
                   />
+                ) : null}
+                {/* QM-215: the walk-in just added is asked for its code on the issued card instead. */}
+                {needsWalkInCode(entry) && issued?.entryId !== entry.id ? (
+                  <WalkInCodePanel entry={entry} code={walkInCodes[entry.id]} desk={desk} />
                 ) : null}
                 <View style={styles.actions}>
                   {isWaitingStatus(entry.status) ? (
@@ -503,6 +511,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
 
   // QM-133: alerts don't go out until the clinic is approved, so the consent switch says so.
   const alertsNote = walkInAlertsNote(reviewStatus);
+  const issuedEntry = issued ? entries.find((e) => e.id === issued.entryId) : undefined;
   const intake = (
     // QM-201: one native view holding the form, as the queue list (see there).
     <View style={[styles.column, wide && styles.columnWide, styles.panel]} collapsable={false}>
@@ -520,6 +529,9 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
             {issued.positionAhead === 0 ? ", next in line" : `, ${issued.positionAhead} ahead`}. Tell them their token
             number.
           </Text>
+          {issuedEntry && needsWalkInCode(issuedEntry) ? (
+            <WalkInCodePanel entry={issuedEntry} code={walkInCodes[issuedEntry.id]} desk={desk} />
+          ) : null}
         </View>
       ) : null}
       <TextField ref={nameField} label="Name" value={walkIn.patientName} onChangeText={(patientName) => desk.editWalkIn({ patientName })} autoComplete="off" />
@@ -547,8 +559,8 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           })}
         </View>
       </View>
-      {/* QM-212: consent is asked for only when the API can send SMS alerts. QM-221: and not for walk-ins
-          until QM-215 (WALK_IN_SMS_CONSENT, read into smsAlerts by the desk controller). */}
+      {/* QM-212, QM-215: consent is asked for only when the API can text a walk-in and the desk code
+          that must come first (alerts.walkIn, read into smsAlerts by the desk controller). */}
       {smsAlerts ? (
         <SwitchRow
           style={styles.switchRow}

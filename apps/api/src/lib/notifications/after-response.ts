@@ -2,7 +2,9 @@ import { after } from "next/server";
 import * as Sentry from "@sentry/nextjs";
 import type { PrismaClient } from "../../../generated/prisma/client";
 import { dispatchCalledNotification, dispatchTurnApproachingNotifications } from "./dispatcher";
-import { sweepSendLedgersThrottled } from "./phoneVerifyCaps";
+import { thrownErrorFacts } from "./errorCodes";
+import { sendReservedVerification, sweepSendLedgersThrottled } from "./phoneVerifyCaps";
+import type { PhoneVerifyProvider } from "./verifyProvider";
 
 /**
  * Sends "your turn is near" alerts once the response has gone out (QM-70), so a desk action never
@@ -37,6 +39,30 @@ export function notifyCalledAfterResponse(prisma: PrismaClient, queueEntryId: st
     }
     await sweepSendLedgersAfterResponse(prisma);
   });
+}
+
+/**
+ * A code start's after-response step, for accounts (QM-214) and walk-ins (QM-215): asks Verify to
+ * send the reserved code (null: a cap suppressed it, so there is nothing to send), then sweeps.
+ */
+export async function sendVerificationAfterResponse(
+  prisma: PrismaClient,
+  verificationId: string | null,
+  provider: PhoneVerifyProvider,
+): Promise<void> {
+  if (verificationId) {
+    try {
+      await sendReservedVerification(prisma, verificationId, provider);
+    } catch (err) {
+      // A database error: fixed facts only, never the error's text (QM-151).
+      Sentry.captureMessage("Phone verification send not recorded", {
+        level: "error",
+        tags: { phone_verification_id: verificationId, error_name: thrownErrorFacts(err).errorName },
+        fingerprint: ["phone-verify-send-not-recorded"],
+      });
+    }
+  }
+  await sweepSendLedgersAfterResponse(prisma);
 }
 
 /**

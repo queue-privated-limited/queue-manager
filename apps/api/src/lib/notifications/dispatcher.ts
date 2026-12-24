@@ -65,6 +65,7 @@ export async function dispatchTurnApproachingNotifications(
       smsConsent: true,
       tokenNumber: true,
       entryType: true,
+      phoneVerifiedAt: true,
       status: true,
       notifiedAt: true,
       user: { select: ACCOUNT_PHONE_SELECT },
@@ -157,7 +158,8 @@ export interface CalledDispatchSummary {
  * undone or superseded before this runs no longer matches `calledAt`, so nothing goes out for it.
  *
  * Push goes to the ticket's own account; the text alert (SMS, or WhatsApp once enabled; never both)
- * only to the account's verified phone read now (QM-214), only if the ticket holds consent, and
+ * only to the account's verified phone read now (QM-214), or a walk-in's phone its visitor confirmed
+ * at the desk (QM-215), only if the ticket holds consent, and
  * only past the guard (`textAlertGuard.ts`), which also stops a second CALLED text after an undo.
  */
 export async function dispatchCalledNotification(
@@ -175,6 +177,7 @@ export async function dispatchCalledNotification(
       smsConsent: true,
       tokenNumber: true,
       entryType: true,
+      phoneVerifiedAt: true,
       status: true,
       calledAt: true,
       locationId: true,
@@ -240,16 +243,22 @@ interface AccountPhone {
  *   isn't deleted and the phone is an Indian mobile. Never `QueueEntry.phoneNumber`, which was
  *   typed at join and may no longer be the account's: a verified phone change reaches every active
  *   ticket's next alert, and an unverified one stops texts until it is verified;
- * - a walk-in: nowhere yet. Its number is typed by staff and nobody has proved it is the visitor's;
- *   it fails closed here, whatever the guard does, until QM-215's desk code adds
- *   `QueueEntry.phoneVerifiedAt`. A walk-in with no number stored ("", QM-65) is simply not texted.
+ * - a walk-in: the ticket's own number, only once its visitor read back a desk code (QM-215,
+ *   `QueueEntry.phoneVerifiedAt`): staff type the number, and until then nobody has proved it is the
+ *   visitor's. It fails closed here, whatever the guard does. A walk-in with no number stored ("",
+ *   QM-65) is simply not texted.
  */
 function textDestination(entry: {
   entryType: EntryType;
   phoneNumber: string;
+  phoneVerifiedAt: Date | null;
   user: AccountPhone | null;
 }): { phoneNumber: string } | { refused: SuppressionReason } | null {
-  if (entry.entryType === "WALK_IN") return entry.phoneNumber ? { refused: "WALK_IN" } : null;
+  if (entry.entryType === "WALK_IN") {
+    if (!entry.phoneNumber) return null;
+    if (!entry.phoneVerifiedAt) return { refused: "WALK_IN" };
+    return isAllowedTextDestination(entry.phoneNumber) ? { phoneNumber: entry.phoneNumber } : { refused: "DESTINATION_NOT_ALLOWED" };
+  }
   const account = entry.user;
   if (!account || account.deletedAt || !account.phoneVerifiedAt || !account.phone) return { refused: "PHONE_NOT_VERIFIED" };
   // Verification takes Indian mobiles only, so this holds unless a row was written by hand.
@@ -277,6 +286,7 @@ function alertChannels(
     smsConsent: boolean;
     phoneNumber: string;
     entryType: EntryType;
+    phoneVerifiedAt: Date | null;
     organizationId: string;
     user: AccountPhone | null;
   },
@@ -313,6 +323,7 @@ function alertChannels(
       userId: entry.userId,
       organizationId: entry.organizationId,
       entryType: entry.entryType,
+      phoneConfirmed: Boolean(entry.phoneVerifiedAt),
     },
   });
   return channels;

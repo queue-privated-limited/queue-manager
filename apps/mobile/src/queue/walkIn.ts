@@ -1,4 +1,4 @@
-import { PhoneSchema, type Gender, type WalkInRequest } from "@qm/shared";
+import { IndianMobileSchema, PhoneSchema, type Gender, type WalkInRequest } from "@qm/shared";
 
 export type WalkInForm = {
   patientName: string;
@@ -34,6 +34,10 @@ export function buildWalkInRequest(
     const phone = PhoneSchema.safeParse(form.phoneNumber);
     if (!phone.success) return { ok: false, error: phone.error.issues[0]?.message ?? "Enter a valid phone number." };
     phoneNumber = phone.data;
+    // Turn alerts and the desk code go to Indian mobiles only (QM-213, QM-215).
+    if (form.smsConsent && !IndianMobileSchema.safeParse(phoneNumber).success) {
+      return { ok: false, error: "Turn alerts need an Indian mobile number. Change the number, or turn alerts off." };
+    }
   } else if (form.smsConsent) {
     return { ok: false, error: "Add a phone number to send turn alerts, or turn alerts off." };
   }

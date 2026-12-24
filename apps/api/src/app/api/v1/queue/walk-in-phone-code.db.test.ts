@@ -25,6 +25,13 @@ vi.mock("@sentry/nextjs", () => ({ captureMessage: vi.fn(), captureException: vi
 // The check's 1.5 s floor is asserted by its argument; waiting it out would add 1.5 s per check.
 vi.mock("@/lib/responseFloor", () => ({ holdResponseUntil: vi.fn(async () => undefined) }));
 
+// The after-response sweep covers the whole table, so on this suite's clock it would delete rows of
+// suites running beside it on an older one. The sweep has its own test below.
+vi.mock("@/lib/notifications/sendCaps", async (original) => ({
+  ...(await original<typeof import("@/lib/notifications/sendCaps")>()),
+  shouldSweepNow: () => false,
+}));
+
 /**
  * QM-215 against a real Postgres (ADR-008, purpose WALK_IN; QM-72's threat model, case 3): a walk-in
  * is texted only after its visitor read back a code at the desk, for that ticket only. Covers the
@@ -322,8 +329,9 @@ describe.skipIf(!url)("walk-in desk code (QM-215, ADR-008)", { timeout: 60_000 }
     });
 
     it("the sweep nulls an expired row's phone and deletes it after 48 hours", async () => {
-      freeze();
-      const entry = await walkIn();
+      // Years ago, so the sweep, which covers the whole table, finds only this test's row.
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2020-01-06T06:00:00.000Z") });
+      const entry = await walkIn({ queueDate: getLocationQueueDate(TZ) });
       expect((await start(entry.id)).status).toBe(202);
       await sweepPhoneVerifications(db, new Date(Date.now() + 11 * 60_000));
       expect((await rows(entry.id))[0]).toMatchObject({ phone: null });

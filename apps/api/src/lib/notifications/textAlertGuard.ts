@@ -15,8 +15,8 @@ import {
  * money per message and reach a number someone typed, so an alert goes out only when all of these
  * hold, checked in this order:
  *
- * 1. The ticket isn't a walk-in. Staff type a walk-in's number and nobody proves it is the
- *    visitor's, so walk-ins get no text until a desk-code confirmation ships (QM-215).
+ * 1. The ticket isn't a walk-in, unless its visitor confirmed the phone with a desk code (QM-215):
+ *    staff type a walk-in's number, and until then nobody has proved it is the visitor's.
  * 2. The number is an Indian mobile (`+91` then 6 to 9 and nine more digits), as Twilio's Geo
  *    Permissions also enforce.
  * 3. No cap is reached (`textAlertCaps`): per ticket and kind ever, then per phone, per account,
@@ -42,6 +42,7 @@ export const NOTIFICATION_SUPPRESSED_ACTION = "NOTIFICATION_SUPPRESSED";
 export type TextChannel = "SMS" | "WHATSAPP";
 
 export type SuppressionReason =
+  // A walk-in whose phone no desk code confirmed (QM-215).
   | "WALK_IN"
   | "DESTINATION_NOT_ALLOWED"
   | "TICKET_CAP"
@@ -115,6 +116,8 @@ export interface TextAlertRequest {
   userId: string | null;
   organizationId: string;
   entryType: EntryType;
+  /** A walk-in's desk code confirmed this ticket's phone (QM-215). Without it a walk-in is refused. */
+  phoneConfirmed: boolean;
 }
 
 export type TextAlertReservation = { ok: true; logId: string } | { ok: false; reason: SuppressionReason };
@@ -158,7 +161,7 @@ async function capReached(tx: Tx, req: TextAlertRequest, hash: string, caps: Tex
  */
 export async function reserveTextAlert(prisma: PrismaClient, req: TextAlertRequest): Promise<TextAlertReservation> {
   const early: SuppressionReason | null =
-    req.entryType === "WALK_IN" ? "WALK_IN" : isAllowedTextDestination(req.phoneNumber) ? null : "DESTINATION_NOT_ALLOWED";
+    req.entryType === "WALK_IN" && !req.phoneConfirmed ? "WALK_IN" : isAllowedTextDestination(req.phoneNumber) ? null : "DESTINATION_NOT_ALLOWED";
   if (early) return suppress(prisma, req, early);
 
   const caps = textAlertCaps();
@@ -207,7 +210,7 @@ async function suppress(prisma: PrismaClient, req: TextAlertRequest, reason: Sup
 /**
  * The record of a refused text alert: the audit row `NOTIFICATION_SUPPRESSED` with
  * `{ channel, kind, reason }`, never the number. The dispatcher also writes it itself for a ticket it
- * has no destination to text (QM-214: an unverified account phone, a walk-in), before any reservation.
+ * has no destination to text (QM-214: an unverified account phone, an unconfirmed walk-in), before any reservation.
  */
 export async function recordTextAlertSuppressed(
   prisma: PrismaClient,

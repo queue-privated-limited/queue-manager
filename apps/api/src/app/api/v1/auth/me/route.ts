@@ -14,6 +14,7 @@ import { notifyTurnApproachingAfterResponse } from "@/lib/notifications/after-re
 import { closeOpenPhoneVerifications } from "@/lib/notifications/phoneVerifyCaps";
 import { isSmsConfigured } from "@/lib/notifications/smsConfigured";
 import { isPhoneVerificationConfigured } from "@/lib/notifications/verifyProvider";
+import { walkInAlertsAvailable } from "@/lib/notifications/walkInAlerts";
 import { textAlertChannel } from "@/lib/notifications/textAlertGuard";
 import { publishQueueUpdate } from "@/lib/queue/events";
 import { apiError } from "@/lib/http";
@@ -34,11 +35,13 @@ async function readProfile({ user: caller }: RouteInput) {
 
   // QM-212: the app shows its alerts switches only when SMS alerts can be sent. QM-222: and names
   // the one channel the dispatcher sends them on, so its copy promises only that channel. QM-214:
-  // and offers the phone verify flow only when verification can run.
+  // and offers the phone verify flow only when verification can run. QM-215: the desk asks a walk-in
+  // for consent only when both can.
   const alerts: AlertsAvailability = {
     sms: isSmsConfigured(),
     channel: textAlertChannel(),
     phoneVerification: isPhoneVerificationConfigured(),
+    walkIn: walkInAlertsAvailable(),
   };
   return NextResponse.json({ user: toProfile(user), alerts }, { status: 200 });
 }

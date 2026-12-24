@@ -544,7 +544,7 @@ describe("desk controller: walk-ins (QM-65)", () => {
     const keys = api.queue.walkIn.mock.calls.map(([body]) => (body as { idempotencyKey: string }).idempotencyKey);
     expect(keys[1]).toBe(keys[0]);
     expect(keys[2]).not.toBe(keys[0]);
-    expect(desk.getState().issued).toEqual({ tokenNumber: 1, patientName: "Asha", positionAhead: 2 });
+    expect(desk.getState().issued).toEqual({ entryId: "w1", tokenNumber: 1, patientName: "Asha", positionAhead: 2 });
     expect(desk.getState().submitting).toBe(false);
   });
 
@@ -625,7 +625,7 @@ describe("walk-in desk code", () => {
     api.queue.checkWalkInCode.mockResolvedValue(ok({ entry: { id: "w7", phoneConfirmed: true } }));
     const desk = await openWith();
     await desk.sendWalkInCode(waiting);
-    expect(codeOf(desk)).toMatchObject({ sent: true, busy: false, error: null });
+    expect(codeOf(desk)).toMatchObject({ sent: true, busy: null, error: null });
     expect(codeOf(desk)!.resendAt).toBeGreaterThan(Date.now());
 
     desk.editWalkInCode("w7", " 123456 ");

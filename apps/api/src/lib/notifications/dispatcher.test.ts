@@ -123,6 +123,7 @@ describe("dispatchTurnApproachingNotifications", () => {
       userId: "u_1",
       organizationId: "org_1",
       entryType: "ONLINE",
+      phoneConfirmed: false,
     });
     expect(textLogged()).toEqual([["SMS", "FAILED", "PROVIDER_REJECTED"]]);
     expect(logCreate).toHaveBeenCalledTimes(1);
@@ -652,6 +653,7 @@ describe("dispatchCalledNotification", () => {
       userId: "u_1",
       organizationId: "org_1",
       entryType: "ONLINE",
+      phoneConfirmed: false,
     });
     expect(logCreate).toHaveBeenCalledTimes(1);
     expect(logCreate.mock.calls[0]![0].data).toMatchObject({ queueEntryId: "qe_1", kind: "CALLED", channel: "PUSH", status: "SENT" });
