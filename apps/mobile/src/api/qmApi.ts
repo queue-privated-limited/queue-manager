@@ -158,6 +158,7 @@ export const RESPONSE_SCHEMAS: ReadonlyArray<{ method: string; path: RegExp; sch
   { method: "POST", path: /^\/queue\/[^/]+\/cancel$/, schema: QueueEntryResponseSchema },
   { method: "PATCH", path: /^\/queue\/[^/]+\/status$/, schema: QueueEntryResponseSchema },
   { method: "PATCH", path: /^\/queue\/[^/]+\/alerts$/, schema: TicketAlertsResponseSchema },
+  { method: "POST", path: /^\/queue\/[^/]+\/alerts\/off$/, schema: TicketAlertsResponseSchema },
   { method: "POST", path: /^\/queue\/[^/]+\/phone\/verify\/start$/, schema: PhoneVerifyStartResponseSchema },
   { method: "POST", path: /^\/queue\/[^/]+\/phone\/verify\/check$/, schema: WalkInPhoneCheckResponseSchema },
   { method: "POST", path: /^\/queue\/(close-day|reopen)$/, schema: QueueDayResponseSchema },
@@ -240,6 +241,9 @@ export function createApiClient({ authFetch, publicFetch }: { authFetch: Fetch; 
       /** Checks the code the visitor read out; on success that ticket gets alerts. */
       checkWalkInCode: (entryId: string, body: PhoneVerifyCheckRequest): Promise<ApiResult<WalkInPhoneCheckResponse>> =>
         call(authFetch, `/queue/${id(entryId)}/phone/verify/check`, json("POST", body), WalkInPhoneCheckResponseSchema),
+      /** Turns a walk-in's alerts off, when the visitor asks the desk (QM-227). There is no way back on. */
+      turnOffWalkInAlerts: (entryId: string): Promise<ApiResult<TicketAlertsResponse>> =>
+        call(authFetch, `/queue/${id(entryId)}/alerts/off`, { method: "POST" }, TicketAlertsResponseSchema),
       callNext: (locationId: string): Promise<ApiResult<QueueEntryResponse>> =>
         call(authFetch, "/queue/call-next", json("POST", { locationId }), QueueEntryResponseSchema),
       setStatus: (entryId: string, body: QueueStatusUpdateRequest): Promise<ApiResult<QueueEntryResponse>> =>

@@ -93,7 +93,11 @@ export function WalkInCodePanel({
         </>
       ) : (
         <>
-          <Text style={styles.text}>Agreed to turn alerts. Confirm their phone with a code to start them.</Text>
+          {/* QM-227: consent is asked for with how to withdraw it (DPDP); a walk-in may never see the policy. */}
+          <Text style={styles.text}>
+            Agreed to turn alerts. Confirm their phone with a code to start them. Tell them they can ask the desk to stop
+            alerts at any time.
+          </Text>
           {code.error ? (
             <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
               {code.error}

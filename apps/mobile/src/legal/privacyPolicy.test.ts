@@ -60,6 +60,12 @@ describe("privacyPolicy", () => {
     expect(allText()).toMatch(/allows alerts for that visit only, and we keep it with the visit's record/);
   });
 
+  // QM-227: a walk-in has no ticket on their phone, so the desk turns their alerts off.
+  it("says how a walk-in stops alerts before the visit ends", () => {
+    const sms = privacyPolicy.sections.find((s) => s.heading === "SMS alerts")?.paragraphs.join("\n") ?? "";
+    expect(sms).toMatch(/to stop them sooner, ask the front desk to turn them off/);
+  });
+
   // QM-75: withdrawing alert consent is as easy as giving it (DPDP): the ticket's own switch, not an email.
   it("says alerts for a visit in progress are turned off on the ticket, not by email", () => {
     const sms = privacyPolicy.sections.find((s) => s.heading.toLowerCase().includes("sms"));

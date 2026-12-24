@@ -80,6 +80,7 @@ function stubApi() {
       walkIn: vi.fn(),
       startWalkInCode: vi.fn(),
       checkWalkInCode: vi.fn(),
+      turnOffWalkInAlerts: vi.fn(),
     },
     me: { get: vi.fn(async () => refused(404, "NOT_FOUND")) },
   };
@@ -734,5 +735,180 @@ describe("walk-in desk code", () => {
     await desk.sendWalkInCode(waiting);
     desk.pickLocation(HILL.id);
     expect(desk.getState().walkInCodes).toEqual({});
+  });
+});
+
+// QM-227: a walk-in has no account, so staff turn their alerts off when they ask.
+describe("turning a walk-in's alerts off", () => {
+  const confirmed = entry({ id: "w7", tokenNumber: 7, phoneConfirmed: true });
+  const waiting = { ...confirmed, phoneConfirmed: false };
+  const off = { ...confirmed, phoneConfirmed: undefined };
+  const OFF = () => ok({ entry: { id: "w7", smsConsent: false } });
+  const openWith = async (entries: QueueEntryDto[]) => {
+    api.queue.live.mockImplementation(async () => live(MAIN, entries));
+    return openDesk();
+  };
+
+  it("asks first, then turns them off, says so and re-reads the queue", async () => {
+    api.queue.turnOffWalkInAlerts.mockResolvedValue(OFF());
+    const desk = await openWith([confirmed]);
+    desk.askAlertsOff("w7");
+    expect(desk.getState().alertsOff).toEqual({ entryId: "w7", busy: false, error: null });
+    expect(api.queue.turnOffWalkInAlerts).not.toHaveBeenCalled();
+    desk.keepAlerts();
+    expect(desk.getState().alertsOff).toBeNull();
+
+    desk.askAlertsOff("w7");
+    const reads = api.queue.live.mock.calls.length;
+    api.queue.live.mockImplementation(async () => live(MAIN, [off]));
+    expect(await desk.turnOffAlerts(confirmed)).toBe(true);
+    expect(api.queue.turnOffWalkInAlerts).toHaveBeenCalledWith("w7");
+    expect(api.queue.live.mock.calls.length).toBe(reads + 1);
+    expect(desk.getState().alertsOff).toBeNull();
+    expect(announce).toHaveBeenLastCalledWith("Turn alerts are off for token 7.");
+  });
+
+  it("stops showing alerts on, and drops an open code, though the re-read fails", async () => {
+    api.queue.startWalkInCode.mockResolvedValue(ok({ status: "CODE_SENT_IF_ALLOWED" }));
+    api.queue.turnOffWalkInAlerts.mockResolvedValue(OFF());
+    const desk = await openWith([waiting]);
+    await desk.sendWalkInCode(waiting);
+    desk.askAlertsOff("w7");
+    api.queue.live.mockRejectedValue(new TypeError("offline"));
+    expect(await desk.turnOffAlerts(waiting)).toBe(true);
+    expect(desk.getState().entries[0]!.phoneConfirmed).toBeUndefined();
+    expect(desk.getState().walkInCodes).toEqual({});
+  });
+
+  it("sends one request at a time, and can't be dismissed meanwhile", async () => {
+    const answer = later<ApiResult<unknown>>();
+    api.queue.turnOffWalkInAlerts.mockImplementation(() => answer.promise);
+    const desk = await openWith([confirmed]);
+    desk.askAlertsOff("w7");
+    const turning = desk.turnOffAlerts(confirmed);
+    expect(desk.getState().alertsOff).toMatchObject({ busy: true });
+    expect(await desk.turnOffAlerts(confirmed)).toBe(false);
+    desk.keepAlerts();
+    desk.askAlertsOff("w8");
+    expect(desk.getState().alertsOff).toMatchObject({ entryId: "w7", busy: true });
+    answer.resolve(OFF());
+    expect(await turning).toBe(true);
+    expect(api.queue.turnOffWalkInAlerts).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the question open with the reason when it fails, so staff can try again", async () => {
+    const desk = await openWith([confirmed]);
+    desk.askAlertsOff("w7");
+    api.queue.turnOffWalkInAlerts.mockRejectedValueOnce(new TypeError("offline"));
+    expect(await desk.turnOffAlerts(confirmed)).toBe(false);
+    expect(desk.getState().alertsOff).toEqual({ entryId: "w7", busy: false, error: "No connection. Check your internet and try again." });
+    api.queue.turnOffWalkInAlerts.mockResolvedValueOnce(refused(429, "RATE_LIMITED", "Too many alert changes."));
+    expect(await desk.turnOffAlerts(confirmed)).toBe(false);
+    expect(desk.getState().alertsOff!.error).toBe("Too many alert changes.");
+    expect(desk.getState().entries[0]!.phoneConfirmed).toBe(true);
+  });
+
+  it("closes the question and re-reads the queue when the ticket is gone", async () => {
+    api.queue.turnOffWalkInAlerts.mockResolvedValue(refused(404, "ENTRY_NOT_FOUND", "Not found."));
+    const desk = await openWith([confirmed]);
+    desk.askAlertsOff("w7");
+    const reads = api.queue.live.mock.calls.length;
+    expect(await desk.turnOffAlerts(confirmed)).toBe(false);
+    expect(desk.getState()).toMatchObject({ alertsOff: null, error: "Not found." });
+    expect(api.queue.live.mock.calls.length).toBeGreaterThan(reads);
+  });
+
+  it("drops an answer that lands after a location switch, and the question with it", async () => {
+    api.queue.staffLocations.mockResolvedValue(ok({ locations: [MAIN, HILL] }));
+    const answer = later<ApiResult<unknown>>();
+    api.queue.turnOffWalkInAlerts.mockImplementation(() => answer.promise);
+    const desk = await openWith([confirmed]);
+    desk.askAlertsOff("w7");
+    const turning = desk.turnOffAlerts(confirmed);
+    desk.pickLocation(HILL.id);
+    expect(desk.getState().alertsOff).toBeNull();
+    announce.mockClear();
+    answer.resolve(OFF());
+    expect(await turning).toBe(false);
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  // The API holds a check's answer for 1.5 s, so alerts turned off meanwhile answer first.
+  it("doesn't say alerts are on when a code's answer lands after they were turned off", async () => {
+    api.queue.startWalkInCode.mockResolvedValue(ok({ status: "CODE_SENT_IF_ALLOWED" }));
+    api.queue.turnOffWalkInAlerts.mockResolvedValue(OFF());
+    const answer = later<ApiResult<unknown>>();
+    api.queue.checkWalkInCode.mockImplementation(() => answer.promise);
+    const desk = await openWith([waiting]);
+    await desk.sendWalkInCode(waiting);
+    desk.editWalkInCode("w7", "123456");
+    const checking = desk.checkWalkInCode(waiting);
+    api.queue.live.mockRejectedValue(new TypeError("offline"));
+    desk.askAlertsOff("w7");
+    expect(await desk.turnOffAlerts(waiting)).toBe(true);
+    answer.resolve(ok({ entry: { id: "w7", phoneConfirmed: true } }));
+    expect(await checking).toBe(false);
+    expect(desk.getState().entries[0]!.phoneConfirmed).toBeUndefined();
+    expect(announce).toHaveBeenLastCalledWith("Turn alerts are off for token 7.");
+  });
+
+  it("doesn't outlive its row: a token that comes back, or alerts another desk turned off, ask nothing", async () => {
+    api.queue.setStatus.mockResolvedValue(ok({ entry: confirmed }));
+    const desk = await openWith([confirmed]);
+    desk.askAlertsOff("w7");
+    api.queue.live.mockImplementation(async () => live(MAIN, []));
+    await desk.setStatus(confirmed, "NO_SHOW");
+    api.queue.live.mockImplementation(async () => live(MAIN, [confirmed]));
+    await desk.refresh();
+    expect(desk.getState().entries).toHaveLength(1);
+    expect(desk.getState().alertsOff).toBeNull();
+
+    desk.askAlertsOff("w7");
+    api.queue.live.mockImplementation(async () => live(MAIN, [off]));
+    await desk.refresh();
+    expect(desk.getState().alertsOff).toBeNull();
+  });
+
+  it("asks one question at a time: this or Remove", async () => {
+    const desk = await openWith([confirmed]);
+    desk.askRemove("w7");
+    desk.askAlertsOff("w7");
+    expect(desk.getState()).toMatchObject({ confirmRemoveId: null, alertsOff: { entryId: "w7" } });
+    desk.askRemove("w7");
+    expect(desk.getState()).toMatchObject({ confirmRemoveId: "w7", alertsOff: null });
+  });
+
+  it("answers before the queue is re-read, so focus needn't wait for it", async () => {
+    api.queue.turnOffWalkInAlerts.mockResolvedValue(OFF());
+    const desk = await openWith([confirmed]);
+    desk.askAlertsOff("w7");
+    api.queue.live.mockImplementation(() => new Promise(() => undefined));
+    expect(await desk.turnOffAlerts(confirmed)).toBe(true);
+  });
+
+  it("shows no error for a code check this desk's own turning off refused", async () => {
+    api.queue.startWalkInCode.mockResolvedValue(ok({ status: "CODE_SENT_IF_ALLOWED" }));
+    api.queue.turnOffWalkInAlerts.mockResolvedValue(OFF());
+    const answer = later<ApiResult<unknown>>();
+    api.queue.checkWalkInCode.mockImplementation(() => answer.promise);
+    const desk = await openWith([waiting]);
+    await desk.sendWalkInCode(waiting);
+    desk.editWalkInCode("w7", "123456");
+    const checking = desk.checkWalkInCode(waiting);
+    api.queue.live.mockImplementation(async () => live(MAIN, [off]));
+    desk.askAlertsOff("w7");
+    await desk.turnOffAlerts(waiting);
+    answer.resolve(refused(409, "WALK_IN_ALERTS_OFF", "Turn alerts are off for this ticket."));
+    expect(await checking).toBe(false);
+    expect(desk.getState()).toMatchObject({ error: null, walkInCodes: {} });
+  });
+
+  it("re-reads the queue when another desk turned them off while a code was asked for", async () => {
+    api.queue.startWalkInCode.mockResolvedValue(refused(409, "WALK_IN_ALERTS_OFF", "Turn alerts are off for this ticket."));
+    const desk = await openWith([waiting]);
+    const reads = api.queue.live.mock.calls.length;
+    await desk.sendWalkInCode(waiting);
+    expect(api.queue.live.mock.calls.length).toBe(reads + 1);
+    expect(desk.getState().error).toBe("Turn alerts are off for this ticket.");
   });
 });
