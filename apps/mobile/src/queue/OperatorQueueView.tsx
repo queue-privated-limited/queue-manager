@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentRef } from "react";
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Platform,
@@ -9,7 +9,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { bringBackPlacement, isWaitingStatus, type DeskTargetStatus, type Gender } from "@qm/shared";
+import { bringBackPlacement, isWaitingStatus, type Gender } from "@qm/shared";
 import { useAuth } from "../auth/AuthContext";
 import { walkInAlertsNote } from "../clinic/reviewBanner";
 import {
@@ -33,7 +33,7 @@ import { LiveSyncBanner } from "./LiveSyncBanner";
 import { QueueDayControls } from "./QueueDayControls";
 import { boardEntry } from "./boardEntry";
 import { boardNameProps, boardNameStyle } from "./boardName";
-import { actionStillShown, revealUndoNow, rowAfterUndo, undoAnchor, undoSlot } from "./deskUndo";
+import { revealUndoNow, undoSlot } from "./deskUndo";
 import { useAnnouncer } from "../ui/useAnnouncer";
 import { browserChime, browserStorage, readFlag, SHORTCUTS_OFF_KEY, writeFlag } from "./chime";
 import { isTypingTarget, type DeskShortcut } from "./deskShortcuts";
@@ -114,7 +114,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   }, [undo, undoSettling]);
 
   // QM-210: keyboard focus moves to Undo after a keyed desk action, and back to the list after it.
-  const { focusTarget, holdFocus, onQueueFocusChange, onDeskTouchStart, undoButton } = useUndoFocus({ undo, entries, updatingEntryId });
+  const { focusTarget, holdFocus, onQueueFocusChange, rowFocus, onDeskTouchStart, undoButton } = useUndoFocus({ undo, entries });
 
   const [chimeOn, setChimeOn] = useState(() => !(chime?.muted ?? true));
   const [shortcutsOn, setShortcutsOn] = useState(() => !readFlag(browserStorage(), SHORTCUTS_OFF_KEY));
@@ -145,39 +145,25 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
 
   /**
    * QM-227: turns a walk-in's alerts off. Its buttons then go, so focus moves to the row's first
-   * action. After a failure it goes back to the confirm button on the web, where the button lost it
-   * while disabled; on Android the button kept it (QM-210).
+   * action. After a failure it goes back to the confirm button, which lost it while disabled. Not on
+   * Android, where the button keeps focus while it is there, and the row gets it after (QM-210).
    */
   async function turnOffAlerts(entry: { id: string; tokenNumber: number }) {
     const moveFocus = holdFocus();
     await desk.turnOffAlerts(entry);
+    if (Platform.OS === "android") return;
     const now = desk.getState();
     if (now.selectedLocationId !== selectedLocationId) return;
     if (now.alertsOff && now.alertsOff.entryId !== entry.id) return; // the operator has moved on to another row
-    if (now.alertsOff) {
-      if (isWeb) moveFocus({ to: "confirmAlertsOff", entryId: entry.id });
-    } else moveFocus(now.entries.some((e) => e.id === entry.id) ? { to: "row", entryId: entry.id } : { to: "refresh" });
+    if (now.alertsOff) moveFocus({ to: "confirmAlertsOff", entryId: entry.id });
+    else moveFocus(now.entries.some((e) => e.id === entry.id) ? { to: "row", entryId: entry.id } : { to: "refresh" });
   }
 
-  /**
-   * QM-210: a row's action. Where it offers Undo, focus moves there (useUndoFocus). Where it doesn't
-   * (Remove, a failure) and the pressed button has gone, Android sends focus to the top of the page, so
-   * it moves to the token's row, or to the row now in its place, or to Refresh.
-   */
-  async function setStatus(
-    entry: Parameters<typeof desk.setStatus>[0],
-    status: DeskTargetStatus,
-    options?: Parameters<typeof desk.setStatus>[2],
-  ) {
-    const moveFocus = holdFocus();
-    const anchor = undoAnchor(entries.map((e) => e.id), entry.id);
-    await desk.setStatus(entry, status, options);
-    const now = desk.getState();
-    if (isWeb || now.selectedLocationId !== selectedLocationId || (now.undo && now.undo !== undo)) return;
-    if (actionStillShown(status, entry.id, now)) return; // the button kept focus
-    const entryId = rowAfterUndo(now.entries.map((e) => e.id), entry.id, anchor);
-    moveFocus(entryId ? { to: "row", entryId } : { to: "refresh" });
-  }
+  /** A row's action: Start, Complete, No-show, Remove or Bring back. An Undo offer takes focus if it was keyed. */
+  const setStatus: typeof desk.setStatus = (...action) => {
+    holdFocus();
+    return desk.setStatus(...action);
+  };
 
   /** The alerts question closed unanswered: focus goes back to the button that asked it. */
   function keepAlerts(entryId: string) {
@@ -426,7 +412,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
             return [
               // QM-95: the Undo bar sits as a keyed sibling just above the row at its slot.
               ...(undoAt === i ? [undoBar] : []),
-              <View key={entry.id} style={[styles.row, i > 0 && styles.rowDivider]} collapsable={false}>
+              <DeskRow key={entry.id} first={i === 0} focus={rowFocus(entry.id)}>
                 {/* One screen-reader item, not the bare token number then each Text (QM-141). */}
                 <FocusGroup
                   style={styles.rowTop}
@@ -565,7 +551,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                     </View>
                   </View>
                 ) : null}
-              </View>,
+              </DeskRow>,
               // After the last row; one flat list keeps the bar's identity (and focus) when it moves.
               ...(i === entries.length - 1 && undoAt === entries.length ? [undoBar] : []),
             ];
@@ -588,7 +574,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                   ? "Returns to their original place"
                   : "Missed over 30 minutes ago: gets a new token at the end";
               return (
-                <View key={m.id} style={[styles.row, i > 0 && styles.rowDivider]} collapsable={false}>
+                <DeskRow key={m.id} first={i === 0} focus={rowFocus(m.id)}>
                   {/* One screen-reader item, not the bare token number then each Text (QM-141). */}
                   <FocusGroup style={styles.rowTop} accessibilityLabel={tokenRowLabel(m.tokenNumber, [m.patientName, note])}>
                     <Numeral size={28} style={styles.rowToken}>
@@ -614,7 +600,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                       }
                     />
                   </View>
-                </View>
+                </DeskRow>
               );
             })}
           </View>
@@ -802,6 +788,17 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         </>
       )}
     </View>
+  );
+}
+
+/** One token's row, waiting or missed: one native view (QM-201) that reports its focus (QM-210, useUndoFocus). */
+function DeskRow({ first, focus, children }: { first: boolean; focus: ReturnType<ReturnType<typeof useUndoFocus>["rowFocus"]>; children: ReactNode }) {
+  return (
+    <FocusWithin {...focus}>
+      <View style={[styles.row, !first && styles.rowDivider]} collapsable={false}>
+        {children}
+      </View>
+    </FocusWithin>
   );
 }
 

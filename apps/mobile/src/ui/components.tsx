@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -134,16 +135,28 @@ export function DarkSurface({ dark = true, children }: { dark?: boolean; childre
   return <DarkSurfaceContext.Provider value={dark}>{children}</DarkSurfaceContext.Provider>;
 }
 
-const FocusWithinContext = createContext<((focused: boolean) => void) | null>(null);
+const FocusWithinContext = createContext<{ onFocusChange: (focused: boolean) => void; onFocusLost?: () => void } | null>(null);
 
 /**
  * Tells a screen when keyboard focus enters or leaves the controls it wraps (QM-210): each control that
  * draws the focus ring (FocusPressable, Button, Chip, FocusGroup, SwitchRow) reports its focus and blur.
  * On Android that is also how a screen knows a keyboard is in use: React Native's views take focus
  * only from keys, the D-pad and switch access, never from a tap. Like DarkSurface, it adds no view.
+ *
+ * `onFocusLost` is called when a wrapped control is removed while it has focus. It runs as React removes
+ * it, before the screen's layout effects and before Android hears of it, so a layout effect can choose
+ * where focus goes. The nearest FocusWithin is the one told.
  */
-export function FocusWithin({ onFocusChange, children }: { onFocusChange: (focused: boolean) => void; children: ReactNode }) {
-  return <FocusWithinContext.Provider value={onFocusChange}>{children}</FocusWithinContext.Provider>;
+export function FocusWithin({
+  onFocusChange,
+  onFocusLost,
+  children,
+}: {
+  onFocusChange: (focused: boolean) => void;
+  onFocusLost?: () => void;
+  children: ReactNode;
+}) {
+  return <FocusWithinContext.Provider value={{ onFocusChange, onFocusLost }}>{children}</FocusWithinContext.Provider>;
 }
 
 /**
@@ -161,17 +174,31 @@ export function FocusWithin({ onFocusChange, children }: { onFocusChange: (focus
 function useFocusRing<E>(own: { onFocus?: ((e: E) => void) | null; onBlur?: ((e: E) => void) | null }) {
   const [focused, setFocused] = useState(false);
   const onDark = useContext(DarkSurfaceContext);
-  const reportFocus = useContext(FocusWithinContext);
+  const within = useContext(FocusWithinContext);
+  /** `focused` as of the last event, not the last render: a blur may be waiting for its render. */
+  const hasFocus = useRef(false);
+  const latestWithin = useRef(within);
+  useLayoutEffect(() => {
+    latestWithin.current = within;
+  });
+  useLayoutEffect(
+    () => () => {
+      if (hasFocus.current) latestWithin.current?.onFocusLost?.();
+    },
+    [],
+  );
   return {
     ring: focused && Platform.OS === "android" ? (onDark ? styles.focusRingOnDark : styles.focusRing) : null,
     onFocus: (e: E) => {
+      hasFocus.current = true;
       setFocused(true);
-      reportFocus?.(true);
+      within?.onFocusChange(true);
       own.onFocus?.(e);
     },
     onBlur: (e: E) => {
+      hasFocus.current = false;
       setFocused(false);
-      reportFocus?.(false);
+      within?.onFocusChange(false);
       own.onBlur?.(e);
     },
   };

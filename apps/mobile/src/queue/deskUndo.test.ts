@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionStillShown, revealUndoNow, rowAfterUndo, undoAnchor, undoFor, undoSlot, UNDO_SECONDS } from "./deskUndo";
+import { revealUndoNow, rowAfterUndo, undoAnchor, undoFor, undoSlot, UNDO_SECONDS } from "./deskUndo";
 
 // QM-64: every quick desk action can be taken back for a few seconds.
 describe("undoFor", () => {
@@ -71,31 +71,6 @@ describe("rowAfterUndo (QM-210)", () => {
 
   it("is null when no row is left", () => {
     expect(rowAfterUndo([], "a", undoAnchor(["a"], "a"))).toBeNull();
-  });
-});
-
-// QM-210: focus stays on an action's button while it is there.
-describe("actionStillShown", () => {
-  const desk = (status: "WAITING" | "NOTIFIED" | "IN_PROGRESS" | null, more: { missed?: boolean; removing?: boolean } = {}) => ({
-    entries: status ? [{ id: "a", status }] : [],
-    missed: more.missed ? [{ id: "a" }] : [],
-    confirmRemoveId: more.removing ? "a" : null,
-  });
-
-  it.each([
-    ["Start on a waiting row", "IN_PROGRESS", desk("WAITING"), true],
-    ["Start on a row alerted meanwhile", "IN_PROGRESS", desk("NOTIFIED"), true],
-    ["Start on a started row", "IN_PROGRESS", desk("IN_PROGRESS"), false],
-    ["Complete on a started row", "COMPLETED", desk("IN_PROGRESS"), true],
-    ["Complete on a row put back", "COMPLETED", desk("WAITING"), false],
-    ["No-show on any row", "NO_SHOW", desk("IN_PROGRESS"), true],
-    ["No-show on a row that went", "NO_SHOW", desk(null), false],
-    ["Remove while it asks", "CANCELLED", desk("WAITING", { removing: true }), true],
-    ["Remove once it doesn't", "CANCELLED", desk("WAITING"), false],
-    ["Bring back on a missed token", "WAITING", desk(null, { missed: true }), true],
-    ["Bring back on a token back in line", "WAITING", desk("WAITING"), false],
-  ] as const)("%s: %#", (_case, to, state, shown) => {
-    expect(actionStillShown(to, "a", state)).toBe(shown);
   });
 });
 

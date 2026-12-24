@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Platform, TextInput } from "react-native";
 import type { QueueEntryDto } from "@qm/shared";
 import type { UndoOffer } from "./deskController";
 import { isTypingTarget } from "./deskShortcuts";
-import { rowAfterUndo } from "./deskUndo";
+import { rowAfterUndo, undoAnchor } from "./deskUndo";
 
 /** Where the desk is moving keyboard focus: its Undo button, a row's first action, its Turn off alerts or that question's confirm button, or Refresh. */
 export type FocusTarget = { to: "undo" } | { to: "row" | "alertsOff" | "confirmAlertsOff"; entryId: string } | { to: "refresh" };
@@ -20,36 +20,36 @@ export function operatorIsTyping(): boolean {
 }
 
 /**
- * QM-210: keyboard focus follows the desk's Undo offer. A No-show takes its row out of the list and
- * Start swaps itself for Complete, so the button pressed goes, and Android sent focus on to the walk-in
- * Name field, below the Undo bar. Now focus moves to Undo when an offer appears while a keyboard is in
- * use; screen readers already hear the offer announced. When the offer goes from under focus, focus
- * moves to the token's row (an undo brings it back with its refresh), or the row now in its place,
- * or Refresh with no rows left.
+ * QM-210: keyboard focus on the desk after an action. A No-show takes its row out of the list and Start
+ * swaps itself for Complete, so the button pressed goes, and Android then gives focus to the first control
+ * on the page, far from the Undo offer. So:
+ * - when an offer appears after a keyed action, focus moves to Undo; screen readers already hear it announced;
+ * - when the offer goes from under focus, focus moves to the token's row, or the row now in its place, or
+ *   Refresh with no rows left;
+ * - on Android, when any other control of a row goes from under focus (Remove, Bring back, a refusal or a
+ *   live update), focus moves the same way. The browser keeps its own place in the page.
  *
- * On Android this rests on the pressed button and Undo staying enabled while the request runs (Button's
- * loading and busy): a disabled view loses focus, and can't be given it.
+ * Focus only ever moves to a control already on screen, as the one that had it goes, so no move is left
+ * waiting to take focus from what the operator does next. On Android it also rests on the pressed button
+ * and Undo staying enabled while the request runs (Button's loading and busy): a disabled view loses
+ * focus, and can't be given it.
  *
- * The screen calls `holdFocus` as an action's button is pressed. It gives `focusTarget` to the matching Button's takeFocus, `undoButton` to the Undo button,
- * `onQueueFocusChange` to a FocusWithin around the queue and `onDeskTouchStart` to the screen's root
- * View. A request ends once focus lands in the queue, or when the action it waited on settles without
- * its row.
+ * The screen calls `holdFocus` as an action's button is pressed. It gives `focusTarget` to the matching
+ * Button's takeFocus, `undoButton` to the Undo button, `onQueueFocusChange` to a FocusWithin around the
+ * queue, `rowFocus` to one around each row, and `onDeskTouchStart` to its root View. A request ends once
+ * focus lands in the queue, or at a touch.
  */
-export function useUndoFocus({
-  undo,
-  entries,
-  updatingEntryId,
-}: {
-  undo: UndoOffer | null;
-  entries: readonly QueueEntryDto[];
-  updatingEntryId: string | null;
-}) {
+export function useUndoFocus({ undo, entries }: { undo: UndoOffer | null; entries: readonly QueueEntryDto[] }) {
   const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
   const [undoFocused, setUndoFocused] = useState(false);
   const keyboardInQueue = useRef(false);
   /** `keyboardInQueue` as it was when `holdFocus` was last called, until a touch: whether that action was keyed. */
   const heldInQueue = useRef(false);
   const shownUndo = useRef<UndoOffer | null>(null);
+  /** The rows as of the last render, for the place of one that went. */
+  const shownRows = useRef<string[]>([]);
+  /** The row whose control was removed while it had focus, until this render's layout effect. */
+  const lostRow = useRef<string | null>(null);
 
   /**
    * Whether focus may move once an action is done: never while the operator is typing in a field. On the
@@ -60,46 +60,57 @@ export function useUndoFocus({
    */
   const mayMoveFocus = () => !operatorIsTyping() && (Platform.OS === "web" || heldInQueue.current);
 
+  const rowOrRefresh = (entryId: string | null): FocusTarget => (entryId ? { to: "row", entryId } : { to: "refresh" });
+
+  // A row's control went with focus on it, or the row focus was on its way to went first.
+  useLayoutEffect(() => {
+    const before = shownRows.current;
+    const rows = entries.map((e) => e.id);
+    shownRows.current = rows;
+    const lost = lostRow.current;
+    lostRow.current = null;
+    const missed = focusTarget && "entryId" in focusTarget && !rows.includes(focusTarget.entryId) ? focusTarget.entryId : null;
+    const from = missed ?? lost;
+    if (!from) return;
+    const next = rowOrRefresh(rowAfterUndo(rows, from, undoAnchor(before, from)));
+    // A move already chosen, such as Keep's back to Turn off alerts, stands.
+    setFocusTarget((target) => (target && target !== focusTarget ? target : missed ? next : (target ?? next)));
+  });
+
   // A layout effect: it reads focus as it was when the offer came or went, before the native views change
   // and Android's blur for a removed Undo arrives.
   useLayoutEffect(() => {
     const before = shownUndo.current;
     shownUndo.current = undo;
     if (undo === before) return;
+    const notToUndo = (target: FocusTarget | null) => (target?.to === "undo" ? null : target);
     if (undo) {
-      setFocusTarget(mayMoveFocus() ? { to: "undo" } : null);
+      setFocusTarget(mayMoveFocus() ? { to: "undo" } : notToUndo);
       return;
     }
-    // The offer went. `undoFocused` is as of this render, before any blur its removal sends.
+    // The offer went. `undoFocused` is as of this render, before any blur its removal sends. An undo's own
+    // bar goes once its refresh is in, so its row is back.
     setUndoFocused(false);
     if (!before || !undoFocused || !keyboardInQueue.current) {
-      setFocusTarget(null);
+      setFocusTarget(notToUndo);
       return;
     }
-    // An undo's bar goes as soon as it is saved (setStatus drops it before its refresh), before the
-    // refresh brings the row back.
-    const entryId =
-      updatingEntryId === before.entryId
-        ? before.entryId
-        : rowAfterUndo(entries.map((e) => e.id), before.entryId, before.anchor);
-    setFocusTarget(entryId ? { to: "row", entryId } : { to: "refresh" });
+    setFocusTarget(rowOrRefresh(rowAfterUndo(entries.map((e) => e.id), before.entryId, before.anchor)));
     // Only a new or ended offer moves focus; the rest is read as of that render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [undo]);
 
-  // Once the desk's request settles, a row that still isn't listed (its refresh failed) won't take focus later.
-  useEffect(() => {
-    if (updatingEntryId !== null) return;
-    setFocusTarget((target) => (target && "entryId" in target && !entries.some((e) => e.id === target.entryId) ? null : target));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [updatingEntryId]);
+  const onQueueFocusChange = (focused: boolean) => {
+    keyboardInQueue.current = focused;
+    if (focused) setFocusTarget(null);
+  };
 
   return {
     focusTarget,
     /**
-     * QM-227: for a control that may go while it does its work, which on Android sends focus to the first
-     * control on the page. Call this as it is pressed, and the result once that is done, to move focus to
-     * the target under the rule above. A touch in between cancels it.
+     * Call this as a control is pressed. A new Undo offer then takes focus if that press was keyed. The
+     * result moves focus under the same rule, for a control that goes as it does its work (QM-227). A
+     * touch in between cancels both.
      */
     holdFocus() {
       heldInQueue.current = keyboardInQueue.current;
@@ -107,10 +118,14 @@ export function useUndoFocus({
         if (mayMoveFocus()) setFocusTarget(target);
       };
     },
-    onQueueFocusChange: (focused: boolean) => {
-      keyboardInQueue.current = focused;
-      if (focused) setFocusTarget(null);
-    },
+    onQueueFocusChange,
+    /** For a FocusWithin around one row, listed or missed, inside the queue's: its focus is the queue's too. */
+    rowFocus: (entryId: string) => ({
+      onFocusChange: onQueueFocusChange,
+      onFocusLost: () => {
+        if (Platform.OS === "android" && keyboardInQueue.current) lostRow.current = entryId;
+      },
+    }),
     /**
      * A touch anywhere on the desk: the operator has left the keyboard. A view that took focus through
      * hasTVPreferredFocus stays focusable in touch mode, so Android keeps its focus and sends no blur
@@ -121,6 +136,7 @@ export function useUndoFocus({
     onDeskTouchStart: () => {
       keyboardInQueue.current = false;
       heldInQueue.current = false;
+      setFocusTarget(null);
     },
     undoButton: {
       takeFocus: focusTarget?.to === "undo",

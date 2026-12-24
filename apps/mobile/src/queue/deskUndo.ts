@@ -1,4 +1,4 @@
-import { deskUndoTarget, isWaitingStatus, type DeskTargetStatus, type QueueStatus } from "@qm/shared";
+import { deskUndoTarget, type DeskTargetStatus, type QueueStatus } from "@qm/shared";
 
 /** How long the desk's Undo bar stays up (QM-64). */
 export const UNDO_SECONDS = 10;
@@ -64,29 +64,6 @@ export function rowAfterUndo(listedIds: readonly string[], entryId: string, anch
   if (listedIds.includes(entryId)) return entryId;
   const slot = undoSlot(listedIds, entryId, anchor);
   return listedIds[slot] ?? listedIds[slot - 1] ?? null;
-}
-
-/**
- * Whether the button that sends a desk action is still on screen once the action is done (QM-210), so
- * keyboard focus can stay on it: Start on a waiting row, Complete on a started one, No-show on any row,
- * the confirm button while Remove still asks, and Bring back while the token is listed as missed.
- */
-export function actionStillShown(
-  to: DeskTargetStatus,
-  entryId: string,
-  desk: {
-    entries: readonly { id: string; status: QueueStatus }[];
-    missed: readonly { id: string }[];
-    confirmRemoveId: string | null;
-  },
-): boolean {
-  if (to === "WAITING") return desk.missed.some((m) => m.id === entryId);
-  if (to === "CANCELLED") return desk.confirmRemoveId === entryId;
-  const row = desk.entries.find((e) => e.id === entryId);
-  if (!row) return false;
-  if (to === "IN_PROGRESS") return isWaitingStatus(row.status);
-  if (to === "COMPLETED") return row.status === "IN_PROGRESS";
-  return true;
 }
 
 /**

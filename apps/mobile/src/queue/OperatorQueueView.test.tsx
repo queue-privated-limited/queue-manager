@@ -7,7 +7,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-
 import { AccessibilityInfo, Dimensions, Platform, StyleSheet, type ViewStyle } from "react-native";
 import { bringBackPlacement, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
 import { apiError, createFakeApi, deferred, json, offline, type FakeApi } from "../test/fakeApi";
-import { focusLog, keyboardFocus } from "../test/react-native.mjs";
+import { focusLog, keyboardFocus, setFocusLanding } from "../test/react-native.mjs";
 import { boxesSortedWith, nativeParent } from "../test/nativeFocusGroup";
 import { colors, contrastRatio } from "../ui/theme";
 import { OperatorQueueView } from "./OperatorQueueView";
@@ -338,6 +338,7 @@ describe("operator desk", () => {
     });
     afterEach(() => {
       Platform.OS = os;
+      setFocusLanding(null);
     });
 
     /** Whether the control has keyboard focus: on Android it draws the focus ring only then (QM-206). */
@@ -536,6 +537,66 @@ describe("operator desk", () => {
       await keyPress("Mark token 2 as no-show");
       await screen.findByRole("button", { name: "Complete token 2" });
       expect(keyboardFocus()).toBe("Mark token 2 as no-show");
+    });
+
+    // Android's own move, once the focused button goes, may land on a text field or inside the queue.
+    it.each(["Name", "Refresh", "Start token 1"])("after Remove, moves on from %s if Android put focus there", async (landing) => {
+      setFocusLanding(landing);
+      const first = entry({ id: "e1", tokenNumber: 1 });
+      api.on("GET", "/queue/live", live([first, ravi, meera]));
+      api.on("PATCH", "/queue/e2/status", json({ entry: ravi }));
+      await render(<OperatorQueueView />);
+      await keyPress("Remove token 2");
+      const refreshed = deferred();
+      api.on("GET", "/queue/live", refreshed.reply);
+      await keyPress("Confirm removing token 2");
+      // The question closes before the refresh takes the row away.
+      await waitFor(() => expect(keyboardFocus()).toBe("Start token 2"));
+      await act(async () => refreshed.resolve(live([first, meera])));
+      await waitFor(() => expect(keyboardFocus()).toBe("Start token 3"));
+    });
+
+    it("leaves the operator where they went while Remove ran", async () => {
+      api.on("GET", "/queue/live", live([asha, ravi, meera]), live([asha, meera]));
+      const answer = deferred();
+      api.on("PATCH", "/queue/e2/status", answer.reply);
+      await render(<OperatorQueueView />);
+      await keyPress("Remove token 2");
+      await keyPress("Confirm removing token 2");
+      await fireEvent(button("Start token 3"), "focus");
+      await act(async () => answer.resolve(json({ entry: ravi })));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Start token 2" })).toBeNull());
+      expect(keyboardFocus()).toBe("Start token 3");
+      expect(button("Start token 3").props.hasTVPreferredFocus).toBe(false); // nothing left waiting to take focus
+    });
+
+    it("goes back to the row's first action after Keep in the Remove question", async () => {
+      api.on("GET", "/queue/live", live([asha, ravi]));
+      await render(<OperatorQueueView />);
+      await keyPress("Remove token 2");
+      await keyPress("Keep token 2");
+      await waitFor(() => expect(keyboardFocus()).toBe("Start token 2"));
+    });
+
+    it.each(["a touch", "typing in a field"])("takes no focus after %s while an undo is refreshing", async (move) => {
+      api.on("GET", "/queue/live", live([asha, ravi]), live([asha]));
+      api.on("PATCH", "/queue/e2/status", json({ entry: ravi }));
+      await render(<OperatorQueueView />);
+      await keyPress("Mark token 2 as no-show");
+      await waitFor(() => expect(keyboardFocus()).toBe("Undo: Token 2 marked as missed."));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Start token 2" })).toBeNull());
+
+      const refreshed = deferred();
+      api.on("GET", "/queue/live", refreshed.reply);
+      await fireEvent.press(button("Undo: Token 2 marked as missed."));
+      await waitFor(() => expect(api.callsTo("GET", "/queue/live")).toHaveLength(3));
+      const name = screen.getByLabelText("Name");
+      await fireEvent(name, move === "a touch" ? "touchStart" : "focus");
+      await act(async () => refreshed.resolve(live([asha, ravi])));
+      await screen.findByRole("button", { name: "Start token 2" });
+      await waitFor(() => expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull());
+      expect(hasFocus(button("Start token 2"))).toBe(false);
+      expect(button("Start token 2").props.hasTVPreferredFocus).toBe(false);
     });
 
     it("goes to the token's row after Bring back", async () => {

@@ -56,6 +56,29 @@ let focused: FocusStop | null = null;
 /** Whether Android has put focus on the page's first control, after the one that held it was disabled or removed. */
 let atTop = false;
 
+/** Every control on screen that can hold focus, and the one Android's own move lands on, if a test names it. */
+const stops = new Set<FocusStop>();
+let landing: string | null = null;
+
+/** Names the control Android lands on when the one with focus goes, instead of TOP_OF_PAGE. Null resets it. */
+export function setFocusLanding(name: string | null) {
+  landing = name;
+}
+
+/** Sends a focus event as a device does: later, from the UI thread, but in order. */
+function send(stop: FocusStop, handler: "onFocus" | "onBlur") {
+  void Promise.resolve().then(() => (stop.props[handler] as FocusHandler)?.({ nativeEvent: {} }));
+}
+
+/** Android's own move, once the control with focus is disabled or removed. */
+function landElsewhere() {
+  focused = null;
+  if (Platform.OS !== "android") return;
+  const next = [...stops].find((stop) => landing !== null && (stop.props.accessibilityLabel ?? stop.props.label) === landing);
+  if (next) takeFocus(next);
+  else atTop = true;
+}
+
 /** The spoken names of the controls that took focus, in order. For the web, where the app draws no focus ring. */
 export const focusLog: unknown[] = [];
 
@@ -71,38 +94,38 @@ function useFocusStop(props: Props, typing: boolean): FocusStop {
   stop.props = props;
   // Removed with focus: Android gives focus to the page's first control (ViewGroup.removeViewInternal,
   // rootViewRequestFocus). No blur is sent here: on a device it comes later, and may find no component.
-  useEffect(
-    () => () => {
-      if (focused !== stop) return;
-      focused = null;
-      atTop = Platform.OS === "android";
-    },
-    [stop],
-  );
+  useEffect(() => {
+    stops.add(stop);
+    return () => {
+      stops.delete(stop);
+      if (focused === stop) landElsewhere();
+    };
+  }, [stop]);
   return stop;
 }
 
-/** Records that a control got focus, blurring the one that had it first, as on a device. */
-function moveFocusTo(stop: FocusStop) {
+/** Records that a control got focus. Returns the one that had it, if another did, to be sent its blur first. */
+function moveFocusTo(stop: FocusStop): FocusStop | null {
   const last = focused;
   focused = stop;
   atTop = false;
-  if (last && last !== stop) (last.props.onBlur as FocusHandler)?.({ nativeEvent: {} });
+  return last === stop ? null : last;
 }
 
 /** Moves keyboard focus to a control. One that already has it is sent no event. */
 function takeFocus(stop: FocusStop) {
   focusLog.push(stop.props.accessibilityLabel);
   if (focused === stop) return;
-  moveFocusTo(stop);
-  (stop.props.onFocus as FocusHandler)?.({ nativeEvent: {} });
+  const last = moveFocusTo(stop);
+  if (last) send(last, "onBlur");
+  send(stop, "onFocus");
 }
 
 /** A host element's focus events, so a test's fireEvent(control, "focus") moves focus too. */
 function focusEvents(stop: FocusStop) {
   return {
     onFocus: (event: { nativeEvent: object }) => {
-      moveFocusTo(stop);
+      (moveFocusTo(stop)?.props.onBlur as FocusHandler)?.(event);
       (stop.props.onFocus as FocusHandler)?.(event);
     },
     onBlur: (event: { nativeEvent: object }) => {
@@ -128,8 +151,9 @@ function focusEvents(stop: FocusStop) {
  * - a disabled view refuses focus (View.canTakeFocus), and hasTVPreferredFocus doesn't ask again
  *   when it is enabled.
  *
- * What this can't show: focus events here are immediate, while a device sends them from its UI thread,
- * later; and there is no touch mode, layout or Tab order.
+ * What this can't show: which control Android's own move lands on (a test names one with setFocusLanding);
+ * how long a device's focus events take; touch mode, in which a view that once took focus through
+ * hasTVPreferredFocus can still be given it; layout; and Tab order.
  */
 export const Pressable = forwardRef<unknown, Props>(function Pressable(props, ref) {
   const { style, children, disabled, accessibilityState, accessible, ...rest } = props;
@@ -143,9 +167,8 @@ export const Pressable = forwardRef<unknown, Props>(function Pressable(props, re
   const enabled = !(disabled ?? props["aria-disabled"] ?? (accessibilityState as { disabled?: boolean } | undefined)?.disabled);
   useEffect(() => {
     if (enabled || Platform.OS !== "android" || focused !== stop) return;
-    focused = null;
-    atTop = true;
-    (stop.props.onBlur as FocusHandler)?.({ nativeEvent: {} });
+    send(stop, "onBlur");
+    landElsewhere();
   }, [enabled, stop]);
   const preferred = props.hasTVPreferredFocus === true;
   useEffect(() => {
