@@ -1,0 +1,23 @@
+# QM-145: the desk issues a walk-in named ${WALK_IN} (no phone number) and waits for the issued
+# card to say ${ISSUED} (a regular expression).
+appId: com.queuemanager.app
+---
+# To the Name field first: on a small screen or with large text, the form is taller than the screen.
+- scrollUntilVisible:
+    element: "Name"
+    direction: DOWN
+    timeout: 15000
+- tapOn: "Name"
+- eraseText: 80
+- inputText: ${WALK_IN}
+- hideKeyboard
+- scrollUntilVisible:
+    element: "Issue token"
+    direction: DOWN
+    timeout: 15000
+- tapOn: "Issue token"
+# The new row in the live queue above can push the issued card below the screen.
+- runFlow:
+    file: find.yaml
+    env:
+      TARGET: ${ISSUED}

@@ -51,7 +51,7 @@ Before moving a Jira Story to **Done**:
 - [ ] Coverage at or above every floor (QM-183). CI's `verify` job runs the tests with coverage (`npm run test:coverage`) and fails when a workspace, or one of the API's critical modules (`src/lib/auth/**`, `src/lib/queue/**`, `src/lib/operators/**`), drops below the floor in its vitest config (`coverage.thresholds`); the run's summary shows lines and branches per workspace. A floor only goes up: when a change lifts coverage, raise the floor in the same PR to the new value rounded down to a whole percent with at least half a point to spare. Never lower a floor to pass; add tests. The QA skill (`.agents/skills/sdlc-qa-engineer/SKILL.md`) says how to read the numbers.
 - [ ] Independent code review completed (`sdlc-code-reviewer`).
 - [ ] Relevant `docs/` updated (API/Schema/PRD) if behavior changed.
-- [ ] Verified on dev after the merge (web via Playwright, Android on a real phone where the change touches the app), with an evidence comment and screenshots attached to the Jira issue; then the issue transitioned to `Done`.
+- [ ] Verified on dev after the merge (web via Playwright, Android on an emulator or phone where the change touches the app), with an evidence comment and screenshots attached to the Jira issue; then the issue transitioned to `Done`.
 - [ ] Changelog entry added as `changes/QM-<id>.md` (not in `CHANGELOG.md`), and the issue's fix version set to the upcoming release.
 - [ ] For a Bug: its **Root cause analysis** field (`customfield_10044`) filled with the cause, why it wasn't caught earlier, and the change that stops it recurring. Jira refuses Done on a Bug without it (AGENTS.md §3.3).
 

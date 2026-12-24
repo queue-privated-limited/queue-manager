@@ -1,5 +1,5 @@
 import { Api, ownLocations, type Location } from "./api";
-import { E2E_PREFIX, config } from "./env";
+import { E2E_PREFIX, config, type ApiConfig } from "./env";
 
 /**
  * QM-142: before the specs, as the demo owner (seeded each deploy), delete leftover `E2E ` locations
@@ -62,29 +62,40 @@ export async function deleteOldLeftovers(api: Api, now = Date.now()): Promise<{ 
 }
 
 export default async function globalSetup(): Promise<void> {
-  const cfg = config();
+  const ids = await setUpRun(config());
+  for (const [kind, variable] of Object.entries(RUN_LOCATIONS) as [RunLocationKind, string][]) process.env[variable] = ids[kind];
+}
+
+export type RunLocationKind = keyof typeof RUN_LOCATIONS;
+
+/**
+ * The setup above for a run that signs in through the API: the web suite's global setup, and
+ * QM-145's Android runner (src/android/runAndroid.ts). Returns this run's location ids by kind.
+ */
+export async function setUpRun(cfg: ApiConfig): Promise<Record<RunLocationKind, string>> {
   // The free dev API may be asleep: wake it before the first sign-in (up to about a minute).
   await fetch(`${cfg.apiUrl}/health`, { signal: AbortSignal.timeout(120_000) }).catch(() => undefined);
 
   const owner = await Api.signIn(cfg.apiUrl, cfg.ownerEmail, cfg.demoPassword);
+  const ids: Partial<Record<RunLocationKind, string>> = {};
   let inUse: Set<string>;
   try {
     const leftovers = await deleteOldLeftovers(owner.api);
     inUse = leftovers.inUse;
     if (leftovers.removed > 0) console.log(`e2e setup: deleted ${leftovers.removed} leftover E2E location(s) from earlier runs`);
     if (inUse.size > 0) console.log(`e2e setup: kept ${inUse.size} recent E2E location(s): another run may be using them`);
-    for (const [kind, variable] of Object.entries(RUN_LOCATIONS) as [keyof typeof RUN_LOCATIONS, string][]) {
+    for (const kind of Object.keys(RUN_LOCATIONS) as RunLocationKind[]) {
       const { location } = await owner.api.ok<{ location: Location }>("POST", "/locations", {
         name: runLocationName(cfg.runId, kind),
         address: "Test location created by the automated e2e suite (QM-142)",
         isQueueOpen: true,
         notifyThreshold: 2,
       });
-      process.env[variable] = location.id;
+      ids[kind] = location.id;
     }
     // QM-155: the demo desk joins this run's desk location. "ASSIGNED" means no email was sent.
     const { outcome } = await owner.api.ok<{ outcome: string }>("POST", "/auth/invite-operator", {
-      locationId: process.env[RUN_LOCATIONS.desk],
+      locationId: ids.desk,
       name: `${E2E_PREFIX}front desk`,
       email: cfg.deskEmail,
     });
@@ -102,4 +113,5 @@ export default async function globalSetup(): Promise<void> {
   } finally {
     await visitor.api.signOut(visitor.refreshToken);
   }
+  return ids as Record<RunLocationKind, string>;
 }

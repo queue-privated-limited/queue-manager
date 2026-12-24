@@ -1,0 +1,54 @@
+# QM-145: the visitor journey, as the web suite's visitor.spec.ts. The suite's own visitor
+# (${VISITOR_EMAIL}, QM-200) finds this run's own location (${VISIT_LOCATION}, a fresh queue, so the
+# ticket is token 1 with nobody ahead), joins, sees the ticket and leaves, then signs out. The
+# runner cancelled the visitor's other tickets first and deletes the location afterwards.
+appId: com.queuemanager.app
+name: A visitor signs in, finds a clinic, joins, sees the ticket and leaves
+tags:
+  - visitor
+---
+- launchApp
+- runFlow:
+    file: subflows/sign-in.yaml
+    env:
+      EMAIL: ${VISITOR_EMAIL}
+- extendedWaitUntil:
+    visible: "Join a queue"
+    timeout: 30000
+- tapOn: "Search clinics by name or address"
+- inputText: ${VISIT_LOCATION}
+- hideKeyboard
+- scrollUntilVisible:
+    element: "Join queue at ${VISIT_LOCATION}"
+    direction: DOWN
+    timeout: 30000
+- tapOn: "Join queue at ${VISIT_LOCATION}"
+
+# The ticket (QM-77 and QM-141 labels): its clinic and token, and nobody ahead.
+- scrollUntilVisible:
+    element: "Token 1\\. It's your turn or almost your turn\\."
+    direction: UP
+    timeout: 30000
+- assertVisible: "${VISIT_LOCATION}"
+- assertVisible: "0 people ahead of you"
+
+# Leave, and confirm.
+- scrollUntilVisible:
+    element: "Leave queue at ${VISIT_LOCATION}, token 1"
+    direction: DOWN
+    timeout: 15000
+- tapOn: "Leave queue at ${VISIT_LOCATION}, token 1"
+- scrollUntilVisible:
+    element: "Leave the queue\\? You'll lose token 1 and your place in line\\."
+    direction: DOWN
+    timeout: 15000
+- tapOn: "Leave queue at ${VISIT_LOCATION}, token 1"
+- extendedWaitUntil:
+    notVisible: "Leave queue at ${VISIT_LOCATION}.*"
+    timeout: 30000
+- scrollUntilVisible:
+    element: "Join a queue"
+    direction: UP
+    timeout: 15000
+
+- runFlow: subflows/sign-out.yaml

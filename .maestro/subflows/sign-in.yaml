@@ -1,0 +1,49 @@
+# QM-145: signs in as ${EMAIL} from the app's first screen. The password is only ever
+# ${MAESTRO_PASSWORD}, which Maestro reads from its environment (QM-143): never on the command line
+# (`-e`), where other processes can read it, never written here, never read back, and no
+# takeScreenshot or screen dump while its field holds text. Elements are found by their text or
+# accessibility label; Maestro prefers the one that can be tapped (the field, not its label).
+appId: com.queuemanager.app
+---
+# The app opens on the welcome screen, or signed in (a saved session, or a run that stopped).
+- extendedWaitUntil:
+    visible: "Create account|Profile"
+    timeout: 60000
+- runFlow:
+    when:
+      visible: "Profile"
+    file: sign-out.yaml
+- tapOn: "Sign in"
+- extendedWaitUntil:
+    visible: "Forgot your password\\?"
+    timeout: 15000
+- tapOn: "Email"
+- eraseText: 80
+- inputText: ${EMAIL}
+- tapOn: "Password"
+# Before typing: the password field has focus, and is emptied without reading it.
+- assertVisible:
+    text: "Password"
+    focused: true
+- eraseText: 80
+- inputText:
+    text: ${MAESTRO_PASSWORD}
+    label: Type the password
+- pressKey: Enter
+# The free dev API may be waking up (up to about a minute).
+- extendedWaitUntil:
+    visible: "Profile"
+    timeout: 120000
+    optional: true
+# Still not signed in: empty the password field first, so the failure's screenshot and screen dump
+# can't hold the typed password, then fail.
+- runFlow:
+    when:
+      notVisible: "Profile"
+    commands:
+      # Optional: if an error hides the field, the field typed into last still has focus.
+      - tapOn:
+          text: "Password"
+          optional: true
+      - eraseText: 80
+      - assertVisible: "Profile"

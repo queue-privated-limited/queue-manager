@@ -1,5 +1,5 @@
 import { Api } from "./api";
-import { config } from "./env";
+import { config, type ApiConfig } from "./env";
 import { deleteLeftoverLocations, runLocationName } from "./globalSetup";
 
 /**
@@ -8,7 +8,11 @@ import { deleteLeftoverLocations, runLocationName } from "./globalSetup";
  * any older leftover.
  */
 export default async function globalTeardown(): Promise<void> {
-  const cfg = config();
+  await tearDownRun(config());
+}
+
+/** The teardown above for a run that signs in through the API (QM-145's Android runner too). */
+export async function tearDownRun(cfg: ApiConfig): Promise<void> {
   const owner = await Api.signIn(cfg.apiUrl, cfg.ownerEmail, cfg.demoPassword);
   try {
     const prefix = runLocationName(cfg.runId, "visit").slice(0, -"visit".length);

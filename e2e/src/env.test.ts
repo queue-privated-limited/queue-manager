@@ -1,5 +1,29 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { checkTargetUrl, config, runPassword } from "./env";
+import { apiConfig, checkTargetUrl, config, runPassword } from "./env";
+
+describe("the demo password and the Android suite's settings (QM-145)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("refuses a demo password too short for the artifact scan to find", () => {
+    vi.stubEnv("E2E_API_URL", "https://api.dev.shubham-yadav.in/api/v1");
+    vi.stubEnv("E2E_DEMO_PASSWORD", "short7!");
+    expect(() => apiConfig()).toThrow(/shorter than 8 characters/);
+    vi.stubEnv("E2E_DEMO_PASSWORD", "");
+    expect(() => apiConfig()).toThrow(/E2E_DEMO_PASSWORD is not set/);
+  });
+
+  it("needs no web URL for the Android suite, and checks the password, then the web URL, for the web suite", () => {
+    vi.stubEnv("E2E_API_URL", "https://api.dev.shubham-yadav.in/api/v1");
+    vi.stubEnv("E2E_BASE_URL", "");
+    vi.stubEnv("E2E_DEMO_PASSWORD", "demo-secret");
+    expect(apiConfig()).not.toHaveProperty("webUrl");
+    expect(() => config()).toThrow(/E2E_BASE_URL/);
+    vi.stubEnv("E2E_API_URL", "");
+    expect(() => config()).toThrow(/E2E_BASE_URL/);
+    vi.stubEnv("E2E_DEMO_PASSWORD", "");
+    expect(() => config()).toThrow(/E2E_DEMO_PASSWORD/);
+  });
+});
 
 describe("e2e targets (QM-142)", () => {
   it("accepts the dev hosts and localhost", () => {

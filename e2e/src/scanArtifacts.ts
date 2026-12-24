@@ -31,9 +31,42 @@ const PATTERNS: { label: string; pattern: RegExp }[] = [
   ...databaseUrlPatterns(),
 ];
 
-/** Every form a value may take in a report: raw, JSON-escaped, URL-encoded and base64 (any alignment). */
+/** XML/HTML escaping: named entities, or every special character as a decimal or hex entity. */
+const XML_NAMED: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" };
+const xmlForms = (value: string): string[] => {
+  const special = /[&<>"']/g;
+  return [
+    value.replace(special, (c) => XML_NAMED[c]!),
+    value.replace(special, (c) => (c === "'" ? "&#39;" : XML_NAMED[c]!)),
+    value.replace(special, (c) => `&#${c.charCodeAt(0)};`),
+    value.replace(special, (c) => `&#x${c.charCodeAt(0).toString(16)};`),
+  ];
+};
+
+/**
+ * QM-145: JSON as JVM writers escape it, beyond JSON.stringify: `/` as `\/`, non-ASCII as `\uXXXX`,
+ * and (Gson's HTML-safe default) `< > & = '` as `\u003c`-style escapes, in lower or upper case.
+ */
+const jvmJsonForms = (value: string): string[] => {
+  const plain = JSON.stringify(value).slice(1, -1);
+  const u = (c: string, upper: boolean) => {
+    const hex = c.charCodeAt(0).toString(16).padStart(4, "0");
+    return `\\u${upper ? hex.toUpperCase() : hex}`;
+  };
+  return [false, true].flatMap((upper) => [
+    plain.replace(/\//g, "\\/"),
+    plain.replace(/[^\x20-\x7e]/g, (c) => u(c, upper)),
+    plain.replace(/[<>&=']/g, (c) => u(c, upper)),
+    plain.replace(/[<>&=']|[^\x20-\x7e]/g, (c) => u(c, upper)).replace(/\//g, "\\/"),
+  ]);
+};
+
+/**
+ * Every form a value may take in a report: raw, JSON-escaped (as JavaScript and JVM writers do it),
+ * XML/HTML-escaped (QM-145: Maestro's JUnit report), URL-encoded and base64 (any alignment).
+ */
 export function encodings(value: string): string[] {
-  const forms = new Set([value, JSON.stringify(value).slice(1, -1), encodeURIComponent(value)]);
+  const forms = new Set([value, JSON.stringify(value).slice(1, -1), encodeURIComponent(value), ...xmlForms(value), ...jvmJsonForms(value)]);
   for (let pad = 0; pad < 3; pad += 1) {
     const prefixed = Buffer.concat([Buffer.alloc(pad, 0x20), Buffer.from(value, "utf8")]);
     for (const encoding of ["base64", "base64url"] as const) {

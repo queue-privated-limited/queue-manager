@@ -1,0 +1,101 @@
+# QM-145: the desk journey. The demo front desk (${DESK_EMAIL}, an OPERATOR the runner assigned to
+# this run's own location ${DESK_LOCATION}, a fresh queue: tokens 1 and 2) issues two walk-ins named
+# "E2E ..." with no phone number, calls next, marks the second a no-show, takes that back with Undo,
+# completes the first, starts and completes the second, then signs out. The runner deletes
+# the location, and its walk-ins with it, afterwards.
+appId: com.queuemanager.app
+name: The desk issues walk-ins, calls next, marks a no-show, uses Undo, starts and completes
+tags:
+  - desk
+---
+- launchApp
+- runFlow:
+    file: subflows/sign-in.yaml
+    env:
+      EMAIL: ${DESK_EMAIL}
+- extendedWaitUntil:
+    visible: "${DESK_LOCATION}"
+    timeout: 60000
+- tapOn: "${DESK_LOCATION}"
+- extendedWaitUntil:
+    visible: "No one waiting"
+    timeout: 30000
+
+# Two walk-ins.
+- runFlow:
+    file: subflows/issue-walk-in.yaml
+    env:
+      WALK_IN: E2E android walk-in one
+      ISSUED: "E2E android walk-in one, next in line\\..*"
+- runFlow:
+    file: subflows/issue-walk-in.yaml
+    env:
+      WALK_IN: E2E android walk-in two
+      ISSUED: "E2E android walk-in two, 1 ahead\\..*"
+
+# Call next serves token 1 (the QM-141 row label says so).
+- scrollUntilVisible:
+    element: "Call next"
+    direction: UP
+    timeout: 15000
+- tapOn: "Call next"
+# On the same card, so wait here for the answer: a sleeping dev server can take up to a minute.
+- extendedWaitUntil:
+    visible: "Now serving"
+    timeout: 90000
+- runFlow:
+    file: subflows/find.yaml
+    env:
+      TARGET: "Token 1, E2E android walk-in one, Walk-in, In progress"
+- assertVisible: "Complete token 1"
+
+# No-show for token 2, then Undo (offered for 10 seconds) puts it back in line.
+- scrollUntilVisible:
+    element: "Mark token 2 as no-show"
+    direction: DOWN
+    timeout: 15000
+- tapOn: "Mark token 2 as no-show"
+- extendedWaitUntil:
+    visible: "Undo: Token 2 marked as missed\\."
+    timeout: 60000
+- tapOn: "Undo: Token 2 marked as missed\\."
+# Back in line: "Turn is near" if it was already alerted, which the server does after answering.
+- extendedWaitUntil:
+    visible: "Token 2, E2E android walk-in two, Walk-in, (Waiting|Turn is near)"
+    timeout: 30000
+- assertNotVisible: "Undo: Token 2 marked as missed\\."
+
+# Complete finishes token 1's visit: it leaves the live queue. The app offers Undo only once the server
+# has accepted, so wait for that: the row alone may just be off the screen. The offer lasts 10 seconds
+# and its label says "busy" while the queue reloads, hence the open end.
+- scrollUntilVisible:
+    element: "Complete token 1"
+    direction: UP
+    timeout: 15000
+- tapOn: "Complete token 1"
+- extendedWaitUntil:
+    visible: "Undo: Token 1 completed\\..*"
+    timeout: 60000
+- extendedWaitUntil:
+    notVisible: "Token 1, E2E android walk-in one, .*"
+    timeout: 30000
+
+# Start serves a chosen ticket (token 2, back in line), then Complete.
+- runFlow:
+    file: subflows/find.yaml
+    env:
+      TARGET: "Start token 2"
+- tapOn: "Start token 2"
+- runFlow:
+    file: subflows/find.yaml
+    env:
+      TARGET: "Token 2, E2E android walk-in two, Walk-in, In progress"
+- tapOn: "Complete token 2"
+- extendedWaitUntil:
+    visible: "Undo: Token 2 completed\\..*"
+    timeout: 60000
+- extendedWaitUntil:
+    notVisible: "Token 2, E2E android walk-in two, .*"
+    timeout: 30000
+
+- runFlow: subflows/sign-out.yaml
