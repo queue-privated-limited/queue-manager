@@ -337,6 +337,9 @@ describe.skipIf(!url)("walk-in desk code (QM-215, ADR-008)", { timeout: 60_000 }
       vi.useFakeTimers({ toFake: ["Date"], now: new Date("2020-01-06T06:00:00.000Z") });
       const entry = await walkIn({ queueDate: getLocationQueueDate(TZ) });
       expect((await start(entry.id)).status).toBe(202);
+      // Another suite's after-response sweep, on the real clock, at this moment (QM-229).
+      await sweepPhoneVerifications(db, new Date(vi.getRealSystemTime()));
+      expect((await rows(entry.id))[0]).toMatchObject({ phone: entry.phoneNumber });
       await sweepPhoneVerifications(db, new Date(Date.now() + 11 * 60_000));
       expect((await rows(entry.id))[0]).toMatchObject({ phone: null });
       await sweepPhoneVerifications(db, new Date(Date.now() + 48 * 60 * 60_000 + 1000));
