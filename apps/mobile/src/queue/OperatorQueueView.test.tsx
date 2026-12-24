@@ -861,3 +861,134 @@ describe("walk-in desk code", () => {
     });
   });
 });
+
+// QM-227: a walk-in has no ticket of their own to turn alerts off on, so they ask the desk.
+describe("turning a walk-in's alerts off", () => {
+  const OFF = "/queue/w7/alerts/off";
+  const walkIn = (phoneConfirmed?: boolean, status: QueueEntryDto["status"] = "WAITING") =>
+    entry({ id: "w7", tokenNumber: 7, patientName: "Asha", phoneConfirmed, status });
+  const done = () => json({ entry: { id: "w7", smsConsent: false } });
+  const ASK = "Turn off alerts for token 7";
+  const CONFIRM = "Confirm turning off alerts for token 7";
+  const KEEP = "Keep alerts for token 7";
+
+  beforeEach(() => api.on("GET", "/auth/me", profile({ sms: true, channel: "SMS", walkIn: true })));
+
+  it("asks, shows it is working, then takes the control and 'alerts on' away", async () => {
+    api.on("GET", "/queue/live", live([walkIn(true)]), live([walkIn()]));
+    const answer = deferred();
+    api.on("POST", OFF, answer.reply);
+    await render(<OperatorQueueView />);
+
+    expect(await screen.findByText("Walk-in, alerts on")).toBeTruthy();
+    expect(boxesSortedWith(button(ASK))).toEqual([]); // QM-201
+    await fireEvent.press(button(ASK));
+    expect(screen.getByText(/^Turn off alerts for token 7\?/)).toBeTruthy();
+    expect(api.callsTo("POST", OFF)).toHaveLength(0);
+    await fireEvent.press(button(CONFIRM));
+    expect(screen.getByText("Turning off...")).toBeTruthy();
+
+    await act(async () => answer.resolve(done()));
+    await waitFor(() => expect(screen.queryByRole("button", { name: ASK })).toBeNull());
+    expect(screen.queryByRole("button", { name: CONFIRM })).toBeNull();
+    expect(screen.getByText("Walk-in")).toBeTruthy();
+    expect(announce).toHaveBeenCalledWith("Turn alerts are off for token 7.");
+    expect(api.call("POST", OFF).body).toBeUndefined();
+  });
+
+  it("shows a failure in the question, as an alert, and keeps it open", async () => {
+    api.on("GET", "/queue/live", live([walkIn(true)]));
+    api.on("POST", OFF, offline);
+    await render(<OperatorQueueView />);
+    await fireEvent.press(await screen.findByRole("button", { name: ASK }));
+    await fireEvent.press(button(CONFIRM));
+    const error = await screen.findByText("No connection. Check your internet and try again.");
+    expect(error.props.accessibilityRole).toBe("alert");
+    expect(button(CONFIRM).props.accessibilityState).toMatchObject({ disabled: false });
+    await fireEvent.press(button(KEEP));
+    expect(screen.queryByRole("button", { name: CONFIRM })).toBeNull();
+    expect(button(ASK)).toBeTruthy();
+  });
+
+  it.each([
+    ["agreed and hasn't confirmed", walkIn(false), true],
+    ["confirmed and was called", walkIn(true, "IN_PROGRESS"), true],
+    ["agreed to no alerts", walkIn(), false],
+  ] as Array<[string, QueueEntryDto, boolean]>)("offers it for a walk-in who %s: %#", async (_case, row, offered) => {
+    api.on("GET", "/queue/live", live([row]));
+    await render(<OperatorQueueView />);
+    await screen.findByRole("button", { name: "Mark token 7 as no-show" });
+    expect(screen.queryAllByRole("button", { name: ASK })).toHaveLength(offered ? 1 : 0);
+  });
+
+  it("still offers it when alerts can't be turned on any more: withdrawing always works", async () => {
+    api.on("GET", "/auth/me", profile({ sms: false, walkIn: false }));
+    api.on("GET", "/queue/live", live([walkIn(true)]));
+    await render(<OperatorQueueView />);
+    expect(await screen.findByRole("button", { name: ASK })).toBeTruthy();
+  });
+
+  describe("keyboard focus", () => {
+    const os = Platform.OS;
+    const page = globalThis as { document?: unknown };
+    const hadDocument = page.document;
+    const focusOn = (activeElement: unknown) => {
+      page.document = { activeElement, addEventListener: () => undefined, removeEventListener: () => undefined };
+    };
+    const NOTHING = { tagName: "BODY" };
+    const NAME_FIELD = { tagName: "INPUT", type: "text" };
+    beforeEach(() => {
+      focusLog.length = 0;
+    });
+    afterEach(() => {
+      Platform.OS = os;
+      page.document = hadDocument;
+    });
+
+    it.each([
+      ["a waiting row's Start", walkIn(true), NOTHING, ["Start token 7"]],
+      ["a called row's Complete", walkIn(true, "IN_PROGRESS"), NOTHING, ["Complete token 7"]],
+      ["nowhere while typing", walkIn(true), NAME_FIELD, []],
+    ] as Array<[string, QueueEntryDto, unknown, string[]]>)("on the web, goes to %s", async (_case, row, active, focused) => {
+      Platform.OS = "web";
+      focusOn(NOTHING);
+      api.on("GET", "/queue/live", live([row]), live([{ ...row, phoneConfirmed: undefined }]));
+      const answer = deferred();
+      api.on("POST", OFF, answer.reply);
+      await render(<OperatorQueueView />);
+      await fireEvent.press(await screen.findByRole("button", { name: ASK }));
+      await fireEvent.press(button(CONFIRM));
+      focusOn(active);
+      await act(async () => answer.resolve(done()));
+      await waitFor(() => expect(screen.queryByRole("button", { name: ASK })).toBeNull());
+      await waitFor(() => expect(focusLog).toEqual(focused));
+    });
+
+    it("on the web, goes back to the button that asked after Keep", async () => {
+      Platform.OS = "web";
+      focusOn(NOTHING);
+      api.on("GET", "/queue/live", live([walkIn(true)]));
+      await render(<OperatorQueueView />);
+      await fireEvent.press(await screen.findByRole("button", { name: ASK }));
+      await fireEvent.press(button(KEEP));
+      await waitFor(() => expect(focusLog).toEqual([ASK]));
+    });
+
+    it.each([
+      ["moves to the row after a key press", true],
+      ["stays put after a tap", false],
+    ])("on Android, %s", async (_case, keyed) => {
+      Platform.OS = "android";
+      api.on("GET", "/queue/live", live([walkIn(true)]), live([walkIn()]));
+      api.on("POST", OFF, done());
+      await render(<OperatorQueueView />);
+      await fireEvent.press(await screen.findByRole("button", { name: ASK }));
+      if (keyed) await fireEvent(button(CONFIRM), "focus");
+      await fireEvent.press(button(CONFIRM));
+      await waitFor(() => expect(screen.queryByRole("button", { name: ASK })).toBeNull());
+      const ring = () => flatStyle(button("Start token 7")).outlineWidth === 2;
+      if (keyed) await waitFor(() => expect(ring()).toBe(true));
+      else expect(ring()).toBe(false);
+    });
+  });
+});

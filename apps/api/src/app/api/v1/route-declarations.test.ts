@@ -26,6 +26,7 @@ import * as locationOperator from "./locations/[id]/operators/[userId]/route";
 import * as alerts from "./queue/[id]/alerts/route";
 import * as cancel from "./queue/[id]/cancel/route";
 import * as notifications from "./queue/[id]/notifications/route";
+import * as walkInAlertsOff from "./queue/[id]/alerts/off/route";
 import * as walkInCodeCheck from "./queue/[id]/phone/verify/check/route";
 import * as walkInCodeStart from "./queue/[id]/phone/verify/start/route";
 import * as status from "./queue/[id]/status/route";
@@ -122,6 +123,8 @@ const cases: RouteCase[] = [
     limit: { key: `queue-phone-verify-start:${SUB}:${IP}`, budget: 20, windowMs: MIN, message: "Too many code requests. Try again in a minute.", before: "none" } },
   { name: "POST /queue/:id/phone/verify/check", method: "POST", handler: h(walkInCodeCheck.POST), roles: ["OPERATOR", "SERVICE_PROVIDER"],
     limit: { key: `queue-phone-verify-check:${SUB}:${IP}`, budget: 30, windowMs: MIN, message: "Too many code checks. Try again in a minute.", before: "none" } },
+  { name: "POST /queue/:id/alerts/off", method: "POST", handler: h(walkInAlertsOff.POST), roles: ["OPERATOR", "SERVICE_PROVIDER"],
+    limit: { key: `queue-alerts-off:${SUB}:${IP}`, budget: 30, windowMs: MIN, message: "Too many alert changes. Try again in a minute.", before: "none" } },
   { name: "GET /queue/live", method: "GET", handler: h(live.GET), roles: ["OPERATOR", "SERVICE_PROVIDER"],
     limit: { key: `queue-live:${SUB}:${IP}`, budget: 120, windowMs: MIN, message: "Too many live queue requests", before: "none" } },
   { name: "GET /queue/stream", method: "GET", handler: h(stream.GET), roles: ALL_ROLES,
