@@ -152,6 +152,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     await desk.turnOffAlerts(entry);
     const now = desk.getState();
     if (now.selectedLocationId !== selectedLocationId) return;
+    if (now.alertsOff && now.alertsOff.entryId !== entry.id) return; // the operator has moved on to another row
     if (now.alertsOff) moveFocus({ to: "confirmAlertsOff", entryId: entry.id });
     else moveFocus(now.entries.some((e) => e.id === entry.id) ? { to: "row", entryId: entry.id } : { to: "refresh" });
   }
