@@ -82,8 +82,9 @@ export async function sendVerificationAfterResponse(
 }
 
 /**
- * The send ledgers' after-response sweep: QM-213's recipient hashes past their 48 hours, and QM-214's
- * phone verification rows (ADR-008 decision 2), at most every 10 minutes per process. Run after
+ * The after-response sweep: QM-213's recipient hashes past their 48 hours, QM-214's phone
+ * verification rows (ADR-008 decision 2) and walk-ins' names and phones past their 90 days
+ * (QM-228), at most every 10 minutes per process. Run after
  * alert dispatches and after phone verification starts and checks; reported, never thrown.
  */
 export async function sweepSendLedgersAfterResponse(prisma: PrismaClient): Promise<void> {
