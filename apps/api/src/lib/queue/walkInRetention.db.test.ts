@@ -8,7 +8,8 @@ import { dueWalkIns, ERASED_WALK_IN_NAME, eraseOldWalkInDetails } from "./walkIn
 
 /**
  * QM-228 and QM-233 against a real Postgres: a walk-in's name, phone, age, gender and visit notes go
- * 90 days after the visit, and nothing else changes. Runs only when TEST_DATABASE_URL names a database prepared by `prisma migrate deploy`.
+ * 90 days after the visit, and nothing else changes. Runs only when TEST_DATABASE_URL names a
+ * database prepared by `prisma migrate deploy`.
  *
  * The sweep covers the whole table and other suites share it. So the clock stays real, only this
  * suite's rows are old, and each test runs in a transaction that is rolled back (`rolledBack`): no

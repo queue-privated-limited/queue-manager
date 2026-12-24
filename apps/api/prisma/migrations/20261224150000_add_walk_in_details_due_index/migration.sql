@@ -2,7 +2,8 @@
 -- whose name and phone it removed before it did that. This index holds only the walk-ins that still
 -- have something to remove, so finding them stays cheap however many erased tickets there are. The
 -- condition must stay the one in `dueWalkIns` (apps/api/src/lib/queue/walkInRetention.ts), or the
--- sweep can't use the index. Prisma's schema can't show a partial index; a comment there names it.
+-- sweep can't use the index. schema.prisma names it only in a comment: declaring a partial index
+-- needs a Prisma preview feature.
 --
 -- Additive only, and no data changes here: the API's sweep does the erasing. The API before this
 -- migration ignores the index, and the sweep works without it, so the two can deploy in either order.

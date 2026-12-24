@@ -27,7 +27,8 @@ export const dueWalkIns = (now: Date, limit: number) => Prisma.sql`
 
 /**
  * Erases the name, phone, age, gender and visit notes of walk-ins whose visit was more than 90 days
- * ago (QM-228, QM-233): they have no account to delete. The ticket stays, so counts and Insights don't change. Returns how many.
+ * ago (QM-228, QM-233): they have no account to delete. The ticket stays, so counts and Insights
+ * don't change. Returns how many.
  *
  * - The visit is the ticket's `queueDate`, which every ticket has, so one that never finished is
  *   covered too. Due from the 91st day after it, in UTC: 05:30 in India, after 90 whole days.

@@ -261,7 +261,8 @@ model QueueEntry {
   @@unique([locationId, queueDate, tokenNumber])
   @@index([locationId, queueDate, status])
   /// QM-228: found the walk-ins due for erasure. Since QM-233 the sweep uses the partial index
-  /// "QueueEntry_walk_in_details_due_idx" (migration 20261224150000), which this schema can't show.
+  /// "QueueEntry_walk_in_details_due_idx" (migration 20261224150000). It isn't declared here: that needs
+  /// Prisma's `partialIndexes` preview feature. Without it, Prisma ignores the index and won't drop it.
   @@index([entryType, anonymizedAt, queueDate])
 }
 
