@@ -9,7 +9,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { bringBackPlacement, isWaitingStatus, type Gender } from "@qm/shared";
+import { bringBackPlacement, isWaitingStatus, type DeskTargetStatus, type Gender } from "@qm/shared";
 import { useAuth } from "../auth/AuthContext";
 import { walkInAlertsNote } from "../clinic/reviewBanner";
 import {
@@ -33,7 +33,7 @@ import { LiveSyncBanner } from "./LiveSyncBanner";
 import { QueueDayControls } from "./QueueDayControls";
 import { boardEntry } from "./boardEntry";
 import { boardNameProps, boardNameStyle } from "./boardName";
-import { revealUndoNow, undoSlot } from "./deskUndo";
+import { actionStillShown, revealUndoNow, rowAfterUndo, undoAnchor, undoSlot } from "./deskUndo";
 import { useAnnouncer } from "../ui/useAnnouncer";
 import { browserChime, browserStorage, readFlag, SHORTCUTS_OFF_KEY, writeFlag } from "./chime";
 import { isTypingTarget, type DeskShortcut } from "./deskShortcuts";
@@ -145,7 +145,8 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
 
   /**
    * QM-227: turns a walk-in's alerts off. Its buttons then go, so focus moves to the row's first
-   * action. After a failure it goes back to the confirm button, which lost it while disabled.
+   * action. After a failure it goes back to the confirm button on the web, where the button lost it
+   * while disabled; on Android the button kept it (QM-210).
    */
   async function turnOffAlerts(entry: { id: string; tokenNumber: number }) {
     const moveFocus = holdFocus();
@@ -153,8 +154,29 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     const now = desk.getState();
     if (now.selectedLocationId !== selectedLocationId) return;
     if (now.alertsOff && now.alertsOff.entryId !== entry.id) return; // the operator has moved on to another row
-    if (now.alertsOff) moveFocus({ to: "confirmAlertsOff", entryId: entry.id });
-    else moveFocus(now.entries.some((e) => e.id === entry.id) ? { to: "row", entryId: entry.id } : { to: "refresh" });
+    if (now.alertsOff) {
+      if (isWeb) moveFocus({ to: "confirmAlertsOff", entryId: entry.id });
+    } else moveFocus(now.entries.some((e) => e.id === entry.id) ? { to: "row", entryId: entry.id } : { to: "refresh" });
+  }
+
+  /**
+   * QM-210: a row's action. Where it offers Undo, focus moves there (useUndoFocus). Where it doesn't
+   * (Remove, a failure) and the pressed button has gone, Android sends focus to the top of the page, so
+   * it moves to the token's row, or to the row now in its place, or to Refresh.
+   */
+  async function setStatus(
+    entry: Parameters<typeof desk.setStatus>[0],
+    status: DeskTargetStatus,
+    options?: Parameters<typeof desk.setStatus>[2],
+  ) {
+    const moveFocus = holdFocus();
+    const anchor = undoAnchor(entries.map((e) => e.id), entry.id);
+    await desk.setStatus(entry, status, options);
+    const now = desk.getState();
+    if (isWeb || now.selectedLocationId !== selectedLocationId || (now.undo && now.undo !== undo)) return;
+    if (actionStillShown(status, entry.id, now)) return; // the button kept focus
+    const entryId = rowAfterUndo(now.entries.map((e) => e.id), entry.id, anchor);
+    moveFocus(entryId ? { to: "row", entryId } : { to: "refresh" });
   }
 
   /** The alerts question closed unanswered: focus goes back to the button that asked it. */
@@ -363,8 +385,8 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         </Text>
       ) : null}
 
-      {/* With no list to sit in (the last row just left, or it is loading), the bar heads the section. */}
-      {queueState !== "list" ? undoBar : null}
+      {/* While the queue is loading or couldn't load, the bar heads the section. */}
+      {queueState === "loading" || queueState === "error" ? undoBar : null}
 
       {queueState === "loading" ? (
         <View style={styles.center}>
@@ -378,15 +400,18 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           </Text>
           <Button label="Try again" variant="secondary" onPress={() => void desk.refresh()} />
         </View>
-      ) : queueState === "empty" ? (
-        <Text style={styles.muted}>No one is in the queue. Add a walk-in to start.</Text>
       ) : (
+        // QM-210: the empty queue shares the list's View, so when the last row leaves, the Undo bar stays the
+        // same view and keeps keyboard focus. Moved to another parent, it would be made anew without it.
+        //
         // QM-201: collapsable={false} keeps the list, each row and each box in it one native view holding
         // its content. A View that only paints is mounted beside its children, and Android's Tab order then
         // read the whole list as one row, left to right: every row's first button, then the tokens, then
         // every row's next button.
-        <View style={styles.list} collapsable={false}>
-          {entries.flatMap((entry, i) => {
+        <View style={queueState === "empty" ? styles.emptyQueue : styles.list} collapsable={false}>
+          {queueState === "empty"
+            ? [undoBar, <Text key="empty" style={styles.muted}>No one is in the queue. Add a walk-in to start.</Text>]
+            : entries.flatMap((entry, i) => {
             const isUpdating = updatingEntryId === entry.id;
             // QM-210: the row's first action (Start or Complete) takes focus back from a gone Undo bar.
             const takesFocus = focusTarget?.to === "row" && focusTarget.entryId === entry.id;
@@ -448,7 +473,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                       label="Start"
                       accessibilityLabel={`Start token ${entry.tokenNumber}`}
                       loading={isUpdating}
-                      onPress={() => void desk.setStatus(entry, "IN_PROGRESS")}
+                      onPress={() => void setStatus(entry, "IN_PROGRESS")}
                       takeFocus={takesFocus || confirmedId === entry.id}
                     />
                   ) : null}
@@ -457,7 +482,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                       label="Complete"
                       accessibilityLabel={`Complete token ${entry.tokenNumber}`}
                       loading={isUpdating}
-                      onPress={() => void desk.setStatus(entry, "COMPLETED")}
+                      onPress={() => void setStatus(entry, "COMPLETED")}
                       takeFocus={takesFocus}
                     />
                   ) : null}
@@ -465,14 +490,14 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                     label="No-show"
                     accessibilityLabel={`Mark token ${entry.tokenNumber} as no-show`}
                     variant="secondary"
-                    disabled={isUpdating}
-                    onPress={() => void desk.setStatus(entry, "NO_SHOW")}
+                    busy={isUpdating}
+                    onPress={() => void setStatus(entry, "NO_SHOW")}
                   />
                   <Button
                     label="Remove"
                     accessibilityLabel={`Remove token ${entry.tokenNumber}`}
                     variant="secondary"
-                    disabled={isUpdating}
+                    busy={isUpdating}
                     onPress={() => desk.askRemove(entry.id)}
                   />
                   {/* QM-227: only a walk-in that agreed to alerts has phoneConfirmed, whatever became of its code. */}
@@ -529,7 +554,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                         accessibilityLabel={`Confirm removing token ${entry.tokenNumber}`}
                         variant="danger"
                         loading={isUpdating}
-                        onPress={() => void desk.setStatus(entry, "CANCELLED", { reason: "Entered by mistake" })}
+                        onPress={() => void setStatus(entry, "CANCELLED", { reason: "Entered by mistake" })}
                       />
                       <Button
                         label="Keep"
@@ -582,7 +607,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                       variant="secondary"
                       loading={updatingEntryId === m.id}
                       onPress={() =>
-                        void desk.setStatus({ id: m.id, tokenNumber: m.tokenNumber, status: "NO_SHOW" }, "WAITING", {
+                        void setStatus({ id: m.id, tokenNumber: m.tokenNumber, status: "NO_SHOW" }, "WAITING", {
                           isUndo: true,
                           placement,
                         })
@@ -839,6 +864,7 @@ const styles = StyleSheet.create({
   textButtonPressed: { opacity: 0.85 },
   textButtonLabel: { fontFamily: fonts.medium, fontSize: type.small, color: colors.ink, textDecorationLine: "underline" },
   sectionTitle: { fontFamily: fonts.semibold, fontSize: type.title, color: colors.ink },
+  emptyQueue: { gap: space.m },
   list: { backgroundColor: colors.surface, borderRadius: radius.row, paddingHorizontal: space.l },
   row: { paddingVertical: space.l, gap: space.m },
   rowDivider: { borderTopWidth: 1, borderTopColor: colors.line },

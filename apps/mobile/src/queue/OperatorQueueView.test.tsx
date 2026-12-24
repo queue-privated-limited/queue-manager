@@ -528,6 +528,27 @@ describe("operator desk", () => {
       await waitFor(() => expect(keyboardFocus()).toBe(target));
     });
 
+    it("stays on No-show when another desk only started the token", async () => {
+      api.on("GET", "/queue/live", live([ravi, meera]), live([{ ...ravi, status: "IN_PROGRESS" }, meera]));
+      api.on("PATCH", "/queue/e2/status", apiError(409, "STATUS_CHANGED", "Changed."));
+      await render(<OperatorQueueView />);
+
+      await keyPress("Mark token 2 as no-show");
+      await screen.findByRole("button", { name: "Complete token 2" });
+      expect(keyboardFocus()).toBe("Mark token 2 as no-show");
+    });
+
+    it("goes to the token's row after Bring back", async () => {
+      const missedRavi = { id: "e2", tokenNumber: 2, patientName: "Ravi", entryType: "WALK_IN", missedAt: "2026-12-18T04:55:00.000Z" };
+      const withMissed = json({ location: MAIN, queueDate: "2026-12-18", entries: [asha], missed: [missedRavi], serverTime: SERVER_TIME });
+      api.on("GET", "/queue/live", withMissed, live([asha, ravi]));
+      api.on("PATCH", "/queue/e2/status", json({ entry: ravi }));
+      await render(<OperatorQueueView />);
+
+      await keyPress("Bring back: token 2");
+      await waitFor(() => expect(keyboardFocus()).toBe("Start token 2"));
+    });
+
     it("stays nowhere when an action tapped after keyboard use fails or removes its row", async () => {
       api.on("GET", "/queue/live", live([asha, ravi, meera]), live([asha, meera]));
       api.on("PATCH", "/queue/e2/status", offline, json({ entry: ravi }));

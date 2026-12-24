@@ -276,6 +276,9 @@ export function SwitchRow({ style, children, value, onValueChange, disabled, acc
   );
 }
 
+/** The press of a button that is working on its last one and can't be disabled (see Button's busy). */
+const refusePress = () => undefined;
+
 type ButtonVariant = "primary" | "secondary" | "danger";
 
 export function Button({
@@ -284,6 +287,7 @@ export function Button({
   variant = "primary",
   loading = false,
   loadingLabel,
+  busy = false,
   disabled = false,
   style,
   accessibilityLabel,
@@ -297,6 +301,16 @@ export function Button({
   loading?: boolean;
   /** Shown while loading, e.g. "Saving..." (defaults to the label). */
   loadingLabel?: string;
+  /**
+   * QM-210: refuses presses for a moment while a request it belongs to runs, such as a row's No-show
+   * while the row's status changes. Dimmed, as disabled is, with no spinner.
+   *
+   * While loading or busy, a button on Android stays enabled and refuses presses itself. `disabled` there
+   * is View.setEnabled(false), which moves keyboard focus from the button just pressed to the first control
+   * on the page, and a disabled view can't take focus (takeFocus) either. Use `disabled` for a button
+   * that is unavailable, not for one whose press is being worked on.
+   */
+  busy?: boolean;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
   /** Spoken name when the visible label is ambiguous, e.g. per-row "Start token 3". */
@@ -312,12 +326,13 @@ export function Button({
   onFocus?: () => void;
   onBlur?: () => void;
 }) {
-  const inactive = disabled || loading;
+  const android = Platform.OS === "android";
+  const inactive = disabled || loading || busy;
+  const keepsFocus = android && (loading || busy);
   // QM-94: the name and states are always set, never undefined, so Android rewrites the
   // description when loading ends instead of keeping a stale "busy" (see buttonA11y).
-  const a11y = buttonA11y({ label, accessibilityLabel, loading, loadingLabel, disabled });
+  const a11y = buttonA11y({ label, accessibilityLabel, loading, loadingLabel, disabled: disabled || busy, keepsFocus });
   const ref = useRef<ComponentRef<typeof Pressable>>(null);
-  const android = Platform.OS === "android";
   useEffect(() => {
     if (takeFocus && !android) ref.current?.focus();
   }, [takeFocus, android]);
@@ -327,8 +342,9 @@ export function Button({
       hasTVPreferredFocus={android && takeFocus}
       onFocus={onFocus}
       onBlur={onBlur}
-      onPress={onPress}
-      disabled={inactive}
+      onPress={keepsFocus ? refusePress : onPress}
+      android_disableSound={keepsFocus}
+      disabled={inactive && !keepsFocus}
       accessibilityRole="button"
       accessibilityLabel={a11y.accessibilityLabel}
       accessibilityState={a11y.accessibilityState}
@@ -338,7 +354,7 @@ export function Button({
         styles.button,
         buttonVariants[variant],
         pressed && !inactive && styles.buttonPressed,
-        disabled && styles.buttonInactive, // loading keeps full contrast; the spinner shows it's busy
+        (disabled || busy) && styles.buttonInactive, // loading keeps full contrast; the spinner shows it's busy
         style,
       ]}
     >

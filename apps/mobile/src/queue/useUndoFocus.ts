@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform, TextInput } from "react-native";
 import type { QueueEntryDto } from "@qm/shared";
 import type { UndoOffer } from "./deskController";
@@ -27,7 +27,10 @@ export function operatorIsTyping(): boolean {
  * moves to the token's row (an undo brings it back with its refresh), or the row now in its place,
  * or Refresh with no rows left.
  *
- * The screen gives `focusTarget` to the matching Button's takeFocus, `undoButton` to the Undo button,
+ * On Android this rests on the pressed button and Undo staying enabled while the request runs (Button's
+ * loading and busy): a disabled view loses focus, and can't be given it.
+ *
+ * The screen calls `holdFocus` as an action's button is pressed. It gives `focusTarget` to the matching Button's takeFocus, `undoButton` to the Undo button,
  * `onQueueFocusChange` to a FocusWithin around the queue and `onDeskTouchStart` to the screen's root
  * View. A request ends once focus lands in the queue, or when the action it waited on settles without
  * its row.
@@ -44,23 +47,27 @@ export function useUndoFocus({
   const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
   const [undoFocused, setUndoFocused] = useState(false);
   const keyboardInQueue = useRef(false);
-  /** `keyboardInQueue` as it was when `holdFocus` was called, until a touch. */
+  /** `keyboardInQueue` as it was when `holdFocus` was last called, until a touch: whether that action was keyed. */
   const heldInQueue = useRef(false);
   const shownUndo = useRef<UndoOffer | null>(null);
 
   /**
-   * Whether a new offer may take focus. On the web, unless the operator is typing in a field (Safari
-   * moves no focus on a click, and a shortcut key acts from anywhere). Natively, only while focus is
-   * in the queue, which on Android also means a keyboard is in use: a tap gives a view no focus.
+   * Whether focus may move once an action is done: never while the operator is typing in a field. On the
+   * web that is all (Safari moves no focus on a click, and a shortcut key acts from anywhere). Natively,
+   * focus must also have been in the queue when the action was pressed, which on Android means it was
+   * keyed: a tap gives a view no focus. As of the press, since a live update may take the row, and the
+   * focus on it, away before the answer.
    */
-  const offerMayTakeFocus = () => (Platform.OS === "web" ? !operatorIsTyping() : keyboardInQueue.current);
+  const mayMoveFocus = () => !operatorIsTyping() && (Platform.OS === "web" || heldInQueue.current);
 
-  useEffect(() => {
+  // A layout effect: it reads focus as it was when the offer came or went, before the native views change
+  // and Android's blur for a removed Undo arrives.
+  useLayoutEffect(() => {
     const before = shownUndo.current;
     shownUndo.current = undo;
     if (undo === before) return;
     if (undo) {
-      setFocusTarget(offerMayTakeFocus() ? { to: "undo" } : null);
+      setFocusTarget(mayMoveFocus() ? { to: "undo" } : null);
       return;
     }
     // The offer went. `undoFocused` is as of this render, before any blur its removal sends.
@@ -90,15 +97,14 @@ export function useUndoFocus({
   return {
     focusTarget,
     /**
-     * QM-227: for a control that goes, or is disabled, while it does its work. Call this as it is pressed, and the
-     * result once that is done: focus moves to the target under the rule above, but natively with the
-     * keyboard's place in the queue as it was at the press, since Android moves focus off such a
-     * control, perhaps to the Name field. A touch in between cancels it.
+     * QM-227: for a control that may go while it does its work, which on Android sends focus to the first
+     * control on the page. Call this as it is pressed, and the result once that is done, to move focus to
+     * the target under the rule above. A touch in between cancels it.
      */
     holdFocus() {
       heldInQueue.current = keyboardInQueue.current;
       return (target: FocusTarget) => {
-        if (Platform.OS === "web" ? !operatorIsTyping() : heldInQueue.current) setFocusTarget(target);
+        if (mayMoveFocus()) setFocusTarget(target);
       };
     },
     onQueueFocusChange: (focused: boolean) => {

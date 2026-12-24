@@ -9,6 +9,10 @@
  *
  * The name and every state are therefore always set explicitly, never left undefined, so the
  * description is rewritten on every change.
+ *
+ * QM-210: Android also passes the disabled state to View.setEnabled, and moves keyboard focus off a view
+ * that is disabled. A button that works on its press sets `keepsFocus` there: it is told as busy but not
+ * disabled, so focus stays on it.
  */
 export type ButtonA11y = {
   accessibilityLabel: string;
@@ -21,17 +25,19 @@ export function buttonA11y({
   loading,
   loadingLabel,
   disabled,
+  keepsFocus = false,
 }: {
   label: string;
   accessibilityLabel?: string;
   loading: boolean;
   loadingLabel?: string;
   disabled: boolean;
+  keepsFocus?: boolean;
 }): ButtonA11y {
   return {
     // An explicit name (per-row "Remove Asha") wins in both states, so loading never drops which
     // row it is; otherwise the name matches the visible text, "Saving..." while loading.
     accessibilityLabel: accessibilityLabel ?? (loading ? (loadingLabel ?? label) : label),
-    accessibilityState: { disabled: disabled || loading, busy: loading },
+    accessibilityState: keepsFocus ? { disabled: false, busy: true } : { disabled: disabled || loading, busy: loading },
   };
 }
