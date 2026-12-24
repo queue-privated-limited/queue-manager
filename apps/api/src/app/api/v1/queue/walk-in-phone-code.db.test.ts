@@ -29,8 +29,8 @@ vi.mock("@sentry/nextjs", () => ({ captureMessage: vi.fn(), captureException: vi
 // The check's 1.5 s floor is asserted by its argument; waiting it out would add 1.5 s per check.
 vi.mock("@/lib/responseFloor", () => ({ holdResponseUntil: vi.fn(async () => undefined) }));
 
-// The after-response sweep covers the whole table, so on this suite's clock it would delete rows of
-// suites running beside it on an older one. The sweep has its own test below.
+// The after-response sweep covers the whole table, and this suite moves its clock forward, so its
+// sweep could clear rows of suites running beside it early. The sweep has its own test below.
 vi.mock("@/lib/notifications/sendCaps", async (original) => ({
   ...(await original<typeof import("@/lib/notifications/sendCaps")>()),
   shouldSweepNow: () => false,

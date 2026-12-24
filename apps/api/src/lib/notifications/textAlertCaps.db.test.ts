@@ -460,7 +460,7 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
     await db.$transaction((tx) => deleteAccountData(tx, userId));
     const { sweepRecipientHashes } = await import("./textAlertGuard");
     // Only this row is made older: the sweep covers the whole table, so on a future clock it would
-    // clear the hashes of suites running beside this one.
+    // clear the hashes of suites running beside this one (QM-229).
     const age = (ms: number) =>
       db.notificationLog.updateMany({ where: { queueEntryId: entry.id, channel: "SMS" }, data: { createdAt: new Date(Date.now() - ms) } });
 
