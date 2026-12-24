@@ -143,12 +143,17 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     else setConfirmedId(entry.id);
   }
 
-  /** QM-227: turns a walk-in's alerts off; both its buttons then go, so focus moves to the row's first action. */
+  /**
+   * QM-227: turns a walk-in's alerts off. Its buttons then go, so focus moves to the row's first
+   * action. After a failure it goes back to the confirm button, which lost it while disabled.
+   */
   async function turnOffAlerts(entry: { id: string; tokenNumber: number }) {
     const moveFocus = holdFocus();
-    if (!(await desk.turnOffAlerts(entry))) return;
-    const listed = desk.getState().entries.some((e) => e.id === entry.id);
-    moveFocus(listed ? { to: "row", entryId: entry.id } : { to: "refresh" });
+    await desk.turnOffAlerts(entry);
+    const now = desk.getState();
+    if (now.selectedLocationId !== selectedLocationId) return;
+    if (now.alertsOff) moveFocus({ to: "confirmAlertsOff", entryId: entry.id });
+    else moveFocus(now.entries.some((e) => e.id === entry.id) ? { to: "row", entryId: entry.id } : { to: "refresh" });
   }
 
   /** The alerts question closed unanswered: focus goes back to the button that asked it. */
@@ -497,6 +502,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                         accessibilityLabel={`Confirm turning off alerts for token ${entry.tokenNumber}`}
                         variant="danger"
                         loading={alertsOff.busy}
+                        takeFocus={focusTarget?.to === "confirmAlertsOff" && focusTarget.entryId === entry.id}
                         onPress={() => void turnOffAlerts(entry)}
                       />
                       <Button

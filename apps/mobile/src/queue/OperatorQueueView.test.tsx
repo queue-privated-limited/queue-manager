@@ -722,6 +722,7 @@ describe("walk-in desk code", () => {
 
     const send = await screen.findByRole("button", { name: "Send code for alerts, token 7" });
     expect(boxesSortedWith(send)).toEqual([]); // QM-201
+    expect(screen.getByText(/Tell them they can ask the desk to stop alerts at any time\./)).toBeTruthy(); // QM-227
     await fireEvent.press(send);
     expect(await screen.findByText(/sent a 6-digit code to the visitor's phone if it can receive one/)).toBeTruthy();
     expect(screen.getByText("Resend code in 60 s")).toBeTruthy();
@@ -962,6 +963,21 @@ describe("turning a walk-in's alerts off", () => {
       await act(async () => answer.resolve(done()));
       await waitFor(() => expect(screen.queryByRole("button", { name: ASK })).toBeNull());
       await waitFor(() => expect(focusLog).toEqual(focused));
+    });
+
+    // The browser drops focus from a button while it is disabled, so a failure must give it back.
+    it("on the web, goes back to the confirm button when it fails, and to Refresh when the ticket is gone", async () => {
+      Platform.OS = "web";
+      focusOn(NOTHING);
+      api.on("GET", "/queue/live", live([walkIn(true)]), live([]));
+      api.on("POST", OFF, offline, apiError(404, "ENTRY_NOT_FOUND", "Not found."));
+      await render(<OperatorQueueView />);
+      await fireEvent.press(await screen.findByRole("button", { name: ASK }));
+      await fireEvent.press(button(CONFIRM));
+      await waitFor(() => expect(focusLog).toEqual([CONFIRM]));
+      await fireEvent.press(button(CONFIRM));
+      expect(await screen.findByText("Not found.")).toBeTruthy();
+      await waitFor(() => expect(focusLog).toEqual([CONFIRM, "Refresh"]));
     });
 
     it("on the web, goes back to the button that asked after Keep", async () => {

@@ -145,6 +145,8 @@ const lockTextAlerts = (tx: Tx, key: string) => lockCapKey(tx, `text-alert:${key
  * Whether the ticket holds consent now. The share lock makes this reservation and a withdrawal take
  * turns: one being saved is waited for and seen, and one that comes later waits for this commit. The
  * transactions that change a ticket never wait for a `text-alert:` lock, so this can't deadlock.
+ * Accepted: a slow change to this ticket holds up other texts meanwhile; past the transaction's
+ * timeout this one throws and isn't sent.
  */
 async function hasConsent(tx: Tx, queueEntryId: string): Promise<boolean> {
   const [ticket] = await tx.$queryRaw<Array<{ smsConsent: boolean }>>`
