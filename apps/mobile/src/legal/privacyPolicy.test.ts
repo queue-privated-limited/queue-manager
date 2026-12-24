@@ -42,18 +42,22 @@ describe("privacyPolicy", () => {
     expect(allText()).toMatch(/never your name or the clinic's name/);
   });
 
-  // QM-213: one SMS per alert, Indian mobiles only, no walk-in texts yet, and the 48-hour number hash.
+  // QM-213: one SMS per alert, Indian mobiles only, and the 48-hour number hash.
   it("says how alerts are limited, and how long the coded phone number is kept", () => {
     expect(allText()).not.toMatch(/an SMS and a WhatsApp message/);
     expect(allText()).toMatch(/one SMS to your phone number, if it is an Indian mobile number/);
-    expect(allText()).toMatch(/don't text visitors added at the desk as walk-ins/);
-    // QM-221: and so no consent is taken from them at the desk until QM-215.
-    expect(allText()).not.toMatch(/agree at the desk/);
     expect(allText()).toMatch(/coded form of the number, which can only be matched to it with our secret key/);
     expect(allText()).toMatch(/about 48 hours after each message, also if you delete your account/);
     expect(allText()).toMatch(/backups keep copies for up to about 31 days/);
     // The hash is keyed, not irreversible: the notice must not claim otherwise (QM-213 review).
     expect(allText()).not.toMatch(/can't be turned back/);
+  });
+
+  // QM-215: a walk-in agrees at the desk and reads back a code; it counts for that visit only.
+  it("says a walk-in is texted only after reading back a code at the desk, for that visit only", () => {
+    expect(allText()).not.toMatch(/don't text visitors added at the desk/);
+    expect(allText()).toMatch(/added at the desk as a walk-in, we text you only if you agree there and read back a one-time code/);
+    expect(allText()).toMatch(/allows alerts for that visit only, and we keep it with the visit's record/);
   });
 
   // QM-75: withdrawing alert consent is as easy as giving it (DPDP): the ticket's own switch, not an email.

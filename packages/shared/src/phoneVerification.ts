@@ -55,3 +55,28 @@ export const PhoneVerifyErrorCodeSchema = z.enum([
   "PHONE_VERIFICATION_UNAVAILABLE",
 ]);
 export type PhoneVerifyErrorCode = z.infer<typeof PhoneVerifyErrorCodeSchema>;
+
+/**
+ * QM-215: the desk code for a walk-in, `POST /queue/{id}/phone/verify/start` (no body; answers
+ * `PhoneVerifyStartResponseSchema`) and `/check` (`PhoneVerifyCheckRequestSchema`). The phone is the
+ * ticket's, never in a request or an answer. A 429's `details` add `limit`: `COOLDOWN`, `TICKET`
+ * (no `retryAfterSeconds`: waiting doesn't help) or `ORGANIZATION`.
+ */
+export const WalkInPhoneCheckResponseSchema = z.object({
+  entry: z.object({ id: z.string(), phoneConfirmed: z.literal(true) }),
+});
+export type WalkInPhoneCheckResponse = z.infer<typeof WalkInPhoneCheckResponseSchema>;
+
+/**
+ * The desk code's own refusals, besides `PhoneVerifyErrorCodeSchema`'s: an unknown ticket, one
+ * elsewhere or an online one (404); then, all 409, a ticket no longer waiting, one whose visitor
+ * agreed to no alerts, one confirmed already, and a clinic not approved yet (QM-81).
+ */
+export const WalkInPhoneCodeErrorCodeSchema = z.enum([
+  "ENTRY_NOT_FOUND",
+  "ENTRY_NOT_ACTIVE",
+  "WALK_IN_ALERTS_OFF",
+  "PHONE_ALREADY_CONFIRMED",
+  "CLINIC_NOT_APPROVED",
+]);
+export type WalkInPhoneCodeErrorCode = z.infer<typeof WalkInPhoneCodeErrorCodeSchema>;

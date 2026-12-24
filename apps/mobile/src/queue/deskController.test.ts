@@ -78,6 +78,8 @@ function stubApi() {
       callNext: vi.fn(),
       setStatus: vi.fn(),
       walkIn: vi.fn(),
+      startWalkInCode: vi.fn(),
+      checkWalkInCode: vi.fn(),
     },
     me: { get: vi.fn(async () => refused(404, "NOT_FOUND")) },
   };
@@ -264,9 +266,11 @@ describe("desk controller: answers after a location switch (QM-153)", () => {
   it.each([
     ["SMS isn't configured", ok({ user: { id: "op-1" }, alerts: { sms: false } }), false],
     ["the profile can't be read", refused(404, "NOT_FOUND"), false],
-    // QM-221: walk-ins get no SMS or WhatsApp alert until QM-215's desk code (QM-213), so no consent.
-    ["SMS is configured, until QM-215 (QM-221)", ok({ user: { id: "op-1" }, alerts: { sms: true } }), false],
-  ])("QM-212: sends no walk-in consent when %s", async (_case, profile, consent) => {
+    // QM-215: the desk follows alerts.walkIn; an older API doesn't send it and stores no consent.
+    ["an older API says only that SMS is configured", ok({ user: { id: "op-1" }, alerts: { sms: true } }), false],
+    ["walk-in alerts are off", ok({ user: { id: "op-1" }, alerts: { sms: true, walkIn: false } }), false],
+    ["walk-in alerts are on", ok({ user: { id: "op-1" }, alerts: { sms: true, walkIn: true } }), true],
+  ])("QM-215: asks for walk-in consent only when the API can use it (%s)", async (_case, profile, consent) => {
     api.me.get.mockResolvedValue(profile as never);
     api.queue.walkIn.mockResolvedValue(ok({ entry: entry({ id: "w7", tokenNumber: 7 }) }));
     const desk = await openDesk();
@@ -540,7 +544,7 @@ describe("desk controller: walk-ins (QM-65)", () => {
     const keys = api.queue.walkIn.mock.calls.map(([body]) => (body as { idempotencyKey: string }).idempotencyKey);
     expect(keys[1]).toBe(keys[0]);
     expect(keys[2]).not.toBe(keys[0]);
-    expect(desk.getState().issued).toEqual({ tokenNumber: 1, patientName: "Asha", positionAhead: 2 });
+    expect(desk.getState().issued).toEqual({ entryId: "w1", tokenNumber: 1, patientName: "Asha", positionAhead: 2 });
     expect(desk.getState().submitting).toBe(false);
   });
 
@@ -604,5 +608,131 @@ describe("desk controller: keyboard shortcuts (QM-73)", () => {
     expect(announce).toHaveBeenLastCalledWith("No one is waiting.");
     desk.shortcut("noShow");
     expect(announce).toHaveBeenLastCalledWith("No token on the board.");
+  });
+});
+
+// QM-215: the visitor reads back a code at the desk before a walk-in is texted.
+describe("walk-in desk code", () => {
+  const waiting = entry({ id: "w7", tokenNumber: 7, phoneConfirmed: false });
+  const openWith = async (entries: QueueEntryDto[] = [waiting]) => {
+    api.queue.live.mockImplementation(async () => live(MAIN, entries));
+    return openDesk();
+  };
+  const codeOf = (desk: ReturnType<typeof createDeskController>) => desk.getState().walkInCodes.w7;
+
+  it("asks for a code, then confirms the ticket and re-reads the queue", async () => {
+    api.queue.startWalkInCode.mockResolvedValue(ok({ status: "CODE_SENT_IF_ALLOWED" }));
+    api.queue.checkWalkInCode.mockResolvedValue(ok({ entry: { id: "w7", phoneConfirmed: true } }));
+    const desk = await openWith();
+    await desk.sendWalkInCode(waiting);
+    expect(codeOf(desk)).toMatchObject({ sent: true, busy: null, error: null });
+    expect(codeOf(desk)!.resendAt).toBeGreaterThan(Date.now());
+
+    desk.editWalkInCode("w7", " 123456 ");
+    const reads = api.queue.live.mock.calls.length;
+    await desk.checkWalkInCode(waiting);
+    expect(api.queue.checkWalkInCode).toHaveBeenCalledWith("w7", { code: "123456" });
+    expect(api.queue.live.mock.calls.length).toBe(reads + 1);
+    expect(codeOf(desk)).toBeUndefined();
+    expect(announce).toHaveBeenLastCalledWith("Phone confirmed for token 7. They'll get turn alerts.");
+  });
+
+  it("sends no second request while one is in flight, or inside the resend minute", async () => {
+    const answer = later<ApiResult<unknown>>();
+    api.queue.startWalkInCode.mockImplementation(() => answer.promise);
+    const desk = await openWith();
+    const sending = desk.sendWalkInCode(waiting);
+    await desk.sendWalkInCode(waiting);
+    answer.resolve(ok({ status: "CODE_SENT_IF_ALLOWED" }));
+    await sending;
+    await desk.sendWalkInCode(waiting);
+    expect(api.queue.startWalkInCode).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks a malformed code without the API, and keeps the panel open on a wrong one", async () => {
+    api.queue.startWalkInCode.mockResolvedValue(ok({ status: "CODE_SENT_IF_ALLOWED" }));
+    api.queue.checkWalkInCode.mockResolvedValue(refused(400, "PHONE_CODE_INCORRECT", "That code isn't right."));
+    const desk = await openWith();
+    await desk.sendWalkInCode(waiting);
+    desk.editWalkInCode("w7", "12");
+    await desk.checkWalkInCode(waiting);
+    expect(api.queue.checkWalkInCode).not.toHaveBeenCalled();
+    expect(codeOf(desk)!.error).toBe("Enter the 6-digit code the visitor reads out.");
+    desk.editWalkInCode("w7", "000000");
+    expect(codeOf(desk)!.error).toBeNull();
+    await desk.checkWalkInCode(waiting);
+    expect(codeOf(desk)).toMatchObject({ sent: true, error: "That code isn't right." });
+  });
+
+  it("re-reads the queue when the ticket changed at another desk", async () => {
+    api.queue.startWalkInCode.mockResolvedValue(refused(409, "PHONE_ALREADY_CONFIRMED", "Already confirmed."));
+    const desk = await openWith();
+    const reads = api.queue.live.mock.calls.length;
+    await desk.sendWalkInCode(waiting);
+    expect(api.queue.live.mock.calls.length).toBe(reads + 1);
+    // The panel goes with the re-read, so the desk's own error line says why.
+    expect(codeOf(desk)).toBeUndefined();
+    expect(desk.getState().error).toBe("Already confirmed.");
+  });
+
+  it("says the network failed, and how long a limit lasts", async () => {
+    api.queue.startWalkInCode.mockRejectedValueOnce(new TypeError("offline"));
+    const desk = await openWith();
+    await desk.sendWalkInCode(waiting);
+    expect(codeOf(desk)!.error).toBe("No connection. Check your internet and try again.");
+    api.queue.startWalkInCode.mockResolvedValueOnce(refused(429, "RATE_LIMITED", "Wait.", { limit: "ORGANIZATION", retryAfterSeconds: 40 }));
+    await desk.sendWalkInCode(waiting);
+    expect(codeOf(desk)).toMatchObject({ sent: false, error: "Wait. Try again in 40 seconds." });
+    api.queue.startWalkInCode.mockResolvedValueOnce(refused(429, "RATE_LIMITED", "No more codes for this ticket.", { limit: "TICKET" }));
+    await desk.sendWalkInCode(waiting);
+    expect(codeOf(desk)!.error).toBe("No more codes for this ticket.");
+  });
+
+  // A code asked for at another desk, before a reload, or by a request whose answer was lost.
+  it("lets staff enter a code the API says was already sent", async () => {
+    const desk = await openWith();
+    api.queue.startWalkInCode.mockResolvedValueOnce(refused(429, "RATE_LIMITED", "Sent.", { limit: "COOLDOWN", retryAfterSeconds: 40 }));
+    await desk.sendWalkInCode(waiting);
+    expect(codeOf(desk)).toMatchObject({ sent: true, error: "Sent. Try again in 40 seconds." });
+    expect(codeOf(desk)!.resendAt).toBeGreaterThan(Date.now() + 30_000);
+
+    const another = await openWith();
+    api.queue.startWalkInCode.mockResolvedValueOnce(refused(429, "RATE_LIMITED", "No more codes.", { limit: "TICKET" }));
+    await another.sendWalkInCode(waiting);
+    expect(codeOf(another)).toMatchObject({ sent: true, error: "No more codes." });
+  });
+
+  it("stops offering a code once confirmed, though the re-read fails", async () => {
+    api.queue.startWalkInCode.mockResolvedValue(ok({ status: "CODE_SENT_IF_ALLOWED" }));
+    api.queue.checkWalkInCode.mockResolvedValue(ok({ entry: { id: "w7", phoneConfirmed: true } }));
+    const desk = await openWith();
+    await desk.sendWalkInCode(waiting);
+    desk.editWalkInCode("w7", "123456");
+    api.queue.live.mockRejectedValue(new TypeError("offline"));
+    expect(await desk.checkWalkInCode(waiting)).toBe(true);
+    expect(desk.getState().entries[0]).toMatchObject({ id: "w7", phoneConfirmed: true });
+  });
+
+  it("drops a code answer that lands after a location switch", async () => {
+    api.queue.staffLocations.mockResolvedValue(ok({ locations: [MAIN, HILL] }));
+    const answer = later<ApiResult<unknown>>();
+    api.queue.startWalkInCode.mockImplementation(() => answer.promise);
+    const desk = await openWith();
+    const sending = desk.sendWalkInCode(waiting);
+    desk.pickLocation(HILL.id);
+    announce.mockClear();
+    answer.resolve(refused(429, "RATE_LIMITED", "Sent.", { limit: "COOLDOWN", retryAfterSeconds: 40 }));
+    await sending;
+    expect(desk.getState().walkInCodes).toEqual({});
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it("forgets codes when the location changes", async () => {
+    api.queue.staffLocations.mockResolvedValue(ok({ locations: [MAIN, HILL] }));
+    api.queue.startWalkInCode.mockResolvedValue(ok({ status: "CODE_SENT_IF_ALLOWED" }));
+    const desk = await openWith();
+    await desk.sendWalkInCode(waiting);
+    desk.pickLocation(HILL.id);
+    expect(desk.getState().walkInCodes).toEqual({});
   });
 });

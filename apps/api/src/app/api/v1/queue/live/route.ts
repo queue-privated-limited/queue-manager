@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { apiError } from "@/lib/http";
 import { getPrisma } from "@/lib/prisma";
 import { toMissedEntryDto, toQueueDateString, toQueueEntryDto } from "@/lib/queue/entryDto";
+import { walkInPhoneConfirmed } from "@/lib/notifications/walkInAlerts";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 import { getLocationQueueDate } from "@/lib/queue/date";
 import { toLocationDto } from "@/lib/queue/dayClose";
@@ -60,6 +61,9 @@ async function liveQueue({ resource: location }: RouteInput<unknown, ServiceLoca
       status: true,
       notifiedAt: true,
       createdAt: true,
+      // QM-215: only to say whether a walk-in who agreed to alerts still needs the desk code.
+      smsConsent: true,
+      phoneVerifiedAt: true,
     },
     orderBy: { tokenNumber: "asc" },
     take: 200,
@@ -76,7 +80,11 @@ async function liveQueue({ resource: location }: RouteInput<unknown, ServiceLoca
   const missed = missedRows.map(toMissedEntryDto);
 
   const entries = rows.map((row, index) =>
-    toQueueEntryDto("desk", row, { locationName: location.name, positionAhead: index }),
+    toQueueEntryDto("desk", row, {
+      locationName: location.name,
+      positionAhead: index,
+      phoneConfirmed: walkInPhoneConfirmed(row),
+    }),
   );
 
   return NextResponse.json(

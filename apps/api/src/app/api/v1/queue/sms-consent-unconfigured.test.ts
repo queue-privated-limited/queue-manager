@@ -101,13 +101,23 @@ describe("SMS consent while SMS isn't configured (QM-212)", () => {
     expect((await res.json()).entry.smsConsent).toBe(false);
   });
 
-  it("stores a join's consent once SMS is configured, but no walk-in's until QM-215 (QM-221)", async () => {
+  // QM-215: a walk-in is texted only after a desk code, so its consent also needs Verify.
+  it("stores a join's consent once SMS is configured, but no walk-in's while Verify isn't", async () => {
     production(true);
+    vi.stubEnv("TWILIO_VERIFY_SERVICE_SID", "");
     const joined = await join();
     const walkedIn = await walkIn();
     expect(stored()).toEqual([true, false]);
     expect((await joined.json()).entry.smsConsent).toBe(true);
     expect((await walkedIn.json()).entry.smsConsent).toBe(false);
+  });
+
+  it("stores a walk-in's consent once SMS and Verify are configured (QM-215)", async () => {
+    production(true);
+    vi.stubEnv("TWILIO_VERIFY_SERVICE_SID", "VA123");
+    const res = await walkIn();
+    expect(stored()).toEqual([true]);
+    expect((await res.json()).entry.smsConsent).toBe(true);
   });
 
   it("stores no consent that wasn't given, configured or not", async () => {

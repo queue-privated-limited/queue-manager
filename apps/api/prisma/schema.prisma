@@ -80,6 +80,7 @@ model Organization {
   members   ServiceProviderProfile[]
   locations ServiceLocation[]
   operatorAccounts User[] @relation("OperatorAccounts")
+  phoneVerifications PhoneVerification[]
 
   @@index([reviewStatus])
 }
@@ -225,6 +226,10 @@ model QueueEntry {
   age            Int?
   phoneNumber    String
   smsConsent     Boolean         @default(false)
+  /// QM-215 (ADR-008): when a walk-in's visitor read back the code sent to `phoneNumber` at the desk.
+  /// Only then is a walk-in texted, on this ticket only. Never set on an online ticket, whose alerts
+  /// go to the account's verified phone.
+  phoneVerifiedAt DateTime?
   idempotencyKey String?         @unique
 
   tokenNumber    Int
@@ -248,6 +253,7 @@ model QueueEntry {
   updatedAt      DateTime        @updatedAt
 
   notifications  NotificationLog[]
+  phoneVerifications PhoneVerification[]
 
   @@unique([locationId, queueDate, tokenNumber])
   @@index([locationId, queueDate, status])
@@ -286,7 +292,7 @@ model AuditLog {
   @@index([entityType, entityId])
 }
 
-/// QM-214 (ADR-008): who a one-time code is for (`WALK_IN` is QM-215's; nothing writes it yet).
+/// QM-214 (ADR-008): who a one-time code is for (`WALK_IN`: a walk-in ticket's desk code, QM-215).
 enum PhoneVerificationPurpose {
   ACCOUNT
   WALK_IN
@@ -302,7 +308,7 @@ enum PhoneVerificationSendStatus {
 }
 
 /// QM-214 (ADR-008 decision 2): one row per start, both the pending verification (binding: the
-/// account's newest row) and the OTP send ledger the durable caps count. No code is ever stored.
+/// account's newest row, or the walk-in ticket's) and the OTP send ledger the durable caps count. No code is ever stored.
 model PhoneVerification {
   id              String                      @id @default(cuid())
   purpose         PhoneVerificationPurpose
@@ -310,6 +316,12 @@ model PhoneVerification {
   /// global caps count.
   userId          String?
   user            User?                       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  /// QM-215: the walk-in ticket a WALK_IN code is for, and the organization whose daily budget it
+  /// uses. SetNull, like userId.
+  queueEntryId    String?
+  queueEntry      QueueEntry?                 @relation(fields: [queueEntryId], references: [id], onDelete: SetNull)
+  organizationId  String?
+  organization    Organization?               @relation(fields: [organizationId], references: [id], onDelete: SetNull)
   /// E.164 `+91[6-9]\d{9}`, needed to write `User.phone` on success. Never stored on a SUPPRESSED
   /// row; nulled when the row fails or closes (consumed, superseded, expired, account deleted).
   phone           String?
@@ -328,6 +340,8 @@ model PhoneVerification {
   createdAt       DateTime                    @default(now())
 
   @@index([userId, createdAt])
+  @@index([queueEntryId, createdAt])
+  @@index([organizationId, createdAt])
   @@index([phoneHash, createdAt])
   @@index([createdAt])
 }

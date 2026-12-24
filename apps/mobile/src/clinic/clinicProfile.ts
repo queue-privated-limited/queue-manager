@@ -30,6 +30,14 @@ export function smsAlertsAvailable(profile: ProfileResponse | null): boolean {
 }
 
 /**
+ * QM-215: whether a walk-in can be asked for alerts, from /auth/me's `alerts.walkIn`: a text and the
+ * desk code that must come first can both be sent. An older API doesn't say, and stores no consent.
+ */
+export function walkInAlertsAvailable(profile: ProfileResponse | null): boolean {
+  return profile?.alerts?.walkIn === true;
+}
+
+/**
  * QM-222: the one text channel alerts use, from /auth/me's `alerts.channel`. Null when the API
  * predates the field or the profile can't be read; the copy then says "text message".
  */

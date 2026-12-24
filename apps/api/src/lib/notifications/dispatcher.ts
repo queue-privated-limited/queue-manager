@@ -65,6 +65,7 @@ export async function dispatchTurnApproachingNotifications(
       smsConsent: true,
       tokenNumber: true,
       entryType: true,
+      phoneVerifiedAt: true,
       status: true,
       notifiedAt: true,
       user: { select: ACCOUNT_PHONE_SELECT },
@@ -145,6 +146,66 @@ export async function dispatchTurnApproachingNotifications(
   };
 }
 
+/**
+ * The "turn is near" text a walk-in missed (QM-215). A walk-in issued near the front is claimed as
+ * NOTIFIED by its own admission, before the desk can confirm its phone, and the claim happens once:
+ * without this, its visitor would confirm and still never hear that their turn is near. So a
+ * confirmation sends it to a ticket already NOTIFIED, with its place in line now. A ticket still
+ * WAITING gets it from its later claim above. If the claim's own read already saw the confirmation,
+ * both may try; the guard's cap of one APPROACHING text per ticket lets one through. Accepted: a claim
+ * that read the ticket before the confirmation and marks it only after this ran sends neither; the
+ * visitor still gets the "called" text.
+ */
+export async function dispatchMissedApproachingText(
+  prisma: PrismaClient,
+  queueEntryId: string,
+  providers: NotificationProviders = defaultNotificationProviders,
+): Promise<void> {
+  const entry = await prisma.queueEntry.findUnique({
+    where: { id: queueEntryId },
+    select: {
+      id: true,
+      userId: true,
+      phoneNumber: true,
+      smsConsent: true,
+      tokenNumber: true,
+      entryType: true,
+      phoneVerifiedAt: true,
+      status: true,
+      locationId: true,
+      queueDate: true,
+      user: { select: ACCOUNT_PHONE_SELECT },
+      location: {
+        select: { name: true, organizationId: true, organization: { select: { deletedAt: true, reviewStatus: true } } },
+      },
+    },
+  });
+  if (!entry || entry.entryType !== "WALK_IN" || entry.status !== "NOTIFIED" || !entry.phoneVerifiedAt) return;
+  if (!isOrganizationVisibleToVisitors(entry.location.organization)) return;
+
+  const positionAhead = await prisma.queueEntry.count({
+    where: {
+      locationId: entry.locationId,
+      queueDate: entry.queueDate,
+      status: { in: ACTIVE_QUEUE_STATUSES },
+      tokenNumber: { lt: entry.tokenNumber },
+    },
+  });
+  const alert: AlertFacts = { kind: "APPROACHING", queueEntryId: entry.id, tokenNumber: entry.tokenNumber, positionAhead };
+  const channels = alertChannels({ ...entry, organizationId: entry.location.organizationId }, alert, entry.location.name, providers);
+  const tried = await deliverAll(prisma, alert, channels);
+  if (tried.length === 0) return;
+  await prisma.auditLog.create({
+    data: {
+      actorId: null,
+      action: "QUEUE_NOTIFIED",
+      entityType: "QueueEntry",
+      entityId: entry.id,
+      metadata: { locationId: entry.locationId, positionAhead, channels: tried },
+    },
+  });
+}
+
 export interface CalledDispatchSummary {
   /** The channels tried; empty when the call was undone first, the ticket has none, or the guard refused them all. */
   channels: NotificationChannel[];
@@ -157,7 +218,8 @@ export interface CalledDispatchSummary {
  * undone or superseded before this runs no longer matches `calledAt`, so nothing goes out for it.
  *
  * Push goes to the ticket's own account; the text alert (SMS, or WhatsApp once enabled; never both)
- * only to the account's verified phone read now (QM-214), only if the ticket holds consent, and
+ * only to the account's verified phone read now (QM-214), or a walk-in's phone its visitor confirmed
+ * at the desk (QM-215), only if the ticket holds consent, and
  * only past the guard (`textAlertGuard.ts`), which also stops a second CALLED text after an undo.
  */
 export async function dispatchCalledNotification(
@@ -175,6 +237,7 @@ export async function dispatchCalledNotification(
       smsConsent: true,
       tokenNumber: true,
       entryType: true,
+      phoneVerifiedAt: true,
       status: true,
       calledAt: true,
       locationId: true,
@@ -240,16 +303,22 @@ interface AccountPhone {
  *   isn't deleted and the phone is an Indian mobile. Never `QueueEntry.phoneNumber`, which was
  *   typed at join and may no longer be the account's: a verified phone change reaches every active
  *   ticket's next alert, and an unverified one stops texts until it is verified;
- * - a walk-in: nowhere yet. Its number is typed by staff and nobody has proved it is the visitor's;
- *   it fails closed here, whatever the guard does, until QM-215's desk code adds
- *   `QueueEntry.phoneVerifiedAt`. A walk-in with no number stored ("", QM-65) is simply not texted.
+ * - a walk-in: the ticket's own number, only once its visitor read back a desk code (QM-215,
+ *   `QueueEntry.phoneVerifiedAt`): staff type the number, and until then nobody has proved it is the
+ *   visitor's. It fails closed here, whatever the guard does. A walk-in with no number stored ("",
+ *   QM-65) is simply not texted.
  */
 function textDestination(entry: {
   entryType: EntryType;
   phoneNumber: string;
+  phoneVerifiedAt: Date | null;
   user: AccountPhone | null;
 }): { phoneNumber: string } | { refused: SuppressionReason } | null {
-  if (entry.entryType === "WALK_IN") return entry.phoneNumber ? { refused: "WALK_IN" } : null;
+  if (entry.entryType === "WALK_IN") {
+    if (!entry.phoneNumber) return null;
+    if (!entry.phoneVerifiedAt) return { refused: "WALK_IN" };
+    return isAllowedTextDestination(entry.phoneNumber) ? { phoneNumber: entry.phoneNumber } : { refused: "DESTINATION_NOT_ALLOWED" };
+  }
   const account = entry.user;
   if (!account || account.deletedAt || !account.phoneVerifiedAt || !account.phone) return { refused: "PHONE_NOT_VERIFIED" };
   // Verification takes Indian mobiles only, so this holds unless a row was written by hand.
@@ -277,6 +346,7 @@ function alertChannels(
     smsConsent: boolean;
     phoneNumber: string;
     entryType: EntryType;
+    phoneVerifiedAt: Date | null;
     organizationId: string;
     user: AccountPhone | null;
   },
@@ -313,6 +383,7 @@ function alertChannels(
       userId: entry.userId,
       organizationId: entry.organizationId,
       entryType: entry.entryType,
+      phoneConfirmed: Boolean(entry.phoneVerifiedAt),
     },
   });
   return channels;
