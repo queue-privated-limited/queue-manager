@@ -57,7 +57,7 @@ function entry(overrides: Partial<QueueEntryDto> & Pick<QueueEntryDto, "id" | "t
 }
 
 // QM-212: GET /auth/me says whether SMS alerts can be turned on.
-const profile = (alerts: { sms: boolean; channel?: "SMS" | "WHATSAPP" }) =>
+const profile = (alerts: { sms: boolean; channel?: "SMS" | "WHATSAPP"; walkIn?: boolean }) =>
   json({
     user: { id: "op-1", name: "Desk", email: "desk@example.test", role: "OPERATOR", phone: null, organizationId: null, organizationName: null },
     alerts,
@@ -541,7 +541,7 @@ describe("walk-in intake", () => {
     await render(<OperatorQueueView />);
 
     // Sorted with the painted panel around them, the narrow Male chip came before the Name field,
-    // and the other chips after Issue token. (The alerts switch is hidden until QM-215, QM-221.)
+    // and the other chips after Issue token. (The alerts switch is covered below.)
     const controls = [
       await screen.findByLabelText("Name"),
       screen.getByRole("radio", { name: "Male" }),
@@ -551,12 +551,13 @@ describe("walk-in intake", () => {
     for (const control of controls) expect(boxesSortedWith(control)).toEqual([]);
   });
 
-  // QM-212: consent can't be given while no SMS provider is configured. QM-221: nor for a walk-in
-  // at all until QM-215's desk code, since walk-ins get no SMS or WhatsApp alert before it (QM-213).
+  // QM-212, QM-215: consent is asked for only when the API says walk-in alerts can be sent (SMS and
+  // the desk code), in `alerts.walkIn`. An older API has only `sms`, and stores no walk-in consent.
   it.each([
-    ["SMS isn't configured", profile({ sms: false })],
+    ["SMS isn't configured", profile({ sms: false, walkIn: false })],
     ["the profile can't be read", apiError(404, "NOT_FOUND", "No profile.")],
-    ["SMS is configured (QM-221: walk-ins get no texts until QM-215)", profile({ sms: true })],
+    ["only SMS is configured, not the desk code", profile({ sms: true, walkIn: false })],
+    ["the API is older than QM-215", profile({ sms: true })],
   ])("hides the alerts switch when %s, keeping the form's focus order", async (_case, reply) => {
     api.on("GET", "/auth/me", reply);
     api.on("GET", "/queue/live", live([]));
@@ -572,33 +573,33 @@ describe("walk-in intake", () => {
     for (const control of controls) expect(boxesSortedWith(control)).toEqual([]); // QM-201
   });
 
-  it("sends a walk-in's phone with no consent though SMS is configured, until QM-215 (QM-221)", async () => {
-    api.on("GET", "/auth/me", profile({ sms: true }));
+  it("asks for consent when walk-in alerts can be sent, and sends it (QM-215)", async () => {
+    api.on("GET", "/auth/me", profile({ sms: true, channel: "SMS", walkIn: true }));
     api.on("GET", "/queue/live", live([]), live([entry({ id: "w7", tokenNumber: 7, patientName: "Asha" })]));
     api.on("POST", "/queue/walk-in", issuedEntry(7, 0));
     await render(<OperatorQueueView />);
 
-    await fireEvent.changeText(await screen.findByLabelText("Name"), "Asha");
+    const consent = await screen.findByRole("switch");
+    expect(boxesSortedWith(consent)).toEqual([]); // QM-201
+    await fireEvent.changeText(screen.getByLabelText("Name"), "Asha");
     await fireEvent.changeText(screen.getByLabelText("Phone number (optional)"), "9876543210");
-    expect(screen.queryByRole("switch")).toBeNull();
+    await fireEvent(consent, "valueChange", true);
     await fireEvent.press(button("Issue token"));
     expect(await screen.findByText("Token issued")).toBeTruthy();
-    expect(api.call("POST", "/queue/walk-in").body).toMatchObject({ phoneNumber: "+919876543210", smsConsent: false });
+    expect(api.call("POST", "/queue/walk-in").body).toMatchObject({ phoneNumber: "+919876543210", smsConsent: true });
   });
 
-  // QM-222: the phone hint names the one channel alerts use, never "SMS and WhatsApp". The walk-in
-  // switch is hidden until QM-215 (QM-221), so its channel label is checked in ticketLabels.test.ts;
-  // QM-215 brings back the half of this test that finds the switch by that label.
+  // QM-222: the phone hint and the switch name the one channel alerts use, never "SMS and WhatsApp".
   it.each([
-    ["SMS", { sms: true, channel: "SMS" } as const, "SMS"],
-    ["no channel, from an older API", { sms: true }, "text message"],
-  ])("names the alert channel (%s) on the walk-in phone hint, with no switch until QM-215", async (_case, alerts, name) => {
+    ["SMS", { sms: true, channel: "SMS", walkIn: true } as const, "SMS"],
+    ["no channel", { sms: true, walkIn: true }, "text message"],
+  ])("names the alert channel (%s) on the walk-in phone hint and the switch", async (_case, alerts, name) => {
     api.on("GET", "/auth/me", profile(alerts));
     api.on("GET", "/queue/live", live([]));
     await render(<OperatorQueueView />);
 
     expect(await screen.findByText(`Needed only for turn alerts by ${name}. Indian numbers don't need +91.`)).toBeTruthy();
-    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.getByRole("switch", { name: `Visitor agrees to turn alerts by ${name}` })).toBeTruthy();
     expect(screen.queryByText(/WhatsApp/)).toBeNull();
   });
 
@@ -700,5 +701,69 @@ describe("walk-in intake", () => {
 
     await fireEvent.press(button(`Dismiss: ${note}`));
     expect(screen.queryByText(note)).toBeNull();
+  });
+});
+
+// QM-215: a walk-in who agreed to alerts is texted only after reading back a code at the desk.
+describe("walk-in desk code", () => {
+  const START = "/queue/w7/phone/verify/start";
+  const CHECK = "/queue/w7/phone/verify/check";
+  const waiting = (phoneConfirmed?: boolean) => entry({ id: "w7", tokenNumber: 7, patientName: "Asha", phoneConfirmed });
+  const accepted = () => json({ status: "CODE_SENT_IF_ALLOWED" }, 202);
+
+  beforeEach(() => api.on("GET", "/auth/me", profile({ sms: true, channel: "SMS", walkIn: true })));
+
+  it("sends a code from the row, takes it back, and shows the ticket gets alerts", async () => {
+    api.on("GET", "/queue/live", live([waiting(false)]), live([waiting(true)]));
+    api.on("POST", START, accepted());
+    api.on("POST", CHECK, json({ entry: { id: "w7", phoneConfirmed: true } }));
+    await render(<OperatorQueueView />);
+
+    const send = await screen.findByRole("button", { name: "Send code for alerts, token 7" });
+    expect(boxesSortedWith(send)).toEqual([]); // QM-201
+    await fireEvent.press(send);
+    expect(await screen.findByText(/sent a 6-digit code to the visitor's phone if it can receive one/)).toBeTruthy();
+    expect(screen.getByText("Resend code in 60 s")).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Code for token 7"), "123456");
+    await fireEvent.press(button("Confirm code, token 7"));
+
+    expect(await screen.findByText("Walk-in, alerts on")).toBeTruthy();
+    expect(api.call("POST", CHECK).body).toEqual({ code: "123456" });
+    expect(screen.queryByLabelText("Code for token 7")).toBeNull();
+    expect(announce).toHaveBeenCalledWith("Phone confirmed for token 7. They'll get turn alerts.");
+  });
+
+  it("shows a wrong code beside the field", async () => {
+    api.on("GET", "/queue/live", live([waiting(false)]));
+    api.on("POST", START, accepted());
+    api.on("POST", CHECK, apiError(400, "PHONE_CODE_INCORRECT", "That code isn't right. Check it and try again."));
+    await render(<OperatorQueueView />);
+
+    await fireEvent.press(await screen.findByRole("button", { name: "Send code for alerts, token 7" }));
+    await fireEvent.changeText(await screen.findByLabelText("Code for token 7"), "000000");
+    await fireEvent.press(button("Confirm code, token 7"));
+    expect(await screen.findByText("That code isn't right. Check it and try again.")).toBeTruthy();
+  });
+
+  it("offers the code on the issued card, not twice", async () => {
+    api.on("GET", "/queue/live", live([]), live([waiting(false)]));
+    api.on("POST", "/queue/walk-in", json({ entry: waiting() }, 201));
+    await render(<OperatorQueueView />);
+
+    await fireEvent.changeText(await screen.findByLabelText("Name"), "Asha");
+    await fireEvent.press(button("Issue token"));
+    expect(await screen.findByText("Token issued")).toBeTruthy();
+    expect(await screen.findAllByRole("button", { name: "Send code for alerts, token 7" })).toHaveLength(1);
+  });
+
+  it.each([
+    ["agreed to no alerts", [entry({ id: "w7", tokenNumber: 7 })]],
+    ["is confirmed", [entry({ id: "w7", tokenNumber: 7, phoneConfirmed: true })]],
+    ["was called", [entry({ id: "w7", tokenNumber: 7, phoneConfirmed: false, status: "IN_PROGRESS" })]],
+  ] as Array<[string, QueueEntryDto[]]>)("offers no code for a walk-in who %s", async (_case, entries) => {
+    api.on("GET", "/queue/live", live(entries));
+    await render(<OperatorQueueView />);
+    await screen.findByRole("button", { name: "Mark token 7 as no-show" });
+    expect(screen.queryByRole("button", { name: /Send code/ })).toBeNull();
   });
 });

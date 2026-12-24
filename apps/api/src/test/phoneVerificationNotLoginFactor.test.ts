@@ -8,7 +8,9 @@ import { describe, expect, it } from "vitest";
  * sent to it. It is never a sign-in, reset or recovery factor (QM-80 would need its own ADR). So
  * only these modules may mention the verification, as text, which catches `select`, `where` and
  * `$queryRaw` uses alike: the alert dispatchers, the join route, `auth/me` and its profile, the
- * verify routes, account deletion, and the ledger's caps helper (with its sweep) and its provider.
+ * verify routes, account deletion, and the ledger's caps helper (with its sweep) and its provider;
+ * and QM-215's walk-in desk code: its two staff routes, its module, whether it can run, and the
+ * desk's live queue, which shows a walk-in's confirmation (`QueueEntry.phoneVerifiedAt`, no account).
  * Files are named one by one, never a directory, so sign-in, reset and recovery code anywhere,
  * `lib/auth/**` included, fails this test if it starts reading the flag. Tests don't sign anyone
  * in, so test files and `src/test/` are not scanned.
@@ -17,12 +19,17 @@ const ALLOWED = [
   "app/api/v1/auth/me/route.ts",
   "app/api/v1/auth/phone/verify/check/route.ts",
   "app/api/v1/auth/phone/verify/start/route.ts",
+  "app/api/v1/queue/[id]/phone/verify/check/route.ts",
+  "app/api/v1/queue/[id]/phone/verify/start/route.ts",
   "app/api/v1/queue/join/route.ts",
+  "app/api/v1/queue/live/route.ts",
   "lib/account/deleteAccount.ts",
   "lib/auth/profile.ts",
   "lib/notifications/dispatcher.ts",
   "lib/notifications/phoneVerifyCaps.ts",
   "lib/notifications/verifyProvider.ts",
+  "lib/notifications/walkInAlerts.ts",
+  "lib/notifications/walkInPhoneCode.ts",
 ];
 
 // `phoneVerified` also matches `phoneVerifiedAt` and the profile DTO's field, and the profile's

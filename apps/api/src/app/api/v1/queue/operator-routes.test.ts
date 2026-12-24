@@ -226,7 +226,7 @@ describe("OPERATOR / SERVICE_PROVIDER Queue API routes", () => {
       positionAhead: 1,
     });
     expect(body.entry.phoneNumber).toBeUndefined();
-    // QM-212 and QM-221: the consent stored, which is false for every walk-in until QM-215.
+    // QM-212 and QM-215: the consent stored, which is false here because Verify isn't configured.
     expect(vi.mocked(lifecycleModule.admitEntry).mock.calls[0]![1].smsConsent).toBe(false);
     expect(body.entry.smsConsent).toBe(false);
   });

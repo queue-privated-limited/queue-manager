@@ -674,7 +674,14 @@ describe("dispatchCalledNotification", () => {
 
   // QM-214 (ADR-008 decision 4): the dispatcher itself refuses, before the guard is asked.
   it.each([
-    ["a walk-in, until QM-215's desk code", { userId: null, entryType: "WALK_IN", user: null }, "WALK_IN"],
+    ["a walk-in no desk code confirmed (QM-215)", { userId: null, entryType: "WALK_IN", user: null, phoneVerifiedAt: null }, "WALK_IN"],
+    [
+      "a confirmed walk-in whose phone isn't an Indian mobile",
+      { userId: null, entryType: "WALK_IN", user: null, phoneVerifiedAt: new Date(), phoneNumber: "+14155551234" },
+      "DESTINATION_NOT_ALLOWED",
+    ],
+    // The ticket's own confirmation is a walk-in's: an online ticket still needs the account's.
+    ["an online ticket with only a ticket confirmation", { user: { ...VERIFIED, phoneVerifiedAt: null }, phoneVerifiedAt: new Date() }, "PHONE_NOT_VERIFIED"],
     ["an unverified account phone", { user: { ...VERIFIED, phoneVerifiedAt: null } }, "PHONE_NOT_VERIFIED"],
     ["a deleted account", { user: { ...VERIFIED, deletedAt: new Date() } }, "PHONE_NOT_VERIFIED"],
     ["no account", { userId: null, user: null }, "PHONE_NOT_VERIFIED"],
@@ -695,6 +702,15 @@ describe("dispatchCalledNotification", () => {
         metadata: { channel: "SMS", kind: "CALLED", reason },
       },
     });
+  });
+
+  it("texts a walk-in's own number once a desk code confirmed it (QM-215)", async () => {
+    const walkIn = { userId: null, entryType: "WALK_IN", user: null, phoneNumber: "+919800000000", phoneVerifiedAt: new Date() };
+    const { prisma } = mockPrisma(calledEntry(walkIn));
+    const providers = okProviders();
+    await dispatchCalledNotification(prisma, "qe_1", calledAt, providers);
+    expect(vi.mocked(providers.sendSms).mock.calls[0]![0]).toMatchObject({ phoneNumber: "+919800000000" });
+    expect(vi.mocked(reserveTextAlert).mock.calls[0]![1]).toMatchObject({ entryType: "WALK_IN", phoneConfirmed: true });
   });
 
   it("texts the account's verified phone, never the number stored on the ticket", async () => {
