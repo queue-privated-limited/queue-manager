@@ -53,9 +53,13 @@ export async function runAndroidSuite(deps: AndroidRunDeps): Promise<number> {
   } catch {
     channel = null;
   }
+  if (channel === null) {
+    throw new Error(
+      `the ${APP_ID} build's channel can't be read on ${device}, so it may call production: check adb and that the device has \`unzip\`, or install the dev build (eas.json profile "dev").`,
+    );
+  }
   if (channel !== APP_CHANNEL) {
-    const found = channel === null ? "its channel can't be read" : `it is on channel "${channel}"`;
-    throw new Error(`the ${APP_ID} build on ${device} isn't the dev build (${found}): install the one from eas.json profile "dev".`);
+    throw new Error(`the ${APP_ID} build on ${device} is on channel "${channel}", not "${APP_CHANNEL}": install the dev build (eas.json profile "dev").`);
   }
   // A run that was killed before it cleaned up left its folder unredacted: delete it.
   const earlier = deleteEarlierResults(dirname(outputDir), basename(outputDir));

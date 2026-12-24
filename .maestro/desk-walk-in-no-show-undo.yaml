@@ -66,14 +66,15 @@ tags:
 - assertNotVisible: "Undo: Token 2 marked as missed\\."
 
 # Complete finishes token 1's visit: it leaves the live queue. The app offers Undo only once the server
-# has accepted, so wait for that: the row alone may just be off the screen.
+# has accepted, so wait for that: the row alone may just be off the screen. The offer lasts 10 seconds
+# and its label says "busy" while the queue reloads, hence the open end.
 - scrollUntilVisible:
     element: "Complete token 1"
     direction: UP
     timeout: 15000
 - tapOn: "Complete token 1"
 - extendedWaitUntil:
-    visible: "Undo: Token 1 completed\\."
+    visible: "Undo: Token 1 completed\\..*"
     timeout: 60000
 - extendedWaitUntil:
     notVisible: "Token 1, E2E android walk-in one, .*"
@@ -91,7 +92,7 @@ tags:
       TARGET: "Token 2, E2E android walk-in two, Walk-in, In progress"
 - tapOn: "Complete token 2"
 - extendedWaitUntil:
-    visible: "Undo: Token 2 completed\\."
+    visible: "Undo: Token 2 completed\\..*"
     timeout: 60000
 - extendedWaitUntil:
     notVisible: "Token 2, E2E android walk-in two, .*"

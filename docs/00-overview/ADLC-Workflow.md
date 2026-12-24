@@ -32,7 +32,8 @@ The **Agentic Development Lifecycle (ADLC)** operationalizes our OPC SDLC so a s
    │                         superpowers: requesting-/receiving-code-review, finishing-a-development-branch (PR only)
    ▼
 [5. QA on dev]           ──▶ [ sdlc-qa-engineer ]     (merge deploys to dev: web via Playwright,
-   │                                                   Android on an emulator via mobile-mcp,
+   │                                                   Android on an emulator or phone via
+   │                                                   mobile-mcp,
    │                                                   Maestro and adb; evidence)
    │                         The web e2e suite (QM-142, e2e-dev.yml) runs after each dev deploy
    │                         and each web/e2e-only merge (QM-154) and marks the commit
