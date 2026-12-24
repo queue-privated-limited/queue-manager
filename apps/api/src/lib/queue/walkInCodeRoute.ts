@@ -5,7 +5,10 @@ import { findWalkIn, type TicketRefusal } from "@/lib/notifications/walkInPhoneC
 import { getPrisma } from "@/lib/prisma";
 import { verifyLocationStaffAccess } from "@/lib/queue/access";
 
-/** What the two walk-in desk-code routes (QM-215) share: who may act on which ticket, and the refusals. */
+/**
+ * What the walk-in desk routes share: who may act on which ticket (the two code routes, QM-215, and
+ * turning alerts off, QM-227), and the code routes' refusals.
+ */
 
 /**
  * The walk-in, if the caller works at its location. A ticket elsewhere, an online ticket and an
@@ -27,7 +30,7 @@ export const UNAVAILABLE_MESSAGE = "Codes can't be sent or checked right now. Tr
 const REFUSAL_MESSAGES: Record<Exclude<TicketRefusal, "ENTRY_NOT_FOUND">, string> = {
   ENTRY_NOT_ACTIVE: "This ticket is no longer waiting, so it needs no code.",
   PHONE_ALREADY_CONFIRMED: "This ticket's phone is already confirmed.",
-  WALK_IN_ALERTS_OFF: "This visitor didn't agree to turn alerts on an Indian mobile number.",
+  WALK_IN_ALERTS_OFF: "Turn alerts are off for this ticket, so it needs no code.",
   CLINIC_NOT_APPROVED: "Codes can be sent once your clinic is approved.",
 };
 

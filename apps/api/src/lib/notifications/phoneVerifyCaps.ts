@@ -131,11 +131,22 @@ export type StartOwner =
   | { purpose: "ACCOUNT"; userId: string }
   | { purpose: "WALK_IN"; queueEntryId: string; organizationId: string };
 
+/** What finds an owner's rows; a ticket's need no organization. */
+type RowsOwner = { purpose: "ACCOUNT"; userId: string } | { purpose: "WALK_IN"; queueEntryId: string };
+
 /** The owner's rows: the account's, or the ticket's. */
-const rowsOf = (owner: StartOwner): Prisma.PhoneVerificationWhereInput =>
+const rowsOf = (owner: RowsOwner): Prisma.PhoneVerificationWhereInput =>
   owner.purpose === "ACCOUNT"
     ? { purpose: "ACCOUNT", userId: owner.userId }
     : { purpose: "WALK_IN", queueEntryId: owner.queueEntryId };
+
+/** Closes the owner's open rows, so no code already sent can be used. The caller holds the owner's row lock. */
+export async function closeOpenVerifications(tx: Tx, owner: RowsOwner, now: Date): Promise<void> {
+  await tx.phoneVerification.updateMany({
+    where: { ...rowsOf(owner), ...OPEN },
+    data: { supersededAt: now, ...CLOSED_DATA },
+  });
+}
 
 /** A recorded start: RESERVED to be sent after the response, or SUPPRESSED by a shared cap. */
 export type RecordedStart =
@@ -169,10 +180,7 @@ export async function recordStart(
   const suppressed: "PHONE_CAP" | "GLOBAL_CAP" | null =
     phoneCount >= caps.phoneDay ? "PHONE_CAP" : globalCount >= caps.globalDay ? "GLOBAL_CAP" : null;
 
-  await tx.phoneVerification.updateMany({
-    where: { ...rowsOf(owner), ...OPEN },
-    data: { supersededAt: now, ...CLOSED_DATA },
-  });
+  await closeOpenVerifications(tx, owner, now);
   const row = await tx.phoneVerification.create({
     data: {
       ...owner,
@@ -446,10 +454,7 @@ async function bindVerifiedPhone(prisma: PrismaClient, userId: string, verificat
  * the account's row lock), so a code already sent to the old number can't verify anything.
  */
 export async function closeOpenPhoneVerifications(tx: Tx, userId: string, now: Date = new Date()): Promise<void> {
-  await tx.phoneVerification.updateMany({
-    where: { userId, purpose: "ACCOUNT", ...OPEN },
-    data: { supersededAt: now, ...CLOSED_DATA },
-  });
+  await closeOpenVerifications(tx, { purpose: "ACCOUNT", userId }, now);
 }
 
 /**

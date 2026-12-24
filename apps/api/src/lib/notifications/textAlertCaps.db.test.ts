@@ -385,6 +385,49 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
     expect(await reserveTextAlert(db, { ...request, phoneConfirmed: true })).toMatchObject({ ok: true });
   });
 
+  // QM-227: alerts turned off between the dispatcher's read of the ticket and the reservation.
+  describe("consent withdrawn while a text is being prepared", () => {
+    const prepared = async (n: number, entryType: "ONLINE" | "WALK_IN") => {
+      const phoneNumber = `+919${String((Date.now() % 1e7) * 100 + n).padStart(9, "0")}`;
+      const userId = entryType === "ONLINE" ? await account(`withdrawn${n}`, phoneNumber) : null;
+      const entry = await ticket({ userId, phoneNumber, entryType });
+      const request = {
+        queueEntryId: entry.id,
+        kind: "CALLED",
+        channel: "SMS",
+        phoneNumber,
+        userId,
+        organizationId: id("org"),
+        entryType,
+        phoneConfirmed: entryType === "WALK_IN",
+      } as const;
+      return { entry, request };
+    };
+    const CONSENT_OFF = { ok: false, reason: "CONSENT_WITHDRAWN" };
+
+    it.each(["WALK_IN", "ONLINE"] as const)("reserves nothing for the %s ticket", async (entryType) => {
+      const { entry, request } = await prepared(entryType === "WALK_IN" ? 1 : 2, entryType);
+      await db.queueEntry.update({ where: { id: entry.id }, data: { smsConsent: false } });
+      expect(await reserveTextAlert(db, request)).toEqual(CONSENT_OFF);
+      expect(await textRows({ queueEntryId: entry.id })).toEqual([]);
+      expect(await suppressions([entry.id])).toEqual([{ channel: "SMS", kind: "CALLED", reason: "CONSENT_WITHDRAWN" }]);
+    });
+
+    it("waits for a withdrawal that is being saved, and then sees it", async () => {
+      const { entry, request } = await prepared(3, "WALK_IN");
+      let reserving: ReturnType<typeof reserveTextAlert> | undefined;
+      await db.$transaction(async (tx) => {
+        await tx.queueEntry.update({ where: { id: entry.id }, data: { smsConsent: false } });
+        reserving = reserveTextAlert(db, request);
+        // Long enough for a reservation that doesn't wait to be made.
+        const first = await Promise.race([reserving, new Promise((resolve) => setTimeout(() => resolve("waiting"), 500))]);
+        expect(first).toBe("waiting");
+      });
+      expect(await reserving).toEqual(CONSENT_OFF);
+      expect(await textRows({ queueEntryId: entry.id })).toEqual([]);
+    });
+  });
+
   it("a walk-in with consent and no confirmed code gets no SMS or WhatsApp", async () => {
     const p = phone(7);
     const providers = stubProviders();

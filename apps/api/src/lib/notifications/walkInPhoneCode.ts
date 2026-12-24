@@ -2,7 +2,9 @@ import type { Prisma, PrismaClient } from "../../../generated/prisma/client";
 import { WAITING_QUEUE_STATUSES } from "@qm/shared";
 import { isOrganizationVisibleToVisitors } from "@/lib/locations/visibility";
 import { getLocationQueueDate } from "@/lib/queue/date";
+import { CONSENT_CHANGED_ACTION } from "@/lib/queue/ticketAlerts";
 import {
+  closeOpenVerifications,
   closeVerified,
   countCheck,
   findOpenVerification,
@@ -228,6 +230,39 @@ export async function checkWalkInCode(
       data: { actorId, action: PHONE_CONFIRMED_ACTION, entityType: "QueueEntry", entityId: entryId },
     });
     return { kind: "CONFIRMED" };
+  });
+}
+
+/**
+ * Turns a walk-in's alerts off (QM-227): its consent and confirmation go and its open code closes,
+ * in one transaction under the ticket's row lock. So a start or check on the same ticket runs before
+ * it, and is undone, or after it, and is refused `WALK_IN_ALERTS_OFF`; a text being prepared is
+ * stopped by the reservation, which re-reads the consent (`textAlertGuard.ts`). Nothing turns this
+ * ticket's alerts on again: only issuing a walk-in stores consent. False when they were off already.
+ */
+export async function turnOffWalkInAlerts(
+  prisma: PrismaClient,
+  ticket: { id: string; locationId: string },
+  actorId: string,
+): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const changed = await tx.queueEntry.updateMany({
+      where: { id: ticket.id, entryType: "WALK_IN", smsConsent: true },
+      data: { smsConsent: false, phoneVerifiedAt: null },
+    });
+    if (changed.count === 0) return false;
+    await closeOpenVerifications(tx, { purpose: "WALK_IN", queueEntryId: ticket.id }, new Date());
+    await tx.auditLog.create({
+      data: {
+        actorId,
+        action: CONSENT_CHANGED_ACTION,
+        entityType: "QueueEntry",
+        entityId: ticket.id,
+        // Never the phone (PII).
+        metadata: { locationId: ticket.locationId, channels: ["SMS", "WHATSAPP"], smsConsent: false },
+      },
+    });
+    return true;
   });
 }
 

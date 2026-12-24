@@ -10,6 +10,9 @@ import { isSmsConfigured } from "../notifications/smsConfigured";
  * profile (QM-223, ADR-008 decision 4): the only phone the dispatcher texts (QM-214).
  */
 
+/** The audit action of every consent change on a ticket: the visitor's here, the desk's for a walk-in (QM-227). */
+export const CONSENT_CHANGED_ACTION = "QUEUE_ALERTS_CONSENT_CHANGED";
+
 export type TicketAlertsRefusal = { ok: false; status: 409; code: TicketAlertsErrorCode; message: string };
 
 /** The ticket the visitor asked about. */
@@ -73,7 +76,7 @@ export async function setTicketSmsConsent(
     await tx.auditLog.create({
       data: {
         actorId: userId,
-        action: "QUEUE_ALERTS_CONSENT_CHANGED",
+        action: CONSENT_CHANGED_ACTION,
         entityType: "QueueEntry",
         entityId: ticket.id,
         // One consent covers both text channels (dispatcher `alertChannels`), so the row names both.
