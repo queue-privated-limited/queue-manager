@@ -117,8 +117,10 @@ describe.skipIf(!url)("a walk-in's details after 90 days (QM-228, QM-233)", { ti
 
   it("finds the due tickets through the index that holds only walk-ins with details left (QM-233)", async () => {
     await rolledBack(async (tx) => {
-      // A small table is cheaper to read whole, so rule that out: is the index usable for the sweep's own condition?
+      // On a small table other plans cost about the same. Without a full read or a sort, only an index
+      // in date order is left, and Postgres can use this one only if it covers the sweep's condition.
       await tx.$executeRaw`SET LOCAL enable_seqscan = off`;
+      await tx.$executeRaw`SET LOCAL enable_sort = off`;
       const plan = await tx.$queryRaw<{ "QUERY PLAN": string }[]>`EXPLAIN ${dueWalkIns(now, 500)}`;
       expect(plan.map((line) => line["QUERY PLAN"]).join("\n")).toContain("QueueEntry_walk_in_details_due_idx");
     });

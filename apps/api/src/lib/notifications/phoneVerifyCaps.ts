@@ -475,7 +475,7 @@ export async function sweepPhoneVerifications(prisma: PrismaClient, now: Date = 
 
 /**
  * QM-213's after-response sweep, extended rather than duplicated: one throttle (at most every 10
- * minutes per API process) for both ledgers and for old walk-ins' names and phones (QM-228), run
+ * minutes per API process) for both ledgers and for old walk-ins' details (QM-228, QM-233), run
  * after alert dispatches, so after joins, walk-ins, calls and moves, and after phone starts and checks. Each sweep
  * runs whatever the others do, and each failure is reported.
  */
