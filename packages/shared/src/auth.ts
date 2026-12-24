@@ -268,6 +268,12 @@ export const AlertsAvailabilitySchema = z.object({
    * otherwise saves the phone with `PATCH /auth/me` as before. Optional, like `alerts` itself.
    */
   phoneVerification: z.boolean().optional(),
+  /**
+   * QM-215: walk-in alerts can run (a text and the desk code can both be sent). The desk asks a
+   * walk-in for consent only then. Optional: installed apps ignore it, and without it (an older API,
+   * which stores no walk-in consent) the switch stays hidden.
+   */
+  walkIn: z.boolean().optional(),
 });
 export type AlertsAvailability = z.infer<typeof AlertsAvailabilitySchema>;
 

@@ -10,6 +10,7 @@ import { testDatabaseUrl } from "@/test/testDatabase";
 import { dispatchCalledNotification, dispatchTurnApproachingNotifications } from "./dispatcher";
 import { resetSendCapStateForTests } from "./sendCaps";
 import type { NotificationProviders } from "./providers";
+import { reserveTextAlert } from "./textAlertGuard";
 
 vi.mock("@/lib/queue/events", () => ({ publishQueueUpdate: vi.fn() }));
 vi.mock("@sentry/nextjs", () => ({ captureMessage: vi.fn(), captureException: vi.fn() }));
@@ -18,7 +19,7 @@ vi.mock("@sentry/nextjs", () => ({ captureMessage: vi.fn(), captureException: vi
  * QM-213 against a real Postgres: the SMS caps are counted from NotificationLog rows reserved
  * before the provider is called, so they hold under concurrency, across a restart and across an
  * account deletion; each alert goes out on one text channel only, to Indian mobiles only, and never
- * to a walk-in yet. Runs only when TEST_DATABASE_URL names a migrated test database; CI sets it.
+ * to a walk-in no desk code confirmed (QM-215). Runs only when TEST_DATABASE_URL names a migrated test database; CI sets it.
  */
 const url = testDatabaseUrl();
 const run = `qm213${Date.now().toString(36)}`;
@@ -369,7 +370,22 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
     );
   });
 
-  it("a walk-in with consent gets no SMS or WhatsApp", async () => {
+  it("the guard itself refuses a walk-in its caller doesn't say was confirmed (QM-215)", async () => {
+    const entry = await ticket({ userId: null, phoneNumber: phone(7), entryType: "WALK_IN" });
+    const request = {
+      queueEntryId: entry.id,
+      kind: "CALLED",
+      channel: "SMS",
+      phoneNumber: phone(7),
+      userId: null,
+      organizationId: id("org"),
+      entryType: "WALK_IN",
+    } as const;
+    expect(await reserveTextAlert(db, { ...request, phoneConfirmed: false })).toEqual({ ok: false, reason: "WALK_IN" });
+    expect(await reserveTextAlert(db, { ...request, phoneConfirmed: true })).toMatchObject({ ok: true });
+  });
+
+  it("a walk-in with consent and no confirmed code gets no SMS or WhatsApp", async () => {
     const p = phone(7);
     const providers = stubProviders();
     const entry = await ticket({ userId: null, phoneNumber: p, entryType: "WALK_IN" });

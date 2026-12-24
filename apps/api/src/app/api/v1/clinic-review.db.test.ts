@@ -371,12 +371,14 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
       await db.queueEntry.deleteMany({ where: { id: { in: [id("ticket"), id("ticket2")] } } });
     });
 
-    // QM-133: the desk's consent switch stays enabled under review, so the consent must be kept
-    // once the clinic is approved. QM-213: walk-ins get no text until QM-215 ships, and QM-221 stores
-    // no walk-in consent until then, so the approved dispatch claims the ticket and attempts no text.
-    // When QM-215 lets confirmed walk-ins be texted, restore the consent kept under review and the
-    // half of this test that proves it is used.
-    it("stores no walk-in consent under review (QM-221); once approved, the walk-in is alerted but not texted", async () => {
+    // QM-133: the desk's consent switch stays enabled under review, so the consent must be kept and
+    // used once the clinic is approved. QM-215: it is used only after a desk code, which a clinic
+    // under review can't ask for (walk-in-phone-code.db.test.ts).
+    it("keeps a walk-in's consent under review, and once approved texts it after its desk code (QM-215)", async () => {
+      vi.stubEnv("TWILIO_ACCOUNT_SID", "AC81");
+      vi.stubEnv("TWILIO_API_KEY_SID", "SK81");
+      vi.stubEnv("TWILIO_API_KEY_SECRET", "key-secret");
+      vi.stubEnv("TWILIO_VERIFY_SERVICE_SID", "VA81");
       const ok = { ok: true, providerMessageId: "sent" };
       const sms = vi.spyOn(defaultNotificationProviders, "sendSms").mockResolvedValue(ok);
       const whatsApp = vi.spyOn(defaultNotificationProviders, "sendWhatsApp").mockResolvedValue(ok);
@@ -393,19 +395,21 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
         await runAfterTasks();
 
         const held = await db.queueEntry.findUniqueOrThrow({ where: { id: entry.id } });
-        expect(held).toMatchObject({ smsConsent: false, status: "WAITING", notifiedAt: null });
+        expect(held).toMatchObject({ smsConsent: true, phoneVerifiedAt: null, status: "WAITING", notifiedAt: null });
         expect(sms).not.toHaveBeenCalled();
         expect(whatsApp).not.toHaveBeenCalled();
 
-        // Approved: the next dispatch (any later queue change) claims the ticket; no text is attempted.
+        // Approved, and the visitor read back the code: the next dispatch (any later queue change)
+        // claims the ticket and texts it once.
         await db.organization.update({ where: { id: orgs.rejected }, data: { reviewStatus: "APPROVED" } });
+        await db.queueEntry.update({ where: { id: entry.id }, data: { phoneVerifiedAt: new Date() } });
         const approaching = await dispatchTurnApproachingNotifications(db, id("rejected_a"), held.queueDate);
         expect(approaching.entryIds).toEqual([entry.id]);
-        expect(sms).not.toHaveBeenCalled();
+        expect(sms).toHaveBeenCalledTimes(1);
+        expect(sms.mock.calls[0]![0].phoneNumber).toBe("+919833333333");
         expect(whatsApp).not.toHaveBeenCalled();
-        const refused = await db.auditLog.findMany({ where: { action: "NOTIFICATION_SUPPRESSED", entityId: entry.id } });
-        expect(refused).toEqual([]);
       } finally {
+        vi.unstubAllEnvs();
         const tickets = await db.queueEntry.findMany({ where: { locationId: id("rejected_a") }, select: { id: true } });
         await db.auditLog.deleteMany({ where: { entityId: { in: tickets.map((t) => t.id) } } });
         await db.organization.update({ where: { id: orgs.rejected }, data: { reviewStatus: "REJECTED" } });

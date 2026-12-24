@@ -23,6 +23,7 @@ import {
   QueueEntryResponseSchema,
   StaffLocationsResponseSchema,
   TicketAlertsResponseSchema,
+  WalkInPhoneCheckResponseSchema,
   type AuthResponse,
   type CreateLocationRequest,
   type DeleteAccountRequest,
@@ -49,6 +50,7 @@ import {
   type UpdateLocationRequest,
   type UpdateProfileRequest,
   type UpdateTicketAlertsRequest,
+  type WalkInPhoneCheckResponse,
   type WalkInRequest,
 } from "@qm/shared";
 import type { ApiRequestInit } from "./apiFetch";
@@ -156,6 +158,8 @@ export const RESPONSE_SCHEMAS: ReadonlyArray<{ method: string; path: RegExp; sch
   { method: "POST", path: /^\/queue\/[^/]+\/cancel$/, schema: QueueEntryResponseSchema },
   { method: "PATCH", path: /^\/queue\/[^/]+\/status$/, schema: QueueEntryResponseSchema },
   { method: "PATCH", path: /^\/queue\/[^/]+\/alerts$/, schema: TicketAlertsResponseSchema },
+  { method: "POST", path: /^\/queue\/[^/]+\/phone\/verify\/start$/, schema: PhoneVerifyStartResponseSchema },
+  { method: "POST", path: /^\/queue\/[^/]+\/phone\/verify\/check$/, schema: WalkInPhoneCheckResponseSchema },
   { method: "POST", path: /^\/queue\/(close-day|reopen)$/, schema: QueueDayResponseSchema },
   { method: "POST", path: /^\/locations$/, schema: LocationResponseSchema },
   { method: "PATCH", path: /^\/locations\/[^/]+$/, schema: LocationResponseSchema },
@@ -230,6 +234,12 @@ export function createApiClient({ authFetch, publicFetch }: { authFetch: Fetch; 
         call(authFetch, `/queue/${id(entryId)}/alerts`, json("PATCH", body), TicketAlertsResponseSchema),
       walkIn: (body: WalkInRequest): Promise<ApiResult<QueueEntryResponse>> =>
         call(authFetch, "/queue/walk-in", json("POST", body), QueueEntryResponseSchema),
+      /** Texts a one-time code to a walk-in's phone (QM-215); 202 whether or not one could be sent. */
+      startWalkInCode: (entryId: string): Promise<ApiResult<PhoneVerifyStartResponse>> =>
+        call(authFetch, `/queue/${id(entryId)}/phone/verify/start`, { method: "POST" }, PhoneVerifyStartResponseSchema),
+      /** Checks the code the visitor read out; on success that ticket gets alerts. */
+      checkWalkInCode: (entryId: string, body: PhoneVerifyCheckRequest): Promise<ApiResult<WalkInPhoneCheckResponse>> =>
+        call(authFetch, `/queue/${id(entryId)}/phone/verify/check`, json("POST", body), WalkInPhoneCheckResponseSchema),
       callNext: (locationId: string): Promise<ApiResult<QueueEntryResponse>> =>
         call(authFetch, "/queue/call-next", json("POST", { locationId }), QueueEntryResponseSchema),
       setStatus: (entryId: string, body: QueueStatusUpdateRequest): Promise<ApiResult<QueueEntryResponse>> =>

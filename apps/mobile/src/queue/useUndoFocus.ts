@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Platform } from "react-native";
+import { Platform, TextInput } from "react-native";
 import type { QueueEntryDto } from "@qm/shared";
 import type { UndoOffer } from "./deskController";
 import { isTypingTarget } from "./deskShortcuts";
@@ -11,6 +11,12 @@ export type FocusTarget = { to: "undo" } | { to: "row"; entryId: string } | { to
 /** What has focus in the browser; the mobile tsconfig has no DOM lib, so it is reached via globalThis. */
 function browserFocus(): unknown {
   return (globalThis as { document?: { activeElement?: unknown } }).document?.activeElement ?? null;
+}
+
+/** Whether the operator is typing in a field, so nothing may take focus. React Native Web's TextInput.State can't say. */
+export function operatorIsTyping(): boolean {
+  if (Platform.OS === "web") return isTypingTarget(browserFocus());
+  return Boolean(TextInput.State?.currentlyFocusedInput?.());
 }
 
 /**
@@ -45,7 +51,7 @@ export function useUndoFocus({
    * moves no focus on a click, and a shortcut key acts from anywhere). Natively, only while focus is
    * in the queue, which on Android also means a keyboard is in use: a tap gives a view no focus.
    */
-  const offerMayTakeFocus = () => (Platform.OS === "web" ? !isTypingTarget(browserFocus()) : keyboardInQueue.current);
+  const offerMayTakeFocus = () => (Platform.OS === "web" ? !operatorIsTyping() : keyboardInQueue.current);
 
   useEffect(() => {
     const before = shownUndo.current;

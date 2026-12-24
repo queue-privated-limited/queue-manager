@@ -19,9 +19,9 @@ function host(name: string, defaults: Props = {}) {
 
 export const View = host("View");
 export const Text = host("Text");
-/** TextInput: its ref has the methods the screens call (focus moves between fields). */
+/** TextInput: its ref has the methods the screens call; focus() moves keyboard focus, on Android too. */
 export const TextInput = forwardRef<unknown, Props>(function TextInput(props, ref) {
-  useImperativeHandle(ref, () => ({ focus: () => undefined, blur: () => undefined, clear: () => undefined, isFocused: () => false }), []);
+  useImperativeHandle(ref, () => ({ focus: () => takeFocus(props), blur: () => undefined, clear: () => undefined, isFocused: () => false }));
   return createElement("TextInput", props);
 });
 /**
@@ -46,8 +46,12 @@ type FocusHandler = ((event: { nativeEvent: object }) => void) | undefined;
 /** The props of the control holding keyboard focus, so moving focus blurs it (QM-210). */
 let focused: Props | null = null;
 
+/** The spoken names of the controls that took focus, in order. For the web, where the app draws no focus ring. */
+export const focusLog: unknown[] = [];
+
 /** Moves keyboard focus to a control: the last one gets onBlur, this one onFocus, as on a device. */
 function takeFocus(props: Props) {
+  focusLog.push(props.accessibilityLabel);
   const last = focused;
   focused = props;
   if (last && last !== props) (last.onBlur as FocusHandler)?.({ nativeEvent: {} });

@@ -41,8 +41,8 @@ export const ENTRY_VIEWS = {
   ],
   /** `POST /queue/{id}/cancel`. */
   cancelled: ["id", "locationId", "locationName", "queueDate", "tokenNumber", "patientName", "entryType", "status", "positionAhead", "createdAt"],
-  /** The rows of `GET /queue/live`: what the desk shows. */
-  desk: ["id", "locationId", "locationName", "patientName", "gender", "age", "tokenNumber", "queueDate", "entryType", "status", "positionAhead", "notifiedAt", "createdAt"],
+  /** The rows of `GET /queue/live`: what the desk shows, with a walk-in's phone confirmation (QM-215). */
+  desk: ["id", "locationId", "locationName", "patientName", "gender", "age", "tokenNumber", "queueDate", "entryType", "status", "positionAhead", "phoneConfirmed", "notifiedAt", "createdAt"],
   /** `POST /queue/walk-in`: the desk row plus the consent stored (QM-212). */
   walkedIn: [
     "id",
@@ -102,8 +102,11 @@ export type QueueEntryRow = {
   updatedAt: Date;
 };
 
-/** What the entry row doesn't hold: the location's name and the entry's place in line. */
-export type EntryContext = { locationName: string; positionAhead: number };
+/**
+ * What the entry row doesn't hold: the location's name and the entry's place in line; and, for the
+ * desk, a walk-in's phone confirmation (`walkInPhoneConfirmed`; left out of the JSON when undefined).
+ */
+export type EntryContext = { locationName: string; positionAhead: number; phoneConfirmed?: boolean };
 
 type RowKey<V extends EntryView> = Extract<(typeof ENTRY_VIEWS)[V][number], keyof QueueEntryRow>;
 
@@ -115,7 +118,7 @@ const iso = (date: Date | null | undefined): string | null => date?.toISOString(
 export function toQueueEntryDto<V extends EntryView>(
   view: V,
   row: Pick<QueueEntryRow, RowKey<V>>,
-  { locationName, positionAhead }: EntryContext,
+  { locationName, positionAhead, phoneConfirmed }: EntryContext,
 ): QueueEntryDto {
   const r = row as Partial<QueueEntryRow>;
   const value: Record<keyof QueueEntryDto, () => unknown> = {
@@ -131,6 +134,7 @@ export function toQueueEntryDto<V extends EntryView>(
     status: () => r.status,
     positionAhead: () => positionAhead,
     smsConsent: () => r.smsConsent,
+    phoneConfirmed: () => phoneConfirmed,
     notes: () => r.notes,
     notifiedAt: () => iso(r.notifiedAt),
     calledAt: () => iso(r.calledAt),
