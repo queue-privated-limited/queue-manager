@@ -136,8 +136,6 @@ describe.skipIf(!url)("walk-in desk code (QM-215, ADR-008)", { timeout: 60_000 }
     vi.mocked(holdResponseUntil).mockClear();
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue(db);
     for (const [name, value] of Object.entries(TWILIO)) vi.stubEnv(name, value);
-    // Rows other test runs left in this database count toward the global cap; only its own test sets it.
-    vi.stubEnv("OTP_CAP_GLOBAL_DAY", "1000000");
     startAnswer = async () => new Response(JSON.stringify({ sid: `VE${run}${verifySeq++}`, status: "pending" }), { status: 201 });
     checkAnswer = async () => new Response(JSON.stringify({ status: "approved" }), { status: 200 });
     fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {

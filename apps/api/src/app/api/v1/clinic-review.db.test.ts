@@ -40,6 +40,7 @@ const url = testDatabaseUrl();
 const run = `qm81${Date.now().toString(36)}`;
 const id = (name: string) => `${run}_${name}`;
 const VISITOR_PHONE = uniqueIndianMobile();
+const WALK_IN_PHONE = uniqueIndianMobile();
 const UNKNOWN = id("no_such_location");
 
 it.runIf(!url && process.env.CI)("needs TEST_DATABASE_URL in CI", () => {
@@ -387,7 +388,7 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
           new Request("http://localhost/api/v1/queue/walk-in", {
             method: "POST",
             headers: { "Content-Type": "application/json", Authorization: await bearer("owner") },
-            body: JSON.stringify({ locationId: id("rejected_a"), patientName: "Walk-in", phoneNumber: "+919833333333", smsConsent: true }),
+            body: JSON.stringify({ locationId: id("rejected_a"), patientName: "Walk-in", phoneNumber: WALK_IN_PHONE, smsConsent: true }),
           }),
         );
         expect(res.status).toBe(201);
@@ -406,7 +407,7 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
         const approaching = await dispatchTurnApproachingNotifications(db, id("rejected_a"), held.queueDate);
         expect(approaching.entryIds).toEqual([entry.id]);
         expect(sms).toHaveBeenCalledTimes(1);
-        expect(sms.mock.calls[0]![0].phoneNumber).toBe("+919833333333");
+        expect(sms.mock.calls[0]![0].phoneNumber).toBe(WALK_IN_PHONE);
         expect(whatsApp).not.toHaveBeenCalled();
       } finally {
         vi.unstubAllEnvs();

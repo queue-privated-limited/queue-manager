@@ -83,8 +83,6 @@ describe.skipIf(!url)("phone verification (QM-214, ADR-008)", { timeout: 60_000 
     vi.mocked(holdResponseUntil).mockClear();
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue(db);
     for (const [name, value] of Object.entries(TWILIO)) vi.stubEnv(name, value);
-    // Rows other test runs left in this database count toward the global cap; only its own test sets it.
-    vi.stubEnv("OTP_CAP_GLOBAL_DAY", "1000000");
     startAnswer = async () => new Response(JSON.stringify({ sid: `VE${run}${verifySeq++}`, status: "pending" }), { status: 201 });
     checkAnswer = async () => new Response(JSON.stringify({ status: "approved" }), { status: 200 });
     fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -466,18 +464,33 @@ describe.skipIf(!url)("phone verification (QM-214, ADR-008)", { timeout: 60_000 
     });
 
     it("suppresses past the global budget, answers 202 and reports it once", async () => {
-      // Two: the count below leaves out the FAILED row an earlier test here made, which the budget counts.
-      const beside = [await besideRow(), await besideRow()];
-      const counted = await db.phoneVerification.count({
-        where: { createdAt: { gte: new Date(Date.now() - 24 * 3_600_000) }, sendStatus: { in: ["RESERVED", "SENT"] } },
-      });
-      vi.stubEnv("OTP_CAP_GLOBAL_DAY", String(counted));
-      await db.phoneVerification.deleteMany({ where: { id: { in: beside.map((row) => row.id) } } });
-      const userId = await account("global");
-      const res = await start(userId, newPhone());
-      expect(res.status).toBe(202);
-      expect(await res.json()).toEqual(ACCEPTED);
-      expect((await rows(userId))[0]).toMatchObject({ sendStatus: "SUPPRESSED", errorCode: "GLOBAL_CAP", phone: null });
+      // The budget counts the whole table from 24 hours ago on, so on the real clock rows other suites
+      // add or delete would move the count (QM-230). Ten years ahead it holds only this test's rows.
+      // Nothing after the response runs here: a sweep on this clock would clear every suite's rows.
+      vi.useFakeTimers({ toFake: ["Date"], now: vi.getRealSystemTime() + 10 * 365 * 24 * 3_600_000 });
+      // Left by a run stopped before its cleanup; no other suite writes rows a year or more ahead.
+      const yearAhead = new Date(vi.getRealSystemTime() + 365 * 24 * 3_600_000);
+      await db.phoneVerification.deleteMany({ where: { createdAt: { gte: yearAhead } } });
+      vi.stubEnv("OTP_CAP_GLOBAL_DAY", "2");
+      const startAs = async (name: string) => {
+        const userId = await account(name);
+        const res = await start(userId, newPhone());
+        expect(res.status).toBe(202);
+        expect(await res.json()).toEqual(ACCEPTED);
+        return (await rows(userId))[0];
+      };
+
+      // Another suite's rows come and go: they neither use the budget up nor free it.
+      const beside = await besideRow();
+      expect(await startAs("global1")).toMatchObject({ sendStatus: "RESERVED" });
+      expect(await startAs("global2")).toMatchObject({ sendStatus: "RESERVED" });
+      expect(Sentry.captureMessage).not.toHaveBeenCalled();
+      await db.phoneVerification.delete({ where: { id: beside.id } });
+
+      for (const name of ["global3", "global4"]) {
+        expect(await startAs(name)).toMatchObject({ sendStatus: "SUPPRESSED", errorCode: "GLOBAL_CAP", phone: null });
+      }
+      expect(Sentry.captureMessage).toHaveBeenCalledTimes(1);
       expect(Sentry.captureMessage).toHaveBeenCalledWith("Global send budget reached", expect.objectContaining({ tags: expect.objectContaining({ budget: "otp" }) }));
     });
   });
