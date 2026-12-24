@@ -416,6 +416,19 @@ describe("visitor controller: a ticket's alerts", () => {
     expect(visitor.getState().ticketAlerts).toBeNull();
   });
 
+  // QM-223: turning a ticket's alerts on needs a verified phone; the refusal offers the Profile tab.
+  it("offers Profile when turning a ticket's alerts on is refused for an unverified phone", async () => {
+    const t = ticket({ smsConsent: false });
+    api.queue.my.mockResolvedValue(mine([t]));
+    const visitor = await openQueue();
+    const message = "Verify your phone on the Profile tab to get text alerts.";
+    api.queue.setAlerts.mockResolvedValueOnce(refused(409, "PHONE_NOT_VERIFIED", message));
+
+    await visitor.setTicketAlerts(t.id, true);
+    expect(visitor.getState().ticketAlertsError).toEqual({ entryId: t.id, message, toProfile: true });
+    expect(visitor.getState().entries[0]?.smsConsent).toBe(false);
+  });
+
   it("hides the switch's way to turn alerts on once the API says SMS isn't configured", async () => {
     const t = ticket({ smsConsent: false });
     api.queue.my.mockResolvedValue(mine([t]));
