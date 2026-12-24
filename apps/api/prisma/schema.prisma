@@ -248,6 +248,8 @@ model QueueEntry {
   /// restarts it. Updates only: an entry inserted already IN_PROGRESS or COMPLETED gets no time.
   visitStartedAt DateTime?
   completedAt    DateTime?
+  /// When the name and phone were removed: with the visitor's account (QM-50, which also clears age,
+  /// gender and notes), or from a walk-in 90 days after the visit (QM-228, which keeps those).
   anonymizedAt   DateTime?
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
@@ -257,6 +259,8 @@ model QueueEntry {
 
   @@unique([locationId, queueDate, tokenNumber])
   @@index([locationId, queueDate, status])
+  /// QM-228: finds the walk-ins due for erasure without reading the whole table.
+  @@index([entryType, anonymizedAt, queueDate])
 }
 
 model NotificationLog {
