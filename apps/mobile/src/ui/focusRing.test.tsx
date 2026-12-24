@@ -9,6 +9,7 @@ import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { Platform, StyleSheet, Text, type ViewStyle } from "react-native";
+import { keyboardFocus, TOP_OF_PAGE } from "../test/react-native.mjs";
 import { Button, Chip, DarkSurface, FocusGroup, SwitchRow } from "./components";
 import { TextLink } from "./TextLink";
 import { colors, contrastRatio } from "./theme";
@@ -226,8 +227,73 @@ describe("Button takeFocus (QM-210)", () => {
     await screen.rerender(undo(true));
     expect(onFocus).toHaveBeenCalledTimes(1);
 
+    // Focus moves on, then comes back: a control that already has focus is sent no event.
+    await fireEvent(screen.getByRole("button", { name: "Undo" }), "blur");
     await screen.rerender(undo(false));
     await screen.rerender(undo(true));
     expect(onFocus).toHaveBeenCalledTimes(2);
+  });
+});
+
+/**
+ * QM-210: Android moves keyboard focus off a view when it is disabled, to the first control on the page,
+ * and gives none to a disabled view. So a button that works on its press stays enabled there, and
+ * refuses presses itself; only a button that is unavailable is disabled.
+ */
+describe("Button while it works (QM-210)", () => {
+  const os = Platform.OS;
+  afterEach(() => {
+    Platform.OS = os;
+  });
+
+  it.each(["loading", "busy"] as const)("on Android, keeps keyboard focus while %s, and ignores presses", async (prop) => {
+    Platform.OS = "android";
+    const onPress = vi.fn();
+    const save = (working: boolean) => <Button label="Save" onPress={onPress} {...{ [prop]: working }} />;
+    await render(save(false));
+    await fireEvent(screen.getByRole("button", { name: "Save" }), "focus");
+    await screen.rerender(save(true));
+    expect(keyboardFocus()).toBe("Save");
+    expectRing(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("button", { name: "Save" }).props.accessibilityState).toEqual({ disabled: false, busy: true });
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    expect(onPress).not.toHaveBeenCalled();
+
+    await screen.rerender(save(false));
+    expect(screen.getByRole("button", { name: "Save" }).props.accessibilityState).toEqual({ disabled: false, busy: false });
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it("on Android, takes focus while loading", async () => {
+    Platform.OS = "android";
+    const undo = (takeFocus: boolean) => <Button label="Undo" onPress={() => undefined} loading takeFocus={takeFocus} />;
+    await render(undo(false));
+    await screen.rerender(undo(true));
+    expect(keyboardFocus()).toBe("Undo");
+  });
+
+  it("on Android, is still disabled, and loses focus, when it is unavailable", async () => {
+    Platform.OS = "android";
+    const resend = (disabled: boolean) => <Button label="Resend" onPress={() => undefined} disabled={disabled} />;
+    await render(resend(false));
+    await fireEvent(screen.getByRole("button", { name: "Resend" }), "focus");
+    await screen.rerender(resend(true));
+    expect(screen.getByRole("button", { name: "Resend" }).props.accessibilityState).toEqual({ disabled: true, busy: false });
+    expect(keyboardFocus()).toBe(TOP_OF_PAGE);
+  });
+
+  it.each([
+    ["web", "loading", { disabled: true, busy: true }],
+    ["web", "busy", { disabled: true, busy: false }],
+    ["ios", "loading", { disabled: true, busy: true }],
+    ["ios", "busy", { disabled: true, busy: false }],
+  ] as const)("on %s, is disabled while %s, as before", async (platform, prop, state) => {
+    Platform.OS = platform;
+    const onPress = vi.fn();
+    await render(<Button label="Save" onPress={onPress} {...{ [prop]: true }} />);
+    expect(screen.getByRole("button", { name: "Save" }).props.accessibilityState).toEqual(state);
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    expect(onPress).not.toHaveBeenCalled();
   });
 });

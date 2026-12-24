@@ -7,7 +7,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-
 import { AccessibilityInfo, Dimensions, Platform, StyleSheet, type ViewStyle } from "react-native";
 import { bringBackPlacement, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
 import { apiError, createFakeApi, deferred, json, offline, type FakeApi } from "../test/fakeApi";
-import { focusLog } from "../test/react-native.mjs";
+import { focusLog, keyboardFocus } from "../test/react-native.mjs";
 import { boxesSortedWith, nativeParent } from "../test/nativeFocusGroup";
 import { colors, contrastRatio } from "../ui/theme";
 import { OperatorQueueView } from "./OperatorQueueView";
@@ -343,6 +343,12 @@ describe("operator desk", () => {
     /** Whether the control has keyboard focus: on Android it draws the focus ring only then (QM-206). */
     const hasFocus = (control: Instance) => flatStyle(control).outlineWidth === 2;
 
+    /** Tab to the control, then Enter. */
+    async function keyPress(name: string) {
+      await fireEvent(await screen.findByRole("button", { name }), "focus");
+      await fireEvent.press(button(name));
+    }
+
     const asha = entry({ id: "e1", tokenNumber: 1, patientName: "Asha", status: "IN_PROGRESS" });
     const ravi = entry({ id: "e2", tokenNumber: 2, patientName: "Ravi" });
     const meera = entry({ id: "e3", tokenNumber: 3, patientName: "Meera" });
@@ -358,17 +364,26 @@ describe("operator desk", () => {
         offer: "Token 2 started.",
         after: [asha, { ...ravi, status: "IN_PROGRESS" as const }, meera],
       },
+      { action: "Complete token 1", offer: "Token 1 completed.", after: [ravi, meera] },
     ])("moves to Undo after $action is pressed with the keyboard", async ({ action, offer, after }) => {
       api.on("GET", "/queue/live", live([asha, ravi, meera]), live(after));
-      api.on("PATCH", "/queue/e2/status", json({ entry: ravi }));
+      const answer = deferred();
+      api.on("PATCH", action.endsWith("1") ? "/queue/e1/status" : "/queue/e2/status", answer.reply);
       await render(<OperatorQueueView />);
 
-      await fireEvent(await screen.findByRole("button", { name: action }), "focus");
+      await keyPress(action);
+      // Android moves focus off a view that is disabled, to the first control on the page, so the
+      // pressed button must stay enabled while its request runs, though a second press does nothing.
+      expect(keyboardFocus()).toBe(action);
       await fireEvent.press(button(action));
+      expect(api.calls.filter((c) => c.method === "PATCH")).toHaveLength(1);
+
+      await act(async () => answer.resolve(json({ entry: ravi })));
       await screen.findByText(offer);
       await waitFor(() => expect(api.callsTo("GET", "/queue/live")).toHaveLength(2));
 
-      await waitFor(() => expect(hasFocus(button(`Undo: ${offer}`))).toBe(true));
+      await waitFor(() => expect(keyboardFocus()).toBe(`Undo: ${offer}`));
+      expect(hasFocus(button(`Undo: ${offer}`))).toBe(true);
       expect(announce).toHaveBeenCalledWith(`${offer} Undo available for 10 seconds.`);
     });
 
@@ -415,6 +430,122 @@ describe("operator desk", () => {
       await screen.findByRole("button", { name: "Start token 2" });
       await waitFor(() => expect(api.callsTo("GET", "/queue/live")).toHaveLength(3));
       expect(hasFocus(button("Start token 2"))).toBe(false);
+    });
+
+    it("stays on Undo when the last row leaves the list, and goes to the row an undo brings back", async () => {
+      api.on("GET", "/queue/live", live([ravi]), live([]), live([ravi]));
+      api.on("PATCH", "/queue/e2/status", json({ entry: ravi }));
+      await render(<OperatorQueueView />);
+
+      await keyPress("Mark token 2 as no-show");
+      await screen.findByText("No one is in the queue. Add a walk-in to start.");
+      expect(keyboardFocus()).toBe("Undo: Token 2 marked as missed.");
+
+      await fireEvent.press(button("Undo: Token 2 marked as missed."));
+      await waitFor(() => expect(keyboardFocus()).toBe("Start token 2"));
+    });
+
+    it("goes from Undo to the token's row when the undo fails", async () => {
+      const started = { ...ravi, status: "IN_PROGRESS" as const };
+      api.on("GET", "/queue/live", live([asha, ravi]), live([asha, started]));
+      api.on("PATCH", "/queue/e2/status", json({ entry: ravi }), offline);
+      await render(<OperatorQueueView />);
+
+      await keyPress("Start token 2");
+      await waitFor(() => expect(keyboardFocus()).toBe("Undo: Token 2 started."));
+      await fireEvent.press(button("Undo: Token 2 started."));
+      await screen.findByText("Network error while updating token status.");
+      await waitFor(() => expect(keyboardFocus()).toBe("Complete token 2"));
+    });
+
+    it("moves to Undo even when a live update takes the row away before the answer", async () => {
+      api.on("GET", "/queue/live", live([asha, ravi, meera]), live([asha, meera]));
+      const answer = deferred();
+      api.on("PATCH", "/queue/e2/status", answer.reply);
+      await render(<OperatorQueueView />);
+
+      await keyPress("Mark token 2 as no-show");
+      await fireEvent.press(button("Refresh"));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Start token 2" })).toBeNull());
+      await act(async () => answer.resolve(json({ entry: ravi })));
+      await waitFor(() => expect(keyboardFocus()).toBe("Undo: Token 2 marked as missed."));
+    });
+
+    it("leaves a field the operator types in before the answer", async () => {
+      api.on("GET", "/queue/live", live([asha, ravi, meera]), live([asha, meera]));
+      const answer = deferred();
+      api.on("PATCH", "/queue/e2/status", answer.reply);
+      await render(<OperatorQueueView />);
+
+      await keyPress("Mark token 2 as no-show");
+      await fireEvent(screen.getByLabelText("Name"), "focus");
+      const typing = keyboardFocus();
+      await act(async () => answer.resolve(json({ entry: ravi })));
+      await screen.findByText("Token 2 marked as missed.");
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Start token 2" })).toBeNull());
+      expect(keyboardFocus()).toBe(typing);
+      expect(hasFocus(button("Undo: Token 2 marked as missed."))).toBe(false);
+    });
+
+    // Remove offers no Undo, and its button goes with the row.
+    it.each([
+      ["the row now in its place", [asha, ravi, meera], [asha, meera], "Start token 3"],
+      ["Refresh when no rows are left", [ravi], [], "Refresh"],
+      ["its row while the removed token is still listed", [asha, ravi], [asha, ravi], "Start token 2"],
+    ])("after Remove, goes to %s", async (_case, before, after, target) => {
+      api.on("GET", "/queue/live", live(before), live(after));
+      api.on("PATCH", "/queue/e2/status", json({ entry: ravi }));
+      await render(<OperatorQueueView />);
+
+      await keyPress("Remove token 2");
+      await keyPress("Confirm removing token 2");
+      await waitFor(() => expect(keyboardFocus()).toBe(target));
+      expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+    });
+
+    it.each(["Start token 2", "Mark token 2 as no-show", "Complete token 1"])("stays on %s when it fails", async (action) => {
+      api.on("GET", "/queue/live", live([asha, ravi, meera]));
+      api.on("PATCH", action.endsWith("1") ? "/queue/e1/status" : "/queue/e2/status", offline);
+      await render(<OperatorQueueView />);
+
+      await keyPress(action);
+      await screen.findByText("Network error while updating token status.");
+      await waitFor(() => expect(button(action).props.accessibilityState).toEqual({ disabled: false, busy: false }));
+      expect(keyboardFocus()).toBe(action);
+      expect(hasFocus(button(action))).toBe(true);
+    });
+
+    it.each([
+      ["the row's new button", [asha, { ...ravi, status: "IN_PROGRESS" as const }, meera], "Complete token 2"],
+      ["the row now in its place", [asha, meera], "Start token 3"],
+    ])("goes to %s when another desk moved the token first", async (_case, after, target) => {
+      api.on("GET", "/queue/live", live([asha, ravi, meera]), live(after));
+      api.on("PATCH", "/queue/e2/status", apiError(409, "STATUS_CHANGED", "Changed."));
+      await render(<OperatorQueueView />);
+
+      await keyPress("Start token 2");
+      await screen.findByText("Token 2 changed at another desk. The queue has been refreshed.");
+      await waitFor(() => expect(keyboardFocus()).toBe(target));
+    });
+
+    it("stays nowhere when an action tapped after keyboard use fails or removes its row", async () => {
+      api.on("GET", "/queue/live", live([asha, ravi, meera]), live([asha, meera]));
+      api.on("PATCH", "/queue/e2/status", offline, json({ entry: ravi }));
+      await render(<OperatorQueueView />);
+      const tap = async (name: string) => {
+        await fireEvent(button(name), "touchStart");
+        await fireEvent.press(button(name));
+      };
+      // Android clears focus from an ordinary button when a touch starts, and sends its blur.
+      await fireEvent(await screen.findByRole("button", { name: "Start token 2" }), "focus");
+      await fireEvent(button("Start token 2"), "blur");
+
+      await tap("Start token 2");
+      await screen.findByText("Network error while updating token status.");
+      await tap("Remove token 2");
+      await tap("Confirm removing token 2");
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Start token 2" })).toBeNull());
+      expect(keyboardFocus()).toBeNull();
     });
 
     /** A keyed No-show on token 2, its Undo focused and the row gone; the offer's 10 seconds on fake timers. */
@@ -1017,6 +1148,22 @@ describe("turning a walk-in's alerts off", () => {
       expect(focusLog).toEqual([]);
       await act(async () => answer.resolve(done()));
       await waitFor(() => expect(focusLog).toEqual(["Start token 7"]));
+    });
+
+    it("on Android, keeps focus on the confirm button while it works and after it fails", async () => {
+      Platform.OS = "android";
+      api.on("GET", "/queue/live", live([walkIn(true)]));
+      const answer = deferred();
+      api.on("POST", OFF, answer.reply);
+      await render(<OperatorQueueView />);
+      await fireEvent.press(await screen.findByRole("button", { name: ASK }));
+      await fireEvent(button(CONFIRM), "focus");
+      await fireEvent.press(button(CONFIRM));
+      expect(keyboardFocus()).toBe(CONFIRM);
+      await act(async () => answer.resolve(apiError(500, "INTERNAL", "Broken.")));
+      await waitFor(() => expect(button(CONFIRM).props.accessibilityState).toEqual({ disabled: false, busy: false }));
+      expect(keyboardFocus()).toBe(CONFIRM);
+      expect(button(CONFIRM).props.hasTVPreferredFocus).toBe(false); // nothing left waiting to take focus
     });
 
     it("on Android, stays put when the operator touches the screen while it is turning off", async () => {
