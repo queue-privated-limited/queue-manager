@@ -58,7 +58,8 @@ const fetchClinicPage: FetchClinicPage = async ({ search, cursor, limit, purpose
  * Visitor's queue (QM-53): the token ring for an active entry, then open clinics as rows, with
  * search and "Show more" (QM-86). The tickets, joining and leaving live in the visitor controller
  * (QM-191, visitorController); this screen renders its state. `onOpenProfile` switches to the
- * Profile tab, offered when a join with alerts needs the phone verified (QM-214).
+ * Profile tab, offered when a join with alerts (QM-214) or a ticket's alerts switch (QM-223) needs
+ * the phone verified.
  */
 export function QueueUserView({ onOpenProfile }: { onOpenProfile?: () => void } = {}) {
   const { user } = useAuth();
@@ -278,6 +279,10 @@ export function QueueUserView({ onOpenProfile }: { onOpenProfile?: () => void } 
             <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
               {ticketAlertsError.message}
             </Text>
+          ) : null}
+          {ticketAlertsError?.entryId === entry.id && ticketAlertsError.toProfile && onOpenProfile ? (
+            // QM-223: turning alerts on needs a verified phone, verified on the Profile tab, as at join.
+            <Button label="Go to Profile" variant="secondary" onPress={onOpenProfile} />
           ) : null}
           <BrowserAlertsControl state={alertState} onAllow={askForAlerts} />
           {confirmLeaveId === entry.id ? (

@@ -29,6 +29,8 @@ describe("PATCH /queue/{id}/alerts contract (QM-75)", () => {
       "ENTRY_NOT_ACTIVE",
       "SMS_NOT_CONFIGURED",
       "PHONE_INVALID",
+      // QM-223: turning alerts on needs a verified phone (ADR-008 decision 4).
+      "PHONE_NOT_VERIFIED",
     ]);
     // An installed app reads any refusal through the envelope, whose code is a string, so a code it
     // doesn't know is still a refusal it can show (System-Architecture.md, "Changing a response").

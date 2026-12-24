@@ -42,8 +42,11 @@ export type VisitorState = {
   alertChannel: AlertChannel;
   /** QM-75: a ticket's alerts change on its way to the API; its switch shows the value asked for. */
   ticketAlerts: { entryId: string; smsConsent: boolean } | null;
-  /** QM-75: a failed change is reported beside that ticket's switch, which shows the stored value again. */
-  ticketAlertsError: { entryId: string; message: string } | null;
+  /**
+   * QM-75: a failed change is reported beside that ticket's switch, which shows the stored value again.
+   * QM-223: `toProfile` when turning alerts on needs the phone verified, on the Profile tab.
+   */
+  ticketAlertsError: { entryId: string; message: string; toProfile?: true } | null;
 };
 
 export type VisitorDeps = {
@@ -235,8 +238,13 @@ export function createVisitorController(initialDeps: VisitorDeps) {
       try {
         const res = await deps.api.queue.setAlerts(entryId, { smsConsent });
         if (!res.ok) {
+          const toProfile = res.code === TicketAlertsErrorCodeSchema.enum.PHONE_NOT_VERIFIED;
           set({
-            ticketAlertsError: { entryId, message: refusalMessage(res, "Couldn't change alerts for this ticket.") },
+            ticketAlertsError: {
+              entryId,
+              message: refusalMessage(res, "Couldn't change alerts for this ticket."),
+              ...(toProfile ? { toProfile: true as const } : {}),
+            },
             // SMS stopped being configured since /auth/me was read: no switch offers to turn it on (QM-212).
             ...(res.code === TicketAlertsErrorCodeSchema.enum.SMS_NOT_CONFIGURED ? { smsAlerts: false } : {}),
           });

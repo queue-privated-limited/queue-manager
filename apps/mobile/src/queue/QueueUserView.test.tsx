@@ -333,6 +333,24 @@ describe("visitor queue", () => {
       expect(ticketSwitch(7).props.value).toBe(true);
     });
 
+    // QM-223: turning alerts on needs a verified phone, verified on the Profile tab: offer it.
+    it("offers Profile beside the switch when turning alerts on is refused for an unverified phone", async () => {
+      const t = ticket({ tokenNumber: 8, smsConsent: false });
+      const message = "Verify your phone on the Profile tab to get text alerts.";
+      api.on("GET", "/queue/my", mine([t]));
+      api.on("GET", "/locations", clinics([]));
+      api.on("PATCH", `/queue/${t.id}/alerts`, apiError(409, "PHONE_NOT_VERIFIED", message));
+      const onOpenProfile = vi.fn();
+      await render(<QueueUserView onOpenProfile={onOpenProfile} />);
+      await screen.findByLabelText("3 people ahead of you");
+
+      await fireEvent(ticketSwitch(8), "valueChange", true);
+      expect(await screen.findByText(message)).toBeTruthy();
+      expect(ticketSwitch(8).props.value).toBe(false);
+      await fireEvent.press(button("Go to Profile"));
+      expect(onOpenProfile).toHaveBeenCalledTimes(1);
+    });
+
     it.each([
       ["SMS isn't configured", profile({ sms: false })],
       ["the API predates alerts", profile()],
