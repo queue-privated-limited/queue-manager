@@ -416,13 +416,18 @@ describe.skipIf(!url)("durable SMS caps, one channel per alert, India-only desti
 
     await db.$transaction((tx) => deleteAccountData(tx, userId));
     const { sweepRecipientHashes } = await import("./textAlertGuard");
-    const sentAt = (await db.notificationLog.findFirstOrThrow({ where: { queueEntryId: entry.id, channel: "SMS" } })).createdAt;
+    // Only this row is made older: the sweep covers the whole table, so on a future clock it would
+    // clear the hashes of suites running beside this one.
+    const age = (ms: number) =>
+      db.notificationLog.updateMany({ where: { queueEntryId: entry.id, channel: "SMS" }, data: { createdAt: new Date(Date.now() - ms) } });
 
     // Kept up to 48 hours for the caps, an accepted residual risk (QM-72)...
-    await sweepRecipientHashes(db, new Date(sentAt.getTime() + 47 * 3600_000));
+    await age(47 * 3600_000);
+    await sweepRecipientHashes(db);
     expect((await hashOf())[0]).not.toBeNull();
     // ...and gone after.
-    await sweepRecipientHashes(db, new Date(sentAt.getTime() + 48 * 3600_000 + 60_000));
+    await age(48 * 3600_000 + 60_000);
+    await sweepRecipientHashes(db);
     expect(await hashOf()).toEqual([null]);
     expect(await hashOf(beside.id)).toEqual([hash]);
 
