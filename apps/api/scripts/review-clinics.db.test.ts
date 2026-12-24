@@ -137,7 +137,10 @@ describe.skipIf(!url)("review-clinics script (QM-81)", () => {
   // Security review of QM-81: a dropped founder email loses nothing, because list shows it too.
   it("shows recent location changes of approved clinics, escaped, and not those of clinics under review", async () => {
     expect(await script(["list"]).done).toBe(0);
-    const changes = lines.filter((line) => line.includes("LOCATION_RENAMED"));
+    // QM-226: `list` covers the whole database, so count only this suite's rows, not its neighbours'.
+    const renames = lines.filter((line) => line.includes("LOCATION_RENAMED"));
+    expect(renames.filter((line) => line.includes(`clinic=${neighbour} `))).toHaveLength(1);
+    const changes = renames.filter((line) => line.includes(run));
     expect(changes).toHaveLength(1);
     expect(changes[0]).toContain(`location=${id("approved_loc")}`);
     expect(changes[0]).toContain(`clinic=${id("approved")}`);
