@@ -57,7 +57,7 @@ tags:
 - tapOn: "Mark token 2 as no-show"
 - extendedWaitUntil:
     visible: "Undo: Token 2 marked as missed\\."
-    timeout: 8000
+    timeout: 60000
 - tapOn: "Undo: Token 2 marked as missed\\."
 # Back in line: "Turn is near" if it was already alerted, which the server does after answering.
 - extendedWaitUntil:
@@ -65,12 +65,16 @@ tags:
     timeout: 30000
 - assertNotVisible: "Undo: Token 2 marked as missed\\."
 
-# Complete finishes token 1's visit: it leaves the live queue.
+# Complete finishes token 1's visit: it leaves the live queue. The app offers Undo only once the server
+# has accepted, so wait for that: the row alone may just be off the screen.
 - scrollUntilVisible:
     element: "Complete token 1"
     direction: UP
     timeout: 15000
 - tapOn: "Complete token 1"
+- extendedWaitUntil:
+    visible: "Undo: Token 1 completed\\."
+    timeout: 60000
 - extendedWaitUntil:
     notVisible: "Token 1, E2E android walk-in one, .*"
     timeout: 30000
@@ -86,6 +90,9 @@ tags:
     env:
       TARGET: "Token 2, E2E android walk-in two, Walk-in, In progress"
 - tapOn: "Complete token 2"
+- extendedWaitUntil:
+    visible: "Undo: Token 2 completed\\."
+    timeout: 60000
 - extendedWaitUntil:
     notVisible: "Token 2, E2E android walk-in two, .*"
     timeout: 30000

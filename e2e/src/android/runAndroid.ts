@@ -11,7 +11,7 @@ import { runAndroidSuite } from "./run";
 /**
  * QM-145: `npm run e2e:android`. Runs the Maestro flows in `.maestro/` on the connected Android phone
  * or emulator against dev, with the run's own data (e2e/README.md, "Android suite"):
- *   1. picks the device (ANDROID_SERIAL, or the only one adb lists) and checks the app is installed;
+ *   1. picks the device (ANDROID_SERIAL, or the only one adb lists) and checks the dev build is installed;
  *   2. sets up as the web suite does: this run's `E2E android-<id> visit` and `... desk` locations at
  *      the demo clinic, the demo front desk assigned to the desk one, and the suite visitor's other
  *      tickets cancelled;
@@ -48,17 +48,21 @@ function runMaestro(cwd: string, args: string[], env: NodeJS.ProcessEnv, secrets
   });
 }
 
-// Ctrl-C (and a closed terminal's SIGHUP) reach Maestro too, as it shares the process group; a SIGTERM
-// is passed on. This process stays to tear down, redact and scan; Maestro doesn't start after one.
+// Each signal is passed on to Maestro. (Ctrl-C and a closed terminal's SIGHUP reach it anyway, as it
+// shares the process group, but not when they are sent to this process alone.) This process stays to tear down, redact and scan; Maestro doesn't start after one.
 // After a closed terminal, writing to it fails (EIO, EPIPE): ignore that, so cleanup still runs.
 for (const stream of [process.stdout, process.stderr]) stream.on("error", () => undefined);
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   process.on(signal, () => {
     interrupted = true;
     console.error(`android e2e: ${signal}; cleaning up...`);
-    if (signal === "SIGTERM") maestro?.kill("SIGTERM");
+    maestro?.kill("SIGTERM");
   });
 }
+
+// adb may start its server, which outlives the run: keep the password out of that environment.
+const adbEnv = { ...process.env };
+delete adbEnv.E2E_DEMO_PASSWORD;
 
 async function main(): Promise<number> {
   const cfg = { ...apiConfig(), runId: androidRunId(process.env.E2E_RUN_ID) };
@@ -68,7 +72,7 @@ async function main(): Promise<number> {
     wantedDevice: process.env.ANDROID_SERIAL || undefined,
     flowsDir: `${ROOT}.maestro`,
     outputDir,
-    adb: (args) => execFileSync("adb", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }),
+    adb: (args) => execFileSync("adb", args, { encoding: "utf8", env: adbEnv, stdio: ["ignore", "pipe", "pipe"] }),
     makeOutputDir: (dir) => mkdirSync(dir, { recursive: true, mode: 0o700 }),
     setUp: setUpRun,
     tearDown: tearDownRun,

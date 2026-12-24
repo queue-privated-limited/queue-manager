@@ -187,7 +187,7 @@ or the gate, which run only the runner's offline unit tests.
 | `visitor-join-leave.yaml` | A visitor signs in, searches for the run's clinic, joins, sees the ticket (token 1, "0 people ahead of you") and leaves, then signs out | the suite's own visitor (`QM-200`) |
 | `desk-walk-in-no-show-undo.yaml` | The desk signs in, picks the run's location, issues two walk-ins, calls next (token 1 is "In progress"), marks token 2 a no-show, takes it back with Undo (token 2 is back in line), completes token 1, then starts and completes token 2, then signs out | the demo front desk, assigned to the run's own location (as in `QM-155`) |
 
-`subflows/` holds the steps the flows share (sign in, sign out, issue a walk-in); they never run on
+`subflows/` holds the steps the flows share (sign in, sign out, issue a walk-in, find a row); they never run on
 their own.
 
 ### Run it
@@ -215,7 +215,8 @@ npm run e2e:android
 
 `npm run e2e:android` (`src/android/runAndroid.ts`):
 
-1. picks the device and checks the app is installed, before touching dev; deletes earlier runs'
+1. picks the device and checks the installed app is the dev build (channel `dev` in its manifest; the
+   preview and production builds have the same id but call production), before touching dev; deletes earlier runs'
    folders under `e2e/maestro-results/` at least an hour old (a run that was killed never cleaned
    its own; a younger one may be another device's run going on now);
 2. sets up as the web suite's global setup does, with its own run id `android-<random>`: two

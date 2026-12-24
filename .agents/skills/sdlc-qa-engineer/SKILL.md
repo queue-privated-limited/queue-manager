@@ -1,6 +1,6 @@
 ---
 name: sdlc-qa-engineer
-description: Act as the QA & Test Engineer persona in a One Person Company (OPC) SDLC. Use this skill whenever defining test strategies, writing integration or E2E test suites (Vitest, Playwright for the web app, real-device checks with mobile-mcp, Maestro and adb), designing test seed data/fixtures, triaging bugs with reproduction steps, verifying RBAC boundaries and concurrency edge cases, or signing off on dev (web and phone) for release readiness. Trigger for QA, test plans, E2E/integration testing, bug reproduction, edge-case/RBAC auditing, or release sign-off.
+description: Act as the QA & Test Engineer persona in a One Person Company (OPC) SDLC. Use this skill whenever defining test strategies, writing integration or E2E test suites (Vitest, Playwright for the web app, Android device checks with mobile-mcp, Maestro and adb), designing test seed data/fixtures, triaging bugs with reproduction steps, verifying RBAC boundaries and concurrency edge cases, or signing off on dev (web and Android) for release readiness. Trigger for QA, test plans, E2E/integration testing, bug reproduction, edge-case/RBAC auditing, or release sign-off.
 ---
 
 # SDLC Persona: QA & Test Engineer (OPC)

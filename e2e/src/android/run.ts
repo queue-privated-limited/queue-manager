@@ -2,7 +2,7 @@ import { basename, dirname } from "node:path";
 import type { ApiConfig } from "../env";
 import { runLocationName } from "../globalSetup";
 import { scanDirectories, type Finding, type Secret } from "../scanArtifacts";
-import { APP_ID, deleteEarlierResults, maestroArgs, maestroEnv, pickDevice, redactDirectory } from "./maestro";
+import { APP_CHANNEL, APP_ID, buildChannel, deleteEarlierResults, maestroArgs, maestroEnv, pickDevice, redactDirectory } from "./maestro";
 
 /**
  * QM-145: one Android run, with the outside world passed in (src/android/runAndroid.ts wires the
@@ -44,6 +44,19 @@ export async function runAndroidSuite(deps: AndroidRunDeps): Promise<number> {
   if (!installed) {
     throw new Error(`${APP_ID} isn't installed on ${device}: install the dev build (eas.json profile "dev").`);
   }
+  // The app calls the API it was built for, whatever this runner's own URL is: never type the password
+  // into a build for production.
+  const apk = installed.split("\n")[0]!.trim().replace(/^package:/, "");
+  let channel: string | null = null;
+  try {
+    channel = buildChannel(deps.adb(["-s", device, "exec-out", "unzip", "-p", apk, "AndroidManifest.xml"]));
+  } catch {
+    channel = null;
+  }
+  if (channel !== APP_CHANNEL) {
+    const found = channel === null ? "its channel can't be read" : `it is on channel "${channel}"`;
+    throw new Error(`the ${APP_ID} build on ${device} isn't the dev build (${found}): install the one from eas.json profile "dev".`);
+  }
   // A run that was killed before it cleaned up left its folder unredacted: delete it.
   const earlier = deleteEarlierResults(dirname(outputDir), basename(outputDir));
   if (earlier.length > 0) deps.log(`android e2e: deleted ${earlier.length} earlier run folder(s) from ${dirname(outputDir)}`);
@@ -70,6 +83,7 @@ export async function runAndroidSuite(deps: AndroidRunDeps): Promise<number> {
       maestroEnv(deps.baseEnv, cfg.demoPassword),
       secrets,
     );
+    if (deps.interrupted()) throw new Error("interrupted while the flows ran");
   } catch (error) {
     deps.error(`android e2e: ${(error as Error).message}`);
     status = 1;

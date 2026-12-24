@@ -45,7 +45,7 @@ const xmlForms = (value: string): string[] => {
 
 /**
  * QM-145: JSON as JVM writers escape it, beyond JSON.stringify: `/` as `\/`, non-ASCII as `\uXXXX`,
- * and (Gson's HTML-safe default) `< > & = '` as `<`-style escapes, in lower or upper case.
+ * and (Gson's HTML-safe default) `< > & = '` as `\u003c`-style escapes, in lower or upper case.
  */
 const jvmJsonForms = (value: string): string[] => {
   const plain = JSON.stringify(value).slice(1, -1);

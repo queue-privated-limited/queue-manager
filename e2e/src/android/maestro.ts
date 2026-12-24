@@ -15,6 +15,16 @@ import { encodings, type Secret } from "../scanArtifacts";
  * run ends, and the artifact scan then proves no secret is left.
  */
 export const APP_ID = "com.queuemanager.app";
+/** The only build the suite may drive: the others have the same app id but call the production API. */
+export const APP_CHANNEL = "dev";
+
+/**
+ * The EAS channel in an APK's binary manifest, or null. Its strings are UTF-8 or UTF-16, and adb's
+ * output is decoded as UTF-8, so the NULs of a UTF-16 string are dropped before looking.
+ */
+export function buildChannel(manifest: string): string | null {
+  return /"expo-channel-name":"([\w-]+)"/.exec(manifest.replaceAll("\0", ""))?.[1] ?? null;
+}
 
 /** An Android run's id: `android-` and CI's run id, or a random one locally. */
 export function androidRunId(fromEnv: string | undefined, random = () => randomBytes(4).toString("hex")): string {
