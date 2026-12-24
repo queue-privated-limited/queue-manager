@@ -12,7 +12,8 @@ import { ERASED_WALK_IN_NAME, eraseOldWalkInDetails } from "./walkInRetention";
  *
  * The sweep covers the whole table and other suites share it. So the clock stays real, only this
  * suite's rows are old, and each test runs in a transaction that is rolled back (`rolledBack`): no
- * other suite's sweep sees these rows, and none of theirs is changed. Rows that must be taken first
+ * other suite's sweep sees these rows, and none of theirs is changed (one of theirs that is
+ * due is only locked until the rollback). Rows that must be taken first
  * by a limited batch are dated 1970, before any other suite's.
  */
 const url = testDatabaseUrl();
@@ -175,11 +176,13 @@ describe.skipIf(!url)("a walk-in's name and phone after 90 days (QM-228)", { tim
   });
 
   it("two instances at once don't wait for each other or take the same ticket", async () => {
-    // Committed, so both transactions see it. Another suite's sweep may erase it first, so the test
-    // reads which sweep stamped the ticket, never whether it is still there to erase.
+    // Committed, so both transactions see it, and so does another suite's sweep, which may erase it
+    // first. So `first` takes the row's lock before sweeping (waiting out such a sweep), and the test
+    // reads which sweep stamped the ticket.
     await add(db, "race", longAgo(1));
     const second = new Date(now.getTime() + 1);
     await rolledBack(async (first) => {
+      await first.$queryRaw`SELECT id FROM "QueueEntry" WHERE id = ${id("race")} FOR UPDATE`;
       await eraseOldWalkInDetails(first, now);
       expect((await row(first, "race")).phoneNumber).toBe("");
       await rolledBack(async (other) => {

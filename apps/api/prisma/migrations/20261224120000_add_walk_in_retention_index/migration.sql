@@ -6,8 +6,9 @@
 --
 -- Building the index blocks writes to "QueueEntry" (joins, desk actions), not reads: well under a
 -- second at the table's present size. If a long transaction holds the table, fail the deploy job
--- (it can be re-run) instead of queueing the desks behind the wait; likewise if the build itself
--- took unexpectedly long.
+-- instead of queueing the desks behind the wait; likewise if the build itself takes unexpectedly
+-- long. Re-running the job alone doesn't help then: follow "A migration failed" in
+-- docs/03-devops/Production-Deployment.md.
 SET lock_timeout = '5s';
 SET statement_timeout = '15s';
 

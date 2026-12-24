@@ -21,7 +21,7 @@ import { checkDeskTransition } from "./transitions";
  * The queue-entry lifecycle (QM-188): joins, walk-ins, call-next, the desk's status moves, a
  * visitor's cancel and Close day go through one of these verbs. Other writers of queue entries stay
  * outside it and need none of its locks: lazy and location-delete expiry (`expire.ts`), the alert
- * dispatcher's NOTIFIED claim, and account deletion. Each one owns its transaction, its locks (in the one order documented
+ * dispatcher's NOTIFIED claim, account deletion and walk-in retention (`walkInRetention.ts`). Each one owns its transaction, its locks (in the one order documented
  * in `lib/queue/locks.ts`), token allocation, the transition rules, the optimistic claim that lets
  * only one concurrent writer win, the audit row, and the events that follow the commit: the live
  * update (`publishQueueUpdate`) and the alerts sent after the response. Routes keep only auth,
@@ -225,6 +225,7 @@ export async function moveEntry(
   // Reactivating a finished entry could give a visitor two live tickets (they may have rejoined).
   const reactivating = !ACTIVE_QUEUE_STATUSES.includes(existing.status) && ACTIVE_QUEUE_STATUSES.includes(nextStatus);
   // The visitor deleted their account: their anonymized history can't become a live ticket again.
+  // (An erased walk-in, QM-228, is 90 days old, so NOT_TODAY refused it above.)
   if (reactivating && existing.anonymizedAt) {
     return refuse(409, "INVALID_TRANSITION", "This visitor's account was deleted; their entry can't be reopened");
   }
