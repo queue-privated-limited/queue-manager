@@ -82,12 +82,13 @@ describe("privacyPolicy", () => {
     expect(allText()).toMatch(/never used to sign you in/);
   });
 
-  // QM-228: walk-ins have no account to delete, so their name and phone go by themselves.
-  it("says when a walk-in's name and phone number are removed, what stays, and how long backups last", () => {
+  // QM-228, QM-233: walk-ins have no account to delete, so their details go by themselves.
+  it("says when a walk-in's name, phone number, age, gender and notes are removed, what stays, and how long backups last", () => {
     const keep = privacyPolicy.sections.find((s) => s.heading === "How long we keep it")?.paragraphs.join("\n") ?? "";
-    expect(keep).toMatch(/added at the desk as a walk-in, we remove your name and phone number from the visit's record about 90 days after the visit/);
+    expect(keep).toMatch(/added at the desk as a walk-in, we remove your name, phone number, age, gender and any visit notes from the visit's record about 90 days after the visit/);
     expect(keep).toMatch(/next time a queue is used after that/);
-    expect(keep).toMatch(/age and gender if you gave them, any visit notes/);
+    expect(keep).not.toMatch(/age and gender if you gave them/);
+    expect(keep).toMatch(/The rest of the record stays.*: the token number, status and times, whether you agreed to alerts/);
     expect(keep).toMatch(/backups keep copies of removed details for up to about 31 days/);
     // Once the number is gone, a request that quotes it can't find the visit.
     expect(allText()).toMatch(/after about 90 days we can no longer find your visit by your name or number/);

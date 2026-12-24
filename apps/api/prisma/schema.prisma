@@ -248,8 +248,9 @@ model QueueEntry {
   /// restarts it. Updates only: an entry inserted already IN_PROGRESS or COMPLETED gets no time.
   visitStartedAt DateTime?
   completedAt    DateTime?
-  /// When the name and phone were removed: with the visitor's account (QM-50, which also clears age,
-  /// gender and notes), or from a walk-in 90 days after the visit (QM-228, which keeps those).
+  /// When the name, phone, age, gender and notes were removed: with the visitor's account (QM-50), or
+  /// from a walk-in 90 days after the visit (QM-228). A walk-in erased before QM-233 keeps its age,
+  /// gender and notes until the sweep's next runs, which set a new time.
   anonymizedAt   DateTime?
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
@@ -259,7 +260,9 @@ model QueueEntry {
 
   @@unique([locationId, queueDate, tokenNumber])
   @@index([locationId, queueDate, status])
-  /// QM-228: finds the walk-ins due for erasure without reading the whole table.
+  /// QM-228: found the walk-ins due for erasure. Since QM-233 the sweep uses the partial index
+  /// "QueueEntry_walk_in_details_due_idx" (migration 20261224150000). It isn't declared here: that needs
+  /// Prisma's `partialIndexes` preview feature. Without it, Prisma ignores the index and won't drop it.
   @@index([entryType, anonymizedAt, queueDate])
 }
 
