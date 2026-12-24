@@ -827,6 +827,21 @@ describe("walk-in desk code", () => {
       expect(focusLog).toEqual(moves ? ["Code for token 7", "Start token 7"] : []);
     });
 
+    it("goes to the form for the next walk-in after a code confirmed on the issued card", async () => {
+      api.on("GET", "/queue/live", live([]), live([waiting(false)]), live([waiting(true)]));
+      api.on("POST", "/queue/walk-in", json({ entry: waiting() }, 201));
+      api.on("POST", START, accepted());
+      api.on("POST", CHECK, json({ entry: { id: "w7", phoneConfirmed: true } }));
+      await render(<OperatorQueueView />);
+      await fireEvent.changeText(await screen.findByLabelText("Name"), "Asha");
+      await fireEvent.press(button("Issue token"));
+      await fireEvent.press(await screen.findByRole("button", { name: "Send code for alerts, token 7" }));
+      await fireEvent.changeText(await screen.findByLabelText("Code for token 7"), "123456");
+      focusLog.length = 0;
+      await fireEvent.press(button("Confirm code, token 7"));
+      await waitFor(() => expect(focusLog).toEqual(["Name"]));
+    });
+
     it("doesn't take focus again when that row's Start comes back later", async () => {
       const started = { ...waiting(true), status: "IN_PROGRESS" as const };
       api.on("GET", "/queue/live", live([waiting(false)]), live([waiting(true)]), live([started]), live([waiting(true)]));
