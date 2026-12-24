@@ -1,5 +1,6 @@
 import * as Sentry from "@sentry/nextjs";
 import type { Prisma, PrismaClient } from "../../../generated/prisma/client";
+import { eraseOldWalkInDetails } from "../queue/walkInRetention";
 import { thrownErrorCode, thrownErrorFacts } from "./errorCodes";
 import {
   CAP_WINDOW_MS,
@@ -474,13 +475,16 @@ export async function sweepPhoneVerifications(prisma: PrismaClient, now: Date = 
 
 /**
  * QM-213's after-response sweep, extended rather than duplicated: one throttle (at most every 10
- * minutes per API process) for both ledgers, run after alert dispatches and after phone starts and
- * checks. A failure is the caller's to report.
+ * minutes per API process) for both ledgers and for old walk-ins' names and phones (QM-228), run
+ * after alert dispatches, so after any desk action, and after phone starts and checks. Each sweep
+ * runs whatever the others do, and each failure is reported.
  */
 export async function sweepSendLedgersThrottled(prisma: PrismaClient, now: Date = new Date()): Promise<void> {
   if (!shouldSweepNow(now)) return;
-  // Each sweep runs whatever the other does; the first failure is rethrown for the caller to report.
-  const results = await Promise.allSettled([sweepRecipientHashes(prisma, now), sweepPhoneVerifications(prisma, now)]);
-  const failed = results.find((r) => r.status === "rejected");
-  if (failed) throw failed.reason;
+  const ledgers = await Promise.allSettled([sweepRecipientHashes(prisma, now), sweepPhoneVerifications(prisma, now)]);
+  // After the ledgers, not beside them: it updates NotificationLog rows too.
+  const walkIns = await Promise.allSettled([eraseOldWalkInDetails(prisma, now)]);
+  for (const result of [...ledgers, ...walkIns]) {
+    if (result.status === "rejected") Sentry.captureException(result.reason);
+  }
 }

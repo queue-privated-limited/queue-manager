@@ -61,7 +61,8 @@ export default function DeleteAccountScreen() {
           <Text style={styles.body}>
             Email {PRIVACY_CONTACT_EMAIL} from the address you signed up with and ask us to delete your account. Clinic
             owner accounts are deleted this way so the clinic's staff aren't cut off. Walk-in visitors can email us
-            with the phone number they gave at the desk. We reply within 30 days.
+            with the phone number they gave at the desk; we remove their name and number ourselves about 90 days after the
+            visit. We reply within 30 days.
           </Text>
         </View>
 
