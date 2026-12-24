@@ -622,6 +622,19 @@ describe.skipIf(!url)("phone verification (QM-214, ADR-008)", { timeout: 60_000 
       expect(await db.phoneVerification.findUnique({ where: { id: live.id } })).toMatchObject({ phone, verificationSid: "VElive" });
       expect(await db.phoneVerification.findUnique({ where: { id: old.id } })).toBeNull();
     });
+
+    // QM-225: other suites share this database, and their after-response sweep runs on the real clock.
+    it("the suite's frozen clock keeps its rows through another suite's sweep", async () => {
+      at(T0);
+      const userId = await account("othersweep");
+      const phone = newPhone();
+      expect((await start(userId, phone)).status).toBe(202);
+      await runAfterTasks();
+      await sweepPhoneVerifications(db, new Date(vi.getRealSystemTime()));
+      const kept = await rows(userId);
+      expect(kept).toHaveLength(1);
+      expect(kept[0]).toMatchObject({ sendStatus: "SENT", phone, verificationSid: expect.stringMatching(/^VE/) });
+    });
   });
 
   describe("the check's 1.5 s floor (ADR-008)", () => {
