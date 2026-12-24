@@ -163,7 +163,8 @@ esac
 /**
  * QM-171: runs a step's script from the repository root with stubbed curl, gh and sleep. In the step
  * itself `sleep` advances bash's SECONDS instead of waiting, so a deadline is reached in polls, not in
- * real time. Returns the polls per host, gh's calls and what the step wrote to its output and summary.
+ * real time. Unset first, SECONDS is a plain variable that no longer counts real time too (QM-231).
+ * Returns the polls per host, curl's and gh's calls and what the step wrote to its output and summary.
  */
 function runStep(step: string, env: Record<string, string>, stubs: Stubs = {}) {
   const dir = mkdtempSync(join(SCRATCH, "step-"));
@@ -180,7 +181,7 @@ function runStep(step: string, env: Record<string, string>, stubs: Stubs = {}) {
   writeFileSync(join(bin, "sleep"), "#!/bin/bash\nexit 0\n", { mode: 0o755 });
   writeFileSync(join(dir, "output"), "");
   writeFileSync(join(dir, "summary"), "");
-  const script = `sleep() { SECONDS=$((SECONDS + $1)); }\n${stepScript(step)}`;
+  const script = `unset SECONDS; SECONDS=0\nsleep() { SECONDS=$((SECONDS + $1)); }\n${stepScript(step)}`;
   const run = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
     cwd: ROOT,
     env: {
@@ -303,7 +304,7 @@ describe("dev e2e workflow (QM-154)", () => {
   });
 
   // QM-231: real time counted towards the simulated deadline, so a loaded machine polled too few times.
-  it("moves the simulated clock only when the step sleeps, however long its commands take", () => {
+  it("moves the simulated clock only when the step sleeps, however long its commands take", { timeout: WAIT_TIMEOUT }, () => {
     const pushed = "1".repeat(40);
     const run = runStep(
       "Wait for the dev web app to serve the pushed commit",
