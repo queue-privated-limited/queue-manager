@@ -5,6 +5,10 @@ export default defineConfig({
   test: {
     // Holds `after()` work so route tests can run it on demand (QM-70).
     setupFiles: ["./src/test/setup.ts"],
+    // The global send budgets count every row in the database, which the database suites share, so on
+    // the defaults other suites' rows could use one up and hold back a send a test expects (QM-230).
+    // Only a budget's own test sets it.
+    env: { OTP_CAP_GLOBAL_DAY: "1000000", TEXT_ALERT_CAP_GLOBAL_DAY: "1000000" },
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts", "scripts/**/*.ts"],

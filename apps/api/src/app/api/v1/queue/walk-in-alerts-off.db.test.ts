@@ -112,9 +112,7 @@ describe.skipIf(!url)("turning a walk-in's alerts off at the desk (QM-227)", { t
     vi.stubEnv("TWILIO_API_KEY_SID", "SK227");
     vi.stubEnv("TWILIO_API_KEY_SECRET", "key-secret");
     vi.stubEnv("TWILIO_VERIFY_SERVICE_SID", "VA227");
-    vi.stubEnv("OTP_CAP_GLOBAL_DAY", "1000000");
     vi.stubEnv("OTP_CAP_DESK_ORGANIZATION_DAY", "1000");
-    vi.stubEnv("TEXT_ALERT_CAP_GLOBAL_DAY", "1000000");
     checkAnswer = async () => new Response(JSON.stringify({ status: "approved" }), { status: 200 });
     fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const target = String(input);
