@@ -103,8 +103,8 @@ describe.skipIf(!url)("phone verification (QM-214, ADR-008)", { timeout: 60_000 
 
   /**
    * Freezes the clock at the real time; `later` moves it on. Never a fixed date: other suites share
-   * this database and sweep the whole table on the real clock, which clears a row's phone 10 minutes
-   * after its createdAt and deletes it after 48 hours (QM-225).
+   * this database and sweep the whole table on the real clock, which clears a row's phone once it
+   * expires (10 minutes after it is made) and deletes it after 48 hours (QM-225).
    */
   const freezeClock = () => vi.useFakeTimers({ toFake: ["Date"], now: vi.getRealSystemTime() });
   const later = (ms: number) => vi.setSystemTime(new Date(Date.now() + ms));
