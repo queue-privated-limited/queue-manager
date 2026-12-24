@@ -31,6 +31,11 @@ export const QueueEntryDtoSchema = z.object({
   positionAhead: z.number().int().min(0),
   /** The visitor's own SMS/WhatsApp consent; only returned on their own entries (QM-57). */
   smsConsent: z.boolean().optional(),
+  /**
+   * QM-215: only on `GET /queue/live`, and only for a walk-in whose visitor agreed to alerts: whether
+   * they confirmed the phone with a desk code. False until then, and no text goes out.
+   */
+  phoneConfirmed: z.boolean().optional(),
   notes: z.string().nullable().optional(),
   notifiedAt: z.string().datetime().nullable().optional(),
   /** When the desk last called this ticket; a new value is a new call (QM-68). Only on /queue/my. */
@@ -125,15 +130,6 @@ export const QueueUpdateEventSchema = z.object({
   timestamp: z.string().datetime(),
 });
 export type QueueUpdateEvent = z.infer<typeof QueueUpdateEventSchema>;
-
-/**
- * QM-221: whether a walk-in's text alert consent is asked for and stored. False until QM-215:
- * walk-ins get no text before its desk code proves the phone staff typed is the visitor's (QM-213),
- * and consent that can't be used isn't collected (DPDP purpose limitation). While false, the desk
- * hides its walk-in alerts switch and `POST /queue/walk-in` stores `smsConsent: false` whatever it
- * is sent. QM-215 sets it to true (or removes it) when it turns walk-in texts on.
- */
-export const WALK_IN_SMS_CONSENT: boolean = false;
 
 export const WalkInRequestSchema = z
   .object({

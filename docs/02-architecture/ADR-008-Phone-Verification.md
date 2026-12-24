@@ -1,6 +1,6 @@
 # ADR-008: Verify the Account Phone with a One-Time Code Before Sending SMS (`QM-214`)
 
-> **Status**: Accepted (design; security review approved 2026-12-18). QM-214's parts are implemented by its code PR (migration `20261219090000_add_phone_verification`); QM-215's and QM-218's are not.
+> **Status**: Accepted (design; security review approved 2026-12-18). QM-214's parts are implemented by its code PR (migration `20261219090000_add_phone_verification`); QM-215's by its own (migration `20261224090000_add_walk_in_phone_code`; "As built: the desk code" below). QM-218's are not.
 > **Date**: 2026-12-18
 
 ---
@@ -285,7 +285,7 @@ Verification proves that the holder of the account read a code sent to the phone
 - `phoneVerifiedAt` is read only by the alert dispatchers, the join's consent check and the profile DTO;
 - a verified phone is not unique and identifies no account.
 
-QM-80, phone sign-in, would need its own design and ADR, and may not reuse this table or flag as an authenticator. A guard test (an allowlist over all of `apps/api/src/**`, security review) fails if any module other than these mentions `phoneVerifiedAt`, `phoneVerification` or `PhoneVerification` as text (so `select`, `where` and `$queryRaw` uses are all caught): the alert dispatchers, the join route, `auth/me`, `auth/phone/verify/*`, `deleteAccountData`, the sweep and the caps helper. The allowlist names files, never directories: if `toProfile` moves under `lib/auth/**`, that one file is added. As built (`src/test/phoneVerificationNotLoginFactor.test.ts`): `auth/me/route.ts`, `lib/auth/profile.ts` (where `toProfile` moved, shared with check), the two verify routes, `queue/join/route.ts`, `lib/account/deleteAccount.ts`, `lib/notifications/dispatcher.ts`, `lib/notifications/phoneVerifyCaps.ts` (the caps helper and the sweep) and `lib/notifications/verifyProvider.ts` (the Verify client and `isPhoneVerificationConfigured`). Test files are not scanned. Sign-in, reset and recovery code in `lib/auth/**` is therefore covered.
+QM-80, phone sign-in, would need its own design and ADR, and may not reuse this table or flag as an authenticator. A guard test (an allowlist over all of `apps/api/src/**`, security review) fails if any module other than these mentions `phoneVerifiedAt`, `phoneVerification` or `PhoneVerification` as text (so `select`, `where` and `$queryRaw` uses are all caught): the alert dispatchers, the join route, `auth/me`, `auth/phone/verify/*`, `deleteAccountData`, the sweep and the caps helper. The allowlist names files, never directories: if `toProfile` moves under `lib/auth/**`, that one file is added. As built (`src/test/phoneVerificationNotLoginFactor.test.ts`): `auth/me/route.ts`, `lib/auth/profile.ts` (where `toProfile` moved, shared with check), the two verify routes, `queue/join/route.ts`, `lib/account/deleteAccount.ts`, `lib/notifications/dispatcher.ts`, `lib/notifications/phoneVerifyCaps.ts` (the caps helper and the sweep) and `lib/notifications/verifyProvider.ts` (the Verify client and `isPhoneVerificationConfigured`). QM-215 adds the two desk-code routes, `lib/notifications/walkInPhoneCode.ts`, `lib/notifications/walkInAlerts.ts` and `queue/live/route.ts`, which use the ticket's confirmation and no account's. Test files are not scanned. Sign-in, reset and recovery code in `lib/auth/**` is therefore covered.
 
 ### 10. App
 
@@ -296,6 +296,19 @@ Profile's phone change, when `alerts.phoneVerification` is true, runs the flow:
 3. Check; on 200, the profile shows the phone as verified.
 
 The UX states (default, loading, error, rate limited) are specified in QM-214's code PR by `sdlc-ux-designer`. Joining with alerts on and an unverified phone shows the `PHONE_NOT_VERIFIED` message with a link to Profile.
+
+### As built: the desk code (QM-215)
+
+QM-215 reuses the design with the ticket in the account's place. The contract is in System-Architecture.md, "Walk-in alerts only after a desk code". What this ADR left to it:
+
+- **Limits that answer 429** are the desk's own: 3 starts per ticket ever, the 60 s cooldown per ticket, and `OTP_CAP_DESK_ORGANIZATION_DAY`. They count every row, whatever became of it, so they reveal no shared cap.
+- **No hourly check cap**: 3 starts of 5 checks bound a ticket to 15 checks.
+- **Only waiting tickets of the current queue day** can have a code: a called ticket gets no further alert.
+- **Only approved clinics** can send one (`CLINIC_NOT_APPROVED`), which this ADR didn't state. A clinic under review sends no alerts (QM-81), and without this rule anyone who signs up as an owner could text codes to strangers before review.
+- **A missed "turn is near" text** goes out on confirmation, when the ticket was already `NOTIFIED` before its phone was confirmed.
+- **Withdrawing consent**: a walk-in has no switch of its own (QM-75's is for accounts), and this story adds none. Staff need a way to turn a walk-in's alerts off before go-live (security review; a QM-72 condition).
+- **DTO**: `phoneConfirmed` on `GET /queue/live` for walk-ins that agreed to alerts; `alerts.walkIn` on `GET /auth/me`.
+- **Shared numbers**: Verify may reuse one pending verification per number (open question 1), so a code used for one ticket can leave another ticket's, or an account's, code for that number unusable. The desk sends a new one. For the same reason a staff member could start an account verification for the visitor's number from a visitor account of their own and enter the read-out code there: that account would then text the visitor, within the per-phone alert cap, and gains no sign-in. Accepted (security review).
 
 ## Alternatives considered
 

@@ -26,6 +26,8 @@ import * as locationOperator from "./locations/[id]/operators/[userId]/route";
 import * as alerts from "./queue/[id]/alerts/route";
 import * as cancel from "./queue/[id]/cancel/route";
 import * as notifications from "./queue/[id]/notifications/route";
+import * as walkInCodeCheck from "./queue/[id]/phone/verify/check/route";
+import * as walkInCodeStart from "./queue/[id]/phone/verify/start/route";
 import * as status from "./queue/[id]/status/route";
 import * as callNext from "./queue/call-next/route";
 import * as closeDay from "./queue/close-day/route";
@@ -115,6 +117,11 @@ const cases: RouteCase[] = [
     limit: { key: `queue-day:${SUB}:${IP}`, budget: 30, windowMs: MIN, message: "Too many close or reopen requests", before: "none" } },
   { name: "POST /queue/walk-in", method: "POST", handler: h(walkIn.POST), roles: ["OPERATOR", "SERVICE_PROVIDER"],
     limit: { key: `queue-walkin:${SUB}:${IP}`, budget: 60, windowMs: MIN, message: "Too many walk-in intake requests", before: "none" } },
+  // QM-215: a per-user filter only; the durable caps are in the handler (ADR-008).
+  { name: "POST /queue/:id/phone/verify/start", method: "POST", handler: h(walkInCodeStart.POST), roles: ["OPERATOR", "SERVICE_PROVIDER"],
+    limit: { key: `queue-phone-verify-start:${SUB}:${IP}`, budget: 20, windowMs: MIN, message: "Too many code requests. Try again in a minute.", before: "none" } },
+  { name: "POST /queue/:id/phone/verify/check", method: "POST", handler: h(walkInCodeCheck.POST), roles: ["OPERATOR", "SERVICE_PROVIDER"],
+    limit: { key: `queue-phone-verify-check:${SUB}:${IP}`, budget: 30, windowMs: MIN, message: "Too many code checks. Try again in a minute.", before: "none" } },
   { name: "GET /queue/live", method: "GET", handler: h(live.GET), roles: ["OPERATOR", "SERVICE_PROVIDER"],
     limit: { key: `queue-live:${SUB}:${IP}`, budget: 120, windowMs: MIN, message: "Too many live queue requests", before: "none" } },
   { name: "GET /queue/stream", method: "GET", handler: h(stream.GET), roles: ALL_ROLES,
@@ -183,7 +190,7 @@ describe("route declarations (QM-190)", () => {
       .filter((file) => file.endsWith("route.ts") && !file.startsWith("health"))
       .sort();
     // The health checks take no input, sign-in or rate limit, so they have nothing to declare.
-    expect(routes).toHaveLength(30);
+    expect(routes).toHaveLength(32);
     for (const file of routes) {
       const source = readFileSync(join(root, file), "utf8");
       expect({ file, declared: source.includes("defineRoute(") }).toEqual({ file, declared: true });

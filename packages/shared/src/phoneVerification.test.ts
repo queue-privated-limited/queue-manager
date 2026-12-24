@@ -14,6 +14,9 @@ import {
   PhoneVerifyStartResponseSchema,
   ProfileDtoSchema,
   ProfileResponseSchema,
+  QueueEntryDtoSchema,
+  WalkInPhoneCheckResponseSchema,
+  WalkInPhoneCodeErrorCodeSchema,
 } from "./index";
 
 const user = {
@@ -89,5 +92,32 @@ describe("phone verification contract (QM-214)", () => {
   it("still accepts phoneNumber on join, so older apps parse, though the API ignores it", () => {
     const parsed = JoinQueueRequestSchema.parse({ locationId: "loc_1", phoneNumber: "9876543210", idempotencyKey: "idem-12345678" });
     expect(parsed.phoneNumber).toBe("+919876543210");
+  });
+});
+
+// QM-215: the same codes, for one walk-in ticket at the desk.
+describe("walk-in desk code contract (QM-215)", () => {
+  it("answers a confirmed ticket by its id, never its phone", () => {
+    const answer = { entry: { id: "qe_1", phoneConfirmed: true } };
+    expect(WalkInPhoneCheckResponseSchema.parse({ entry: { ...answer.entry, phoneNumber: "+919876543210" } })).toEqual(answer);
+    expect(WalkInPhoneCheckResponseSchema.safeParse({ entry: { id: "qe_1", phoneConfirmed: false } }).success).toBe(false);
+  });
+
+  it("lists its own refusal codes", () => {
+    expect(WalkInPhoneCodeErrorCodeSchema.options).toEqual([
+      "ENTRY_NOT_FOUND",
+      "ENTRY_NOT_ACTIVE",
+      "WALK_IN_ALERTS_OFF",
+      "PHONE_ALREADY_CONFIRMED",
+      "CLINIC_NOT_APPROVED",
+    ]);
+  });
+
+  it("adds walkIn to alerts and phoneConfirmed to desk entries, both optional", () => {
+    expect(AlertsAvailabilitySchema.parse({ sms: true, walkIn: true })).toEqual({ sms: true, walkIn: true });
+    expect(AlertsAvailabilitySchema.parse({ sms: true })).toEqual({ sms: true });
+    // An installed app's schema has no walkIn, and still reads the new answer.
+    expect(AlertsAvailabilitySchema.omit({ walkIn: true }).parse({ sms: true, walkIn: true })).toEqual({ sms: true });
+    expect(QueueEntryDtoSchema.shape.phoneConfirmed.safeParse(undefined).success).toBe(true);
   });
 });

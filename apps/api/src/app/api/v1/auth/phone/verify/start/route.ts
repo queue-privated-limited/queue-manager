@@ -1,10 +1,8 @@
 import { after, NextResponse } from "next/server";
-import * as Sentry from "@sentry/nextjs";
 import { type PhoneVerifyStartRequest, PhoneVerifyStartRequestSchema, type PhoneVerifyStartResponse } from "@qm/shared";
 import { apiError } from "@/lib/http";
-import { sweepSendLedgersAfterResponse } from "@/lib/notifications/after-response";
-import { thrownErrorFacts } from "@/lib/notifications/errorCodes";
-import { reservePhoneVerification, sendReservedVerification } from "@/lib/notifications/phoneVerifyCaps";
+import { sendVerificationAfterResponse } from "@/lib/notifications/after-response";
+import { reservePhoneVerification } from "@/lib/notifications/phoneVerifyCaps";
 import { selectPhoneVerifyProvider } from "@/lib/notifications/verifyProvider";
 import { getPrisma } from "@/lib/prisma";
 import { defineRoute, type RouteInput } from "@/lib/route/pipeline";
@@ -54,20 +52,6 @@ async function startPhoneVerification({ user, body }: RouteInput<PhoneVerifyStar
   }
 
   const verificationId = outcome.kind === "RESERVED" ? outcome.verificationId : null;
-  after(async () => {
-    if (verificationId) {
-      try {
-        await sendReservedVerification(prisma, verificationId, choice.provider);
-      } catch (err) {
-        // A database error: fixed facts only, never the error's text (QM-151).
-        Sentry.captureMessage("Phone verification send not recorded", {
-          level: "error",
-          tags: { phone_verification_id: verificationId, error_name: thrownErrorFacts(err).errorName },
-          fingerprint: ["phone-verify-send-not-recorded"],
-        });
-      }
-    }
-    await sweepSendLedgersAfterResponse(prisma);
-  });
+  after(() => sendVerificationAfterResponse(prisma, verificationId, choice.provider));
   return NextResponse.json(ACCEPTED, { status: 202 });
 }

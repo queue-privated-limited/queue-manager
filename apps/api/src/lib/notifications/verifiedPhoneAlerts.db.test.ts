@@ -15,7 +15,8 @@ vi.mock("@sentry/nextjs", () => ({ captureMessage: vi.fn(), captureException: vi
  * QM-214, ADR-008 decision 4 against a real Postgres: an online ticket's SMS or WhatsApp alert goes
  * to the account's current verified phone, read when it is sent, never to the number stored on the
  * ticket. An unverified, changed or deleted account phone sends nothing by text (push still goes),
- * and a walk-in gets no text at all until QM-215's desk code.
+ * and a walk-in gets no text until QM-215's desk code confirms its ticket
+ * (`queue/walk-in-phone-code.db.test.ts`).
  * Runs only when TEST_DATABASE_URL names a database prepared by `prisma migrate deploy`; CI sets it.
  */
 const url = testDatabaseUrl();
@@ -152,7 +153,7 @@ describe.skipIf(!url)("alerts go to the account's verified phone, read at send t
     expect(await reasons(refused.id)).toEqual([{ channel: "WHATSAPP", kind: "CALLED", reason: "PHONE_NOT_VERIFIED" }]);
   });
 
-  it("sends a walk-in with consent no text on either channel: walk-ins fail closed until QM-215", async () => {
+  it("sends a walk-in with consent no text on either channel: walk-ins fail closed until a desk code (QM-215)", async () => {
     for (const channel of ["SMS", "WHATSAPP"] as const) {
       vi.stubEnv("TEXT_ALERT_CHANNEL", channel);
       const entry = await calledTicket(null, phone(9), "WALK_IN");

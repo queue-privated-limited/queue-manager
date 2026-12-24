@@ -123,7 +123,7 @@ describe.skipIf(!url)("alert texts carry only the fixed copy (QM-129)", () => {
       }),
     );
 
-  it("texts a walk-in named by staff nothing at all (QM-213: walk-in texts wait for QM-215)", async () => {
+  it("texts a walk-in named by staff nothing at all before a desk code (QM-215)", async () => {
     const res = await post(walkInPost, "walk-in", "owner", {
       locationId: id("walkin"),
       patientName: SMISH,
@@ -135,8 +135,8 @@ describe.skipIf(!url)("alert texts carry only the fixed copy (QM-129)", () => {
     await runAfterTasks();
 
     expect(twilioForms()).toEqual([]);
-    // QM-221: the desk's consent isn't stored until QM-215, so no text is even attempted (the guard's
-    // own WALK_IN refusal is covered in textAlertCaps.db.test.ts).
+    // Verify isn't configured here, so the desk's consent isn't stored (QM-215) and no text is even
+    // attempted (the guard's own WALK_IN refusal is covered in textAlertCaps.db.test.ts).
     const entry = await db.queueEntry.findFirstOrThrow({ where: { locationId: id("walkin") } });
     expect(entry.smsConsent).toBe(false);
     const refused = await db.auditLog.findMany({ where: { action: "NOTIFICATION_SUPPRESSED", entityId: entry.id } });
