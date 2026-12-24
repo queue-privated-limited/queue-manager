@@ -270,19 +270,28 @@ describe.skipIf(!url)("walk-in desk code (QM-215, ADR-008)", { timeout: 60_000 }
     });
 
     it("answers a wrong code PHONE_CODE_INCORRECT, the 6th check EXPIRED, and confirms nothing", async () => {
+      // The clock moves only when Verify answers, 400 ms a check, so the deadlines below don't depend
+      // on how fast the machine is (QM-231).
+      freeze();
       const entry = await walkIn();
       expect((await start(entry.id)).status).toBe(202);
       await runAfterTasks();
-      checkAnswer = async () => new Response(JSON.stringify({ status: "pending" }), { status: 200 });
-      for (let i = 0; i < 5; i++) expect(await answer(await check(entry.id))).toEqual(INCORRECT);
+      checkAnswer = async () => {
+        later(400);
+        return new Response(JSON.stringify({ status: "pending" }), { status: 200 });
+      };
+      const floors: number[] = [];
+      const checkFromNow = () => {
+        floors.push(Date.now() + PHONE_CHECK_MIN_RESPONSE_MS);
+        return check(entry.id);
+      };
+      for (let i = 0; i < 5; i++) expect(await answer(await checkFromNow())).toEqual(INCORRECT);
       checkAnswer = async () => new Response(JSON.stringify({ status: "approved" }), { status: 200 });
-      expect(await answer(await check(entry.id))).toEqual(EXPIRED);
+      expect(await answer(await checkFromNow())).toEqual(EXPIRED);
       expect(await confirmedAt(entry.id)).toBeNull();
-      // Every 400 is held to the floor, so a suppressed code can't be told from a mistyped one.
-      expect(holdResponseUntil).toHaveBeenCalledTimes(6);
-      const [until] = vi.mocked(holdResponseUntil).mock.calls[0]!;
-      expect(until).toBeGreaterThan(Date.now());
-      expect(until).toBeLessThanOrEqual(Date.now() + PHONE_CHECK_MIN_RESPONSE_MS);
+      // Every 400 is held to the floor, so a suppressed code can't be told from a mistyped one. The
+      // floor runs from its own request, not from Verify's answer.
+      expect(vi.mocked(holdResponseUntil).mock.calls).toEqual(floors.map((until) => [until]));
     });
 
     it("confirms nothing when the ticket ends, or a newer code is asked for, while Verify answers", async () => {
