@@ -38,7 +38,7 @@ except at another run's recent `E2E ` locations.
 Each CI run also sends dev's founder-review email about three times (a new clinic, and locations
 added to an approved clinic), within its rate budgets (Production-Deployment.md section 3d).
 
-**Still checked by hand or by an agent:** everything on the phone beyond the Android suite's two
+**Still checked by hand or by an agent:** everything in the Android app beyond the Android suite's two
 journeys (below): the Android build and over-the-air
 updates, TalkBack, large text, notifications and vibration; QA skill, "Phone tools"), the emails
 themselves (the suite confirms sign-ups without reading mail), SMS and WhatsApp alerts, Insights,

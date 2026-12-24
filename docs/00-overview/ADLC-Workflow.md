@@ -89,7 +89,7 @@ Before an AI agent starts work on `Queue-Manager`, ensure the local environment 
 4. **Atlassian & GitHub Connectivity**:
    - `gh auth status` authenticated for `queue-privated-limited/queue-manager`.
    - `twg` CLI (`twg login`, `twg upkeep enable`, `twg skills install`) and/or the `atlassian` MCP (`npx -y mcp-remote https://mcp.atlassian.com/v2/mcp`), signed in to `babe8901-jira.atlassian.net`, for Jira and Confluence.
-   - `adb` with the test Android phone connected, for device checks; `npx eas-cli@28.2.0` logged in for builds and updates.
+   - `adb` with an Android emulator running or a test phone connected, for device checks (emulator setup: `e2e/README.md`, "Android suite"); `npx eas-cli@28.2.0` logged in for builds and updates.
    - Phone tools (`QM-147`; which one fits which job: `sdlc-qa-engineer`). Maestro needs Java 17+: `brew install mobile-dev-inc/tap/maestro`. Then add both MCP servers to Claude Code at local scope (not committed), telemetry off:
      ```bash
      claude mcp add mobile-mcp -s local -e MOBILEMCP_DISABLE_TELEMETRY=1 -- npx -y @mobilenext/mobile-mcp@latest

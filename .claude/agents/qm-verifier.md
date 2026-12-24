@@ -1,6 +1,6 @@
 ---
 name: qm-verifier
-description: Queue Manager QA verifier. Use after a merge to verify an issue on dev (web via Playwright, Android on the phone), to probe RBAC and edge cases, or to reproduce a reported defect. Doesn't change product code; files defects as Jira Bugs.
+description: Queue Manager QA verifier. Use after a merge to verify an issue on dev (web via Playwright, Android on an emulator or phone), to probe RBAC and edge cases, or to reproduce a reported defect. Doesn't change product code; files defects as Jira Bugs.
 model: inherit
 skills:
   - sdlc-qa-engineer
