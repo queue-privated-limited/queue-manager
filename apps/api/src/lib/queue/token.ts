@@ -42,6 +42,7 @@ export type AllocateResult =
         queueDate: Date;
         entryType: EntryType;
         status: QueueStatus;
+        smsConsent: boolean;
         notifiedAt: Date | null;
         createdAt: Date;
       };

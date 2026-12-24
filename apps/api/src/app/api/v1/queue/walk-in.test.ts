@@ -34,6 +34,7 @@ const admitted = (replayed: boolean): AllocateResult => ({
     queueDate: new Date("2026-12-04T00:00:00.000Z"),
     entryType: "WALK_IN",
     status: "WAITING",
+    smsConsent: false,
     notifiedAt: null,
     createdAt: new Date("2026-12-04T10:00:00.000Z"),
   },
@@ -71,7 +72,8 @@ describe("POST /queue/walk-in", () => {
       gender: "FEMALE",
       age: 29,
       phoneNumber: "+919876543210",
-      smsConsent: true,
+      // QM-215: Verify isn't configured here, so no consent is stored (see the test below).
+      smsConsent: false,
       entryType: "WALK_IN",
       actorId: "op_1",
       idempotencyKey: "walkin:op_1:intake-abc-123",
@@ -94,6 +96,7 @@ describe("POST /queue/walk-in", () => {
       entryType: "WALK_IN",
       status: "WAITING",
       positionAhead: 2,
+      smsConsent: false,
       notifiedAt: null,
       createdAt: "2026-12-04T10:00:00.000Z",
     });
@@ -122,6 +125,31 @@ describe("POST /queue/walk-in", () => {
     const res = await walkIn({ idempotencyKey: "intake-no-phone" });
     expect(res.status).toBe(201);
     expect(admitInput()).toMatchObject({ phoneNumber: "", smsConsent: false, gender: null, age: null });
+  });
+
+  // QM-215: a walk-in is texted only after a desk code confirms the phone, so consent is stored, and
+  // reported, only where a code can be sent (SMS and Verify) to a phone that can get one.
+  it.each([
+    ["Verify is configured", "VA123", "9876543210", true],
+    ["Verify isn't configured", "", "9876543210", false],
+    ["the phone isn't an Indian mobile", "VA123", "+14155551234", false],
+  ])("stores and answers a walk-in's consent when %s", async (_case, service, phoneNumber, consent) => {
+    vi.stubEnv("TWILIO_ACCOUNT_SID", "AC123");
+    vi.stubEnv("TWILIO_API_KEY_SID", "SK123");
+    vi.stubEnv("TWILIO_API_KEY_SECRET", "key-secret");
+    vi.stubEnv("TWILIO_VERIFY_SERVICE_SID", service);
+    vi.mocked(admitEntry).mockImplementationOnce(async (_db, input) => {
+      const result = admitted(false);
+      return result.ok ? { ...result, entry: { ...result.entry, smsConsent: input.smsConsent } } : result;
+    });
+    try {
+      const res = await walkIn({ phoneNumber, smsConsent: true, idempotencyKey: "intake-consent-1" });
+      expect(res.status).toBe(201);
+      expect(admitInput().smsConsent).toBe(consent);
+      expect((await res.json()).entry.smsConsent).toBe(consent);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("needs a phone to send turn alerts", async () => {

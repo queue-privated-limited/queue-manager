@@ -1,7 +1,14 @@
 import { after } from "next/server";
 import * as Sentry from "@sentry/nextjs";
 import type { PrismaClient } from "../../../generated/prisma/client";
-import { dispatchCalledNotification, dispatchTurnApproachingNotifications } from "./dispatcher";
+import {
+  dispatchCalledNotification,
+  dispatchMissedApproachingText,
+  dispatchTurnApproachingNotifications,
+} from "./dispatcher";
+import { thrownErrorFacts } from "./errorCodes";
+import { sendReservedVerification, sweepSendLedgersThrottled } from "./phoneVerifyCaps";
+import type { PhoneVerifyProvider } from "./verifyProvider";
 
 /**
  * Sends "your turn is near" alerts once the response has gone out (QM-70), so a desk action never
@@ -19,6 +26,7 @@ export function notifyTurnApproachingAfterResponse(
     } catch (err) {
       Sentry.captureException(err);
     }
+    await sweepSendLedgersAfterResponse(prisma);
   });
 }
 
@@ -33,5 +41,55 @@ export function notifyCalledAfterResponse(prisma: PrismaClient, queueEntryId: st
     } catch (err) {
       Sentry.captureException(err);
     }
+    await sweepSendLedgersAfterResponse(prisma);
   });
+}
+
+/** Once a desk code confirmed a walk-in (QM-215): the "turn is near" text it may have missed, then the sweep. */
+export function notifyWalkInConfirmedAfterResponse(prisma: PrismaClient, queueEntryId: string): void {
+  after(async () => {
+    try {
+      await dispatchMissedApproachingText(prisma, queueEntryId);
+    } catch (err) {
+      Sentry.captureException(err);
+    }
+    await sweepSendLedgersAfterResponse(prisma);
+  });
+}
+
+/**
+ * A code start's after-response step, for accounts (QM-214) and walk-ins (QM-215): asks Verify to
+ * send the reserved code (null: a cap suppressed it, so there is nothing to send), then sweeps.
+ */
+export async function sendVerificationAfterResponse(
+  prisma: PrismaClient,
+  verificationId: string | null,
+  provider: PhoneVerifyProvider,
+): Promise<void> {
+  if (verificationId) {
+    try {
+      await sendReservedVerification(prisma, verificationId, provider);
+    } catch (err) {
+      // A database error: fixed facts only, never the error's text (QM-151).
+      Sentry.captureMessage("Phone verification send not recorded", {
+        level: "error",
+        tags: { phone_verification_id: verificationId, error_name: thrownErrorFacts(err).errorName },
+        fingerprint: ["phone-verify-send-not-recorded"],
+      });
+    }
+  }
+  await sweepSendLedgersAfterResponse(prisma);
+}
+
+/**
+ * The send ledgers' after-response sweep: QM-213's recipient hashes past their 48 hours, and QM-214's
+ * phone verification rows (ADR-008 decision 2), at most every 10 minutes per process. Run after
+ * alert dispatches and after phone verification starts and checks; reported, never thrown.
+ */
+export async function sweepSendLedgersAfterResponse(prisma: PrismaClient): Promise<void> {
+  try {
+    await sweepSendLedgersThrottled(prisma);
+  } catch (err) {
+    Sentry.captureException(err);
+  }
 }

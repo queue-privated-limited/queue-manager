@@ -240,11 +240,48 @@ export const ProfileDtoSchema = z.object({
   reviewReasonCode: ReviewReasonCodeSchema.nullable().optional(),
   /** QM-81: the founder's note to the owner. Sent to the owner only. */
   reviewNote: z.string().max(REVIEW_NOTE_MAX_LENGTH).nullable().optional(),
+  /**
+   * QM-214: the phone was proved with a one-time code and hasn't changed since; text alerts go to it
+   * only then. Optional so a newer app still reads an older API's profile; installed apps ignore it.
+   */
+  phoneVerified: z.boolean().optional(),
 });
 export type ProfileDto = z.infer<typeof ProfileDtoSchema>;
 
-/** `GET` and `PATCH /auth/me` (QM-189). */
-export const ProfileResponseSchema = z.object({ user: ProfileDtoSchema });
+/** QM-222: the one text channel turn alerts use (QM-213: SMS unless `TEXT_ALERT_CHANNEL=WHATSAPP`). */
+export const TextAlertChannelSchema = z.enum(["SMS", "WHATSAPP"]);
+export type TextAlertChannel = z.infer<typeof TextAlertChannelSchema>;
+
+/**
+ * QM-212: which alerts can be turned on. `sms` is false while the API has no SMS provider
+ * configured; the app then hides its alerts switches, and join and walk-in store no consent.
+ * QM-222: `channel` names the one text channel alerts use, so the app's copy promises only that
+ * channel. It is optional: installed apps ignore it, a newer app reads an older API without it, and
+ * a channel this app doesn't know is dropped rather than failing the whole profile. Without it the
+ * app says "a text message".
+ */
+export const AlertsAvailabilitySchema = z.object({
+  sms: z.boolean(),
+  channel: TextAlertChannelSchema.optional().catch(undefined),
+  /**
+   * QM-214: phone verification can run. The app offers its verify flow on Profile only then, and
+   * otherwise saves the phone with `PATCH /auth/me` as before. Optional, like `alerts` itself.
+   */
+  phoneVerification: z.boolean().optional(),
+  /**
+   * QM-215: walk-in alerts can run (a text and the desk code can both be sent). The desk asks a
+   * walk-in for consent only then. Optional: installed apps ignore it, and without it (an older API,
+   * which stores no walk-in consent) the switch stays hidden.
+   */
+  walkIn: z.boolean().optional(),
+});
+export type AlertsAvailability = z.infer<typeof AlertsAvailabilitySchema>;
+
+/**
+ * `GET` and `PATCH /auth/me` (QM-189). `alerts` (QM-212) comes with `GET` only. It is optional, so
+ * a newer app still reads an older API's profile; installed apps ignore it.
+ */
+export const ProfileResponseSchema = z.object({ user: ProfileDtoSchema, alerts: AlertsAvailabilitySchema.optional() });
 export type ProfileResponse = z.infer<typeof ProfileResponseSchema>;
 
 export const UpdateProfileRequestSchema = z.object({

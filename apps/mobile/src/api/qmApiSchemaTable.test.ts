@@ -37,6 +37,11 @@ describe("the schema table (QM-189)", () => {
       () => api.insights("?range=7d"),
       () => api.me.get(),
       () => api.me.update({ phone: "+919876543210" }),
+      () => api.queue.startWalkInCode("e1"),
+      () => api.queue.checkWalkInCode("e1", { code: "123456" }),
+      () => api.queue.turnOffWalkInAlerts("e1"),
+      () => api.me.startPhoneVerification({ phone: "+919876543210" }),
+      () => api.me.checkPhoneVerification({ code: "123456" }),
       () => api.auth.login({ email: "a@example.test", password: "secret" }),
     ];
     for (const send of parsing) await expect(send()).rejects.toBeInstanceOf(ContractError);

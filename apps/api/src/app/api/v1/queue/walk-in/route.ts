@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { type WalkInRequest, WalkInRequestSchema } from "@qm/shared";
 import { apiError } from "@/lib/http";
+import { walkInConsentUsable } from "@/lib/notifications/walkInAlerts";
 import { getPrisma } from "@/lib/prisma";
 import { toQueueEntryDto } from "@/lib/queue/entryDto";
 import { staffLocationAccess } from "@/lib/route/declarations";
@@ -26,7 +27,10 @@ async function addWalkIn({ user, body }: RouteInput<WalkInRequest, ServiceLocati
     age: body.age ?? null,
     // No phone: stored as "" (the column is required; account deletion uses the same convention).
     phoneNumber: body.phoneNumber ?? "",
-    smsConsent: body.smsConsent,
+    // QM-212, QM-215: consent is stored only where it could be used: a text and a desk code can be
+    // sent, to an Indian mobile. The answer's smsConsent says so. It texts nobody by itself: the
+    // visitor must also read back a code (POST /queue/{id}/phone/verify/start and /check).
+    smsConsent: body.smsConsent && walkInConsentUsable(body.phoneNumber),
     entryType: "WALK_IN",
     actorId: user.sub,
     // Scoped to the staff member, so two desks can't collide on a key.
@@ -42,7 +46,7 @@ async function addWalkIn({ user, body }: RouteInput<WalkInRequest, ServiceLocati
 
   return NextResponse.json(
     {
-      entry: toQueueEntryDto("desk", { ...result.entry, gender: result.entry.gender ?? null, age: result.entry.age ?? null }, {
+      entry: toQueueEntryDto("walkedIn", { ...result.entry, gender: result.entry.gender ?? null, age: result.entry.age ?? null }, {
         locationName: result.entry.locationName,
         positionAhead: result.positionAhead,
       }),

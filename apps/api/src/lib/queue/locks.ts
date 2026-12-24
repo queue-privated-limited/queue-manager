@@ -22,8 +22,10 @@ type Tx = Pick<Prisma.TransactionClient, "$queryRaw">;
  *   instead of both missing and the second insert failing on the key's unique index. It uses the
  *   two-key form, `pg_advisory_xact_lock(173, hashtext(key))`: Postgres keeps two-key locks apart
  *   from one-key locks, which are the account lock and `pending-signup:`
- *   (`lib/auth/pendingSignup.ts`), the only other advisory lock in the API. So no key, however it
- *   is chosen, can hash onto an account's or a sign-up's lock.
+ *   (`lib/auth/pendingSignup.ts`). So no key, however it is chosen, can hash onto an account's or
+ *   a sign-up's lock. The text-alert guard's locks (`lib/notifications/textAlertGuard.ts`, QM-213)
+ *   are two-key with 213, a class of their own, and are taken by the dispatcher, never while a
+ *   queue lock is held.
  * - The clinic's row lock (`lockLocationForAdmission`, `lockLocationRow`) serializes everything
  *   that hands out or takes back a place in one clinic's line: token allocation, calling the next
  *   ticket, reactivating a finished entry and closing the day.

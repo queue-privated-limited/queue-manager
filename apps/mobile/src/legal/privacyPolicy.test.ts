@@ -36,6 +36,52 @@ describe("privacyPolicy", () => {
     expect(allText()).toMatch(/also deletes any note our reviewer left/);
   });
 
+  // QM-129: SMS and WhatsApp alerts carry the token and the count ahead, never a name.
+  it("says alert messages carry no name", () => {
+    expect(allText()).not.toMatch(/contains your name/);
+    expect(allText()).toMatch(/never your name or the clinic's name/);
+  });
+
+  // QM-213: one SMS per alert, Indian mobiles only, and the 48-hour number hash.
+  it("says how alerts are limited, and how long the coded phone number is kept", () => {
+    expect(allText()).not.toMatch(/an SMS and a WhatsApp message/);
+    expect(allText()).toMatch(/one SMS to your phone number, if it is an Indian mobile number/);
+    expect(allText()).toMatch(/coded form of the number, which can only be matched to it with our secret key/);
+    expect(allText()).toMatch(/about 48 hours after each message, also if you delete your account/);
+    expect(allText()).toMatch(/backups keep copies for up to about 31 days/);
+    // The hash is keyed, not irreversible: the notice must not claim otherwise (QM-213 review).
+    expect(allText()).not.toMatch(/can't be turned back/);
+  });
+
+  // QM-215: a walk-in agrees at the desk and reads back a code; it counts for that visit only.
+  it("says a walk-in is texted only after reading back a code at the desk, for that visit only", () => {
+    expect(allText()).not.toMatch(/don't text visitors added at the desk/);
+    expect(allText()).toMatch(/added at the desk as a walk-in, we text you only if you agree there and read back a one-time code/);
+    expect(allText()).toMatch(/allows alerts for that visit only, and we keep it with the visit's record/);
+  });
+
+  // QM-227: a walk-in has no ticket on their phone, so the desk turns their alerts off.
+  it("says how a walk-in stops alerts before the visit ends", () => {
+    const sms = privacyPolicy.sections.find((s) => s.heading === "SMS alerts")?.paragraphs.join("\n") ?? "";
+    expect(sms).toMatch(/to stop them sooner, ask the front desk to turn them off/);
+  });
+
+  // QM-75: withdrawing alert consent is as easy as giving it (DPDP): the ticket's own switch, not an email.
+  it("says alerts for a visit in progress are turned off on the ticket, not by email", () => {
+    const sms = privacyPolicy.sections.find((s) => s.heading.toLowerCase().includes("sms"));
+    const text = sms?.paragraphs.join("\n") ?? "";
+    expect(text).toMatch(/turn alerts off, or back on, for a visit already in progress with the same switch on your ticket/);
+    expect(text).not.toMatch(/to stop alerts[^.]*email us/);
+  });
+
+  // QM-214, ADR-008 decision 7: the one-time code that confirms the phone before any text.
+  it("says a one-time code confirms the phone, and that only the confirmation is kept", () => {
+    expect(allText()).toMatch(
+      /We send a one-time code by SMS through Twilio to confirm your phone before we text you; we keep only that you confirmed it and when\./,
+    );
+    expect(allText()).toMatch(/never used to sign you in/);
+  });
+
   it("has an effective date", () => {
     expect(privacyPolicy.effectiveDate).toMatch(/^\d{1,2} [A-Z][a-z]+ \d{4}$/);
   });

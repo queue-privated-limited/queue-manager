@@ -9,6 +9,7 @@ import { colors, fonts, radius, space, type } from "../ui/theme";
 import { LiveSyncBanner } from "./LiveSyncBanner";
 import { ringProgress } from "./ringProgress";
 import { TokenRing } from "./TokenRing";
+import { joinAlertsNote, ticketAlertsNote } from "./alertCopy";
 import { alertNote } from "./joinRequest";
 import { useAnnouncer } from "../ui/useAnnouncer";
 import { formatVisitDate, recentVisits, visitOutcome } from "./outcome";
@@ -25,7 +26,14 @@ import {
 import { clinicListRereadRequests, createClinicListRefresher } from "./clinicListRefresh";
 import { createClinicListStore, type FetchClinicPage } from "./clinicListStore";
 import { BrowserAlertsControl } from "./BrowserAlertsControl";
-import { aheadCountLabel, aheadOfYouText, joinAlertsLabel, leaveQueueLabel, stayInQueueLabel } from "./ticketLabels";
+import {
+  aheadCountLabel,
+  aheadOfYouText,
+  joinAlertsLabel,
+  leaveQueueLabel,
+  stayInQueueLabel,
+  ticketAlertsLabel,
+} from "./ticketLabels";
 import { activeTickets, firstSeenAheadOf, visitorLoadErrorShown } from "./visitorController";
 import { useVisitorController } from "./useVisitorController";
 
@@ -34,9 +42,6 @@ const CLINIC_LOAD_FAILED = {
   more: "Couldn't load more clinics. Try again.",
   refresh: "Couldn't refresh clinics.",
 } as const;
-
-/** Shown under the alerts switch, and read as its hint: on Android its label stands for the whole row (QM-208). */
-const JOIN_ALERTS_NOTE = "SMS and WhatsApp to the phone number on your profile, for the next queue you join";
 
 /** One page of open clinics through the app's API client (timeouts, retries, wake banner). */
 const fetchClinicPage: FetchClinicPage = async ({ search, cursor, limit, purpose }) => {
@@ -52,9 +57,11 @@ const fetchClinicPage: FetchClinicPage = async ({ search, cursor, limit, purpose
 /**
  * Visitor's queue (QM-53): the token ring for an active entry, then open clinics as rows, with
  * search and "Show more" (QM-86). The tickets, joining and leaving live in the visitor controller
- * (QM-191, visitorController); this screen renders its state.
+ * (QM-191, visitorController); this screen renders its state. `onOpenProfile` switches to the
+ * Profile tab, offered when a join with alerts (QM-214) or a ticket's alerts switch (QM-223) needs
+ * the phone verified.
  */
-export function QueueUserView() {
+export function QueueUserView({ onOpenProfile }: { onOpenProfile?: () => void } = {}) {
   const { user } = useAuth();
   const signedIn = Boolean(user);
   // QM-86: what is typed, and the search actually sent once typing pauses.
@@ -77,7 +84,21 @@ export function QueueUserView() {
     announce,
     clinics: clinicRefresher,
   });
-  const { loading, entries, error, joiningId, cancellingId, confirmLeaveId, leaveError, joinError, alertsOn } = state;
+  const {
+    loading,
+    entries,
+    error,
+    joiningId,
+    cancellingId,
+    confirmLeaveId,
+    leaveError,
+    joinError,
+    alertsOn,
+    smsAlerts,
+    alertChannel,
+    ticketAlerts,
+    ticketAlertsError,
+  } = state;
 
   const confirmLeaveRef = useRef<ComponentRef<typeof View>>(null);
   const reveal = useRevealInScreen();
@@ -163,11 +184,16 @@ export function QueueUserView() {
           <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
             {error.message}
           </Text>
-          <Button
-            label="Try again"
-            variant="secondary"
-            onPress={() => void visitor.retry()}
-          />
+          {error.toProfile && onOpenProfile ? (
+            // QM-214: a join with alerts needs a verified phone, verified on the Profile tab.
+            <Button label="Go to Profile" variant="secondary" onPress={onOpenProfile} />
+          ) : (
+            <Button
+              label="Try again"
+              variant="secondary"
+              onPress={() => void visitor.retry()}
+            />
+          )}
         </View>
       ) : null}
 
@@ -228,7 +254,36 @@ export function QueueUserView() {
             <Text style={styles.aheadLabel}>{aheadOfYouText(entry.positionAhead)}</Text>
           </FocusGroup>
           <StatusPill status={entry.status} style={styles.centered} />
-          <Text style={styles.muted}>{alertNote(entry.smsConsent)}</Text>
+          <Text style={styles.muted}>{alertNote(entry.smsConsent, alertChannel)}</Text>
+          {/* QM-75: consent can be withdrawn, and given again, on the ticket itself. Shown while the API can
+              send SMS (QM-212), and always while the ticket holds consent (one stored before QM-212, say), so
+              it can always be turned off. While a change is on its way the switch shows the value asked for. */}
+          {smsAlerts || entry.smsConsent === true ? (
+            <SwitchRow
+              style={[styles.switchRow, styles.ticketSwitchRow]}
+              value={ticketAlerts?.entryId === entry.id ? ticketAlerts.smsConsent : entry.smsConsent === true}
+              onValueChange={(on) => void visitor.setTicketAlerts(entry.id, on)}
+              // One change at a time: another ticket's switch waits for it rather than ignoring a tap.
+              disabled={ticketAlerts !== null && ticketAlerts.entryId !== entry.id}
+              accessibilityLabel={ticketAlertsLabel(entry, alertChannel)}
+              accessibilityHint={ticketAlertsNote(alertChannel)}
+              trackColor={{ true: colors.ink, false: colors.controlBorder }}
+            >
+              <View style={styles.switchText}>
+                <Text style={styles.rowTitle}>Text me when my turn is near</Text>
+                <Text style={styles.rowMuted}>{ticketAlertsNote(alertChannel)}</Text>
+              </View>
+            </SwitchRow>
+          ) : null}
+          {ticketAlertsError?.entryId === entry.id ? (
+            <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
+              {ticketAlertsError.message}
+            </Text>
+          ) : null}
+          {ticketAlertsError?.entryId === entry.id && ticketAlertsError.toProfile && onOpenProfile ? (
+            // QM-223: turning alerts on needs a verified phone, verified on the Profile tab, as at join.
+            <Button label="Go to Profile" variant="secondary" onPress={onOpenProfile} />
+          ) : null}
           <BrowserAlertsControl state={alertState} onAllow={askForAlerts} />
           {confirmLeaveId === entry.id ? (
             // QM-97: on a phone this opened below the fold, hiding "Stay in the queue". It scrolls into
@@ -311,19 +366,22 @@ export function QueueUserView() {
         <>
           {joinable.length > 0 ? (
             <>
-              <SwitchRow
-                style={styles.switchRow}
-                value={alertsOn}
-                onValueChange={visitor.setAlertsOn}
-                accessibilityLabel={joinAlertsLabel(joinable.map((loc) => loc.name), hasMore)}
-                accessibilityHint={JOIN_ALERTS_NOTE}
-                trackColor={{ true: colors.ink, false: colors.controlBorder }}
-              >
-                <View style={styles.switchText}>
-                  <Text style={styles.rowTitle}>Text me when my turn is near</Text>
-                  <Text style={styles.rowMuted}>{JOIN_ALERTS_NOTE}</Text>
-                </View>
-              </SwitchRow>
+              {/* QM-212: consent is asked for only when the API can send SMS alerts. */}
+              {smsAlerts ? (
+                <SwitchRow
+                  style={styles.switchRow}
+                  value={alertsOn}
+                  onValueChange={visitor.setAlertsOn}
+                  accessibilityLabel={joinAlertsLabel(joinable.map((loc) => loc.name), hasMore, alertChannel)}
+                  accessibilityHint={joinAlertsNote(alertChannel)}
+                  trackColor={{ true: colors.ink, false: colors.controlBorder }}
+                >
+                  <View style={styles.switchText}>
+                    <Text style={styles.rowTitle}>Text me when my turn is near</Text>
+                    <Text style={styles.rowMuted}>{joinAlertsNote(alertChannel)}</Text>
+                  </View>
+                </SwitchRow>
+              ) : null}
               <View style={styles.list}>
                 {joinable.map((loc, i) => (
                   <View key={loc.id} style={[styles.row, i > 0 && styles.rowDivider]}>
@@ -443,6 +501,8 @@ const styles = StyleSheet.create({
     paddingVertical: space.m,
     minHeight: 56,
   },
+  // Inside the ticket card: full width, on the paper tone so the row reads as one control (QM-75).
+  ticketSwitchRow: { alignSelf: "stretch", backgroundColor: colors.paper },
   // flex: 1 starts the text at zero width, so this minimum is what makes the row wrap: on a phone a long
   // clinic name keeps the full width and the button or pill moves below it, instead of the name breaking mid-word (QM-99).
   // List rows only: the switch row doesn't wrap, so it uses switchText and no minimum.

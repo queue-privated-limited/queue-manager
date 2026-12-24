@@ -6,7 +6,7 @@
  * props passed through, so queries by role, label and text and fireEvent work as they do on a device.
  * Native-only APIs are inert stubs; tests spy on them where a screen's behaviour depends on a call.
  */
-import { createElement, forwardRef, useImperativeHandle, type ReactNode } from "react";
+import { createElement, forwardRef, useEffect, useImperativeHandle, type ReactNode } from "react";
 
 type Props = Record<string, unknown> & { children?: ReactNode };
 
@@ -19,9 +19,9 @@ function host(name: string, defaults: Props = {}) {
 
 export const View = host("View");
 export const Text = host("Text");
-/** TextInput: its ref has the methods the screens call (focus moves between fields). */
+/** TextInput: its ref has the methods the screens call; focus() moves keyboard focus, on Android too. */
 export const TextInput = forwardRef<unknown, Props>(function TextInput(props, ref) {
-  useImperativeHandle(ref, () => ({ focus: () => undefined, blur: () => undefined, clear: () => undefined, isFocused: () => false }), []);
+  useImperativeHandle(ref, () => ({ focus: () => takeFocus(props), blur: () => undefined, clear: () => undefined, isFocused: () => false }));
   return createElement("TextInput", props);
 });
 /**
@@ -41,12 +41,45 @@ export const Modal = forwardRef<unknown, Props>(function Modal(props, ref) {
 });
 export const ActivityIndicator = host("View");
 
+type FocusHandler = ((event: { nativeEvent: object }) => void) | undefined;
+
+/** The props of the control holding keyboard focus, so moving focus blurs it (QM-210). */
+let focused: Props | null = null;
+
+/** The spoken names of the controls that took focus, in order. For the web, where the app draws no focus ring. */
+export const focusLog: unknown[] = [];
+
+/** Moves keyboard focus to a control: the last one gets onBlur, this one onFocus, as on a device. */
+function takeFocus(props: Props) {
+  focusLog.push(props.accessibilityLabel);
+  const last = focused;
+  focused = props;
+  if (last && last !== props) (last.onBlur as FocusHandler)?.({ nativeEvent: {} });
+  (props.onFocus as FocusHandler)?.({ nativeEvent: {} });
+}
+
 /**
  * Pressable: like React Native's, accessible by default and a touch responder that refuses touches
  * while disabled, so RNTL drops a press on a disabled button there instead of passing it up the tree.
+ *
+ * Keyboard focus moves to it as on the platform the test sets (QM-210). On Android, ref.focus() does
+ * nothing for a view that isn't a text input (React Native's enableImperativeFocus flag is off), and
+ * hasTVPreferredFocus takes focus each time it turns true, as ReactViewManager's setter does.
+ * Elsewhere ref.focus() takes it.
  */
 export const Pressable = forwardRef<unknown, Props>(function Pressable(props, ref) {
   const { style, children, disabled, accessibilityState, accessible, ...rest } = props;
+  useImperativeHandle(ref, () => ({
+    focus: () => {
+      if (Platform.OS !== "android") takeFocus(props);
+    },
+    blur: () => undefined,
+  }));
+  const preferred = props.hasTVPreferredFocus === true;
+  useEffect(() => {
+    // Only a change to true takes focus, as on the device.
+    if (preferred && Platform.OS === "android") takeFocus(props);
+  }, [preferred]);
   // Never held down in a test: a press is one event.
   const pressed = false;
   const resolvedStyle = typeof style === "function" ? (style as (s: { pressed: boolean }) => unknown)({ pressed }) : style;
@@ -56,7 +89,6 @@ export const Pressable = forwardRef<unknown, Props>(function Pressable(props, re
     "View",
     {
       ...rest,
-      ref,
       accessible: accessible !== false,
       accessibilityState: { ...(accessibilityState as object | undefined), ...(disabled ? { disabled: true } : {}) },
       style: resolvedStyle,

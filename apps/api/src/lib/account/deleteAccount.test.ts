@@ -43,6 +43,7 @@ function mockTx({
       create: step("auditLog.create", {}),
     },
     organization: { updateMany: step("organization.clearReviewNote", { count: 0 }) },
+    phoneVerification: { updateMany: step("phoneVerification.scrub", { count: 2 }) },
     user: {
       findUnique: step("user.findEmail", { email: "desk@clinic.example" }),
       delete: step("user.delete", { id: "u_1" }),
@@ -69,10 +70,17 @@ describe("deleteAccountData", () => {
       "auditLog.scrubInvites",
       "user.findEmail",
       "auditLog.scrubInvites",
+      "phoneVerification.scrub",
       "organization.clearReviewNote",
       "user.delete",
       "auditLog.create",
     ]);
+    // QM-214: the account's phone verification rows lose the phone and Verify's id; their keyed
+    // hash stays for the per-phone cap, and the foreign key nulls their userId with the delete.
+    expect(tx.phoneVerification.updateMany).toHaveBeenCalledWith({
+      where: { userId: "u_1" },
+      data: { phone: null, verificationSid: null },
+    });
     // QM-81: the founder's note to an owner goes with the owner's account.
     expect(tx.organization.updateMany).toHaveBeenCalledWith({
       where: { members: { some: { userId: "u_1" } } },

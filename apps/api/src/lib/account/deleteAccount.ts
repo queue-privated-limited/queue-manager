@@ -73,9 +73,10 @@ export async function deleteAccountData(
   // A walk-in has no foreign key to its staff member; what orders a concurrent one against this
   // delete is its WALKIN_CREATED audit insert (actorId references User) in allocateQueueEntry.
   // Keep that insert in the walk-in's transaction, or a walk-in racing the delete keeps its key.
-  // Accepted: staff calling a walk-in they issued while their own deletion runs take these locks
-  // in the other order (entry, then the audit insert's key-share on User), so PostgreSQL may abort
-  // one of the two with a deadlock error; nothing is left half-done and a retry succeeds.
+  // Accepted: staff calling a walk-in they issued, confirming its phone (QM-215) or turning its
+  // alerts off (QM-227) while their own deletion runs take these locks in the other order (entry,
+  // then the audit insert's key-share on User), so PostgreSQL may abort one of the two with a
+  // deadlock error; nothing is left half-done and a retry succeeds.
   await tx.queueEntry.updateMany({
     where: { idempotencyKey: { startsWith: `walkin:${escapeLike(userId)}:` } },
     data: { idempotencyKey: null },
@@ -103,6 +104,13 @@ export async function deleteAccountData(
       data: { entityId: ERASED_ADDRESS },
     });
   }
+
+  // QM-214 (ADR-008 decision 7): the account's phone verification rows lose their phone and
+  // Verify's id now; the foreign key sets their userId to null with the delete below. Their keyed
+  // phoneHash stays until the 48-hour sweep, so the per-phone cap survives "delete and sign up
+  // again" (QM-72 accepted risk 2). Under the user row lock above, an after-response Verify send
+  // can't store an id on them afterwards (its write needs a userId).
+  await tx.phoneVerification.updateMany({ where: { userId }, data: { phone: null, verificationSid: null } });
 
   // QM-81: the founder's review note is addressed to the clinic's owner (DPDP inventory); it goes
   // with the owner's account. The review status stays: it is about the clinic, not the person.

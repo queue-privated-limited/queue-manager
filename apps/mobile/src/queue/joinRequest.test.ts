@@ -22,11 +22,19 @@ describe("buildJoinRequest", () => {
 
 describe("alertNote", () => {
   it("says alerts are on only when the entry has consent", () => {
-    expect(alertNote(true)).toMatch(/SMS and WhatsApp/);
     // QM-68: a second message goes out when the desk calls the ticket.
-    expect(alertNote(true)).toMatch(/again when you're called/);
-    expect(alertNote(false)).toMatch(/off/);
-    expect(alertNote(undefined)).toMatch(/off/);
+    expect(alertNote(true, "SMS")).toMatch(/again when you're called/);
+    expect(alertNote(false, "SMS")).toMatch(/off/);
+    expect(alertNote(undefined, "SMS")).toMatch(/off/);
+  });
+
+  // QM-222: launch sends one SMS per alert, not an SMS and a WhatsApp message.
+  it.each([
+    ["SMS", "We'll send an SMS when your turn is near, and again when you're called."],
+    ["WHATSAPP", "We'll send a WhatsApp message when your turn is near, and again when you're called."],
+    [null, "We'll send a text message when your turn is near, and again when you're called."],
+  ] as const)("names the one channel %s, or a text message when the API doesn't say", (channel, note) => {
+    expect(alertNote(true, channel)).toBe(note);
   });
 });
 
@@ -45,6 +53,12 @@ describe("joinFailure", () => {
       message: "Queue is closed for today",
       atClinic: false,
     });
+  });
+
+  // QM-214: alerts need a verified phone; the refusal points to Profile, where the phone is verified.
+  it("offers Profile for an unverified phone, with the server's message", () => {
+    const message = "Verify your phone on the Profile tab to get text alerts, or join without them.";
+    expect(joinFailure({ code: "PHONE_NOT_VERIFIED", message }, fallback)).toEqual({ message, atClinic: false, toProfile: true });
   });
 
   it("falls back when the answer has no usable message", () => {

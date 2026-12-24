@@ -5,9 +5,11 @@ import {
   joinAlertsLabel,
   leaveQueueLabel,
   stayInQueueLabel,
+  ticketAlertsLabel,
   tokenRingLabel,
   tokenRowLabel,
   walkInAlertsLabel,
+  walkInAlertsSwitchText,
 } from "./ticketLabels";
 
 // QM-77: a visitor can hold several tickets, so each ticket control names its clinic and token.
@@ -40,30 +42,52 @@ describe("ticket control labels", () => {
 });
 
 describe("join alerts switch label", () => {
-  const nextClinic = "Text me when my turn is near, for the next clinic I join, by SMS and WhatsApp";
+  const nextClinic = "Text me when my turn is near, for the next clinic I join, by SMS";
 
   it("names the clinic when it is the only one that can be joined", () => {
-    expect(joinAlertsLabel(["Aarey Hospital"], false)).toBe(
-      "Text me when my turn is near, at Aarey Hospital, by SMS and WhatsApp",
+    expect(joinAlertsLabel(["Aarey Hospital"], false, "SMS")).toBe(
+      "Text me when my turn is near, at Aarey Hospital, by SMS",
     );
   });
 
   it("says it applies to the next clinic joined when there is a choice", () => {
-    expect(joinAlertsLabel(["Aarey Hospital", "Rathi Clinic"], false)).toBe(nextClinic);
+    expect(joinAlertsLabel(["Aarey Hospital", "Rathi Clinic"], false, "SMS")).toBe(nextClinic);
   });
 
   it("does not name the one loaded clinic while more can be loaded", () => {
-    expect(joinAlertsLabel(["Aarey Hospital"], true)).toBe(nextClinic);
+    expect(joinAlertsLabel(["Aarey Hospital"], true, "SMS")).toBe(nextClinic);
   });
 
   it("does not name a blank clinic", () => {
-    expect(joinAlertsLabel([" "], false)).toBe(nextClinic);
+    expect(joinAlertsLabel([" "], false, "SMS")).toBe(nextClinic);
   });
 
   it("starts with the visible switch text (label in name)", () => {
-    for (const label of [joinAlertsLabel(["Aarey Hospital"], false), nextClinic]) {
+    for (const label of [joinAlertsLabel(["Aarey Hospital"], false, "SMS"), nextClinic]) {
       expect(label.startsWith("Text me when my turn is near")).toBe(true);
     }
+  });
+
+  // QM-222: the label names the one channel alerts use, never "SMS and WhatsApp".
+  it.each([
+    ["SMS", "by SMS"],
+    ["WHATSAPP", "by WhatsApp"],
+    [null, "by text message"],
+  ] as const)("names the channel %s, or says a text message when the API doesn't say", (channel, by) => {
+    expect(joinAlertsLabel(["Aarey Hospital"], false, channel)).toBe(`Text me when my turn is near, at Aarey Hospital, ${by}`);
+  });
+});
+
+// QM-75, QM-222: the ticket's own switch names its clinic and token, then the one channel.
+describe("ticket alerts switch label", () => {
+  const ticket = { locationName: "Main Street Clinic", tokenNumber: 6 };
+
+  it.each([
+    ["SMS", "by SMS"],
+    ["WHATSAPP", "by WhatsApp"],
+    [null, "by text message"],
+  ] as const)("names the clinic, token and channel %s", (channel, by) => {
+    expect(ticketAlertsLabel(ticket, channel)).toBe(`Text me when my turn is near at Main Street Clinic, token 6, ${by}`);
   });
 });
 
@@ -111,12 +135,22 @@ describe("desk row label", () => {
 // QM-133: the note beside the walk-in consent switch is read with the switch.
 describe("walk-in alerts switch label", () => {
   it("starts with the switch's visible text, then reads the note", () => {
-    expect(walkInAlertsLabel("Text alerts start once your clinic is approved.")).toBe(
-      "Visitor agrees to SMS and WhatsApp turn alerts. Text alerts start once your clinic is approved.",
+    expect(walkInAlertsLabel("Text alerts start once your clinic is approved.", "SMS")).toBe(
+      "Visitor agrees to turn alerts by SMS. Text alerts start once your clinic is approved.",
     );
   });
 
   it("is the visible text alone without a note", () => {
-    expect(walkInAlertsLabel(null)).toBe("Visitor agrees to SMS and WhatsApp turn alerts");
+    expect(walkInAlertsLabel(null, "SMS")).toBe("Visitor agrees to turn alerts by SMS");
+  });
+
+  // QM-222: the switch names the one channel alerts use, and its label follows the visible text.
+  it.each([
+    ["SMS", "Visitor agrees to turn alerts by SMS"],
+    ["WHATSAPP", "Visitor agrees to turn alerts by WhatsApp"],
+    [null, "Visitor agrees to turn alerts by text message"],
+  ] as const)("names the channel %s in the visible text and the label", (channel, text) => {
+    expect(walkInAlertsSwitchText(channel)).toBe(text);
+    expect(walkInAlertsLabel(null, channel)).toBe(text);
   });
 });

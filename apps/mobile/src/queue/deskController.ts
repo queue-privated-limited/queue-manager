@@ -3,7 +3,8 @@
  * API, apart from the screen. It owns the locations and the one selected, that location's queue,
  * which answers may still show (the latest-request guard, QM-32, and the desk selection, QM-153),
  * the access-lost check (QM-67, QM-149), the walk-in form and its idempotency key (QM-65), the
- * Undo offer (QM-64, QM-95) and the verbs: call next, move a token, undo, issue a walk-in.
+ * Undo offer (QM-64, QM-95), the walk-in codes (QM-215) and the verbs: call next, move a token, undo,
+ * issue a walk-in, send and check its code, turn its alerts off (QM-227).
  *
  * Plain module (no React or React Native) so it can be tested on its own: the screen reads its
  * state through `subscribe` and `getState` (see useDeskController) and renders it.
@@ -15,9 +16,12 @@ import {
   type Placement,
   type QueueEntryDto,
   type ServiceLocationDto,
+  PHONE_RESEND_COOLDOWN_SECONDS,
+  PhoneVerifyCheckRequestSchema,
 } from "@qm/shared";
 import { refusalMessage, type ApiClient, type ApiRefusal } from "../api/qmApi";
-import { loadClinicProfile } from "../clinic/clinicProfile";
+import { alertChannel, loadProfile, walkInAlertsAvailable } from "../clinic/clinicProfile";
+import type { AlertChannel } from "./alertCopy";
 import type { ReviewStatus } from "../clinic/reviewBanner";
 import {
   accessLostBannerVisible,
@@ -37,6 +41,16 @@ import { createLatestRequestGuard } from "./latestRequest";
 import { liveQueueState, type LiveQueueState } from "./liveQueueState";
 import type { LiveRefresh } from "./liveSync";
 import { buildWalkInRequest, createWalkInKey, walkInConfirmation, type WalkInForm } from "./walkIn";
+import {
+  CODE_FORMAT_ERROR,
+  CODE_OFFLINE,
+  CODE_SENT_TEXT,
+  codeAlreadySent,
+  codeRefusal,
+  NO_CODE,
+  ticketChanged,
+  type WalkInCode,
+} from "./walkInCode";
 
 export type UndoOffer = {
   entryId: string;
@@ -55,6 +69,13 @@ export type DeskState = {
   locations: ServiceLocationDto[];
   /** QM-138: the clinic's review status from /auth/me; until read, the approved wording. */
   reviewStatus: ReviewStatus;
+  /**
+   * QM-215: walk-in alerts can be turned on (GET /auth/me `alerts.walkIn`); until read, they can't,
+   * so the switch stays hidden and no consent is sent (QM-212).
+   */
+  smsAlerts: boolean;
+  /** QM-222: the one text channel alerts use (GET /auth/me), for the walk-in form's copy; null until read or when it says none. */
+  alertChannel: AlertChannel;
   selectedLocationId: string | null;
   entries: QueueEntryDto[];
   missed: MissedEntry[];
@@ -76,7 +97,11 @@ export type DeskState = {
   duplicatePhone: { tokenNumber: number } | null;
   /** Intake errors show next to the form, which sits below the whole queue on a phone. */
   intakeError: string | null;
-  issued: { tokenNumber: number; patientName: string; positionAhead: number } | null;
+  issued: { entryId: string; tokenNumber: number; patientName: string; positionAhead: number } | null;
+  /** QM-215: codes asked for at this location, by entry id. */
+  walkInCodes: Record<string, WalkInCode>;
+  /** QM-227: the walk-in whose alerts staff are being asked to confirm turning off. */
+  alertsOff: { entryId: string; busy: boolean; error: string | null } | null;
   /**
    * QM-156: a token issued after the operator switched location, confirmed on the new one by a note
    * naming where it was issued. Shown only at `shownAt`, until dismissed, the next submission or the
@@ -103,6 +128,8 @@ const INITIAL: DeskState = {
   loading: true,
   locations: [],
   reviewStatus: undefined,
+  smsAlerts: false,
+  alertChannel: null,
   selectedLocationId: null,
   entries: [],
   missed: [],
@@ -121,6 +148,8 @@ const INITIAL: DeskState = {
   duplicatePhone: null,
   intakeError: null,
   issued: null,
+  walkInCodes: {},
+  alertsOff: null,
   issuedElsewhere: null,
 };
 
@@ -161,6 +190,11 @@ export function deskLoadErrorShown(state: Pick<DeskState, "queueError">): boolea
   return state.queueError !== null;
 }
 
+/** A listed walk-in whose visitor agreed to alerts and hasn't had them turned off: only it has phoneConfirmed. */
+function holdsConsent(entries: readonly QueueEntryDto[], entryId: string): boolean {
+  return entries.some((e) => e.id === entryId && e.phoneConfirmed !== undefined);
+}
+
 export function createDeskController(initialDeps: DeskDeps) {
   let deps = initialDeps;
   let state = INITIAL;
@@ -188,6 +222,9 @@ export function createDeskController(initialDeps: DeskDeps) {
     let next = { ...state, ...patch };
     // The access-lost line goes once it would no longer show.
     if (next.accessLost && accessLostNote(next) === null) next = { ...next, accessLost: null };
+    // QM-227: so does the alerts question, once its row is gone or its alerts are off.
+    const { alertsOff } = next;
+    if (alertsOff && !alertsOff.busy && !holdsConsent(next.entries, alertsOff.entryId)) next = { ...next, alertsOff: null };
     state = next;
     for (const listener of listeners) listener();
   }
@@ -213,7 +250,8 @@ export function createDeskController(initialDeps: DeskDeps) {
    * location). A different location starts unloaded, so it shows "loading", not "empty"; answers
    * still in flight for the last one are dropped; what the desk saw there is forgotten (QM-73); its
    * queue and today's no-shows go, so no Bring back acts on another location's token (QM-199); and
-   * the Undo offer, a pending removal, the issued card and the walk-in's key belong to the last one.
+   * the Undo offer, a pending removal or alerts question, the issued card, its codes and the walk-in's key belong to the
+   * last one.
    */
   function select(id: string | null) {
     if (id === state.selectedLocationId) return;
@@ -227,6 +265,8 @@ export function createDeskController(initialDeps: DeskDeps) {
       duplicatePhone: null,
       intakeError: null,
       issued: null,
+      walkInCodes: {},
+      alertsOff: null,
       queueLoaded: false,
       queueError: null,
       entries: [],
@@ -238,10 +278,18 @@ export function createDeskController(initialDeps: DeskDeps) {
   }
 
   // QM-138: read on every location load and on pull-to-refresh, so an approval or suspension
-  // shows without reopening the desk.
+  // shows without reopening the desk. QM-215: so is whether walk-in alerts can be turned on; a
+  // failed re-read keeps what was last read (the API stores no consent it can't use).
+  // QM-222: and the channel alerts go out on, which the walk-in form's copy names.
   async function loadReviewStatus() {
-    const profile = await loadClinicProfile(deps.api);
-    if (profile) set({ reviewStatus: profile.organizationReviewStatus });
+    const profile = await loadProfile(deps.api);
+    if (profile) {
+      set({
+        reviewStatus: profile.user.organizationReviewStatus,
+        smsAlerts: walkInAlertsAvailable(profile),
+        alertChannel: alertChannel(profile),
+      });
+    }
   }
 
   /** Resolves to the reloaded list, or null when it could not be loaded. */
@@ -454,13 +502,147 @@ export function createDeskController(initialDeps: DeskDeps) {
     }
   }
 
+  function setCode(entryId: string, patch: Partial<WalkInCode> | null) {
+    const walkInCodes = { ...state.walkInCodes };
+    if (patch) walkInCodes[entryId] = { ...(walkInCodes[entryId] ?? NO_CODE), ...patch };
+    else delete walkInCodes[entryId];
+    set({ walkInCodes });
+  }
+
+  /** QM-227: the ticket is listed and its alerts are off. */
+  const alertsTurnedOff = (entryId: string) =>
+    state.entries.some((e) => e.id === entryId) && !holdsConsent(state.entries, entryId);
+
+  /**
+   * One request of a ticket's code (QM-215): one at a time per ticket, its answer shown only at the
+   * location it was made at. A refusal shows on the ticket; when it means the ticket changed at
+   * another desk, its panel goes, so the desk's own error line says why, and the queue is re-read. True when the API accepted it.
+   */
+  async function codeRequest(
+    entryId: string,
+    busy: "send" | "check",
+    send: () => Promise<{ ok: true } | ApiRefusal>,
+    fallback: string,
+  ): Promise<boolean> {
+    const locationId = state.selectedLocationId;
+    if (!deps.signedIn || !locationId) return false;
+    const at = selection.start(locationId);
+    setCode(entryId, { busy, error: null });
+    try {
+      const res = await send();
+      if (!selection.isCurrent(at)) return false;
+      if (res.ok) return true;
+      const message = await deskRefusalMessage(
+        res.status,
+        { code: res.code, message: codeRefusal(res, fallback) },
+        selection.checkWhileCurrent(at, handleAccessLost),
+      );
+      if (!selection.isCurrent(at)) return false;
+      if (ticketChanged(res.code)) {
+        setCode(entryId, null);
+        // This desk already shows it: the operator turned them off while the request was on its way.
+        if (res.code === "WALK_IN_ALERTS_OFF" && alertsTurnedOff(entryId)) return false;
+        set({ error: message });
+        await loadLiveQueue(locationId);
+        return false;
+      }
+      setCode(entryId, { error: message, ...(busy === "send" ? codeAlreadySent(res, Date.now()) : null) });
+      return false;
+    } catch {
+      if (selection.isCurrent(at)) setCode(entryId, { error: CODE_OFFLINE });
+      return false;
+    } finally {
+      if (selection.isCurrent(at) && state.walkInCodes[entryId]) setCode(entryId, { busy: null });
+    }
+  }
+
+  /** Texts the walk-in's phone a code, or another one once the resend wait is over. */
+  async function sendWalkInCode(entry: { id: string }) {
+    const current = state.walkInCodes[entry.id] ?? NO_CODE;
+    if (current.busy || Date.now() < current.resendAt) return;
+    if (await codeRequest(entry.id, "send", () => deps.api.queue.startWalkInCode(entry.id), "Couldn't send a code.")) {
+      setCode(entry.id, { sent: true, code: "", resendAt: Date.now() + PHONE_RESEND_COOLDOWN_SECONDS * 1000 });
+      deps.announce(CODE_SENT_TEXT);
+    }
+  }
+
+  /** Checks the code the visitor read out; on success this ticket gets alerts. True when confirmed. */
+  async function checkWalkInCode(entry: { id: string; tokenNumber: number }): Promise<boolean> {
+    const current = state.walkInCodes[entry.id];
+    if (!current || current.busy) return false;
+    const body = PhoneVerifyCheckRequestSchema.safeParse({ code: current.code.trim() });
+    if (!body.success) {
+      setCode(entry.id, { error: CODE_FORMAT_ERROR });
+      return false;
+    }
+    const check = () => deps.api.queue.checkWalkInCode(entry.id, body.data);
+    if (!(await codeRequest(entry.id, "check", check, "Couldn't check the code."))) return false;
+    // QM-227: the API holds this answer back, so alerts may have been turned off since it confirmed.
+    if (alertsTurnedOff(entry.id)) {
+      setCode(entry.id, null);
+      return false;
+    }
+    // Before the re-read, which can fail: the panel must not offer another code meanwhile.
+    set({ entries: state.entries.map((e) => (e.id === entry.id ? { ...e, phoneConfirmed: true } : e)) });
+    setCode(entry.id, null);
+    deps.announce(`Phone confirmed for token ${entry.tokenNumber}. They'll get turn alerts.`);
+    if (state.selectedLocationId) await loadLiveQueue(state.selectedLocationId);
+    return true;
+  }
+
+  /**
+   * Turns a walk-in's alerts off once staff confirmed it (QM-227). A failure shows in the question,
+   * which stays open to try again; when the ticket is gone, the desk's error line says so. True when
+   * off, without waiting for the re-read, so the screen can move focus as the buttons go.
+   */
+  async function turnOffAlerts(entry: { id: string; tokenNumber: number }): Promise<boolean> {
+    const locationId = state.selectedLocationId;
+    if (!deps.signedIn || !locationId || state.alertsOff?.busy) return false;
+    const at = selection.start(locationId);
+    const ask = (error: string | null, busy = false) => set({ alertsOff: { entryId: entry.id, busy, error } });
+    ask(null, true);
+    try {
+      const res = await deps.api.queue.turnOffWalkInAlerts(entry.id);
+      if (!selection.isCurrent(at)) return false;
+      if (!res.ok) {
+        const message = await deskRefusalMessage(
+          res.status,
+          deskRefusal(res, "Couldn't turn alerts off."),
+          selection.checkWhileCurrent(at, handleAccessLost),
+        );
+        if (!selection.isCurrent(at)) return false;
+        if (!ticketChanged(res.code)) {
+          ask(message);
+          return false;
+        }
+        set({ alertsOff: null, error: message });
+        await loadLiveQueue(locationId);
+        return false;
+      }
+    } catch {
+      if (selection.isCurrent(at)) ask(CODE_OFFLINE);
+      return false;
+    }
+    // Before the re-read, which can fail: the row must not go on saying alerts are on.
+    set({
+      alertsOff: null,
+      entries: state.entries.map((e) => (e.id === entry.id ? { ...e, phoneConfirmed: undefined } : e)),
+    });
+    setCode(entry.id, null);
+    deps.announce(`Turn alerts are off for token ${entry.tokenNumber}.`);
+    void loadLiveQueue(locationId);
+    return true;
+  }
+
   async function submitWalkIn(allowDuplicatePhone = false) {
     const locationId = state.selectedLocationId;
     if (!deps.signedIn || !locationId) return;
     // The card is for the last patient; a new submission must not leave it looking current.
     set({ issued: null, issuedElsewhere: null });
     walkInKey ??= createWalkInKey();
-    const request = buildWalkInRequest(locationId, state.walkIn, walkInKey, allowDuplicatePhone);
+    // QM-212: no consent while the alerts switch is hidden.
+    const form = { ...state.walkIn, smsConsent: state.walkIn.smsConsent && state.smsAlerts };
+    const request = buildWalkInRequest(locationId, form, walkInKey, allowDuplicatePhone);
     if (!request.ok) {
       set({ intakeError: request.error });
       return;
@@ -508,6 +690,7 @@ export function createDeskController(initialDeps: DeskDeps) {
       arrivalWatch.addOwn(entry.id);
       set({
         issued: {
+          entryId: entry.id,
           tokenNumber: entry.tokenNumber,
           patientName: entry.patientName ?? request.body.patientName,
           positionAhead: entry.positionAhead,
@@ -647,6 +830,18 @@ export function createDeskController(initialDeps: DeskDeps) {
       set({ walkIn, duplicatePhone: null, intakeError: null });
     },
     submitWalkIn,
+    sendWalkInCode,
+    checkWalkInCode,
+    editWalkInCode(entryId: string, code: string) {
+      setCode(entryId, { code, error: null });
+    },
+    askAlertsOff(entryId: string) {
+      if (!state.alertsOff?.busy) set({ alertsOff: { entryId, busy: false, error: null }, confirmRemoveId: null });
+    },
+    keepAlerts() {
+      if (!state.alertsOff?.busy) set({ alertsOff: null });
+    },
+    turnOffAlerts,
     dismissDuplicatePhone() {
       set({ duplicatePhone: null });
     },
@@ -657,7 +852,7 @@ export function createDeskController(initialDeps: DeskDeps) {
       set({ notesByEntryId: { ...state.notesByEntryId, [entryId]: text } });
     },
     askRemove(entryId: string) {
-      set({ confirmRemoveId: entryId });
+      set({ confirmRemoveId: entryId, ...(state.alertsOff?.busy ? null : { alertsOff: null }) });
     },
     keepEntry() {
       set({ confirmRemoveId: null });

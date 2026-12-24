@@ -75,6 +75,12 @@ function ticket(overrides: Partial<QueueEntryDto> = {}): QueueEntryDto {
 }
 
 const mine = (entries: QueueEntryDto[]) => json({ entries });
+// QM-212: GET /auth/me says whether SMS alerts can be turned on; `alerts` is absent from an older API.
+const profile = (alerts?: { sms: boolean; channel?: "SMS" | "WHATSAPP" }) =>
+  json({
+    user: { id: "user-1", name: "Visitor", email: "visitor@example.test", role: "USER", phone: "+919876543210", organizationId: null, organizationName: null },
+    ...(alerts ? { alerts } : {}),
+  });
 const clinics = (locations: ServiceLocationDto[]) => json({ locations, hasMore: false, nextCursor: null });
 
 let api: FakeApi;
@@ -84,6 +90,7 @@ beforeEach(() => {
   auth.state.api = api;
   api.on("GET", "/queue/my", mine([]));
   api.on("GET", "/locations", clinics([MAIN, HILL]));
+  api.on("GET", "/auth/me", profile({ sms: true, channel: "SMS" }));
 });
 
 afterEach(() => {
@@ -147,6 +154,48 @@ describe("visitor queue", () => {
     expect(button("Join queue at Hill Road Clinic")).toBeTruthy();
   });
 
+  // QM-212: consent can't be given while no SMS provider is configured.
+  it.each([
+    ["SMS isn't configured", profile({ sms: false })],
+    ["the API predates alerts", profile()],
+    ["the profile can't be read", apiError(500, "INTERNAL", "Boom.")],
+  ])("hides the alerts switch when %s, and joins without consent", async (_case, reply) => {
+    api.on("GET", "/auth/me", reply);
+    api.on("POST", "/queue/join", json({ entry: ticket() }, 201));
+    await render(<QueueUserView />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Join queue at Main Street Clinic" }));
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByText("Text me when my turn is near")).toBeNull();
+    await waitFor(() => expect(api.callsTo("POST", "/queue/join")).toHaveLength(1));
+    expect(api.call("POST", "/queue/join").body).toMatchObject({ smsConsent: false });
+  });
+
+  it("shows the alerts switch once SMS is configured", async () => {
+    await render(<QueueUserView />);
+    expect(await screen.findByRole("switch")).toBeTruthy();
+    expect(api.callsTo("GET", "/auth/me")).toHaveLength(1);
+  });
+
+  // QM-222: launch sends one SMS per alert; the copy and the switches' labels say so.
+  it.each([
+    ["SMS", { sms: true, channel: "SMS" } as const, "SMS", "an SMS"],
+    ["no channel, from an older API", { sms: true }, "text message", "a text message"],
+  ])("names the alert channel (%s) on the switches, their notes and the ticket", async (_case, alerts, name, message) => {
+    api.on("GET", "/auth/me", profile(alerts));
+    api.on("GET", "/queue/my", mine([ticket({ smsConsent: true })]));
+    api.on("GET", "/locations", clinics([HILL]));
+    await render(<QueueUserView />);
+
+    const join = await screen.findByRole("switch", { name: `Text me when my turn is near, at Hill Road Clinic, by ${name}` });
+    expect(join.props.accessibilityHint).toBe(`By ${name} to the phone number on your profile, for the next queue you join`);
+    expect(screen.getByText(`By ${name} to the phone number on your profile, for the next queue you join`)).toBeTruthy();
+    const own = screen.getByRole("switch", { name: `Text me when my turn is near at Main Street Clinic, token 4, by ${name}` });
+    expect(own.props.accessibilityHint).toBe(`By ${name} to the phone number on your profile, for this visit`);
+    expect(screen.getByText(`By ${name} to the phone number on your profile, for this visit`)).toBeTruthy();
+    expect(screen.getByText(`We'll send ${message} when your turn is near, and again when you're called.`)).toBeTruthy();
+    expect(screen.queryByText(/WhatsApp/)).toBeNull();
+  });
+
   it("shows the visitor's place as it changes, and when they are called", async () => {
     const t = ticket({ positionAhead: 1 });
     api.on(
@@ -187,6 +236,19 @@ describe("visitor queue", () => {
     expect(await screen.findByText("No connection. Check your internet and try joining again.")).toBeTruthy();
   });
 
+  // QM-214: alerts need a verified phone; the refusal offers the Profile tab, where it is verified.
+  it("offers Profile when a join with alerts is refused for an unverified phone", async () => {
+    const message = "Verify your phone on the Profile tab to get text alerts, or join without them.";
+    api.on("POST", "/queue/join", apiError(400, "PHONE_NOT_VERIFIED", message));
+    const onOpenProfile = vi.fn();
+    await render(<QueueUserView onOpenProfile={onOpenProfile} />);
+
+    await fireEvent.press(await screen.findByRole("button", { name: "Join queue at Main Street Clinic" }));
+    expect(await screen.findByText(message)).toBeTruthy();
+    await fireEvent.press(button("Go to Profile"));
+    expect(onOpenProfile).toHaveBeenCalledTimes(1);
+  });
+
   it("asks before leaving, and leaves", async () => {
     const t = ticket({ tokenNumber: 9 });
     api.on("GET", "/queue/my", mine([t]), mine([{ ...t, status: "CANCELLED", positionAhead: 0 }]));
@@ -218,6 +280,145 @@ describe("visitor queue", () => {
     await fireEvent.press(button(leave));
     expect(boxesSortedWith(button(leave))).toEqual([]);
     expect(boxesSortedWith(button("Stay in the queue at Main Street Clinic, token 4"))).toEqual([]);
+  });
+
+  // QM-75: alerts can be turned off, and back on, on the ticket itself.
+  describe("the ticket's alerts switch", () => {
+    const ticketSwitch = (token: number) =>
+      screen.getByRole("switch", { name: `Text me when my turn is near at Main Street Clinic, token ${token}, by SMS` });
+
+    it("turns alerts off and back on for this ticket", async () => {
+      const t = ticket({ tokenNumber: 6, smsConsent: true });
+      // Each change is followed by a re-read of the tickets, which shows it stored.
+      api.on("GET", "/queue/my", mine([t]), mine([{ ...t, smsConsent: false }]), mine([{ ...t, smsConsent: true }]));
+      api.on("GET", "/locations", clinics([]));
+      api.on(
+        "PATCH",
+        `/queue/${t.id}/alerts`,
+        json({ entry: { id: t.id, smsConsent: false } }),
+        json({ entry: { id: t.id, smsConsent: true } }),
+      );
+      await render(<QueueUserView />);
+      await screen.findByLabelText("3 people ahead of you");
+      await waitFor(() => expect(ticketSwitch(6).props.value).toBe(true));
+
+      await fireEvent(ticketSwitch(6), "valueChange", false);
+      expect(api.call("PATCH", `/queue/${t.id}/alerts`).body).toEqual({ smsConsent: false });
+      await waitFor(() => expect(ticketSwitch(6).props.value).toBe(false));
+      expect(screen.getByText("Turn alerts are off for this visit. Keep this screen open to watch your place.")).toBeTruthy();
+
+      await fireEvent(ticketSwitch(6), "valueChange", true);
+      await waitFor(() => expect(ticketSwitch(6).props.value).toBe(true));
+      expect(api.callsTo("PATCH", `/queue/${t.id}/alerts`).map((c) => c.body)).toEqual([
+        { smsConsent: false },
+        { smsConsent: true },
+      ]);
+    });
+
+    it("goes back and says why beside the switch when the change fails", async () => {
+      const t = ticket({ tokenNumber: 7, smsConsent: true });
+      api.on("GET", "/queue/my", mine([t]));
+      api.on("GET", "/locations", clinics([]));
+      api.on("PATCH", `/queue/${t.id}/alerts`, apiError(409, "ENTRY_NOT_ACTIVE", "This visit has ended."), offline);
+      await render(<QueueUserView />);
+      await screen.findByLabelText("3 people ahead of you");
+
+      await fireEvent(ticketSwitch(7), "valueChange", false);
+      expect(await screen.findByText("This visit has ended.")).toBeTruthy();
+      expect(ticketSwitch(7).props.value).toBe(true);
+
+      await fireEvent(ticketSwitch(7), "valueChange", false);
+      expect(await screen.findByText("No connection. Check your internet and try again.")).toBeTruthy();
+      expect(screen.queryByText("This visit has ended.")).toBeNull();
+      expect(ticketSwitch(7).props.value).toBe(true);
+    });
+
+    // QM-223: turning alerts on needs a verified phone, verified on the Profile tab: offer it.
+    it("offers Profile beside the switch when turning alerts on is refused for an unverified phone", async () => {
+      const t = ticket({ tokenNumber: 8, smsConsent: false });
+      const message = "Verify your phone on the Profile tab to get text alerts.";
+      api.on("GET", "/queue/my", mine([t]));
+      api.on("GET", "/locations", clinics([]));
+      api.on("PATCH", `/queue/${t.id}/alerts`, apiError(409, "PHONE_NOT_VERIFIED", message));
+      const onOpenProfile = vi.fn();
+      await render(<QueueUserView onOpenProfile={onOpenProfile} />);
+      await screen.findByLabelText("3 people ahead of you");
+
+      await fireEvent(ticketSwitch(8), "valueChange", true);
+      expect(await screen.findByText(message)).toBeTruthy();
+      expect(ticketSwitch(8).props.value).toBe(false);
+      await fireEvent.press(button("Go to Profile"));
+      expect(onOpenProfile).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["SMS isn't configured", profile({ sms: false })],
+      ["the API predates alerts", profile()],
+    ])("isn't shown when %s and the ticket has no consent", async (_case, reply) => {
+      api.on("GET", "/auth/me", reply);
+      api.on("GET", "/queue/my", mine([ticket({ smsConsent: false })]));
+      api.on("GET", "/locations", clinics([]));
+      await render(<QueueUserView />);
+      await screen.findByLabelText("3 people ahead of you");
+      await waitFor(() => expect(api.callsTo("GET", "/auth/me")).toHaveLength(1));
+      expect(screen.queryByRole("switch")).toBeNull();
+    });
+
+    // Security review: consent stored before QM-212 can still be withdrawn when SMS isn't configured.
+    it("is shown while the ticket holds consent even when SMS isn't configured, so it can be turned off", async () => {
+      api.on("GET", "/auth/me", profile({ sms: false, channel: "SMS" }));
+      const t = ticket({ tokenNumber: 9, smsConsent: true });
+      api.on("GET", "/queue/my", mine([t]), mine([{ ...t, smsConsent: false }]));
+      api.on("GET", "/locations", clinics([]));
+      api.on("PATCH", `/queue/${t.id}/alerts`, json({ entry: { id: t.id, smsConsent: false } }));
+      await render(<QueueUserView />);
+      await screen.findByLabelText("3 people ahead of you");
+      await waitFor(() => expect(api.callsTo("GET", "/auth/me")).toHaveLength(1));
+
+      await fireEvent(ticketSwitch(9), "valueChange", false);
+      expect(api.call("PATCH", `/queue/${t.id}/alerts`).body).toEqual({ smsConsent: false });
+      // Off, with SMS not configured: nothing left to turn on, so the switch goes.
+      await waitFor(() => expect(screen.queryByRole("switch")).toBeNull());
+      expect(screen.getByText("Turn alerts are off for this visit. Keep this screen open to watch your place.")).toBeTruthy();
+    });
+
+    it("disables the other tickets' switches while one change is on its way", async () => {
+      const a = ticket({ tokenNumber: 4, smsConsent: true });
+      const b = ticket({ tokenNumber: 5, smsConsent: true, locationId: HILL.id, locationName: HILL.name });
+      api.on("GET", "/queue/my", mine([a, b]));
+      api.on("GET", "/locations", clinics([]));
+      const pending = deferred();
+      api.on("PATCH", `/queue/${a.id}/alerts`, pending.reply);
+      await render(<QueueUserView />);
+      const other = () =>
+        screen.getByRole("switch", { name: "Text me when my turn is near at Hill Road Clinic, token 5, by SMS" });
+      await waitFor(() => expect(ticketSwitch(4)).toBeTruthy());
+
+      await fireEvent(ticketSwitch(4), "valueChange", false);
+      await waitFor(() => expect(other().props.disabled).toBe(true));
+      expect(ticketSwitch(4).props.disabled).toBeFalsy();
+      await fireEvent(other(), "valueChange", false);
+      expect(api.callsTo("PATCH", `/queue/${b.id}/alerts`)).toEqual([]);
+
+      pending.resolve(json({ entry: { id: a.id, smsConsent: false } }));
+      await waitFor(() => expect(other().props.disabled).toBeFalsy());
+    });
+
+    it("isn't shown once the visitor is called", async () => {
+      api.on("GET", "/queue/my", mine([ticket({ tokenNumber: 8, status: "IN_PROGRESS", positionAhead: 0, smsConsent: true })]));
+      api.on("GET", "/locations", clinics([]));
+      await render(<QueueUserView />);
+      expect(await screen.findByLabelText("It's your turn. Token 8. Go to the counter now.")).toBeTruthy();
+      expect(screen.queryByRole("switch")).toBeNull();
+    });
+
+    it("keeps its place in the card's keyboard focus order on Android (QM-201)", async () => {
+      api.on("GET", "/queue/my", mine([ticket({ tokenNumber: 4, smsConsent: false })]));
+      api.on("GET", "/locations", clinics([]));
+      await render(<QueueUserView />);
+      await screen.findByLabelText("3 people ahead of you");
+      await waitFor(() => expect(boxesSortedWith(ticketSwitch(4))).toEqual([]));
+    });
   });
 
   it("reports a failed leave and keeps the ticket", async () => {

@@ -22,7 +22,7 @@ Everything needed for the Play Console listing. Steps that need the Play Console
 > **For visitors and patients**
 > - Join a queue at a clinic or service counter from your phone.
 > - See your token number and how many people are ahead of you, updated live.
-> - Get an SMS or WhatsApp alert when your turn is near, so you can wait anywhere.
+> - Get an SMS alert when your turn is near, so you can wait anywhere.
 >
 > **For front-desk operators**
 > - Add walk-in visitors in seconds (name, phone, optional age and gender).
@@ -60,14 +60,14 @@ Screenshots, in listing order:
 
 | Data type | Collected | Shared | Purpose | Optional? |
 | :--- | :--- | :--- | :--- | :--- |
-| Name | Yes | No¹ | Account management, app functionality (queue display) | Required |
+| Name | Yes | No | Account management, app functionality (queue display) | Required |
 | Email address | Yes | No | Account management (sign-in, password reset emails via Resend) | Required |
 | Phone number | Yes | No¹ | App functionality (turn alerts via SMS/WhatsApp) | Required for visitors |
 | Other info (age, gender of walk-ins) | Yes | No | App functionality (operator intake) | Optional |
 | App activity: other actions (queue joins, timestamps) | Yes | No | App functionality, analytics (provider insights) | Required |
 | Other user-generated content (non-clinical visit notes, written by staff) | Yes | No | App functionality | Optional |
 
-¹ Name, phone number, token number and location name go to the SMS/WhatsApp provider (Twilio) only to deliver the user's own alerts. Under Play's definitions, transfers to a service provider acting on our behalf are **not** "sharing".
+¹ Only the phone number goes to the SMS/WhatsApp provider (Twilio), with a fixed message holding the token number and the count ahead, only to deliver the user's own alerts. No name, the user's or the location's, is sent (QM-129). Under Play's definitions, transfers to a service provider acting on our behalf are **not** "sharing".
 
 Not collected: location, contacts, photos, health or medical records, financial info, device IDs or advertising IDs.
 

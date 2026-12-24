@@ -62,6 +62,16 @@ type LinkWhere = {
   OR?: [{ user: { operatorOrganizationId: null } }, { location: { organization: { operatorAccounts: { some: { id: string } } } } }];
 };
 
+type TokenWhere = {
+  id?: string;
+  userId?: string;
+  tokenHash?: string;
+  usedAt: null;
+  expiresAt?: { gt: Date };
+  /** Only `{ deletedAt: null }`, from `spendableLinkWhere`. */
+  user?: { deletedAt: null };
+};
+
 type FindManyArgs = {
   where: LinkWhere;
   select: { user?: { select: { passwordResetTokens: { where: { expiresAt: { gt: Date } } } } }; location?: unknown };
@@ -84,6 +94,29 @@ export function createOperatorsDb() {
 
   const userOf = (id: string) => users.find((u) => u.id === id)!;
   const locationOf = (id: string) => locations.find((l) => l.id === id)!;
+
+  const TOKEN_FILTERS = new Set(["id", "userId", "tokenHash", "usedAt", "expiresAt", "user"]);
+
+  /** Every set-password token filter the code uses: unused, by id, account or hash, unexpired, account not deleted. */
+  function matchToken(token: TokenRow, where: TokenWhere): boolean {
+    // A filter this stand-in doesn't know must fail the test, not match every row.
+    const unknown = Object.keys(where).filter((key) => !TOKEN_FILTERS.has(key));
+    if (unknown.length > 0) throw new Error(`operatorsDb: unsupported token filter ${unknown.join(", ")}`);
+    if (where.usedAt !== null) throw new Error("operatorsDb: token filters always ask for unused links");
+    if (token.usedAt !== null) return false;
+    if (where.id !== undefined && token.id !== where.id) return false;
+    if (where.userId !== undefined && token.userId !== where.userId) return false;
+    if (where.tokenHash !== undefined && token.tokenHash !== where.tokenHash) return false;
+    if (where.expiresAt !== undefined && !(token.expiresAt > where.expiresAt.gt)) return false;
+    if (where.user !== undefined) {
+      if (Object.keys(where.user).join() !== "deletedAt" || where.user.deletedAt !== null) {
+        throw new Error("operatorsDb: the only account filter on tokens is { deletedAt: null }");
+      }
+      const account = users.find((u) => u.id === token.userId);
+      if (!account || account.deletedAt !== null) return false;
+    }
+    return true;
+  }
 
   const LINK_FILTERS = new Set(["locationId", "userId", "isActive", "location", "user", "OR"]);
 
@@ -199,6 +232,7 @@ export function createOperatorsDb() {
       updateMany: async () => ({ count: 0 }),
     },
     notificationLog: { updateMany: async () => ({ count: 0 }) },
+    phoneVerification: { updateMany: async () => ({ count: 0 }) },
     locationOperator: {
       findFirst: async ({ where, include }: { where: LinkWhere; include?: { location?: boolean } }) => {
         const link = links.find((l) => matchLink(l, where));
@@ -257,24 +291,13 @@ export function createOperatorsDb() {
         tokens.push(token);
         return token;
       },
-      findUnique: async ({ where }: { where: { tokenHash: string } }) => {
-        const token = tokens.find((t) => t.tokenHash === where.tokenHash);
-        return token ? { ...token, user: { ...userOf(token.userId) } } : null;
+      /** Only `spendableLinkWhere` (QM-219). */
+      findFirst: async ({ where }: { where: TokenWhere }) => {
+        const token = tokens.find((t) => matchToken(t, where));
+        return token ? { id: token.id, userId: token.userId } : null;
       },
-      updateMany: async ({
-        where,
-        data,
-      }: {
-        where: { id?: string; userId?: string; tokenHash?: string; usedAt: null };
-        data: Partial<TokenRow>;
-      }) => {
-        const hit = tokens.filter(
-          (t) =>
-            t.usedAt === null &&
-            (where.id === undefined || t.id === where.id) &&
-            (where.userId === undefined || t.userId === where.userId) &&
-            (where.tokenHash === undefined || t.tokenHash === where.tokenHash),
-        );
+      updateMany: async ({ where, data }: { where: TokenWhere; data: Partial<TokenRow> }) => {
+        const hit = tokens.filter((t) => matchToken(t, where));
         hit.forEach((t) => Object.assign(t, data));
         return { count: hit.length };
       },

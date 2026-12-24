@@ -31,6 +31,11 @@ export const QueueEntryDtoSchema = z.object({
   positionAhead: z.number().int().min(0),
   /** The visitor's own SMS/WhatsApp consent; only returned on their own entries (QM-57). */
   smsConsent: z.boolean().optional(),
+  /**
+   * QM-215: only on `GET /queue/live`, and only for a walk-in whose visitor agreed to alerts: whether
+   * they confirmed the phone with a desk code. False until then, and no text goes out.
+   */
+  phoneConfirmed: z.boolean().optional(),
   notes: z.string().nullable().optional(),
   notifiedAt: z.string().datetime().nullable().optional(),
   /** When the desk last called this ticket; a new value is a new call (QM-68). Only on /queue/my. */
@@ -148,6 +153,10 @@ export type WalkInRequest = z.infer<typeof WalkInRequestSchema>;
 
 export const JoinQueueRequestSchema = z.object({
   locationId: z.string().min(1),
+  /**
+   * @deprecated Ignored since QM-214 (ADR-008): the ticket takes the account's phone. Still
+   * accepted so older apps' requests parse; removed once no supported app sends it.
+   */
   phoneNumber: PhoneSchema.optional(),
   smsConsent: z.boolean().default(false),
   idempotencyKey: z.string().min(8).max(128),
@@ -164,7 +173,8 @@ export const ACTIVE_TICKET_LIMIT_MESSAGE = `You can hold up to ${MAX_ACTIVE_TICK
 
 /**
  * The error codes POST /queue/join can answer with, besides authentication, validation and
- * rate-limit errors. ACTIVE_TICKET_LIMIT (QM-74) comes with `details: { limit }`.
+ * rate-limit errors. ACTIVE_TICKET_LIMIT (QM-74) comes with `details: { limit }`. PHONE_NOT_VERIFIED
+ * (QM-214) refuses alerts until the account's phone is verified on Profile.
  */
 export const JoinQueueErrorCodeSchema = z.enum([
   "PHONE_REQUIRED",
@@ -174,8 +184,45 @@ export const JoinQueueErrorCodeSchema = z.enum([
   "QUEUE_CLOSED",
   "ALREADY_IN_QUEUE",
   "ACTIVE_TICKET_LIMIT",
+  // QM-214: alerts asked for while the account's phone isn't verified.
+  "PHONE_NOT_VERIFIED",
 ]);
 export type JoinQueueErrorCode = z.infer<typeof JoinQueueErrorCodeSchema>;
+
+/**
+ * `PATCH /queue/{id}/alerts` (QM-75): the visitor turns SMS turn alerts on or off for one of their
+ * own active tickets. Withdrawing consent is as easy as giving it (DPDP): off always works, on only
+ * while the API can send SMS (`alerts.sms` on `GET /auth/me`, QM-212). Sending what is already
+ * stored changes nothing and answers the same.
+ */
+export const UpdateTicketAlertsRequestSchema = z.object({ smsConsent: z.boolean() });
+export type UpdateTicketAlertsRequest = z.infer<typeof UpdateTicketAlertsRequestSchema>;
+
+/** The ticket's consent as stored after the change; also what `POST /queue/{id}/alerts/off` answers (QM-227). */
+export const TicketAlertsResponseSchema = z.object({
+  entry: z.object({ id: z.string(), smsConsent: z.boolean() }),
+});
+export type TicketAlertsResponse = z.infer<typeof TicketAlertsResponseSchema>;
+
+/**
+ * The error codes `PATCH /queue/{id}/alerts` can answer with, besides authentication, validation
+ * and rate-limit errors. ENTRY_NOT_FOUND (404) also answers another visitor's ticket and a walk-in
+ * (QM-150). ENTRY_NOT_ACTIVE (409): the visit has ended. SMS_NOT_CONFIGURED (409): alerts can't be
+ * turned on while no SMS provider is configured. PHONE_INVALID (409): turning alerts on needs a
+ * valid phone number on the profile. PHONE_NOT_VERIFIED (409, QM-223): and that phone verified on
+ * Profile (ADR-008 decision 4). Turning alerts off is never refused for either. The envelope's
+ * `code` is a plain string, so installed apps, which never call this route, read these as any
+ * other refusal.
+ */
+export const TicketAlertsErrorCodeSchema = z.enum([
+  "ENTRY_NOT_FOUND",
+  "ENTRY_NOT_ACTIVE",
+  "SMS_NOT_CONFIGURED",
+  "PHONE_INVALID",
+  // QM-223: alerts turned on while the account's phone isn't verified.
+  "PHONE_NOT_VERIFIED",
+]);
+export type TicketAlertsErrorCode = z.infer<typeof TicketAlertsErrorCodeSchema>;
 
 /** Close day and Reopen at the desk (QM-67). */
 export const QueueDayRequestSchema = z.object({

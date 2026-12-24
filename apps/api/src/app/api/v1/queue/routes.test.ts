@@ -59,6 +59,8 @@ describe("USER Queue API routes", () => {
           id: "u_1",
           name: "Rohit",
           phone: "+919876543210",
+          // QM-214: alerts need the account's phone verified.
+          phoneVerifiedAt: new Date("2026-12-01T00:00:00.000Z"),
           deletedAt: null,
         }),
       },
@@ -73,6 +75,7 @@ describe("USER Queue API routes", () => {
       queueDate: new Date("2026-12-04T00:00:00.000Z"),
       entryType: "ONLINE" as const,
       status: "WAITING" as const,
+      smsConsent: true,
       notifiedAt: null,
       createdAt: new Date("2026-12-04T12:00:00.000Z"),
     };
@@ -109,7 +112,7 @@ describe("USER Queue API routes", () => {
     expect(first.status).toBe(201);
     const firstBody = await first.json();
     // QM-189: the exact JSON, key order included, so the shared entry mapper changes nothing.
-    expect(JSON.stringify(firstBody.entry)).toMatchInlineSnapshot(`"{"id":"qe_1","locationId":"loc_1","locationName":"Andheri West OPD","patientName":"Rohit","tokenNumber":4,"queueDate":"2026-12-04","entryType":"ONLINE","status":"WAITING","positionAhead":3,"notifiedAt":null,"createdAt":"2026-12-04T12:00:00.000Z"}"`);
+    expect(JSON.stringify(firstBody.entry)).toMatchInlineSnapshot(`"{"id":"qe_1","locationId":"loc_1","locationName":"Andheri West OPD","patientName":"Rohit","tokenNumber":4,"queueDate":"2026-12-04","entryType":"ONLINE","status":"WAITING","positionAhead":3,"smsConsent":true,"notifiedAt":null,"createdAt":"2026-12-04T12:00:00.000Z"}"`);
     expect(firstBody.entry.tokenNumber).toBe(4);
     expect(firstBody.entry.positionAhead).toBe(3);
 
@@ -381,7 +384,7 @@ describe("USER Queue API routes", () => {
       entry: {
         id: "qe_9", locationId: "loc_1", locationName: "Andheri West OPD", patientName: "Rohit", tokenNumber: 9,
         queueDate: new Date("2026-12-05T00:00:00.000Z"), entryType: "ONLINE" as const, status: "WAITING" as const,
-        notifiedAt: null, createdAt: new Date("2026-12-05T10:00:00.000Z"),
+        smsConsent: false, notifiedAt: null, createdAt: new Date("2026-12-05T10:00:00.000Z"),
       },
       positionAhead: 0,
     });

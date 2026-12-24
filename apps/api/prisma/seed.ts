@@ -129,7 +129,8 @@ async function main() {
       gender: "FEMALE",
       age: 34,
       phoneNumber: "+919800000001",
-      smsConsent: true,
+      // The demo walk-in agreed to no text alerts.
+      smsConsent: false,
       tokenNumber: 1,
       queueDate,
       entryType: "WALK_IN",

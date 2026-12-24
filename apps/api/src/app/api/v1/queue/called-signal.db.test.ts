@@ -7,6 +7,7 @@ import * as prismaModule from "@/lib/prisma";
 import { getLocationQueueDate } from "@/lib/queue/date";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { dropAfterTasks, runAfterTasks } from "@/test/after-response";
+import { uniqueIndianMobile } from "@/test/phones";
 import { testDatabaseUrl } from "@/test/testDatabase";
 import { PATCH as statusPatch } from "./[id]/status/route";
 import { POST as callNextPost } from "./call-next/route";
@@ -23,6 +24,8 @@ vi.mock("@/lib/queue/events", () => ({ publishQueueUpdate: vi.fn() }));
 const url = testDatabaseUrl();
 const run = `qm68${Date.now().toString(36)}`;
 const id = (name: string) => `${run}_${name}`;
+const ROHIT_PHONE = uniqueIndianMobile();
+const MEERA_PHONE = uniqueIndianMobile();
 
 describe.skipIf(!url)("calling a ticket signals the visitor once per call (QM-68)", () => {
   let db: PrismaClient;
@@ -33,10 +36,12 @@ describe.skipIf(!url)("calling a ticket signals the visitor once per call (QM-68
     await db.user.createMany({
       data: [
         { id: id("owner"), name: "Owner", email: `${id("owner")}@qm68.example`, passwordHash: "x", role: "SERVICE_PROVIDER" },
-        { id: id("rohit"), name: "Rohit", email: `${id("rohit")}@qm68.example`, passwordHash: "x", role: "USER" },
-        { id: id("meera"), name: "Meera", email: `${id("meera")}@qm68.example`, passwordHash: "x", role: "USER" },
+        { id: id("rohit"), name: "Rohit", email: `${id("rohit")}@qm68.example`, passwordHash: "x", role: "USER", phone: ROHIT_PHONE },
+        { id: id("meera"), name: "Meera", email: `${id("meera")}@qm68.example`, passwordHash: "x", role: "USER", phone: MEERA_PHONE },
       ],
     });
+    // QM-214: text alerts go to the account's verified phone, read at send time; an insert can't start verified.
+    await db.user.updateMany({ where: { id: { in: [id("rohit"), id("meera")] } }, data: { phoneVerifiedAt: new Date() } });
     await db.serviceLocation.create({
       data: { id: id("loc"), organizationId: id("org"), name: "QM-68 OPD", timezone: "Asia/Kolkata", notifyThreshold: 0 },
     });
@@ -48,7 +53,7 @@ describe.skipIf(!url)("calling a ticket signals the visitor once per call (QM-68
           locationId: id("loc"),
           userId: id("rohit"),
           patientName: "Rohit",
-          phoneNumber: "+919811111111",
+          phoneNumber: ROHIT_PHONE,
           smsConsent: true,
           tokenNumber: 1,
           queueDate,
@@ -60,7 +65,7 @@ describe.skipIf(!url)("calling a ticket signals the visitor once per call (QM-68
           locationId: id("loc"),
           userId: id("meera"),
           patientName: "Meera",
-          phoneNumber: "+919822222222",
+          phoneNumber: MEERA_PHONE,
           smsConsent: true,
           tokenNumber: 2,
           queueDate,
@@ -115,7 +120,7 @@ describe.skipIf(!url)("calling a ticket signals the visitor once per call (QM-68
   const calledLogs = () =>
     db.notificationLog.findMany({ where: { queueEntryId: { startsWith: run }, kind: "CALLED" }, orderBy: { createdAt: "asc" } });
 
-  it("stamps each call, sends one CALLED message per call to the holder's own number, and a new one after undo and recall", async () => {
+  it("stamps each call and pushes once per call; the CALLED text goes to the holder's own number once, not again after undo and recall", async () => {
     const sms = vi.spyOn(defaultNotificationProviders, "sendSms");
 
     // Call 1: call-next takes the first ticket.
@@ -126,29 +131,27 @@ describe.skipIf(!url)("calling a ticket signals the visitor once per call (QM-68
 
     await runAfterTasks();
     let logs = await calledLogs();
-    expect(logs.map((l) => [l.queueEntryId, l.channel, l.status])).toEqual(
-      expect.arrayContaining([
-        [id("first"), "PUSH", "SENT"],
-        [id("first"), "SMS", "SENT"],
-        [id("first"), "WHATSAPP", "SENT"],
-      ]),
-    );
-    expect(logs).toHaveLength(3);
+    // QM-213: one text channel per alert, SMS by default.
+    expect(logs.map((l) => [l.queueEntryId, l.channel, l.status]).sort()).toEqual([
+      [id("first"), "PUSH", "SENT"],
+      [id("first"), "SMS", "SENT"],
+    ]);
     const calledTexts = sms.mock.calls.map(([p]) => p).filter((p) => p.kind === "CALLED");
-    expect(calledTexts.map((p) => p.phoneNumber)).toEqual(["+919811111111"]);
+    expect(calledTexts.map((p) => p.phoneNumber)).toEqual([ROHIT_PHONE]);
 
     // A refresh reads the same call: same time, nothing new sent.
     expect((await myCalledAt())?.calledAt).toBe(first?.calledAt);
     await runAfterTasks();
-    expect(await calledLogs()).toHaveLength(3);
+    expect(await calledLogs()).toHaveLength(2);
 
     // The desk undoes the call: back in line, the call's time kept, no message.
     expect((await setStatus("WAITING")).status).toBe(200);
     expect(await myCalledAt()).toMatchObject({ status: "NOTIFIED", calledAt: first?.calledAt });
     await runAfterTasks();
-    expect(await calledLogs()).toHaveLength(3);
+    expect(await calledLogs()).toHaveLength(2);
 
-    // Call 2: Start again. A new time, so the app signals again, and a second message.
+    // Call 2: Start again. A new time, so the app signals again and a second push goes out; the
+    // ticket's one CALLED text already went (QM-213), so no second SMS.
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect((await setStatus("IN_PROGRESS")).status).toBe(200);
     const second = await myCalledAt();
@@ -156,7 +159,8 @@ describe.skipIf(!url)("calling a ticket signals the visitor once per call (QM-68
     expect(Date.parse(second!.calledAt!)).toBeGreaterThan(Date.parse(first!.calledAt!));
     await runAfterTasks();
     logs = await calledLogs();
-    expect(logs).toHaveLength(6);
+    expect(logs.map((l) => l.channel).sort()).toEqual(["PUSH", "PUSH", "SMS"]);
     expect(new Set(logs.map((l) => l.queueEntryId))).toEqual(new Set([id("first")]));
+    expect(sms.mock.calls.filter(([p]) => p.kind === "CALLED")).toHaveLength(1);
   });
 });

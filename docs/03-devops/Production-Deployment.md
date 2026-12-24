@@ -697,6 +697,77 @@ To restore production for real, follow the same steps by hand, but restore into 
    ```
 8. **First run:** Actions → Database backup → Run workflow (on `main`). It must end with `Uploaded s3://<bucket>/prod/...`. Then run the restore drill once, and confirm the heartbeat check turned green.
 
+## Turn alerts: SMS and WhatsApp templates (`QM-129`)
+
+SMS and WhatsApp turn alerts carry fixed copy only: the brand, the token number and, for "your turn is near", how many are ahead. No patient, visitor or location name is ever sent on these channels, because those names are typed freely and would let anyone send their own text from our sender. The copy is in `apps/api/src/lib/notifications/providers.ts` (`buildTextAlertBody`), and its tests pin it word for word. It is GSM-7 and one SMS segment (160 characters or fewer). Twilio isn't live yet; register these before setting the Twilio variables in production.
+
+The three texts (`{t}` is the token number, `{n}` the number ahead, both digits only):
+
+| Template | Sent when | Text |
+| --- | --- | --- |
+| Approaching | Turn is near, `n` of 1 or more | `Queue Manager: token {t}, your turn is near ({n} ahead). Please head back to the counter.` |
+| Next | Turn is near, nobody ahead | `Queue Manager: token {t} is next. Please go to the counter.` |
+| Called | The desk calls the ticket | `Queue Manager: token {t}, it's your turn now. Please go to the counter.` |
+
+- **SMS, India (DLT):** register the three texts as content templates on the DLT portal under our principal entity and sender ID (category Service Implicit), with each variable written `{#var#}`, for example `Queue Manager: token {#var#} is next. Please go to the counter.`, and link the sender ID and templates to the Twilio account as Twilio's India guide asks. Operators block SMS whose text doesn't match a registered template, so the registered text must equal the code's copy character for character. Any change to the copy needs new templates first.
+- **WhatsApp (Twilio Content templates):** create three templates in Twilio Console → Messaging → Content Template Builder, category **Utility**, with the same texts and the variables written `{{1}}` (token) and `{{2}}` (number ahead, Approaching only), and submit each for WhatsApp approval. The API sends only `ContentSid` and `ContentVariables` (digit strings), never a free-text `Body`. Set each approved template's SID (`HX...`) in Render → `queue-manager-api-q4co` → Environment:
+  - `TWILIO_WHATSAPP_CONTENT_SID_APPROACHING`
+  - `TWILIO_WHATSAPP_CONTENT_SID_NEXT`
+  - `TWILIO_WHATSAPP_CONTENT_SID_CALLED`
+
+  They are declared in `render.yaml` with `sync: false` (values only in the dashboard), passed through by `docker-compose.prod.yml`, and listed in `.env.example` without values. Dev doesn't send SMS or WhatsApp, so `render.dev.yaml` doesn't declare them. With Twilio configured but the SID an alert needs unset, that WhatsApp message isn't sent and is logged `FAILED` with `WHATSAPP_PROVIDER_NOT_CONFIGURED`; SMS and push are unaffected.
+- **Push** has no registered template. Its title is fixed apart from the token, and its body is the same sentence after the location's name instead of the brand, with control and invisible format characters removed and at most 60 characters. It never carries the patient's name.
+- **Accepted residual risks (QM-129):** a location renamed after the clinic's approval can still appear in a push, which reaches only that clinic's own joined visitors. SMS and WhatsApp no longer name the clinic, so a visitor with tickets at two clinics tells them apart by token number, the app or push. (A number staff type at the desk gets a turn alert only after its holder reads back a desk code, QM-215.)
+
+## Text alert safeguards (`QM-213`)
+
+Part of the go-live checklist QM-72. Every SMS or WhatsApp alert passes `apps/api/src/lib/notifications/textAlertGuard.ts` before the provider is called:
+
+- **One channel per alert.** SMS, unless `TEXT_ALERT_CHANNEL=WHATSAPP`; never both, and no fallback from one to the other. WhatsApp stays off until its templates above are approved and `TWILIO_WHATSAPP_FROM` is set. Switching to WhatsApp also needs the privacy policy (`apps/mobile/src/legal/privacyPolicy.ts`, which now says "one SMS") updated and released first. The app's alert wording follows `alerts.channel` on `GET /auth/me` (QM-222), so it changes with the setting; apps older than QM-222 still say "SMS and WhatsApp".
+- **Walk-ins get a text only after a desk code** (QM-215), even with consent: staff type the number, and until the visitor reads back the code nothing proves it is theirs. See "Phone verification".
+- **Indian mobiles only:** `+91` then 6 to 9 and nine more digits. Anything else sends nothing. Twilio's Geo Permissions (India only) are the second check; set them in the console.
+- **Caps**, counted from `NotificationLog` (so they survive restarts and account deletion) and reserved before the send under advisory locks, so concurrent sends can't overshoot. Set in Render → Environment only to change a default; unset or empty means the default, and a value that isn't a whole number counts as 0 (nothing sent) and is named in the server log:
+
+  | Variable | Default | Counts |
+  | --- | --- | --- |
+  | `TEXT_ALERT_CAP_TICKET` | 1 | alerts of one kind (Approaching, Called) on one ticket, ever |
+  | `TEXT_ALERT_CAP_PHONE_DAY` | 6 | to one number, rolling 24 hours, across accounts |
+  | `TEXT_ALERT_CAP_ACCOUNT_DAY` | 6 | for one account's tickets, rolling 24 hours |
+  | `TEXT_ALERT_CAP_ORGANIZATION_DAY` | 300 | for one organization's tickets, rolling 24 hours |
+  | `TEXT_ALERT_CAP_GLOBAL_DAY` | 1000 | all text alerts, rolling 24 hours |
+
+  Reserved, sent, and failed-after-reaching-Twilio rows count; a send refused as `*_PROVIDER_NOT_CONFIGURED` doesn't. Reaching the global cap sends nothing more that day and raises a Sentry issue, "Global send budget reached" (tags: `budget` = `text-alert`, channel and kind only; once per API process per day). Treat it as an incident: a pumping attack or a bug, never a reason to raise the cap without finding out which.
+- **Refusals** write an audit row `NOTIFICATION_SUPPRESSED` with `{ channel, kind, reason }` (`WALK_IN`, a walk-in no desk code confirmed; `CONSENT_WITHDRAWN`, alerts turned off while the text was being prepared, QM-227; `PHONE_NOT_VERIFIED`; `DESTINATION_NOT_ALLOWED`, `TICKET_CAP`, `PHONE_CAP`, `ACCOUNT_CAP`, `ORGANIZATION_CAP`, `GLOBAL_CAP`), never the number. The visitor's notification list shows no row for a refused text.
+- **Credentials:** a Twilio **Restricted API Key** limited to Messages and Verify: set `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID` (`SK...`) and `TWILIO_API_KEY_SECRET` in Render. The account's main Auth Token is never set anywhere, and the API doesn't read `TWILIO_AUTH_TOKEN`. To rotate: create a new key, set both values, deploy, then delete the old key in the console. They are declared in `render.yaml` with `sync: false`, passed through by `docker-compose.prod.yml` and listed in `.env.example`. Removing `TWILIO_AUTH_TOKEN` from `render.yaml` doesn't delete a value already set in the dashboard: before go-live, confirm it is absent from `queue-manager-api-q4co` → Environment, and delete it if it is there.
+- **Accepted residual risks (QM-213, recorded on QM-72):** (1) until QM-214's verified phones ship (now built: alerts go only to the account's verified phone and join ignores a typed phone), join accepts any phone, so many accounts with many Indian numbers can use up an organization's 300 or the global 1000 a day; the global cap then blocks every SMS for up to 24 hours (push unaffected, cost bounded). QM-214 must ship before go-live. (2) Until then, a stranger joining with a victim's number on about three tickets uses up that phone's 6 a day. (3) The 48-hour sweep runs after alert dispatches, so a quiet period delays it, and nightly backups keep hashes for about 31 days. (4) Every reservation waits on one global advisory lock while holding a database connection; a burst of dispatches can briefly use up the connection pool (availability only; the caps hold).
+
+## Phone verification (`QM-214`, ADR-008)
+
+Part of the go-live checklist QM-72. Text alerts go only to the account's phone once its holder has read back a one-time code (Twilio Verify). Until `TWILIO_VERIFY_SERVICE_SID` and the API key are set, `POST /auth/phone/verify/start` and `/check` answer `503 PHONE_VERIFICATION_UNAVAILABLE`, `GET /auth/me` answers `alerts.phoneVerification: false`, and the app saves the phone without verifying it as before. Nobody is verified on day one, so SMS starts as people verify.
+
+Owner actions before go-live, in this order:
+
+1. In the Twilio console, create a **Verify service**: 6-digit codes, 10-minute lifetime, Fraud Guard on, and India only in Verify Geo Permissions. Confirm with Twilio that it delivers to Indian numbers without a DLT OTP template of ours, and how it reuses a pending verification for a second start to the same number (ADR-008 open question 1).
+2. Grant the Restricted API Key (above) **Verify** permissions as well as Messages. If a Restricted key can't hold them, use a Standard API Key scoped to this project, never the Auth Token.
+3. Raise `MIN_APP_VERSION` to the first app version with the verify flow (section 3c), so phone apps that can't verify are asked to update.
+4. Set `TWILIO_VERIFY_SERVICE_SID` (`VA...`) on `queue-manager-api-q4co` in Render: **Save only**, then deploy, together with the other Twilio values, no earlier than the queue day after QM-212 is in production.
+5. Dev only: set `PHONE_VERIFY_FAKE=1` and a secret 6-digit `PHONE_VERIFY_FAKE_CODE` on the dev API (`render.dev.yaml` declares both with `sync: false`), so e2e suites can complete verification without SMS. The fake opens only beside `SENTRY_ENVIRONMENT=development` and refuses (503, and a Sentry issue "Fake phone verification set beside Twilio") if any `TWILIO_` variable is set. Never set either variable on production; `renderBlueprints.test.ts` fails if `render.yaml` declares them.
+
+Caps, counted from `PhoneVerification` rows (so they survive restarts and account deletion), under the same rules as the text alert caps above (unset or empty: the default; not a whole number: 0):
+
+| Variable | Default | Counts | Answer when reached |
+| --- | --- | --- | --- |
+| `OTP_CAP_ACCOUNT_HOUR` | 3 | codes one account asks for, rolling hour; also a 60 s resend cooldown | `429` with `retryAfterSeconds` |
+| `OTP_CAP_ACCOUNT_DAY` | 5 | codes one account asks for, rolling 24 hours | `429` |
+| `OTP_CAP_CHECKS_HOUR` | 10 | code checks by one account, about an hour | `429` |
+| `OTP_CAP_DESK_ORGANIZATION_DAY` | 50 | desk codes one organization's staff ask for (QM-215), rolling 24 hours; also 3 per ticket ever, 60 s apart (fixed) | `429` |
+| `OTP_CAP_PHONE_DAY` | 5 | codes sent to one number across accounts and desks, rolling 24 hours | `202`, nothing sent |
+| `OTP_CAP_GLOBAL_DAY` | 200 | all codes sent, rolling 24 hours | `202`, nothing sent; Sentry "Global send budget reached" with `budget: otp` |
+
+Treat the global report as an incident (ADR-008 residual risk 9): look at the accounts behind the rows, and raise `OTP_CAP_GLOBAL_DAY` for the day only if the traffic is real. Verification is never a sign-in or recovery factor.
+
+**Walk-in desk codes (`QM-215`).** The desk offers a walk-in alerts only when `GET /auth/me` answers `alerts.walkIn: true`, which needs both the SMS sender and the Verify service configured; there is no separate switch. Clinics that aren't approved can't send codes. A busy clinic can reach 50 codes a day: staff then see the wait and call visitors by token number, and the owner can raise `OTP_CAP_DESK_ORGANIZATION_DAY` (it applies to every organization; keep it well under `OTP_CAP_GLOBAL_DAY`, or one clinic can use up everyone's codes). The dev API has the fake Verify provider but no SMS provider, so `alerts.walkIn` is false there and the flow is covered by the database tests, not on dev. **Accepted residual risks:** a code proves that the visitor read it back, not who they are (QM-72 risk 6); staff can send a stranger codes, up to 5 a day to one number and 50 a day per clinic, each audited with the staff member who asked.
+
 ## Password reset email (`QM-56`)
 
 Forgot-password emails a one-time link (valid 15 minutes) to the web app's `/reset-password` screen through [Resend](https://resend.com). Until `RESEND_API_KEY`, `EMAIL_FROM` and `WEB_APP_URL` are all set, no email is sent and the API logs `reset email not sent: EMAIL_NOT_CONFIGURED`.

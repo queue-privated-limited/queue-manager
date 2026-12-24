@@ -80,6 +80,7 @@ model Organization {
   members   ServiceProviderProfile[]
   locations ServiceLocation[]
   operatorAccounts User[] @relation("OperatorAccounts")
+  phoneVerifications PhoneVerification[]
 
   @@index([reviewStatus])
 }
@@ -106,6 +107,12 @@ model User {
   // organization may assign the account to its locations, whatever state its assignments are in.
   operatorOrganizationId String?
   operatorOrganization   Organization? @relation("OperatorAccounts", fields: [operatorOrganizationId], references: [id], onDelete: SetNull)
+  /// QM-214 (ADR-008): when the current `phone` was proved with a one-time code; null means
+  /// unverified. Set only by a successful check, in the transaction that writes `phone` from the
+  /// pending row. The database clears it on any change to `phone` (trigger
+  /// `User_clear_phone_verification`) and on every insert (`User_no_verified_insert`). Read only by
+  /// the alert dispatchers, the join's consent check and the profile: never a sign-in factor.
+  phoneVerifiedAt DateTime?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   deletedAt    DateTime?
@@ -116,6 +123,7 @@ model User {
   refreshTokens       RefreshToken[]
   passwordResetTokens PasswordResetToken[]
   auditLogs           AuditLog[]
+  phoneVerifications  PhoneVerification[]
 }
 
 model RefreshToken {
@@ -218,6 +226,10 @@ model QueueEntry {
   age            Int?
   phoneNumber    String
   smsConsent     Boolean         @default(false)
+  /// QM-215 (ADR-008): when a walk-in's visitor read back the code sent to `phoneNumber` at the desk.
+  /// Only then is a walk-in texted, on this ticket only. Never set on an online ticket, whose alerts
+  /// go to the account's verified phone.
+  phoneVerifiedAt DateTime?
   idempotencyKey String?         @unique
 
   tokenNumber    Int
@@ -241,6 +253,7 @@ model QueueEntry {
   updatedAt      DateTime        @updatedAt
 
   notifications  NotificationLog[]
+  phoneVerifications PhoneVerification[]
 
   @@unique([locationId, queueDate, tokenNumber])
   @@index([locationId, queueDate, status])
@@ -255,9 +268,15 @@ model NotificationLog {
   status           NotificationStatus  @default(PENDING)
   providerMessageId String?
   errorMessage      String?
+  /// QM-213: HMAC-SHA-256 of the SMS or WhatsApp destination (E.164), keyed from JWT_SECRET, so the
+  /// per-phone cap survives account deletion without storing the number. Null for push, and nulled
+  /// 48 hours after the send (`sweepRecipientHashes`).
+  recipientHash     String?
   createdAt         DateTime            @default(now())
 
   @@index([queueEntryId])
+  @@index([recipientHash, createdAt])
+  @@index([createdAt])
 }
 
 model AuditLog {
@@ -271,4 +290,58 @@ model AuditLog {
   createdAt  DateTime @default(now())
 
   @@index([entityType, entityId])
+}
+
+/// QM-214 (ADR-008): who a one-time code is for (`WALK_IN`: a walk-in ticket's desk code, QM-215).
+enum PhoneVerificationPurpose {
+  ACCOUNT
+  WALK_IN
+}
+
+/// QM-214: a start's send outcome. RESERVED before Verify is called, SENT or FAILED after it;
+/// SUPPRESSED when a per-phone or global cap refused the send and nothing went out.
+enum PhoneVerificationSendStatus {
+  RESERVED
+  SENT
+  FAILED
+  SUPPRESSED
+}
+
+/// QM-214 (ADR-008 decision 2): one row per start, both the pending verification (binding: the
+/// account's newest row, or the walk-in ticket's) and the OTP send ledger the durable caps count. No code is ever stored.
+model PhoneVerification {
+  id              String                      @id @default(cuid())
+  purpose         PhoneVerificationPurpose
+  /// SetNull, not Cascade: deleting the account must not delete the rows the per-phone and
+  /// global caps count.
+  userId          String?
+  user            User?                       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  /// QM-215: the walk-in ticket a WALK_IN code is for, and the organization whose daily budget it
+  /// uses. SetNull, like userId.
+  queueEntryId    String?
+  queueEntry      QueueEntry?                 @relation(fields: [queueEntryId], references: [id], onDelete: SetNull)
+  organizationId  String?
+  organization    Organization?               @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  /// E.164 `+91[6-9]\d{9}`, needed to write `User.phone` on success. Never stored on a SUPPRESSED
+  /// row; nulled when the row fails or closes (consumed, superseded, expired, account deleted).
+  phone           String?
+  /// The keyed recipient hash (`sendCaps.recipientHash`), the same as `NotificationLog.recipientHash`.
+  phoneHash       String
+  sendStatus      PhoneVerificationSendStatus
+  /// A fixed code for FAILED (`NotificationErrorCodeSchema`) or SUPPRESSED (`PHONE_CAP`, `GLOBAL_CAP`).
+  errorCode       String?
+  /// Verify's id (`VE...`); the check is a VerificationCheck by this id with the code. Nulled on close.
+  verificationSid String?
+  /// Every check made against the row, whatever its status; at 5 it answers PHONE_CODE_EXPIRED.
+  checkCount      Int                         @default(0)
+  expiresAt       DateTime
+  consumedAt      DateTime?
+  supersededAt    DateTime?
+  createdAt       DateTime                    @default(now())
+
+  @@index([userId, createdAt])
+  @@index([queueEntryId, createdAt])
+  @@index([organizationId, createdAt])
+  @@index([phoneHash, createdAt])
+  @@index([createdAt])
 }

@@ -6,6 +6,7 @@ import { dispatchCalledNotification } from "@/lib/notifications/dispatcher";
 import type { NotificationProviders } from "@/lib/notifications/providers";
 import * as prismaModule from "@/lib/prisma";
 import { getLocationQueueDate } from "@/lib/queue/date";
+import { uniqueIndianMobile } from "@/test/phones";
 import { testDatabaseUrl } from "@/test/testDatabase";
 import { GET as notificationsGet } from "./[id]/notifications/route";
 
@@ -19,6 +20,7 @@ vi.mock("@/lib/queue/events", () => ({ publishQueueUpdate: vi.fn() }));
  * Runs only when TEST_DATABASE_URL names a migrated test database; CI sets it.
  */
 const url = testDatabaseUrl();
+const ROHIT_PHONE = uniqueIndianMobile();
 const run = `qm151${Date.now().toString(36)}`;
 const id = (name: string) => `${run}_${name}`;
 const LEAK =
@@ -35,9 +37,11 @@ describe.skipIf(!url)("failed sends answer fixed error codes (QM-151)", () => {
     await db.user.createMany({
       data: [
         { id: id("owner"), name: "Owner", email: `${id("owner")}@qm151.example`, passwordHash: "x", role: "SERVICE_PROVIDER" },
-        { id: id("rohit"), name: "Rohit", email: `${id("rohit")}@qm151.example`, passwordHash: "x", role: "USER" },
+        { id: id("rohit"), name: "Rohit", email: `${id("rohit")}@qm151.example`, passwordHash: "x", role: "USER", phone: ROHIT_PHONE },
       ],
     });
+    // QM-214: text alerts go to the account's verified phone, read at send time; an insert can't start verified.
+    await db.user.update({ where: { id: id("rohit") }, data: { phoneVerifiedAt: new Date() } });
     await db.serviceLocation.create({
       data: { id: id("loc"), organizationId: id("org"), name: "QM-151 OPD", timezone: "Asia/Kolkata", notifyThreshold: 0 },
     });
@@ -47,7 +51,7 @@ describe.skipIf(!url)("failed sends answer fixed error codes (QM-151)", () => {
         locationId: id("loc"),
         userId: id("rohit"),
         patientName: "Rohit",
-        phoneNumber: "+919811111111",
+        phoneNumber: ROHIT_PHONE,
         smsConsent: true,
         tokenNumber: 1,
         queueDate: getLocationQueueDate("Asia/Kolkata"),
@@ -60,6 +64,8 @@ describe.skipIf(!url)("failed sends answer fixed error codes (QM-151)", () => {
       data: [
         { queueEntryId: id("entry"), kind: "APPROACHING", channel: "PUSH", status: "FAILED", errorMessage: LEAK },
         { queueEntryId: id("entry"), kind: "APPROACHING", channel: "SMS", status: "FAILED", errorMessage: "TWILIO_HTTP_429" },
+        // A sent row from before QM-213, when alerts also went by WhatsApp: it has a provider id.
+        { queueEntryId: id("entry"), kind: "APPROACHING", channel: "WHATSAPP", status: "SENT", providerMessageId: "wa_1" },
       ],
     });
   });
@@ -102,20 +108,17 @@ describe.skipIf(!url)("failed sends answer fixed error codes (QM-151)", () => {
       sendPush: vi.fn().mockRejectedValue(new Error(LEAK)),
       // A provider that returns text of its own, despite the type.
       sendSms: vi.fn().mockResolvedValue({ ok: false, errorCode: LEAK }),
-      sendWhatsApp: vi.fn().mockResolvedValue({ ok: true, providerMessageId: "wa_1" }),
+      sendWhatsApp: vi.fn(),
     } as unknown as NotificationProviders;
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     await dispatchCalledNotification(db, id("entry"), calledAt, providers);
 
     const stored = await db.notificationLog.findMany({ where: { queueEntryId: id("entry"), kind: "CALLED" } });
-    expect(stored.map((l) => [l.channel, l.status, l.errorMessage])).toEqual(
-      expect.arrayContaining([
-        ["PUSH", "FAILED", "SEND_FAILED"],
-        ["SMS", "FAILED", "SEND_FAILED"],
-        ["WHATSAPP", "SENT", null],
-      ]),
-    );
+    expect(stored.map((l) => [l.channel, l.status, l.errorMessage]).sort()).toEqual([
+      ["PUSH", "FAILED", "SEND_FAILED"],
+      ["SMS", "FAILED", "SEND_FAILED"],
+    ]);
     expect(JSON.stringify(stored)).not.toMatch(LEAKED);
 
     for (const text of [await read("rohit", "USER"), await read("owner", "SERVICE_PROVIDER")]) {

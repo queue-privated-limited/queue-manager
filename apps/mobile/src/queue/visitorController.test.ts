@@ -2,9 +2,10 @@
  * The visitor controller (QM-191) on its own, with no screen: the typed client is stubbed, and each
  * answer is released when the test says.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACTIVE_TICKET_LIMIT_MESSAGE, MAX_ACTIVE_TICKETS, type MyQueueResponse, type QueueEntryDto } from "@qm/shared";
 import type { ApiRefusal, ApiResult } from "../api/qmApi";
+import { isRecentVisit } from "./outcome";
 import {
   activeTickets,
   createVisitorController,
@@ -49,18 +50,39 @@ function stubApi() {
       my: vi.fn(async () => mine([])),
       join: vi.fn(async () => ok({ entry: ticket() })),
       cancel: vi.fn(async () => ok({ entry: ticket({ status: "CANCELLED" }) })),
+      setAlerts: vi.fn(async (id: string, body: { smsConsent: boolean }): Promise<ApiResult<{ entry: { id: string; smsConsent: boolean } }>> =>
+        ok({ entry: { id, smsConsent: body.smsConsent } }),
+      ),
     },
+    // QM-212: whether SMS alerts can be turned on.
+    me: { get: vi.fn(async () => ok({ user: { id: "user-1" }, alerts: { sms: true } })) },
   };
 }
+
+// QM-216: the tickets are set on 2026-12-18 at this time, and the controller reads how a visit
+// ended only for a recent queue day (isRecentVisit), so the tests run on that clock.
+const FIXTURE_TIME = "2026-12-18T05:00:00.000Z";
+
+it("runs on the fixtures' clock, not the device's (QM-216)", () => {
+  expect(new Date().toISOString()).toBe(FIXTURE_TIME);
+  expect(isRecentVisit({ queueDate: "2026-12-18" })).toBe(true);
+});
 
 let api: ReturnType<typeof stubApi>;
 let announce: ReturnType<typeof vi.fn<(message: string) => void>>;
 let clinics: { now: ReturnType<typeof vi.fn<() => Promise<void>>>; afterQueueUpdate: ReturnType<typeof vi.fn<() => Promise<void>>> };
 
 beforeEach(() => {
+  // Only Date: the controller's promises and timers run as they do on a device.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(FIXTURE_TIME);
   api = stubApi();
   announce = vi.fn<(message: string) => void>();
   clinics = { now: vi.fn(async () => undefined), afterQueueUpdate: vi.fn(async () => undefined) };
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 async function openQueue(extra: Partial<VisitorDeps> = {}) {
@@ -180,6 +202,7 @@ describe("visitor controller: joining", () => {
     const answer = later<ApiResult<{ entry: QueueEntryDto }>>();
     api.queue.join.mockImplementationOnce(() => answer.promise);
     const visitor = await openQueue();
+    await visitor.loadAlerts();
     visitor.setAlertsOn(true);
 
     const joining = visitor.join("loc-1");
@@ -192,6 +215,34 @@ describe("visitor controller: joining", () => {
     expect(clinics.now).toHaveBeenCalledTimes(1);
     expect(api.queue.my).toHaveBeenCalledTimes(2);
     expect(visitor.getState().joiningId).toBeNull();
+  });
+
+  it.each([
+    ["before it is read", null],
+    ["when SMS isn't configured", ok({ user: { id: "user-1" }, alerts: { sms: false } })],
+    ["when the API predates alerts", ok({ user: { id: "user-1" } })],
+    ["when the profile can't be read", refused(500, "INTERNAL")],
+  ])("QM-212: joins without consent %s, whatever the switch held", async (_case, answer) => {
+    if (answer) api.me.get.mockResolvedValueOnce(answer as never);
+    const visitor = await openQueue();
+    if (answer) await visitor.loadAlerts();
+    visitor.setAlertsOn(true);
+    await visitor.join("loc-1");
+    expect(visitor.getState().smsAlerts).toBe(false);
+    expect(api.queue.join).toHaveBeenCalledWith(expect.objectContaining({ smsConsent: false }));
+  });
+
+  it.each([
+    ["SMS", ok({ user: { id: "user-1" }, alerts: { sms: true, channel: "SMS" } }), "SMS"],
+    ["WhatsApp", ok({ user: { id: "user-1" }, alerts: { sms: true, channel: "WHATSAPP" } }), "WHATSAPP"],
+    ["no channel from an older API", ok({ user: { id: "user-1" }, alerts: { sms: true } }), null],
+    ["a profile that can't be read", refused(500, "INTERNAL"), null],
+  ])("QM-222: reads the alert channel (%s) for the screen's copy", async (_case, answer, channel) => {
+    api.me.get.mockResolvedValueOnce(answer as never);
+    const visitor = await openQueue();
+    expect(visitor.getState().alertChannel).toBeNull();
+    await visitor.loadAlerts();
+    expect(visitor.getState().alertChannel).toBe(channel);
   });
 
   it("QM-74: shows the ticket limit beside the clinic, until a ticket ends", async () => {
@@ -294,5 +345,104 @@ describe("visitor controller: live sync (QM-90, QM-102)", () => {
     await visitor.syncRefresh({ cause: "event", locationIds: ["loc-1"] });
     expect(clinics.afterQueueUpdate).toHaveBeenCalledTimes(1);
     expect(api.queue.my).toHaveBeenCalledTimes(4);
+  });
+});
+
+// QM-75: a ticket's own alerts switch.
+describe("visitor controller: a ticket's alerts", () => {
+  it("keeps the new consent when a load started before the change lands after it", async () => {
+    const t = ticket({ smsConsent: false });
+    api.queue.my.mockResolvedValueOnce(mine([t]));
+    const visitor = await openQueue();
+
+    // A live-sync re-read is in flight with the old consent.
+    const stale = later<ApiResult<MyQueueResponse>>();
+    api.queue.my.mockReturnValueOnce(stale.promise).mockResolvedValue(mine([{ ...t, smsConsent: true }]));
+    const syncing = visitor.load();
+
+    await visitor.setTicketAlerts(t.id, true);
+    expect(api.queue.setAlerts).toHaveBeenCalledWith(t.id, { smsConsent: true });
+    expect(visitor.getState().entries[0]?.smsConsent).toBe(true);
+
+    stale.resolve(mine([{ ...t, smsConsent: false }]));
+    await syncing;
+    await vi.waitFor(() => expect(api.queue.my).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(visitor.getState().entries[0]?.smsConsent).toBe(true));
+  });
+
+  it("re-reads the tickets after a refusal, so a ticket that ended leaves the screen", async () => {
+    const t = ticket({ smsConsent: true });
+    api.queue.my.mockResolvedValueOnce(mine([t])).mockResolvedValue(mine([{ ...t, status: "COMPLETED" }]));
+    const visitor = await openQueue();
+    api.queue.setAlerts.mockResolvedValueOnce(refused(409, "ENTRY_NOT_ACTIVE", "This visit has ended."));
+
+    await visitor.setTicketAlerts(t.id, false);
+    expect(visitor.getState().ticketAlertsError).toEqual({ entryId: t.id, message: "This visit has ended." });
+    await vi.waitFor(() => expect(activeTickets(visitor.getState().entries)).toEqual([]));
+    expect(api.queue.my).toHaveBeenCalledTimes(2);
+  });
+
+  it("re-reads the tickets after a lost answer, so a change that was stored shows", async () => {
+    const t = ticket({ smsConsent: true });
+    api.queue.my.mockResolvedValueOnce(mine([t])).mockResolvedValue(mine([{ ...t, smsConsent: false }]));
+    const visitor = await openQueue();
+    api.queue.setAlerts.mockRejectedValueOnce(new TypeError("Network request failed"));
+
+    await visitor.setTicketAlerts(t.id, false);
+    expect(visitor.getState().ticketAlertsError).toEqual({
+      entryId: t.id,
+      message: "No connection. Check your internet and try again.",
+    });
+    await vi.waitFor(() => expect(visitor.getState().entries[0]?.smsConsent).toBe(false));
+    expect(api.queue.my).toHaveBeenCalledTimes(2);
+  });
+
+  it("makes one change at a time: a tap while one is on its way sends nothing", async () => {
+    const a = ticket({ smsConsent: true });
+    const b = ticket({ smsConsent: true, locationId: "loc-2" });
+    api.queue.my.mockResolvedValue(mine([a, b]));
+    const visitor = await openQueue();
+    const pending = later<ApiResult<{ entry: { id: string; smsConsent: boolean } }>>();
+    api.queue.setAlerts.mockReturnValueOnce(pending.promise);
+
+    const first = visitor.setTicketAlerts(a.id, false);
+    expect(visitor.getState().ticketAlerts).toEqual({ entryId: a.id, smsConsent: false });
+    await visitor.setTicketAlerts(b.id, false);
+    await visitor.setTicketAlerts(a.id, true);
+    expect(api.queue.setAlerts).toHaveBeenCalledTimes(1);
+
+    pending.resolve(ok({ entry: { id: a.id, smsConsent: false } }));
+    await first;
+    expect(visitor.getState().ticketAlerts).toBeNull();
+  });
+
+  // QM-223: turning a ticket's alerts on needs a verified phone; the refusal offers the Profile tab.
+  it("offers Profile when turning a ticket's alerts on is refused for an unverified phone", async () => {
+    const t = ticket({ smsConsent: false });
+    api.queue.my.mockResolvedValue(mine([t]));
+    const visitor = await openQueue();
+    const message = "Verify your phone on the Profile tab to get text alerts.";
+    api.queue.setAlerts.mockResolvedValueOnce(refused(409, "PHONE_NOT_VERIFIED", message));
+
+    await visitor.setTicketAlerts(t.id, true);
+    expect(visitor.getState().ticketAlertsError).toEqual({ entryId: t.id, message, toProfile: true });
+    expect(visitor.getState().entries[0]?.smsConsent).toBe(false);
+  });
+
+  it("hides the switch's way to turn alerts on once the API says SMS isn't configured", async () => {
+    const t = ticket({ smsConsent: false });
+    api.queue.my.mockResolvedValue(mine([t]));
+    const visitor = await openQueue();
+    await visitor.loadAlerts();
+    expect(visitor.getState().smsAlerts).toBe(true);
+    api.queue.setAlerts.mockResolvedValueOnce(refused(409, "SMS_NOT_CONFIGURED", "Text alerts aren't available yet."));
+
+    await visitor.setTicketAlerts(t.id, true);
+    expect(visitor.getState()).toMatchObject({
+      smsAlerts: false,
+      ticketAlerts: null,
+      ticketAlertsError: { entryId: t.id, message: "Text alerts aren't available yet." },
+    });
+    expect(visitor.getState().entries[0]?.smsConsent).toBe(false);
   });
 });

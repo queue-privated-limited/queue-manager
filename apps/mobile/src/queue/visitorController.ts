@@ -7,8 +7,10 @@
  * Plain module (no React or React Native) so it can be tested on its own: the screen reads its
  * state through `subscribe` and `getState` and renders it.
  */
-import { isActiveStatus, MAX_ACTIVE_TICKETS, type QueueEntryDto } from "@qm/shared";
+import { isActiveStatus, MAX_ACTIVE_TICKETS, TicketAlertsErrorCodeSchema, type QueueEntryDto } from "@qm/shared";
 import { refusalMessage, type ApiClient } from "../api/qmApi";
+import { alertChannel, loadProfile, smsAlertsAvailable } from "../clinic/clinicProfile";
+import type { AlertChannel } from "./alertCopy";
 import { buildJoinRequest, DEFAULT_ALERTS_ON, joinFailure } from "./joinRequest";
 import { createLatestRequestGuard } from "./latestRequest";
 import type { LiveRefresh } from "./liveSync";
@@ -23,7 +25,7 @@ export type VisitorState = {
    * `from` says who may clear it: a failed load is cleared by the next load that works, and a
    * failed join or leave stays until the visitor acts again, whatever re-reads run meanwhile.
    */
-  error: { from: "load" | "action"; message: string } | null;
+  error: { from: "load" | "action"; message: string; toProfile?: true } | null;
   joiningId: string | null;
   cancellingId: string | null;
   /** QM-64: leaving loses your place, so it asks first. */
@@ -34,10 +36,21 @@ export type VisitorState = {
   joinError: { locationId: string; message: string } | null;
   /** Turn alerts for the next queue joined. */
   alertsOn: boolean;
+  /** QM-212: SMS alerts can be turned on (GET /auth/me); until read, or when it can't be, they can't. */
+  smsAlerts: boolean;
+  /** QM-222: the one text channel alerts use (GET /auth/me), for the copy; null until read or when it says none. */
+  alertChannel: AlertChannel;
+  /** QM-75: a ticket's alerts change on its way to the API; its switch shows the value asked for. */
+  ticketAlerts: { entryId: string; smsConsent: boolean } | null;
+  /**
+   * QM-75: a failed change is reported beside that ticket's switch, which shows the stored value again.
+   * QM-223: `toProfile` when turning alerts on needs the phone verified, on the Profile tab.
+   */
+  ticketAlertsError: { entryId: string; message: string; toProfile?: true } | null;
 };
 
 export type VisitorDeps = {
-  api: Pick<ApiClient, "queue">;
+  api: Pick<ApiClient, "queue" | "me">;
   signedIn: boolean;
   /** Read out to screen readers. */
   announce: (message: string) => void;
@@ -55,6 +68,10 @@ const INITIAL: VisitorState = {
   leaveError: null,
   joinError: null,
   alertsOn: DEFAULT_ALERTS_ON,
+  smsAlerts: false,
+  alertChannel: null,
+  ticketAlerts: null,
+  ticketAlertsError: null,
 };
 
 /**
@@ -209,17 +226,67 @@ export function createVisitorController(initialDeps: VisitorDeps) {
       set({ alertsOn });
     },
 
+    /**
+     * QM-75: turns SMS alerts on or off for one of the visitor's tickets. One change at a time; a
+     * refused or lost one leaves the ticket as stored and says why beside its switch.
+     */
+    async setTicketAlerts(entryId: string, smsConsent: boolean) {
+      // One change at a time. A second tap on the same ticket's switch is ignored too: the switch
+      // already shows the value asked for while the change is on its way.
+      if (!deps.signedIn || state.ticketAlerts) return;
+      set({ ticketAlerts: { entryId, smsConsent }, ticketAlertsError: null });
+      try {
+        const res = await deps.api.queue.setAlerts(entryId, { smsConsent });
+        if (!res.ok) {
+          const toProfile = res.code === TicketAlertsErrorCodeSchema.enum.PHONE_NOT_VERIFIED;
+          set({
+            ticketAlertsError: {
+              entryId,
+              message: refusalMessage(res, "Couldn't change alerts for this ticket."),
+              ...(toProfile ? { toProfile: true as const } : {}),
+            },
+            // SMS stopped being configured since /auth/me was read: no switch offers to turn it on (QM-212).
+            ...(res.code === TicketAlertsErrorCodeSchema.enum.SMS_NOT_CONFIGURED ? { smsAlerts: false } : {}),
+          });
+          // The ticket may have ended (ENTRY_NOT_ACTIVE) or changed: show what is stored now.
+          void load();
+          return;
+        }
+        const stored = res.data.entry.smsConsent;
+        set({ entries: state.entries.map((e) => (e.id === entryId ? { ...e, smsConsent: stored } : e)) });
+        // A load started before the change would show the old consent when it lands; this newer one
+        // supersedes it (the latest-request guard drops the older answer).
+        void load();
+      } catch {
+        set({ ticketAlertsError: { entryId, message: "No connection. Check your internet and try again." } });
+        // The change may have been stored before the answer was lost: re-read rather than guess.
+        void load();
+      } finally {
+        set({ ticketAlerts: null });
+      }
+    },
+
+    /**
+     * QM-212: reads whether SMS alerts can be turned on; the screen shows the switch only then.
+     * QM-222: and the channel they go out on, which the screen's alert copy names.
+     */
+    async loadAlerts() {
+      if (!deps.signedIn) return;
+      const profile = await loadProfile(deps.api);
+      set({ smsAlerts: smsAlertsAvailable(profile), alertChannel: alertChannel(profile) });
+    },
+
     async join(locationId: string) {
       if (!deps.signedIn) return;
       set({ error: null, joinError: null, joiningId: locationId });
       try {
         const res = await deps.api.queue.join(
-          buildJoinRequest(locationId, state.alertsOn, createIdempotencyKey(locationId)),
+          buildJoinRequest(locationId, state.alertsOn && state.smsAlerts, createIdempotencyKey(locationId)),
         );
         if (!res.ok) {
           const failure = joinFailure(res, "Couldn't join the queue. You may already have an active token.");
           if (failure.atClinic) set({ joinError: { locationId, message: failure.message } });
-          else set({ error: { from: "action", message: failure.message } });
+          else set({ error: { from: "action", message: failure.message, ...(failure.toProfile ? { toProfile: true } : {}) } });
           return;
         }
         await refresh();

@@ -18,6 +18,7 @@ import {
   DarkSurface,
   FocusGroup,
   FocusPressable,
+  FocusWithin,
   Numeral,
   StatusPill,
   SwitchRow,
@@ -26,7 +27,8 @@ import {
 } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import { statusPill } from "../ui/statusPill";
-import { tokenRowLabel, WALK_IN_ALERTS_SWITCH_TEXT, walkInAlertsLabel } from "./ticketLabels";
+import { walkInPhoneHint } from "./alertCopy";
+import { tokenRowLabel, walkInAlertsLabel, walkInAlertsSwitchText } from "./ticketLabels";
 import { LiveSyncBanner } from "./LiveSyncBanner";
 import { QueueDayControls } from "./QueueDayControls";
 import { boardEntry } from "./boardEntry";
@@ -45,6 +47,9 @@ import {
   type UndoOffer,
 } from "./deskController";
 import { useDeskController } from "./useDeskController";
+import { operatorIsTyping, useUndoFocus } from "./useUndoFocus";
+import { WalkInCodePanel } from "./WalkInCodePanel";
+import { needsWalkInCode } from "./walkInCode";
 
 const GENDERS: Gender[] = ["MALE", "FEMALE", "OTHER"];
 
@@ -65,6 +70,8 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     loading,
     locations,
     reviewStatus,
+    smsAlerts,
+    alertChannel,
     selectedLocationId,
     entries,
     missed,
@@ -82,6 +89,8 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     duplicatePhone,
     intakeError,
     issued,
+    walkInCodes,
+    alertsOff,
   } = state;
 
   const undoBarRef = useRef<ComponentRef<typeof View>>(null);
@@ -104,6 +113,9 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [undo, undoSettling]);
 
+  // QM-210: keyboard focus moves to Undo after a keyed desk action, and back to the list after it.
+  const { focusTarget, holdFocus, onQueueFocusChange, onDeskTouchStart, undoButton } = useUndoFocus({ undo, entries, updatingEntryId });
+
   const [chimeOn, setChimeOn] = useState(() => !(chime?.muted ?? true));
   const [shortcutsOn, setShortcutsOn] = useState(() => !readFlag(browserStorage(), SHORTCUTS_OFF_KEY));
   const [helpOpen, setHelpOpen] = useState(false);
@@ -112,6 +124,46 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
 
   const accessLostNote = accessLostNoteOf(state);
   const issuedElsewhereText = issuedElsewhereTextOf(state);
+
+  // QM-215: on the web, the token whose Start button takes focus once its code panel is gone.
+  // For one render only (the button takes focus in its own effect, before this one), so a Start that
+  // comes back later doesn't take focus again.
+  const [confirmedId, setConfirmedId] = useState<string | null>(null);
+  useEffect(() => {
+    if (confirmedId) setConfirmedId(null);
+  }, [confirmedId]);
+  /**
+   * Confirms a walk-in's code. Its panel then goes with the focused button or field, so on the web
+   * focus moves to the form for the next walk-in, or to the row's Start, unless the operator is
+   * already typing. Android shows a focus ring for that even after a tap, so it is left alone there.
+   */
+  async function confirmCode(entry: { id: string; tokenNumber: number }, onIssuedCard: boolean) {
+    if (!(await desk.checkWalkInCode(entry)) || !isWeb || operatorIsTyping()) return;
+    if (onIssuedCard) nameField.current?.focus();
+    else setConfirmedId(entry.id);
+  }
+
+  /**
+   * QM-227: turns a walk-in's alerts off. Its buttons then go, so focus moves to the row's first
+   * action. After a failure it goes back to the confirm button, which lost it while disabled.
+   */
+  async function turnOffAlerts(entry: { id: string; tokenNumber: number }) {
+    const moveFocus = holdFocus();
+    await desk.turnOffAlerts(entry);
+    const now = desk.getState();
+    if (now.selectedLocationId !== selectedLocationId) return;
+    if (now.alertsOff && now.alertsOff.entryId !== entry.id) return; // the operator has moved on to another row
+    if (now.alertsOff) moveFocus({ to: "confirmAlertsOff", entryId: entry.id });
+    else moveFocus(now.entries.some((e) => e.id === entry.id) ? { to: "row", entryId: entry.id } : { to: "refresh" });
+  }
+
+  /** The alerts question closed unanswered: focus goes back to the button that asked it. */
+  function keepAlerts(entryId: string) {
+    if (alertsOff?.busy) return;
+    const moveFocus = holdFocus();
+    desk.keepAlerts();
+    moveFocus({ to: "alertsOff", entryId });
+  }
 
   /** Focus goes back to the button that opened the list, unless the operator is typing in a field. */
   function closeHelp(returnFocus = true) {
@@ -140,6 +192,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       case "escape":
         if (helpOpen) closeHelp(!isTypingTarget(target));
         else if (confirmRemoveId) desk.keepEntry();
+        else if (alertsOff) keepAlerts(alertsOff.entryId);
         else return false;
         return true;
       case "toggleHelp":
@@ -191,6 +244,9 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     );
   }
 
+  // QM-133: alerts don't go out until the clinic is approved, so the consent switch says so. Nor can
+  // desk codes (QM-215), so they aren't offered.
+  const alertsNote = walkInAlertsNote(reviewStatus);
   const { entry: shown, serving } = boardEntry(entries);
   const waitingCount = entries.filter((e) => isWaitingStatus(e.status)).length;
   const selectedLocation = locations.find((l) => l.id === selectedLocationId);
@@ -249,6 +305,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           variant="secondary"
           loading={updatingEntryId === undo.entryId}
           onPress={() => void desk.undo(undo)}
+          {...undoButton}
         />
       </DarkSurface>
     </View>
@@ -285,6 +342,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
             variant="secondary"
             loading={refreshing}
             onPress={() => void desk.refresh()}
+            takeFocus={focusTarget?.to === "refresh"}
           />
         </View>
       </View>
@@ -330,8 +388,11 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
         <View style={styles.list} collapsable={false}>
           {entries.flatMap((entry, i) => {
             const isUpdating = updatingEntryId === entry.id;
+            // QM-210: the row's first action (Start or Complete) takes focus back from a gone Undo bar.
+            const takesFocus = focusTarget?.to === "row" && focusTarget.entryId === entry.id;
             const details = [
               entry.entryType === "WALK_IN" ? "Walk-in" : "Online",
+              entry.phoneConfirmed ? "alerts on" : null, // QM-215: only a walk-in has phoneConfirmed
               entry.gender ? GENDER_LABELS[entry.gender] : null,
               entry.age !== null && entry.age !== undefined ? `${entry.age} yrs` : null,
             ]
@@ -372,6 +433,15 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                     accessibilityLabel={`Visit notes for token ${entry.tokenNumber}`}
                   />
                 ) : null}
+                {/* QM-215: the walk-in just added is asked for its code on the issued card instead. */}
+                {!alertsNote && needsWalkInCode(entry) && issued?.entryId !== entry.id ? (
+                  <WalkInCodePanel
+                    entry={entry}
+                    code={walkInCodes[entry.id]}
+                    desk={desk}
+                    onConfirm={() => void confirmCode(entry, false)}
+                  />
+                ) : null}
                 <View style={styles.actions}>
                   {isWaitingStatus(entry.status) ? (
                     <Button
@@ -379,6 +449,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                       accessibilityLabel={`Start token ${entry.tokenNumber}`}
                       loading={isUpdating}
                       onPress={() => void desk.setStatus(entry, "IN_PROGRESS")}
+                      takeFocus={takesFocus || confirmedId === entry.id}
                     />
                   ) : null}
                   {entry.status === "IN_PROGRESS" ? (
@@ -387,6 +458,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                       accessibilityLabel={`Complete token ${entry.tokenNumber}`}
                       loading={isUpdating}
                       onPress={() => void desk.setStatus(entry, "COMPLETED")}
+                      takeFocus={takesFocus}
                     />
                   ) : null}
                   <Button
@@ -403,7 +475,48 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                     disabled={isUpdating}
                     onPress={() => desk.askRemove(entry.id)}
                   />
+                  {/* QM-227: only a walk-in that agreed to alerts has phoneConfirmed, whatever became of its code. */}
+                  {entry.phoneConfirmed !== undefined ? (
+                    <Button
+                      label="Turn off alerts"
+                      accessibilityLabel={`Turn off alerts for token ${entry.tokenNumber}`}
+                      variant="secondary"
+                      onPress={() => desk.askAlertsOff(entry.id)}
+                      takeFocus={focusTarget?.to === "alertsOff" && focusTarget.entryId === entry.id}
+                    />
+                  ) : null}
                 </View>
+                {entry.phoneConfirmed !== undefined && alertsOff?.entryId === entry.id ? (
+                  <View style={styles.confirmBox} collapsable={false}>
+                    <Text style={styles.confirmText}>
+                      Turn off alerts for token {entry.tokenNumber}? They can't be turned on again for this visit. Call
+                      them by token number.
+                    </Text>
+                    {alertsOff.error ? (
+                      <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
+                        {alertsOff.error}
+                      </Text>
+                    ) : null}
+                    <View style={styles.actions}>
+                      <Button
+                        label="Turn off alerts"
+                        loadingLabel="Turning off..."
+                        accessibilityLabel={`Turn off alerts for token ${entry.tokenNumber}, confirm`}
+                        variant="danger"
+                        loading={alertsOff.busy}
+                        takeFocus={focusTarget?.to === "confirmAlertsOff" && focusTarget.entryId === entry.id}
+                        onPress={() => void turnOffAlerts(entry)}
+                      />
+                      <Button
+                        label="Keep"
+                        accessibilityLabel={`Keep alerts for token ${entry.tokenNumber}`}
+                        variant="secondary"
+                        disabled={alertsOff.busy}
+                        onPress={() => keepAlerts(entry.id)}
+                      />
+                    </View>
+                  </View>
+                ) : null}
                 {confirmRemoveId === entry.id ? (
                   <View style={styles.confirmBox} collapsable={false}>
                     <Text style={styles.confirmText}>
@@ -484,9 +597,10 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       ) : null}
     </View>
   );
+  // QM-210: tells the desk when keyboard focus is in the queue section.
+  const queueSection = <FocusWithin onFocusChange={onQueueFocusChange}>{queue}</FocusWithin>;
 
-  // QM-133: alerts don't go out until the clinic is approved, so the consent switch says so.
-  const alertsNote = walkInAlertsNote(reviewStatus);
+  const issuedEntry = issued ? entries.find((e) => e.id === issued.entryId) : undefined;
   const intake = (
     // QM-201: one native view holding the form, as the queue list (see there).
     <View style={[styles.column, wide && styles.columnWide, styles.panel]} collapsable={false}>
@@ -504,12 +618,20 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
             {issued.positionAhead === 0 ? ", next in line" : `, ${issued.positionAhead} ahead`}. Tell them their token
             number.
           </Text>
+          {!alertsNote && issuedEntry && needsWalkInCode(issuedEntry) ? (
+            <WalkInCodePanel
+              entry={issuedEntry}
+              code={walkInCodes[issuedEntry.id]}
+              desk={desk}
+              onConfirm={() => void confirmCode(issuedEntry, true)}
+            />
+          ) : null}
         </View>
       ) : null}
       <TextField ref={nameField} label="Name" value={walkIn.patientName} onChangeText={(patientName) => desk.editWalkIn({ patientName })} autoComplete="off" />
       <TextField
         label="Phone number (optional)"
-        hint="Needed only for SMS and WhatsApp alerts. Indian numbers don't need +91."
+        hint={walkInPhoneHint(alertChannel)}
         value={walkIn.phoneNumber}
         onChangeText={(phoneNumber) => desk.editWalkIn({ phoneNumber })}
         keyboardType="phone-pad"
@@ -531,28 +653,32 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           })}
         </View>
       </View>
-      <SwitchRow
-        style={styles.switchRow}
-        value={walkIn.smsConsent}
-        onValueChange={(smsConsent) => desk.editWalkIn({ smsConsent })}
-        accessibilityLabel={walkInAlertsLabel(alertsNote)}
-        trackColor={{ true: colors.ink, false: colors.controlBorder }}
-      >
-        <View style={styles.switchText}>
-          <Text style={styles.switchLabel}>{WALK_IN_ALERTS_SWITCH_TEXT}</Text>
-          {alertsNote ? (
-            // Read with the switch (its label ends with the note), so screen readers skip it here.
-            <Text
-              style={styles.switchNote}
-              importantForAccessibility="no-hide-descendants"
-              accessibilityElementsHidden
-              aria-hidden
-            >
-              {alertsNote}
-            </Text>
-          ) : null}
-        </View>
-      </SwitchRow>
+      {/* QM-212, QM-215: consent is asked for only when the API can text a walk-in and the desk code
+          that must come first (alerts.walkIn, read into smsAlerts by the desk controller). */}
+      {smsAlerts ? (
+        <SwitchRow
+          style={styles.switchRow}
+          value={walkIn.smsConsent}
+          onValueChange={(smsConsent) => desk.editWalkIn({ smsConsent })}
+          accessibilityLabel={walkInAlertsLabel(alertsNote, alertChannel)}
+          trackColor={{ true: colors.ink, false: colors.controlBorder }}
+        >
+          <View style={styles.switchText}>
+            <Text style={styles.switchLabel}>{walkInAlertsSwitchText(alertChannel)}</Text>
+            {alertsNote ? (
+              // Read with the switch (its label ends with the note), so screen readers skip it here.
+              <Text
+                style={styles.switchNote}
+                importantForAccessibility="no-hide-descendants"
+                accessibilityElementsHidden
+                aria-hidden
+              >
+                {alertsNote}
+              </Text>
+            ) : null}
+          </View>
+        </SwitchRow>
+      ) : null}
       {intakeError ? (
         <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
           {intakeError}
@@ -585,7 +711,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   );
 
   return (
-    <View style={styles.container}>
+    <View style={styles.container} onTouchStart={onDeskTouchStart}>
       {announcer}
       <LiveSyncBanner status={liveStatus} loadErrorShown={deskLoadErrorShown(state)} />
       {error ? (
@@ -642,11 +768,11 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       {wide ? (
         <View style={styles.columns}>
           {intake}
-          <View style={styles.queueColumn}>{queue}</View>
+          <View style={styles.queueColumn}>{queueSection}</View>
         </View>
       ) : (
         <>
-          {queue}
+          {queueSection}
           {intake}
         </>
       )}

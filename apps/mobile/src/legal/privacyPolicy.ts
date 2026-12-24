@@ -11,7 +11,7 @@ export const PRIVACY_CONTACT_EMAIL = "qprivatelimitedcompany@gmail.com";
 export type PolicySection = { heading: string; paragraphs: string[]; bullets?: string[] };
 
 export const privacyPolicy: { effectiveDate: string; intro: string; sections: PolicySection[] } = {
-  effectiveDate: "11 December 2026",
+  effectiveDate: "24 December 2026",
   intro: `Queue Manager is run by ${PRIVACY_LEGAL_NAME} ("we", "us"). This policy explains what we collect when you use the Queue Manager app or website, why, and the choices you have.`,
   sections: [
     {
@@ -44,9 +44,11 @@ export const privacyPolicy: { effectiveDate: string; intro: string; sections: Po
       ],
     },
     {
-      heading: "SMS and WhatsApp alerts",
+      heading: "SMS alerts",
       paragraphs: [
-        "When your turn is near, we can send an SMS and a WhatsApp message to your phone number. We send them only if you agree: in the app, you turn on “Text me when my turn is near” before joining; walk-in visitors agree at the desk. You choose each time you join; to stop alerts for a visit already in progress, email us. Each message contains your name, token number and the location. We send them through our messaging provider, Twilio, which uses this information only to deliver the messages. We keep a delivery log (channel, status, time and any error) to check that alerts arrive.",
+        "When your turn is near, and when the desk calls you, we can send one SMS to your phone number, if it is an Indian mobile number. We send it only if you agree: in the app, you turn on “Text me when my turn is near” before joining. You choose each time you join, and you can turn alerts off, or back on, for a visit already in progress with the same switch on your ticket. If you are added at the desk as a walk-in, we text you only if you agree there and read back a one-time code we send to your phone; that confirmation allows alerts for that visit only, and we keep it with the visit's record. Those alerts end with your visit; to stop them sooner, ask the front desk to turn them off, which also removes that confirmation from the visit's record. A message already being sent may still arrive. Each message contains only your token number and, when your turn is near, how many people are ahead of you: never your name or the clinic's name. We send them through our messaging provider, Twilio, which receives your phone number and the message only to deliver it. We keep a delivery log (channel, status, time and any error) to check that alerts arrive.",
+        "To stop our alerts being misused, we limit how many go to one phone number, one account and one clinic each day. To count them per phone number, we keep a coded form of the number, which can only be matched to it with our secret key. We keep it for about 48 hours after each message, also if you delete your account in that time, and then erase it at the next alert we send; our database backups keep copies for up to about 31 days.",
+        "We send a one-time code by SMS through Twilio to confirm your phone before we text you; we keep only that you confirmed it and when. If you have an account, alerts go to the phone on it when they are sent, and only while it is confirmed: if you change it, confirm the new one. If you were added at the desk, they go to the number you gave there. The confirmation is never used to sign you in or to recover your account. While a code is pending we keep your number with it for up to about 10 minutes, and a coded form of the number for about 48 hours, to limit how many codes one number gets, also if you delete your account in that time.",
       ],
     },
     {
@@ -55,8 +57,8 @@ export const privacyPolicy: { effectiveDate: string; intro: string; sections: Po
         "We don't sell your information or share it for advertising. It is seen only by:",
       ],
       bullets: [
-        "the clinic or counter whose queue you join, and its staff, who see your name, token, status and times, your age and gender if given, and any visit notes, so they can serve you. The clinic also sees totals for its own queues;",
-        "service providers that run Queue Manager for us: Render (hosting; our servers are in Singapore and the website is served through its global network), Neon (database, in Singapore), Twilio (SMS and WhatsApp) and Resend (account emails, and clinic review emails to our reviewer). They may only use the data to provide their service to us;",
+        "the clinic or counter whose queue you join, and its staff, who see your name, token, status and times, your age and gender if given, any visit notes and, if you were added at the desk and agreed to alerts, whether you confirmed your phone, so they can serve you. The clinic also sees totals for its own queues;",
+        "service providers that run Queue Manager for us: Render (hosting; our servers are in Singapore and the website is served through its global network), Neon (database, in Singapore), Twilio (SMS) and Resend (account emails, and clinic review emails to our reviewer). They may only use the data to provide their service to us;",
         "authorities, if the law requires it.",
       ],
     },

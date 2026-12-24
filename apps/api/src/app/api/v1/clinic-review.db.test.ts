@@ -13,6 +13,7 @@ import * as prismaModule from "@/lib/prisma";
 import { getLocationQueueDate } from "@/lib/queue/date";
 import { resetRateLimiterForTests } from "@/lib/rate-limit";
 import { dropAfterTasks, runAfterTasks } from "@/test/after-response";
+import { uniqueIndianMobile } from "@/test/phones";
 import { testDatabaseUrl } from "@/test/testDatabase";
 import { POST as inviteOperatorPost } from "./auth/invite-operator/route";
 import { GET as meGet, PATCH as mePatch } from "./auth/me/route";
@@ -38,6 +39,7 @@ vi.mock("@/lib/queue/events", async (importOriginal) => ({
 const url = testDatabaseUrl();
 const run = `qm81${Date.now().toString(36)}`;
 const id = (name: string) => `${run}_${name}`;
+const VISITOR_PHONE = uniqueIndianMobile();
 const UNKNOWN = id("no_such_location");
 
 it.runIf(!url && process.env.CI)("needs TEST_DATABASE_URL in CI", () => {
@@ -86,9 +88,11 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
       data: [
         { id: id("owner"), name: "Owner", email: `${id("owner")}@qm81.example`, passwordHash: "x", role: "SERVICE_PROVIDER" },
         { id: id("operator"), name: "Desk", email: `${id("operator")}@qm81.example`, passwordHash: "x", role: "OPERATOR", operatorOrganizationId: orgs.rejected },
-        { id: id("visitor"), name: "Visitor", email: `${id("visitor")}@qm81.example`, passwordHash: "x", role: "USER", phone: "+919811111111" },
+        { id: id("visitor"), name: "Visitor", email: `${id("visitor")}@qm81.example`, passwordHash: "x", role: "USER", phone: VISITOR_PHONE },
       ],
     });
+    // QM-214: joining with alerts needs a verified phone; an insert can't start verified.
+    await db.user.update({ where: { id: id("visitor") }, data: { phoneVerifiedAt: new Date() } });
     await db.serviceProviderProfile.create({
       data: { userId: id("owner"), organizationId: orgs.rejected, category: "Clinic" },
     });
@@ -241,7 +245,7 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
           locationId: id("approved_a"),
           userId: id("visitor"),
           patientName: "Visitor",
-          phoneNumber: "+919811111111",
+          phoneNumber: VISITOR_PHONE,
           tokenNumber: 900 + i,
           queueDate,
         })),
@@ -338,7 +342,7 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
           locationId: id("suspended_a"),
           userId: id("visitor"),
           patientName: "Visitor",
-          phoneNumber: "+919811111111",
+          phoneNumber: VISITOR_PHONE,
           smsConsent: true,
           tokenNumber: 1,
           queueDate,
@@ -367,9 +371,14 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
       await db.queueEntry.deleteMany({ where: { id: { in: [id("ticket"), id("ticket2")] } } });
     });
 
-    // QM-133: the desk's consent switch stays enabled under review, so the consent must be kept
-    // and used once the clinic is approved.
-    it("keeps a walk-in's consent taken under review and texts them once the clinic is approved", async () => {
+    // QM-133: the desk's consent switch stays enabled under review, so the consent must be kept and
+    // used once the clinic is approved. QM-215: it is used only after a desk code, which a clinic
+    // under review can't ask for (walk-in-phone-code.db.test.ts).
+    it("keeps a walk-in's consent under review, and once approved texts it after its desk code (QM-215)", async () => {
+      vi.stubEnv("TWILIO_ACCOUNT_SID", "AC81");
+      vi.stubEnv("TWILIO_API_KEY_SID", "SK81");
+      vi.stubEnv("TWILIO_API_KEY_SECRET", "key-secret");
+      vi.stubEnv("TWILIO_VERIFY_SERVICE_SID", "VA81");
       const ok = { ok: true, providerMessageId: "sent" };
       const sms = vi.spyOn(defaultNotificationProviders, "sendSms").mockResolvedValue(ok);
       const whatsApp = vi.spyOn(defaultNotificationProviders, "sendWhatsApp").mockResolvedValue(ok);
@@ -386,17 +395,23 @@ describe.skipIf(!url)("clinics hidden from visitors until approved (QM-81)", () 
         await runAfterTasks();
 
         const held = await db.queueEntry.findUniqueOrThrow({ where: { id: entry.id } });
-        expect(held).toMatchObject({ smsConsent: true, status: "WAITING", notifiedAt: null });
+        expect(held).toMatchObject({ smsConsent: true, phoneVerifiedAt: null, status: "WAITING", notifiedAt: null });
         expect(sms).not.toHaveBeenCalled();
         expect(whatsApp).not.toHaveBeenCalled();
 
-        // Approved: the next dispatch (any later queue change) texts the consent given under review.
+        // Approved, and the visitor read back the code: the next dispatch (any later queue change)
+        // claims the ticket and texts it once.
         await db.organization.update({ where: { id: orgs.rejected }, data: { reviewStatus: "APPROVED" } });
+        await db.queueEntry.update({ where: { id: entry.id }, data: { phoneVerifiedAt: new Date() } });
         const approaching = await dispatchTurnApproachingNotifications(db, id("rejected_a"), held.queueDate);
         expect(approaching.entryIds).toEqual([entry.id]);
-        expect(sms).toHaveBeenCalledWith(expect.objectContaining({ queueEntryId: entry.id, phoneNumber: "+919833333333" }));
-        expect(whatsApp).toHaveBeenCalledWith(expect.objectContaining({ queueEntryId: entry.id }));
+        expect(sms).toHaveBeenCalledTimes(1);
+        expect(sms.mock.calls[0]![0].phoneNumber).toBe("+919833333333");
+        expect(whatsApp).not.toHaveBeenCalled();
       } finally {
+        vi.unstubAllEnvs();
+        const tickets = await db.queueEntry.findMany({ where: { locationId: id("rejected_a") }, select: { id: true } });
+        await db.auditLog.deleteMany({ where: { entityId: { in: tickets.map((t) => t.id) } } });
         await db.organization.update({ where: { id: orgs.rejected }, data: { reviewStatus: "REJECTED" } });
         await db.notificationLog.deleteMany({ where: { queueEntry: { locationId: id("rejected_a") } } });
         await db.queueEntry.deleteMany({ where: { locationId: id("rejected_a") } });

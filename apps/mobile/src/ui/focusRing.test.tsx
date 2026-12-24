@@ -106,15 +106,15 @@ describe("keyboard focus ring (QM-206)", () => {
     it("SwitchRow takes keyboard focus on a view that reports it, not on the native Switch (QM-208)", async () => {
       const onValueChange = vi.fn();
       await render(
-        <SwitchRow value={false} onValueChange={onValueChange} accessibilityLabel="Visitor agrees to SMS and WhatsApp turn alerts">
-          <Text>Visitor agrees to SMS and WhatsApp turn alerts</Text>
+        <SwitchRow value={false} onValueChange={onValueChange} accessibilityLabel="Visitor agrees to turn alerts by SMS">
+          <Text>Visitor agrees to turn alerts by SMS</Text>
         </SwitchRow>,
       );
       expect(JSON.stringify(screen.toJSON())).not.toContain('"type":"RCTSwitch"');
       // getByRole also fails if there are two.
-      const stop = screen.getByRole("switch", { name: "Visitor agrees to SMS and WhatsApp turn alerts" });
+      const stop = screen.getByRole("switch", { name: "Visitor agrees to turn alerts by SMS" });
       expect(stop.type).toBe("View");
-      expect(stop).toBe(screen.getByText("Visitor agrees to SMS and WhatsApp turn alerts").parent);
+      expect(stop).toBe(screen.getByText("Visitor agrees to turn alerts by SMS").parent);
       expect(stop.props.accessibilityState).toMatchObject({ checked: false });
 
       // Enter or Space on the focused row is a click, which Pressable reports as a press.
@@ -198,5 +198,36 @@ describe("keyboard focus ring (QM-206)", () => {
       await fireEvent((control.focusOn ?? control.target)(), "focus");
       expectNoRing(control.target());
     });
+  });
+});
+
+/**
+ * QM-210: a screen moves keyboard focus to a Button, such as the desk's Undo after a No-show. Android's
+ * ref.focus() does nothing for a view that isn't a text input, so there the button asks for focus with
+ * hasTVPreferredFocus, which takes it when it turns true; elsewhere it calls ref.focus().
+ */
+describe("Button takeFocus (QM-210)", () => {
+  const os = Platform.OS;
+  afterEach(() => {
+    Platform.OS = os;
+  });
+
+  it.each(["android", "web"] as const)("on %s, takes keyboard focus each time takeFocus turns true", async (platform) => {
+    Platform.OS = platform;
+    const onFocus = vi.fn();
+    const undo = (takeFocus: boolean) => (
+      <Button label="Undo" onPress={() => undefined} takeFocus={takeFocus} onFocus={onFocus} />
+    );
+    await render(undo(false));
+    expect(onFocus).not.toHaveBeenCalled();
+
+    await screen.rerender(undo(true));
+    expect(onFocus).toHaveBeenCalledTimes(1);
+    await screen.rerender(undo(true));
+    expect(onFocus).toHaveBeenCalledTimes(1);
+
+    await screen.rerender(undo(false));
+    await screen.rerender(undo(true));
+    expect(onFocus).toHaveBeenCalledTimes(2);
   });
 });

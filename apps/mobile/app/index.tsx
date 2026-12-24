@@ -115,7 +115,7 @@ function SignedInHome({ user, signOut }: { user: AuthUser; signOut: () => Promis
         })}
       </View>
 
-      {activeTab === "Queue" && user.role === "USER" ? <QueueUserView /> : null}
+      {activeTab === "Queue" && user.role === "USER" ? <QueueUserView onOpenProfile={() => setActiveTab("Profile")} /> : null}
       {activeTab === "Queue" && (user.role === "OPERATOR" || user.role === "SERVICE_PROVIDER") ? (
         <OperatorQueueView onSetUpClinic={() => setActiveTab("Clinic")} />
       ) : null}

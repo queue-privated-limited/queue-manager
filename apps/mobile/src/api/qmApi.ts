@@ -17,10 +17,13 @@ import {
   LocationResponseSchema,
   MyQueueResponseSchema,
   OperatorListResponseSchema,
+  PhoneVerifyStartResponseSchema,
   ProfileResponseSchema,
   QueueDayResponseSchema,
   QueueEntryResponseSchema,
   StaffLocationsResponseSchema,
+  TicketAlertsResponseSchema,
+  WalkInPhoneCheckResponseSchema,
   type AuthResponse,
   type CreateLocationRequest,
   type DeleteAccountRequest,
@@ -35,13 +38,19 @@ import {
   type LocationResponse,
   type MyQueueResponse,
   type OperatorListResponse,
+  type PhoneVerifyCheckRequest,
+  type PhoneVerifyStartRequest,
+  type PhoneVerifyStartResponse,
   type ProfileResponse,
   type QueueDayResponse,
   type QueueEntryResponse,
   type QueueStatusUpdateRequest,
   type StaffLocationsResponse,
+  type TicketAlertsResponse,
   type UpdateLocationRequest,
   type UpdateProfileRequest,
+  type UpdateTicketAlertsRequest,
+  type WalkInPhoneCheckResponse,
   type WalkInRequest,
 } from "@qm/shared";
 import type { ApiRequestInit } from "./apiFetch";
@@ -148,6 +157,10 @@ export const RESPONSE_SCHEMAS: ReadonlyArray<{ method: string; path: RegExp; sch
   { method: "POST", path: /^\/queue\/(join|walk-in|call-next)$/, schema: QueueEntryResponseSchema },
   { method: "POST", path: /^\/queue\/[^/]+\/cancel$/, schema: QueueEntryResponseSchema },
   { method: "PATCH", path: /^\/queue\/[^/]+\/status$/, schema: QueueEntryResponseSchema },
+  { method: "PATCH", path: /^\/queue\/[^/]+\/alerts$/, schema: TicketAlertsResponseSchema },
+  { method: "POST", path: /^\/queue\/[^/]+\/alerts\/off$/, schema: TicketAlertsResponseSchema },
+  { method: "POST", path: /^\/queue\/[^/]+\/phone\/verify\/start$/, schema: PhoneVerifyStartResponseSchema },
+  { method: "POST", path: /^\/queue\/[^/]+\/phone\/verify\/check$/, schema: WalkInPhoneCheckResponseSchema },
   { method: "POST", path: /^\/queue\/(close-day|reopen)$/, schema: QueueDayResponseSchema },
   { method: "POST", path: /^\/locations$/, schema: LocationResponseSchema },
   { method: "PATCH", path: /^\/locations\/[^/]+$/, schema: LocationResponseSchema },
@@ -156,6 +169,8 @@ export const RESPONSE_SCHEMAS: ReadonlyArray<{ method: string; path: RegExp; sch
   { method: "GET", path: /^\/insights$/, schema: InsightsResponseSchema },
   { method: "GET", path: /^\/auth\/me$/, schema: ProfileResponseSchema },
   { method: "PATCH", path: /^\/auth\/me$/, schema: ProfileResponseSchema },
+  { method: "POST", path: /^\/auth\/phone\/verify\/start$/, schema: PhoneVerifyStartResponseSchema },
+  { method: "POST", path: /^\/auth\/phone\/verify\/check$/, schema: ProfileResponseSchema },
   { method: "POST", path: /^\/auth\/login$/, schema: AuthResponseSchema },
 ];
 
@@ -215,8 +230,20 @@ export function createApiClient({ authFetch, publicFetch }: { authFetch: Fetch; 
         call(authFetch, "/queue/join", json("POST", body), QueueEntryResponseSchema),
       cancel: (entryId: string): Promise<ApiResult<QueueEntryResponse>> =>
         call(authFetch, `/queue/${entryId}/cancel`, { method: "POST" }, QueueEntryResponseSchema),
+      /** Turns SMS alerts on or off for one of the visitor's own tickets (QM-75). */
+      setAlerts: (entryId: string, body: UpdateTicketAlertsRequest): Promise<ApiResult<TicketAlertsResponse>> =>
+        call(authFetch, `/queue/${id(entryId)}/alerts`, json("PATCH", body), TicketAlertsResponseSchema),
       walkIn: (body: WalkInRequest): Promise<ApiResult<QueueEntryResponse>> =>
         call(authFetch, "/queue/walk-in", json("POST", body), QueueEntryResponseSchema),
+      /** Texts a one-time code to a walk-in's phone (QM-215); 202 whether or not one could be sent. */
+      startWalkInCode: (entryId: string): Promise<ApiResult<PhoneVerifyStartResponse>> =>
+        call(authFetch, `/queue/${id(entryId)}/phone/verify/start`, { method: "POST" }, PhoneVerifyStartResponseSchema),
+      /** Checks the code the visitor read out; on success that ticket gets alerts. */
+      checkWalkInCode: (entryId: string, body: PhoneVerifyCheckRequest): Promise<ApiResult<WalkInPhoneCheckResponse>> =>
+        call(authFetch, `/queue/${id(entryId)}/phone/verify/check`, json("POST", body), WalkInPhoneCheckResponseSchema),
+      /** Turns a walk-in's alerts off, when the visitor asks the desk (QM-227). There is no way back on. */
+      turnOffWalkInAlerts: (entryId: string): Promise<ApiResult<TicketAlertsResponse>> =>
+        call(authFetch, `/queue/${id(entryId)}/alerts/off`, { method: "POST" }, TicketAlertsResponseSchema),
       callNext: (locationId: string): Promise<ApiResult<QueueEntryResponse>> =>
         call(authFetch, "/queue/call-next", json("POST", { locationId }), QueueEntryResponseSchema),
       setStatus: (entryId: string, body: QueueStatusUpdateRequest): Promise<ApiResult<QueueEntryResponse>> =>
@@ -253,6 +280,12 @@ export function createApiClient({ authFetch, publicFetch }: { authFetch: Fetch; 
         call(authFetch, "/auth/me", json("PATCH", body), ProfileResponseSchema),
       delete: async (body: DeleteAccountRequest): Promise<ApiResult<null>> =>
         done(await authFetch("/auth/me", json("DELETE", body))),
+      /** Sends a one-time code to the phone (QM-214); 202 whether or not one could be sent. */
+      startPhoneVerification: (body: PhoneVerifyStartRequest): Promise<ApiResult<PhoneVerifyStartResponse>> =>
+        call(authFetch, "/auth/phone/verify/start", json("POST", body), PhoneVerifyStartResponseSchema),
+      /** Checks the code; on success the profile, its phone verified. */
+      checkPhoneVerification: (body: PhoneVerifyCheckRequest): Promise<ApiResult<ProfileResponse>> =>
+        call(authFetch, "/auth/phone/verify/check", json("POST", body), ProfileResponseSchema),
     },
     auth: publicApi.auth,
   };

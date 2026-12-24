@@ -11,6 +11,8 @@ import * as inviteOperator from "./auth/invite-operator/route";
 import * as login from "./auth/login/route";
 import * as logout from "./auth/logout/route";
 import * as me from "./auth/me/route";
+import * as phoneVerifyCheck from "./auth/phone/verify/check/route";
+import * as phoneVerifyStart from "./auth/phone/verify/start/route";
 import * as refresh from "./auth/refresh/route";
 import * as register from "./auth/register/route";
 import * as resendVerification from "./auth/resend-verification/route";
@@ -21,8 +23,12 @@ import * as locations from "./locations/route";
 import * as location from "./locations/[id]/route";
 import * as locationOperators from "./locations/[id]/operators/route";
 import * as locationOperator from "./locations/[id]/operators/[userId]/route";
+import * as alerts from "./queue/[id]/alerts/route";
 import * as cancel from "./queue/[id]/cancel/route";
 import * as notifications from "./queue/[id]/notifications/route";
+import * as walkInAlertsOff from "./queue/[id]/alerts/off/route";
+import * as walkInCodeCheck from "./queue/[id]/phone/verify/check/route";
+import * as walkInCodeStart from "./queue/[id]/phone/verify/start/route";
 import * as status from "./queue/[id]/status/route";
 import * as callNext from "./queue/call-next/route";
 import * as closeDay from "./queue/close-day/route";
@@ -95,6 +101,11 @@ const cases: RouteCase[] = [
     limit: { key: `queue:join:${IP}`, budget: 30, windowMs: MIN, message: "Too many queue join attempts", before: "auth" } },
   { name: "POST /auth/invite-operator", method: "POST", handler: h(inviteOperator.POST), roles: ["SERVICE_PROVIDER"],
     limit: { key: `auth:invite:${IP}`, budget: 20, windowMs: MIN, message: "Too many invite attempts", before: "auth" } },
+  // QM-214: an early per-IP filter only; the durable caps are in the handler (ADR-008 decision 3).
+  { name: "POST /auth/phone/verify/start", method: "POST", handler: h(phoneVerifyStart.POST), roles: ["USER"],
+    limit: { key: `auth:phone-verify:start:${IP}`, budget: 10, windowMs: MIN, message: "Too many verification requests. Try again in a minute.", before: "auth" } },
+  { name: "POST /auth/phone/verify/check", method: "POST", handler: h(phoneVerifyCheck.POST), roles: ["USER"],
+    limit: { key: `auth:phone-verify:check:${IP}`, budget: 20, windowMs: MIN, message: "Too many code checks. Try again in a minute.", before: "auth" } },
 
   // Signed in, limited per user (and IP) after sign-in.
   { name: "POST /queue/call-next", method: "POST", handler: h(callNext.POST), roles: ["OPERATOR", "SERVICE_PROVIDER"],
@@ -107,12 +118,21 @@ const cases: RouteCase[] = [
     limit: { key: `queue-day:${SUB}:${IP}`, budget: 30, windowMs: MIN, message: "Too many close or reopen requests", before: "none" } },
   { name: "POST /queue/walk-in", method: "POST", handler: h(walkIn.POST), roles: ["OPERATOR", "SERVICE_PROVIDER"],
     limit: { key: `queue-walkin:${SUB}:${IP}`, budget: 60, windowMs: MIN, message: "Too many walk-in intake requests", before: "none" } },
+  // QM-215: a per-user filter only; the durable caps are in the handler (ADR-008).
+  { name: "POST /queue/:id/phone/verify/start", method: "POST", handler: h(walkInCodeStart.POST), roles: ["OPERATOR", "SERVICE_PROVIDER"],
+    limit: { key: `queue-phone-verify-start:${SUB}:${IP}`, budget: 20, windowMs: MIN, message: "Too many code requests. Try again in a minute.", before: "none" } },
+  { name: "POST /queue/:id/phone/verify/check", method: "POST", handler: h(walkInCodeCheck.POST), roles: ["OPERATOR", "SERVICE_PROVIDER"],
+    limit: { key: `queue-phone-verify-check:${SUB}:${IP}`, budget: 30, windowMs: MIN, message: "Too many code checks. Try again in a minute.", before: "none" } },
+  { name: "POST /queue/:id/alerts/off", method: "POST", handler: h(walkInAlertsOff.POST), roles: ["OPERATOR", "SERVICE_PROVIDER"],
+    limit: { key: `queue-alerts-off:${SUB}:${IP}`, budget: 30, windowMs: MIN, message: "Too many alert changes. Try again in a minute.", before: "none" } },
   { name: "GET /queue/live", method: "GET", handler: h(live.GET), roles: ["OPERATOR", "SERVICE_PROVIDER"],
     limit: { key: `queue-live:${SUB}:${IP}`, budget: 120, windowMs: MIN, message: "Too many live queue requests", before: "none" } },
   { name: "GET /queue/stream", method: "GET", handler: h(stream.GET), roles: ALL_ROLES,
     limit: { key: `queue-stream:${SUB}:${IP}`, budget: 30, windowMs: MIN, message: "Too many stream connections", before: "none" } },
   { name: "POST /queue/:id/cancel", method: "POST", handler: h(cancel.POST), roles: ["USER"],
     limit: { key: `queue-cancel:${SUB}:${IP}`, budget: 20, windowMs: MIN, message: "Too many cancel requests", before: "none" } },
+  { name: "PATCH /queue/:id/alerts", method: "PATCH", handler: h(alerts.PATCH), roles: ["USER"],
+    limit: { key: `queue-alerts:${SUB}`, budget: 20, windowMs: MIN, message: "Too many alert changes", before: "none" } },
   { name: "GET /insights", method: "GET", handler: h(insights.GET), roles: ["SERVICE_PROVIDER"],
     limit: { key: `insights:${SUB}:${IP}`, budget: 60, windowMs: MIN, message: "Too many insights requests", before: "none" } },
   { name: "GET /locations/:id/operators", method: "GET", handler: h(locationOperators.GET), roles: ["SERVICE_PROVIDER"],
@@ -173,7 +193,7 @@ describe("route declarations (QM-190)", () => {
       .filter((file) => file.endsWith("route.ts") && !file.startsWith("health"))
       .sort();
     // The health checks take no input, sign-in or rate limit, so they have nothing to declare.
-    expect(routes).toHaveLength(27);
+    expect(routes).toHaveLength(33);
     for (const file of routes) {
       const source = readFileSync(join(root, file), "utf8");
       expect({ file, declared: source.includes("defineRoute(") }).toEqual({ file, declared: true });
