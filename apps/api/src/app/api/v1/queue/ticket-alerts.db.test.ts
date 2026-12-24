@@ -67,7 +67,9 @@ describe.skipIf(!url)("ticket alert consent reaches the dispatcher (QM-75)", () 
       status: "WAITING" as const,
       calledAt: null,
     });
-    await db.queueEntry.createMany({ data: [ashaTicket("asha_on", 4, false), ashaTicket("asha_off", 5, true)] });
+    await db.queueEntry.createMany({
+      data: [ashaTicket("asha_on", 4, false), ashaTicket("asha_off", 5, true), ashaTicket("asha_verified", 6, false)],
+    });
   });
 
   afterAll(async () => {
@@ -177,9 +179,10 @@ describe.skipIf(!url)("ticket alert consent reaches the dispatcher (QM-75)", () 
   });
 
   it("turns alerts on once the same phone is verified", async () => {
+    // Its own ticket, so it doesn't depend on the refusal above. Runs last: Asha stays verified.
     await db.user.update({ where: { id: id("asha") }, data: { phoneVerifiedAt: new Date() } });
-    const res = await setAlerts("asha_on", true, "asha");
+    const res = await setAlerts("asha_verified", true, "asha");
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ entry: { id: id("asha_on"), smsConsent: true } });
+    expect(await res.json()).toEqual({ entry: { id: id("asha_verified"), smsConsent: true } });
   });
 });
