@@ -146,6 +146,64 @@ export async function dispatchTurnApproachingNotifications(
   };
 }
 
+/**
+ * The "turn is near" text a walk-in missed (QM-215). A walk-in issued near the front is claimed as
+ * NOTIFIED by its own admission, before the desk can confirm its phone, and the claim happens once:
+ * without this, its visitor would confirm and still never hear that their turn is near. So a
+ * confirmation sends it to a ticket already NOTIFIED, with its place in line now. A ticket still
+ * WAITING gets it from the claim above. If the claim's own read already saw the confirmation, both
+ * may try; the guard's cap of one APPROACHING text per ticket lets one through.
+ */
+export async function dispatchMissedApproachingText(
+  prisma: PrismaClient,
+  queueEntryId: string,
+  providers: NotificationProviders = defaultNotificationProviders,
+): Promise<void> {
+  const entry = await prisma.queueEntry.findUnique({
+    where: { id: queueEntryId },
+    select: {
+      id: true,
+      userId: true,
+      phoneNumber: true,
+      smsConsent: true,
+      tokenNumber: true,
+      entryType: true,
+      phoneVerifiedAt: true,
+      status: true,
+      locationId: true,
+      queueDate: true,
+      user: { select: ACCOUNT_PHONE_SELECT },
+      location: {
+        select: { name: true, organizationId: true, organization: { select: { deletedAt: true, reviewStatus: true } } },
+      },
+    },
+  });
+  if (!entry || entry.entryType !== "WALK_IN" || entry.status !== "NOTIFIED" || !entry.phoneVerifiedAt) return;
+  if (!isOrganizationVisibleToVisitors(entry.location.organization)) return;
+
+  const positionAhead = await prisma.queueEntry.count({
+    where: {
+      locationId: entry.locationId,
+      queueDate: entry.queueDate,
+      status: { in: ACTIVE_QUEUE_STATUSES },
+      tokenNumber: { lt: entry.tokenNumber },
+    },
+  });
+  const alert: AlertFacts = { kind: "APPROACHING", queueEntryId: entry.id, tokenNumber: entry.tokenNumber, positionAhead };
+  const channels = alertChannels({ ...entry, organizationId: entry.location.organizationId }, alert, entry.location.name, providers);
+  const tried = await deliverAll(prisma, alert, channels);
+  if (tried.length === 0) return;
+  await prisma.auditLog.create({
+    data: {
+      actorId: null,
+      action: "QUEUE_NOTIFIED",
+      entityType: "QueueEntry",
+      entityId: entry.id,
+      metadata: { locationId: entry.locationId, positionAhead, channels: tried },
+    },
+  });
+}
+
 export interface CalledDispatchSummary {
   /** The channels tried; empty when the call was undone first, the ticket has none, or the guard refused them all. */
   channels: NotificationChannel[];

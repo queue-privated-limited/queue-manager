@@ -30,7 +30,11 @@ import type { PhoneVerifyProvider } from "./verifyProvider";
  *
  * Every transaction locks the `QueueEntry` row first, then the `otp:` keys in CAP_LOCK_ORDER (global,
  * organization, phone); the row lock serializes one ticket's starts and checks. Nothing that holds an
- * `otp:` key ever waits for a queue lock.
+ * `otp:` key ever waits for a queue lock. The audit rows then take a key-share lock on the staff
+ * member's `User` row, which an account start locks before its `otp:` keys; only visitors (`USER`)
+ * start account codes and only staff start these, so one account never does both. Accepted: staff
+ * confirming a walk-in they issued while their own account is being deleted can deadlock with it, as
+ * calling one can (`deleteAccount.ts`); PostgreSQL aborts one of the two and a retry succeeds.
  *
  * Caps, from committed rows: the desk's own limits (3 starts per ticket ever, a minute apart, and 50
  * a day per organization, `OTP_CAP_DESK_ORGANIZATION_DAY`) answer 429 and count every row; the
@@ -40,7 +44,10 @@ import type { PhoneVerifyProvider } from "./verifyProvider";
  * Accepted residual risks (QM-72, ADR-008): a code proves the read-back, not the visitor's identity
  * (QM-72 risk 6); staff can send a stranger up to the per-phone cap's 5 codes a day, each saying to
  * ignore it (ADR risk 1); Verify may share one pending verification between two starts to one number,
- * so a code used for one ticket may have to be asked for again for another.
+ * so a code used for one ticket may have to be asked for again for another; and a staff member who
+ * started an account verification for the same number from a visitor account of their own could enter
+ * the code read out here there instead. That account would then text the visitor's phone, within the
+ * per-phone alert cap; it gives no sign-in.
  */
 
 /** Starts one ticket may make, ever. Its rows outlive its queue day (the sweep keeps them 48 hours). */

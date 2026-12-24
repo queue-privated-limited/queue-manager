@@ -1,7 +1,11 @@
 import { after } from "next/server";
 import * as Sentry from "@sentry/nextjs";
 import type { PrismaClient } from "../../../generated/prisma/client";
-import { dispatchCalledNotification, dispatchTurnApproachingNotifications } from "./dispatcher";
+import {
+  dispatchCalledNotification,
+  dispatchMissedApproachingText,
+  dispatchTurnApproachingNotifications,
+} from "./dispatcher";
 import { thrownErrorFacts } from "./errorCodes";
 import { sendReservedVerification, sweepSendLedgersThrottled } from "./phoneVerifyCaps";
 import type { PhoneVerifyProvider } from "./verifyProvider";
@@ -34,6 +38,18 @@ export function notifyCalledAfterResponse(prisma: PrismaClient, queueEntryId: st
   after(async () => {
     try {
       await dispatchCalledNotification(prisma, queueEntryId, calledAt);
+    } catch (err) {
+      Sentry.captureException(err);
+    }
+    await sweepSendLedgersAfterResponse(prisma);
+  });
+}
+
+/** Once a desk code confirmed a walk-in (QM-215): the "turn is near" text it may have missed, then the sweep. */
+export function notifyWalkInConfirmedAfterResponse(prisma: PrismaClient, queueEntryId: string): void {
+  after(async () => {
+    try {
+      await dispatchMissedApproachingText(prisma, queueEntryId);
     } catch (err) {
       Sentry.captureException(err);
     }

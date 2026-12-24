@@ -41,7 +41,16 @@ import { createLatestRequestGuard } from "./latestRequest";
 import { liveQueueState, type LiveQueueState } from "./liveQueueState";
 import type { LiveRefresh } from "./liveSync";
 import { buildWalkInRequest, createWalkInKey, walkInConfirmation, type WalkInForm } from "./walkIn";
-import { CODE_FORMAT_ERROR, CODE_OFFLINE, codeRefusal, NO_CODE, ticketChanged, type WalkInCode } from "./walkInCode";
+import {
+  CODE_FORMAT_ERROR,
+  CODE_OFFLINE,
+  CODE_SENT_TEXT,
+  codeAlreadySent,
+  codeRefusal,
+  NO_CODE,
+  ticketChanged,
+  type WalkInCode,
+} from "./walkInCode";
 
 export type UndoOffer = {
   entryId: string;
@@ -491,7 +500,7 @@ export function createDeskController(initialDeps: DeskDeps) {
   /**
    * One request of a ticket's code (QM-215): one at a time per ticket, its answer shown only at the
    * location it was made at. A refusal shows on the ticket; when it means the ticket changed at
-   * another desk, the queue is re-read. True when the API accepted it.
+   * another desk, its panel goes, so the desk's own error line says why, and the queue is re-read. True when the API accepted it.
    */
   async function codeRequest(
     entryId: string,
@@ -513,8 +522,13 @@ export function createDeskController(initialDeps: DeskDeps) {
         selection.checkWhileCurrent(at, handleAccessLost),
       );
       if (!selection.isCurrent(at)) return false;
-      setCode(entryId, { error: message });
-      if (ticketChanged(res.code)) await loadLiveQueue(locationId);
+      if (ticketChanged(res.code)) {
+        setCode(entryId, null);
+        set({ error: message });
+        await loadLiveQueue(locationId);
+        return false;
+      }
+      setCode(entryId, { error: message, ...(busy === "send" ? codeAlreadySent(res, Date.now()) : null) });
       return false;
     } catch {
       if (selection.isCurrent(at)) setCode(entryId, { error: CODE_OFFLINE });
@@ -530,23 +544,27 @@ export function createDeskController(initialDeps: DeskDeps) {
     if (current.busy || Date.now() < current.resendAt) return;
     if (await codeRequest(entry.id, "send", () => deps.api.queue.startWalkInCode(entry.id), "Couldn't send a code.")) {
       setCode(entry.id, { sent: true, code: "", resendAt: Date.now() + PHONE_RESEND_COOLDOWN_SECONDS * 1000 });
+      deps.announce(CODE_SENT_TEXT);
     }
   }
 
-  /** Checks the code the visitor read out; on success this ticket gets alerts. */
-  async function checkWalkInCode(entry: { id: string; tokenNumber: number }) {
+  /** Checks the code the visitor read out; on success this ticket gets alerts. True when confirmed. */
+  async function checkWalkInCode(entry: { id: string; tokenNumber: number }): Promise<boolean> {
     const current = state.walkInCodes[entry.id];
-    if (!current || current.busy) return;
+    if (!current || current.busy) return false;
     const body = PhoneVerifyCheckRequestSchema.safeParse({ code: current.code.trim() });
     if (!body.success) {
       setCode(entry.id, { error: CODE_FORMAT_ERROR });
-      return;
+      return false;
     }
     const check = () => deps.api.queue.checkWalkInCode(entry.id, body.data);
-    if (!(await codeRequest(entry.id, "check", check, "Couldn't check the code."))) return;
+    if (!(await codeRequest(entry.id, "check", check, "Couldn't check the code."))) return false;
+    // Before the re-read, which can fail: the panel must not offer another code meanwhile.
+    set({ entries: state.entries.map((e) => (e.id === entry.id ? { ...e, phoneConfirmed: true } : e)) });
     setCode(entry.id, null);
     deps.announce(`Phone confirmed for token ${entry.tokenNumber}. They'll get turn alerts.`);
     if (state.selectedLocationId) await loadLiveQueue(state.selectedLocationId);
+    return true;
   }
 
   async function submitWalkIn(allowDuplicatePhone = false) {

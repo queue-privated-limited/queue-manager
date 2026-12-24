@@ -57,7 +57,7 @@ describe("privacyPolicy", () => {
   it("says a walk-in is texted only after reading back a code at the desk, for that visit only", () => {
     expect(allText()).not.toMatch(/don't text visitors added at the desk/);
     expect(allText()).toMatch(/added at the desk as a walk-in, we text you only if you agree there and read back a one-time code/);
-    expect(allText()).toMatch(/counts for that visit only/);
+    expect(allText()).toMatch(/allows alerts for that visit only, and we keep it with the visit's record/);
   });
 
   // QM-75: withdrawing alert consent is as easy as giving it (DPDP): the ticket's own switch, not an email.

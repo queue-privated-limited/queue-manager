@@ -3,7 +3,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, type 
 import { LiveQueueResponseSchema, PhoneVerifyStartResponseSchema, WalkInPhoneCheckResponseSchema } from "@qm/shared";
 import { PrismaClient } from "../../../../../generated/prisma/client";
 import { signAccessToken } from "@/lib/auth/jwt";
-import { dispatchCalledNotification, dispatchTurnApproachingNotifications } from "@/lib/notifications/dispatcher";
+import {
+  dispatchCalledNotification,
+  dispatchMissedApproachingText,
+  dispatchTurnApproachingNotifications,
+} from "@/lib/notifications/dispatcher";
 import { PHONE_CHECK_MIN_RESPONSE_MS, sweepPhoneVerifications } from "@/lib/notifications/phoneVerifyCaps";
 import type { NotificationProviders, TextAlert } from "@/lib/notifications/providers";
 import { recipientHash, resetSendCapStateForTests } from "@/lib/notifications/sendCaps";
@@ -340,6 +344,18 @@ describe.skipIf(!url)("walk-in desk code (QM-215, ADR-008)", { timeout: 60_000 }
     });
   });
 
+  it("confirms nothing if the ticket's phone changed while Verify answered", async () => {
+    const entry = await walkIn();
+    expect((await start(entry.id)).status).toBe(202);
+    await runAfterTasks();
+    checkAnswer = async () => {
+      await db.queueEntry.update({ where: { id: entry.id }, data: { phoneNumber: newPhone() } });
+      return new Response(JSON.stringify({ status: "approved" }), { status: 200 });
+    };
+    expect(await answer(await check(entry.id))).toEqual(EXPIRED);
+    expect(await confirmedAt(entry.id)).toBeNull();
+  });
+
   describe("who may start or check a code, and for which ticket", () => {
     it("answers staff without access to the location like an unknown ticket, on both routes", async () => {
       const entry = await walkIn();
@@ -561,6 +577,29 @@ describe.skipIf(!url)("walk-in desk code (QM-215, ADR-008)", { timeout: 60_000 }
         expect(sent.sendSms).toHaveBeenCalledTimes(phoneVerifiedAt ? 1 : 0);
         await db.queueEntry.update({ where: { id: entry.id }, data: { status: "COMPLETED" } });
       }
+    });
+
+    it("a walk-in already near the front when it confirms gets the 'turn is near' text then, once", async () => {
+      await db.queueEntry.updateMany({ where: { locationId: id("rivalloc") }, data: { status: "COMPLETED" } });
+      const entry = await walkIn({}, "rivalloc");
+      // Its own admission claims it, before the desk can confirm the phone.
+      const sent = textProviders();
+      expect((await dispatchTurnApproachingNotifications(db, id("rivalloc"), queueDate, sent)).entryIds).toEqual([entry.id]);
+      expect(sent.sendSms).not.toHaveBeenCalled();
+      const texts = () =>
+        db.notificationLog.findMany({ where: { queueEntryId: entry.id }, select: { kind: true, channel: true, status: true } });
+      expect(await texts()).toEqual([]);
+
+      expect((await start(entry.id, rival)).status).toBe(202);
+      await runAfterTasks();
+      expect((await check(entry.id, rival)).status).toBe(200);
+      expect(await texts()).toEqual([]); // after the response
+      await runAfterTasks();
+      expect(await texts()).toMatchObject([{ kind: "APPROACHING", channel: "SMS" }]);
+
+      await dispatchMissedApproachingText(db, entry.id, sent);
+      expect(sent.sendSms).not.toHaveBeenCalled();
+      expect(await texts()).toHaveLength(1);
     });
 
     it("stops with the consent, though the phone was confirmed", async () => {

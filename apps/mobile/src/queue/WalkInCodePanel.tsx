@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
+import { StyleSheet, Text, TextInput, View } from "react-native";
 import { PHONE_CODE_LENGTH, PHONE_RESEND_COOLDOWN_SECONDS } from "@qm/shared";
 import { resendLabel } from "../profile/phoneVerify";
 import { Button, TextField } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import type { DeskController } from "./deskController";
-import { NO_CODE, type WalkInCode } from "./walkInCode";
+import { CODE_SENT_TEXT, NO_CODE, type WalkInCode } from "./walkInCode";
 
 /**
  * QM-215: confirming a walk-in's phone at the desk. The visitor agreed to alerts, so staff send a
@@ -17,10 +17,13 @@ export function WalkInCodePanel({
   entry,
   code = NO_CODE,
   desk,
+  onConfirm,
 }: {
   entry: { id: string; tokenNumber: number };
   code?: WalkInCode;
-  desk: Pick<DeskController, "sendWalkInCode" | "checkWalkInCode" | "editWalkInCode">;
+  desk: Pick<DeskController, "sendWalkInCode" | "editWalkInCode">;
+  /** Checks the code; the desk also moves focus on, since a confirmed ticket's panel goes. */
+  onConfirm: () => void;
 }) {
   const { tokenNumber } = entry;
   const [now, setNow] = useState(() => Date.now());
@@ -34,7 +37,18 @@ export function WalkInCodePanel({
     return () => clearInterval(timer);
   }, [counting]);
 
+  // The pressed Send code button goes when the code field comes, so focus moves to the field, unless
+  // the operator is typing somewhere else by then.
+  const codeField = useRef<ComponentRef<typeof TextInput>>(null);
+  const pressedSend = useRef(false);
+  useEffect(() => {
+    if (!code.sent || !pressedSend.current) return;
+    pressedSend.current = false;
+    if (!TextInput.State?.currentlyFocusedInput?.()) codeField.current?.focus();
+  }, [code.sent]);
+
   const send = () => {
+    pressedSend.current = !code.sent;
     setNow(Date.now());
     void desk.sendWalkInCode(entry);
   };
@@ -44,10 +58,9 @@ export function WalkInCodePanel({
     <View style={styles.box} collapsable={false}>
       {code.sent ? (
         <>
-          <Text style={styles.text} accessibilityLiveRegion="polite">
-            {`We've sent a ${PHONE_CODE_LENGTH}-digit code to the visitor's phone if it can receive one. Ask them to read it out.`}
-          </Text>
+          <Text style={styles.text}>{CODE_SENT_TEXT}</Text>
           <TextField
+            ref={codeField}
             label={`Code for token ${tokenNumber}`}
             value={code.code}
             onChangeText={(text) => desk.editWalkInCode(entry.id, text)}
@@ -56,7 +69,7 @@ export function WalkInCodePanel({
             autoComplete="off"
             maxLength={PHONE_CODE_LENGTH}
             returnKeyType="done"
-            onSubmitEditing={() => void desk.checkWalkInCode(entry)}
+            onSubmitEditing={onConfirm}
           />
           <View style={styles.actions}>
             <Button
@@ -65,7 +78,7 @@ export function WalkInCodePanel({
               accessibilityLabel={`Confirm code, token ${tokenNumber}`}
               loading={code.busy === "check"}
               disabled={code.busy !== null}
-              onPress={() => void desk.checkWalkInCode(entry)}
+              onPress={onConfirm}
             />
             <Button
               label={resendLabel(secondsLeft)}

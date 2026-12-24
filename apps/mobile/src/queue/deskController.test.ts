@@ -670,7 +670,9 @@ describe("walk-in desk code", () => {
     const reads = api.queue.live.mock.calls.length;
     await desk.sendWalkInCode(waiting);
     expect(api.queue.live.mock.calls.length).toBe(reads + 1);
-    expect(codeOf(desk)).toMatchObject({ sent: false, error: "Already confirmed." });
+    // The panel goes with the re-read, so the desk's own error line says why.
+    expect(codeOf(desk)).toBeUndefined();
+    expect(desk.getState().error).toBe("Already confirmed.");
   });
 
   it("says the network failed, and how long a limit lasts", async () => {
@@ -678,12 +680,51 @@ describe("walk-in desk code", () => {
     const desk = await openWith();
     await desk.sendWalkInCode(waiting);
     expect(codeOf(desk)!.error).toBe("No connection. Check your internet and try again.");
-    api.queue.startWalkInCode.mockResolvedValueOnce(refused(429, "RATE_LIMITED", "Wait.", { limit: "COOLDOWN", retryAfterSeconds: 40 }));
+    api.queue.startWalkInCode.mockResolvedValueOnce(refused(429, "RATE_LIMITED", "Wait.", { limit: "ORGANIZATION", retryAfterSeconds: 40 }));
     await desk.sendWalkInCode(waiting);
-    expect(codeOf(desk)!.error).toBe("Wait. Try again in 40 seconds.");
+    expect(codeOf(desk)).toMatchObject({ sent: false, error: "Wait. Try again in 40 seconds." });
     api.queue.startWalkInCode.mockResolvedValueOnce(refused(429, "RATE_LIMITED", "No more codes for this ticket.", { limit: "TICKET" }));
     await desk.sendWalkInCode(waiting);
     expect(codeOf(desk)!.error).toBe("No more codes for this ticket.");
+  });
+
+  // A code asked for at another desk, before a reload, or by a request whose answer was lost.
+  it("lets staff enter a code the API says was already sent", async () => {
+    const desk = await openWith();
+    api.queue.startWalkInCode.mockResolvedValueOnce(refused(429, "RATE_LIMITED", "Sent.", { limit: "COOLDOWN", retryAfterSeconds: 40 }));
+    await desk.sendWalkInCode(waiting);
+    expect(codeOf(desk)).toMatchObject({ sent: true, error: "Sent. Try again in 40 seconds." });
+    expect(codeOf(desk)!.resendAt).toBeGreaterThan(Date.now() + 30_000);
+
+    const another = await openWith();
+    api.queue.startWalkInCode.mockResolvedValueOnce(refused(429, "RATE_LIMITED", "No more codes.", { limit: "TICKET" }));
+    await another.sendWalkInCode(waiting);
+    expect(codeOf(another)).toMatchObject({ sent: true, error: "No more codes." });
+  });
+
+  it("stops offering a code once confirmed, though the re-read fails", async () => {
+    api.queue.startWalkInCode.mockResolvedValue(ok({ status: "CODE_SENT_IF_ALLOWED" }));
+    api.queue.checkWalkInCode.mockResolvedValue(ok({ entry: { id: "w7", phoneConfirmed: true } }));
+    const desk = await openWith();
+    await desk.sendWalkInCode(waiting);
+    desk.editWalkInCode("w7", "123456");
+    api.queue.live.mockRejectedValue(new TypeError("offline"));
+    expect(await desk.checkWalkInCode(waiting)).toBe(true);
+    expect(desk.getState().entries[0]).toMatchObject({ id: "w7", phoneConfirmed: true });
+  });
+
+  it("drops a code answer that lands after a location switch", async () => {
+    api.queue.staffLocations.mockResolvedValue(ok({ locations: [MAIN, HILL] }));
+    const answer = later<ApiResult<unknown>>();
+    api.queue.startWalkInCode.mockImplementation(() => answer.promise);
+    const desk = await openWith();
+    const sending = desk.sendWalkInCode(waiting);
+    desk.pickLocation(HILL.id);
+    announce.mockClear();
+    answer.resolve(refused(429, "RATE_LIMITED", "Sent.", { limit: "COOLDOWN", retryAfterSeconds: 40 }));
+    await sending;
+    expect(desk.getState().walkInCodes).toEqual({});
+    expect(announce).not.toHaveBeenCalled();
   });
 
   it("forgets codes when the location changes", async () => {

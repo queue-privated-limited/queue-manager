@@ -124,6 +124,20 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   const accessLostNote = accessLostNoteOf(state);
   const issuedElsewhereText = issuedElsewhereTextOf(state);
 
+  // QM-215: on the web, the token whose Start button takes focus once its code panel is gone.
+  const [confirmedId, setConfirmedId] = useState<string | null>(null);
+  /**
+   * Confirms a walk-in's code. Its panel then goes with the focused button or field, so on the web
+   * focus moves to the form for the next walk-in, or to the row's Start, unless the operator is
+   * already typing. Android shows a focus ring for that even after a tap, so it is left alone there.
+   */
+  async function confirmCode(entry: { id: string; tokenNumber: number }, onIssuedCard: boolean) {
+    setConfirmedId(null);
+    if (!(await desk.checkWalkInCode(entry)) || !isWeb || TextInput.State?.currentlyFocusedInput?.()) return;
+    if (onIssuedCard) nameField.current?.focus();
+    else setConfirmedId(entry.id);
+  }
+
   /** Focus goes back to the button that opened the list, unless the operator is typing in a field. */
   function closeHelp(returnFocus = true) {
     setHelpOpen(false);
@@ -202,6 +216,9 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     );
   }
 
+  // QM-133: alerts don't go out until the clinic is approved, so the consent switch says so. Nor can
+  // desk codes (QM-215), so they aren't offered.
+  const alertsNote = walkInAlertsNote(reviewStatus);
   const { entry: shown, serving } = boardEntry(entries);
   const waitingCount = entries.filter((e) => isWaitingStatus(e.status)).length;
   const selectedLocation = locations.find((l) => l.id === selectedLocationId);
@@ -389,8 +406,13 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                   />
                 ) : null}
                 {/* QM-215: the walk-in just added is asked for its code on the issued card instead. */}
-                {needsWalkInCode(entry) && issued?.entryId !== entry.id ? (
-                  <WalkInCodePanel entry={entry} code={walkInCodes[entry.id]} desk={desk} />
+                {!alertsNote && needsWalkInCode(entry) && issued?.entryId !== entry.id ? (
+                  <WalkInCodePanel
+                    entry={entry}
+                    code={walkInCodes[entry.id]}
+                    desk={desk}
+                    onConfirm={() => void confirmCode(entry, false)}
+                  />
                 ) : null}
                 <View style={styles.actions}>
                   {isWaitingStatus(entry.status) ? (
@@ -399,7 +421,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                       accessibilityLabel={`Start token ${entry.tokenNumber}`}
                       loading={isUpdating}
                       onPress={() => void desk.setStatus(entry, "IN_PROGRESS")}
-                      takeFocus={takesFocus}
+                      takeFocus={takesFocus || confirmedId === entry.id}
                     />
                   ) : null}
                   {entry.status === "IN_PROGRESS" ? (
@@ -509,8 +531,6 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   // QM-210: tells the desk when keyboard focus is in the queue section.
   const queueSection = <FocusWithin onFocusChange={onQueueFocusChange}>{queue}</FocusWithin>;
 
-  // QM-133: alerts don't go out until the clinic is approved, so the consent switch says so.
-  const alertsNote = walkInAlertsNote(reviewStatus);
   const issuedEntry = issued ? entries.find((e) => e.id === issued.entryId) : undefined;
   const intake = (
     // QM-201: one native view holding the form, as the queue list (see there).
@@ -529,8 +549,13 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
             {issued.positionAhead === 0 ? ", next in line" : `, ${issued.positionAhead} ahead`}. Tell them their token
             number.
           </Text>
-          {issuedEntry && needsWalkInCode(issuedEntry) ? (
-            <WalkInCodePanel entry={issuedEntry} code={walkInCodes[issuedEntry.id]} desk={desk} />
+          {!alertsNote && issuedEntry && needsWalkInCode(issuedEntry) ? (
+            <WalkInCodePanel
+              entry={issuedEntry}
+              code={walkInCodes[issuedEntry.id]}
+              desk={desk}
+              onConfirm={() => void confirmCode(issuedEntry, true)}
+            />
           ) : null}
         </View>
       ) : null}

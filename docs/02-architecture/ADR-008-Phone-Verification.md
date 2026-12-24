@@ -305,8 +305,10 @@ QM-215 reuses the design with the ticket in the account's place. The contract is
 - **No hourly check cap**: 3 starts of 5 checks bound a ticket to 15 checks.
 - **Only waiting tickets of the current queue day** can have a code: a called ticket gets no further alert.
 - **Only approved clinics** can send one (`CLINIC_NOT_APPROVED`), which this ADR didn't state. A clinic under review sends no alerts (QM-81), and without this rule anyone who signs up as an owner could text codes to strangers before review.
+- **A missed "turn is near" text** goes out on confirmation, when the ticket was already `NOTIFIED` before its phone was confirmed.
+- **Withdrawing consent**: a walk-in has no switch of its own (QM-75's is for accounts), and this story adds none. Staff need a way to turn a walk-in's alerts off before go-live (security review; a QM-72 condition).
 - **DTO**: `phoneConfirmed` on `GET /queue/live` for walk-ins that agreed to alerts; `alerts.walkIn` on `GET /auth/me`.
-- **Shared numbers**: Verify may reuse one pending verification per number (open question 1), so a code used for one ticket can leave another ticket's, or an account's, code for that number unusable. The desk sends a new one.
+- **Shared numbers**: Verify may reuse one pending verification per number (open question 1), so a code used for one ticket can leave another ticket's, or an account's, code for that number unusable. The desk sends a new one. For the same reason a staff member could start an account verification for the visitor's number from a visitor account of their own and enter the read-out code there: that account would then text the visitor, within the per-phone alert cap, and gains no sign-in. Accepted (security review).
 
 ## Alternatives considered
 

@@ -724,6 +724,7 @@ describe("walk-in desk code", () => {
     await fireEvent.press(send);
     expect(await screen.findByText(/sent a 6-digit code to the visitor's phone if it can receive one/)).toBeTruthy();
     expect(screen.getByText("Resend code in 60 s")).toBeTruthy();
+    expect(announce).toHaveBeenCalledWith(expect.stringContaining("sent a 6-digit code"));
     await fireEvent.changeText(screen.getByLabelText("Code for token 7"), "123456");
     await fireEvent.press(button("Confirm code, token 7"));
 
@@ -731,6 +732,17 @@ describe("walk-in desk code", () => {
     expect(api.call("POST", CHECK).body).toEqual({ code: "123456" });
     expect(screen.queryByLabelText("Code for token 7")).toBeNull();
     expect(announce).toHaveBeenCalledWith("Phone confirmed for token 7. They'll get turn alerts.");
+  });
+
+  it("offers no code while the clinic isn't approved, when none can be sent", async () => {
+    api.on("GET", "/auth/me", json({
+      user: { id: "op-1", name: "Desk", email: "desk@example.test", role: "OPERATOR", phone: null, organizationId: null, organizationName: null, organizationReviewStatus: "PENDING" },
+      alerts: { sms: true, channel: "SMS", walkIn: true },
+    }));
+    api.on("GET", "/queue/live", live([waiting(false)]));
+    await render(<OperatorQueueView />);
+    expect(await screen.findByRole("switch", { name: /Text alerts start once your clinic is approved/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Send code/ })).toBeNull();
   });
 
   it("shows a wrong code beside the field", async () => {

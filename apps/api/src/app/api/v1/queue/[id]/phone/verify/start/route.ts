@@ -34,7 +34,7 @@ const ACCEPTED: PhoneVerifyStartResponse = { status: "CODE_SENT_IF_ALLOWED" };
 
 const LIMIT_MESSAGES: Record<DeskLimit["limit"], string> = {
   COOLDOWN: "A code was sent less than a minute ago.",
-  TICKET: "No more codes can be sent for this ticket. Call them by token number instead.",
+  TICKET: "No more codes can be sent for this ticket. Enter the last one, or call them by token number.",
   ORGANIZATION: "Your clinic has reached today's limit for codes.",
 };
 

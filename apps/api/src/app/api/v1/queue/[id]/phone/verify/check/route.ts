@@ -1,7 +1,7 @@
 import { after, NextResponse } from "next/server";
 import { type PhoneVerifyCheckRequest, PhoneVerifyCheckRequestSchema, type WalkInPhoneCheckResponse } from "@qm/shared";
 import { apiError } from "@/lib/http";
-import { sweepSendLedgersAfterResponse } from "@/lib/notifications/after-response";
+import { notifyWalkInConfirmedAfterResponse, sweepSendLedgersAfterResponse } from "@/lib/notifications/after-response";
 import { PHONE_CHECK_MIN_RESPONSE_MS } from "@/lib/notifications/phoneVerifyCaps";
 import { selectPhoneVerifyProvider } from "@/lib/notifications/verifyProvider";
 import { checkWalkInCode } from "@/lib/notifications/walkInPhoneCode";
@@ -44,7 +44,8 @@ async function checkCode({
 
   const prisma = getPrisma();
   const outcome = await checkWalkInCode(prisma, entry.id, user.sub, body.code, choice.provider);
-  after(() => sweepSendLedgersAfterResponse(prisma));
+  if (outcome.kind === "CONFIRMED") notifyWalkInConfirmedAfterResponse(prisma, entry.id);
+  else after(() => sweepSendLedgersAfterResponse(prisma));
 
   switch (outcome.kind) {
     case "REFUSED":
