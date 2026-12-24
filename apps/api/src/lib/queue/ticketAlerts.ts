@@ -6,7 +6,8 @@ import { isSmsConfigured } from "../notifications/smsConfigured";
  * A visitor's SMS consent on one of their own tickets (QM-75). The dispatcher reads
  * `QueueEntry.smsConsent` when it sends, so a change here takes effect for the ticket's next alert.
  * Withdrawing consent is as easy as giving it (DPDP, QM-72): turning alerts off always works on an
- * active ticket. Turning them on needs SMS configured (QM-212) and a valid phone on the profile.
+ * active ticket. Turning them on needs SMS configured (QM-212) and a valid, verified phone on the
+ * profile (QM-223, ADR-008 decision 4): the only phone the dispatcher texts (QM-214).
  */
 
 export type TicketAlertsRefusal = { ok: false; status: 409; code: TicketAlertsErrorCode; message: string };
@@ -51,13 +52,15 @@ export async function setTicketSmsConsent(
     if (!isSmsConfigured()) {
       return refuse("SMS_NOT_CONFIGURED", "Text alerts aren't available yet. Keep this screen open to watch your place.");
     }
-    // The story's rule is the profile phone. Since QM-214 the dispatcher texts only the account's
-    // verified phone, read at send time, so consent turned on here for an unverified phone sends
-    // nothing (NOTIFICATION_SUPPRESSED, PHONE_NOT_VERIFIED). ADR-008 decision 4 makes this check
-    // "verified profile phone"; that change is a follow-up, outside QM-214's scope.
-    const user = await prisma.user.findUnique({ where: { id: userId }, select: { phone: true } });
+    // The dispatcher texts only the account's verified phone, read at send time (QM-214), so consent
+    // given for an unverified one would show alerts on while nothing is sent. ADR-008 decision 4:
+    // turning them on needs that phone verified, refused with join's code (QM-223).
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { phone: true, phoneVerifiedAt: true } });
     if (!normalizePhone(user?.phone ?? "")) {
       return refuse("PHONE_INVALID", "Add a valid phone number on the Profile tab to get text alerts.");
+    }
+    if (!user?.phoneVerifiedAt) {
+      return refuse("PHONE_NOT_VERIFIED", "Verify your phone on the Profile tab to get text alerts.");
     }
   }
 
