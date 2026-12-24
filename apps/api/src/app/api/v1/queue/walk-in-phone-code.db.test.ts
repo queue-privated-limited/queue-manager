@@ -270,10 +270,16 @@ describe.skipIf(!url)("walk-in desk code (QM-215, ADR-008)", { timeout: 60_000 }
     });
 
     it("answers a wrong code PHONE_CODE_INCORRECT, the 6th check EXPIRED, and confirms nothing", async () => {
+      // Each Verify answer takes 400 ms on a frozen clock, so the checks take 2 s together, longer
+      // than one check's 1.5 s floor, however fast the machine is (QM-231).
+      freeze();
       const entry = await walkIn();
       expect((await start(entry.id)).status).toBe(202);
       await runAfterTasks();
-      checkAnswer = async () => new Response(JSON.stringify({ status: "pending" }), { status: 200 });
+      checkAnswer = async () => {
+        later(400);
+        return new Response(JSON.stringify({ status: "pending" }), { status: 200 });
+      };
       for (let i = 0; i < 5; i++) expect(await answer(await check(entry.id))).toEqual(INCORRECT);
       checkAnswer = async () => new Response(JSON.stringify({ status: "approved" }), { status: 200 });
       expect(await answer(await check(entry.id))).toEqual(EXPIRED);
