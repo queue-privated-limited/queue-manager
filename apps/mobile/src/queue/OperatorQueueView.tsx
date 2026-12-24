@@ -47,7 +47,7 @@ import {
   type UndoOffer,
 } from "./deskController";
 import { useDeskController } from "./useDeskController";
-import { useUndoFocus } from "./useUndoFocus";
+import { operatorIsTyping, useUndoFocus } from "./useUndoFocus";
 import { WalkInCodePanel } from "./WalkInCodePanel";
 import { needsWalkInCode } from "./walkInCode";
 
@@ -125,15 +125,19 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   const issuedElsewhereText = issuedElsewhereTextOf(state);
 
   // QM-215: on the web, the token whose Start button takes focus once its code panel is gone.
+  // For one render only (the button takes focus in its own effect, before this one), so a Start that
+  // comes back later doesn't take focus again.
   const [confirmedId, setConfirmedId] = useState<string | null>(null);
+  useEffect(() => {
+    if (confirmedId) setConfirmedId(null);
+  }, [confirmedId]);
   /**
    * Confirms a walk-in's code. Its panel then goes with the focused button or field, so on the web
    * focus moves to the form for the next walk-in, or to the row's Start, unless the operator is
    * already typing. Android shows a focus ring for that even after a tap, so it is left alone there.
    */
   async function confirmCode(entry: { id: string; tokenNumber: number }, onIssuedCard: boolean) {
-    setConfirmedId(null);
-    if (!(await desk.checkWalkInCode(entry)) || !isWeb || TextInput.State?.currentlyFocusedInput?.()) return;
+    if (!(await desk.checkWalkInCode(entry)) || !isWeb || operatorIsTyping()) return;
     if (onIssuedCard) nameField.current?.focus();
     else setConfirmedId(entry.id);
   }

@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-
 import { AccessibilityInfo, Dimensions, Platform, StyleSheet, type ViewStyle } from "react-native";
 import { bringBackPlacement, type QueueEntryDto, type ServiceLocationDto } from "@qm/shared";
 import { apiError, createFakeApi, deferred, json, offline, type FakeApi } from "../test/fakeApi";
+import { focusLog } from "../test/react-native.mjs";
 import { boxesSortedWith, nativeParent } from "../test/nativeFocusGroup";
 import { colors, contrastRatio } from "../ui/theme";
 import { OperatorQueueView } from "./OperatorQueueView";
@@ -777,5 +778,71 @@ describe("walk-in desk code", () => {
     await render(<OperatorQueueView />);
     await screen.findByRole("button", { name: "Mark token 7 as no-show" });
     expect(screen.queryByRole("button", { name: /Send code/ })).toBeNull();
+  });
+
+  // Focus moves on from a control that goes, but never away from a field being typed in: there the
+  // desk's single-key shortcuts would act on the rest of the word.
+  describe("keyboard focus on the web", () => {
+    const os = Platform.OS;
+    const page = globalThis as { document?: unknown };
+    const hadDocument = page.document;
+    const focusOn = (activeElement: unknown) => {
+      page.document = { activeElement, addEventListener: () => undefined, removeEventListener: () => undefined };
+    };
+    const NOTHING = { tagName: "BODY" };
+    const NAME_FIELD = { tagName: "INPUT", type: "text" };
+    beforeEach(() => {
+      Platform.OS = "web";
+      focusOn(NOTHING);
+      focusLog.length = 0;
+    });
+    afterEach(() => {
+      Platform.OS = os;
+      page.document = hadDocument;
+    });
+
+    it.each([
+      ["idle", NOTHING, true],
+      ["typing elsewhere", NAME_FIELD, false],
+    ])("after Send code and Confirm code, with the operator %s", async (_case, active, moves) => {
+      api.on("GET", "/queue/live", live([waiting(false)]), live([waiting(true)]));
+      const sent = deferred();
+      const checked = deferred();
+      api.on("POST", START, sent.reply);
+      api.on("POST", CHECK, checked.reply);
+      await render(<OperatorQueueView />);
+
+      await fireEvent.press(await screen.findByRole("button", { name: "Send code for alerts, token 7" }));
+      focusOn(active);
+      await act(async () => sent.resolve(accepted()));
+      expect(await screen.findByLabelText("Code for token 7")).toBeTruthy();
+      expect(focusLog).toEqual(moves ? ["Code for token 7"] : []);
+
+      focusOn(NOTHING);
+      await fireEvent.changeText(screen.getByLabelText("Code for token 7"), "123456");
+      await fireEvent.press(button("Confirm code, token 7"));
+      focusOn(active);
+      await act(async () => checked.resolve(json({ entry: { id: "w7", phoneConfirmed: true } })));
+      expect(await screen.findByText("Walk-in, alerts on")).toBeTruthy();
+      expect(focusLog).toEqual(moves ? ["Code for token 7", "Start token 7"] : []);
+    });
+
+    it("doesn't take focus again when that row's Start comes back later", async () => {
+      const started = { ...waiting(true), status: "IN_PROGRESS" as const };
+      api.on("GET", "/queue/live", live([waiting(false)]), live([waiting(true)]), live([started]), live([waiting(true)]));
+      api.on("POST", START, accepted());
+      api.on("POST", CHECK, json({ entry: { id: "w7", phoneConfirmed: true } }));
+      await render(<OperatorQueueView />);
+      await fireEvent.press(await screen.findByRole("button", { name: "Send code for alerts, token 7" }));
+      await fireEvent.changeText(await screen.findByLabelText("Code for token 7"), "123456");
+      await fireEvent.press(button("Confirm code, token 7"));
+      await waitFor(() => expect(focusLog).toEqual(["Code for token 7", "Start token 7"]));
+
+      await fireEvent.press(button("Refresh"));
+      expect(await screen.findByRole("button", { name: "Complete token 7" })).toBeTruthy();
+      await fireEvent.press(button("Refresh"));
+      expect(await screen.findByRole("button", { name: "Start token 7" })).toBeTruthy();
+      expect(focusLog).toHaveLength(2);
+    });
   });
 });

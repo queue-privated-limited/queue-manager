@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ComponentRef } from "react";
-import { StyleSheet, Text, TextInput, View } from "react-native";
+import { StyleSheet, Text, View, type TextInput } from "react-native";
 import { PHONE_CODE_LENGTH, PHONE_RESEND_COOLDOWN_SECONDS } from "@qm/shared";
 import { resendLabel } from "../profile/phoneVerify";
 import { Button, TextField } from "../ui/components";
 import { colors, fonts, radius, space, type } from "../ui/theme";
 import type { DeskController } from "./deskController";
+import { operatorIsTyping } from "./useUndoFocus";
 import { CODE_SENT_TEXT, NO_CODE, type WalkInCode } from "./walkInCode";
 
 /**
@@ -44,7 +45,7 @@ export function WalkInCodePanel({
   useEffect(() => {
     if (!code.sent || !pressedSend.current) return;
     pressedSend.current = false;
-    if (!TextInput.State?.currentlyFocusedInput?.()) codeField.current?.focus();
+    if (!operatorIsTyping()) codeField.current?.focus();
   }, [code.sent]);
 
   const send = () => {

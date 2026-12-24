@@ -151,8 +151,10 @@ export async function dispatchTurnApproachingNotifications(
  * NOTIFIED by its own admission, before the desk can confirm its phone, and the claim happens once:
  * without this, its visitor would confirm and still never hear that their turn is near. So a
  * confirmation sends it to a ticket already NOTIFIED, with its place in line now. A ticket still
- * WAITING gets it from the claim above. If the claim's own read already saw the confirmation, both
- * may try; the guard's cap of one APPROACHING text per ticket lets one through.
+ * WAITING gets it from its later claim above. If the claim's own read already saw the confirmation,
+ * both may try; the guard's cap of one APPROACHING text per ticket lets one through. Accepted: a claim
+ * that read the ticket before the confirmation and marks it only after this ran sends neither; the
+ * visitor still gets the "called" text.
  */
 export async function dispatchMissedApproachingText(
   prisma: PrismaClient,
