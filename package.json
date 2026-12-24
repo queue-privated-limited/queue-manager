@@ -23,6 +23,9 @@
   "overrides": {
     "effect@<=3.22.0": "^3.22.6",
     "minimatch@<=11.0.7": "^11.0.8",
+    "prisma": {
+      "mysql2": "^3.25.0"
+    },
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
