@@ -4,11 +4,11 @@ import { Prisma, PrismaClient } from "../../../generated/prisma/client";
 import { fetchInsightTotals } from "@/lib/insights/query";
 import { testDatabaseUrl } from "@/test/testDatabase";
 import { allocateQueueEntry } from "./token";
-import { ERASED_WALK_IN_NAME, eraseOldWalkInDetails } from "./walkInRetention";
+import { dueWalkIns, ERASED_WALK_IN_NAME, eraseOldWalkInDetails } from "./walkInRetention";
 
 /**
- * QM-228 against a real Postgres: a walk-in's name and phone go 90 days after the visit, and nothing
- * else changes. Runs only when TEST_DATABASE_URL names a database prepared by `prisma migrate deploy`.
+ * QM-228 and QM-233 against a real Postgres: a walk-in's name, phone, age, gender and visit notes go
+ * 90 days after the visit, and nothing else changes. Runs only when TEST_DATABASE_URL names a database prepared by `prisma migrate deploy`.
  *
  * The sweep covers the whole table and other suites share it. So the clock stays real, only this
  * suite's rows are old, and each test runs in a transaction that is rolled back (`rolledBack`): no
@@ -22,11 +22,14 @@ const id = (name: string) => `${run}_${name}`;
 const PHONE = "+919000022800";
 const now = new Date();
 const DAY_MS = 86_400_000;
+/** What staff may add to a walk-in, and what is left of it once erased. */
+const DETAILS = { age: 41, gender: "FEMALE", notes: "Asha asked for a callback" } as const;
+const NO_DETAILS = { age: null, gender: null, notes: null };
 const daysAgo = (days: number) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - days * DAY_MS);
 /** The `n`th day of 1970. */
 const longAgo = (n: number) => new Date(n * DAY_MS);
 
-describe.skipIf(!url)("a walk-in's name and phone after 90 days (QM-228)", { timeout: 60_000 }, () => {
+describe.skipIf(!url)("a walk-in's details after 90 days (QM-228, QM-233)", { timeout: 60_000 }, () => {
   let db: PrismaClient;
   let token = 0;
 
@@ -84,18 +87,40 @@ describe.skipIf(!url)("a walk-in's name and phone after 90 days (QM-228)", { tim
 
   it("keeps them on day 90 and erases them on day 91, and nothing else on the ticket changes", async () => {
     await rolledBack(async (tx) => {
-      const kept = await add(tx, "day90", daysAgo(90));
+      const kept = await add(tx, "day90", daysAgo(90), DETAILS);
       const before = await add(tx, "day91", daysAgo(91), {
-        age: 41,
-        gender: "FEMALE",
-        notes: "wheelchair needed",
+        ...DETAILS,
         smsConsent: true,
         completedAt: new Date(now.getTime() - 91 * DAY_MS),
         idempotencyKey: id("key"),
       });
       expect(await eraseOldWalkInDetails(tx, now)).toBeGreaterThanOrEqual(1);
       expect(await row(tx, "day90")).toEqual(kept);
-      expect(await row(tx, "day91")).toEqual({ ...before, patientName: ERASED_WALK_IN_NAME, phoneNumber: "", anonymizedAt: now });
+      expect(await row(tx, "day91")).toEqual({ ...before, ...NO_DETAILS, patientName: ERASED_WALK_IN_NAME, phoneNumber: "", anonymizedAt: now });
+    });
+  });
+
+  it("clears the age, gender and notes a ticket kept when only its name and phone were removed (QM-233)", async () => {
+    await rolledBack(async (tx) => {
+      const handled = { patientName: ERASED_WALK_IN_NAME, phoneNumber: "", anonymizedAt: daysAgo(5) };
+      const partial = { age: { age: 0 }, gender: { gender: "MALE" }, notes: { notes: "" } } as const;
+      for (const [name, left] of Object.entries(partial)) await add(tx, name, daysAgo(95), { ...handled, ...left });
+      const before = await add(tx, "all", daysAgo(95), { ...handled, ...DETAILS });
+      const clean = await add(tx, "clean", daysAgo(95), handled);
+      await eraseOldWalkInDetails(tx, now);
+      for (const name of Object.keys(partial)) expect(await row(tx, name)).toMatchObject(NO_DETAILS);
+      expect(await row(tx, "all")).toEqual({ ...before, ...NO_DETAILS, anonymizedAt: now });
+      // Nothing was left on this one, so it isn't written again.
+      expect(await row(tx, "clean")).toEqual(clean);
+    });
+  });
+
+  it("finds the due tickets through the index that holds only walk-ins with details left (QM-233)", async () => {
+    await rolledBack(async (tx) => {
+      // A small table is cheaper to read whole, so rule that out: is the index usable for the sweep's own condition?
+      await tx.$executeRaw`SET LOCAL enable_seqscan = off`;
+      const plan = await tx.$queryRaw<{ "QUERY PLAN": string }[]>`EXPLAIN ${dueWalkIns(now, 500)}`;
+      expect(plan.map((line) => line["QUERY PLAN"]).join("\n")).toContain("QueueEntry_walk_in_details_due_idx");
     });
   });
 
@@ -112,8 +137,8 @@ describe.skipIf(!url)("a walk-in's name and phone after 90 days (QM-228)", { tim
 
   it("leaves an online visitor's old ticket alone, also once its account is gone", async () => {
     await rolledBack(async (tx) => {
-      const online = await add(tx, "online", daysAgo(400), { entryType: "ONLINE", userId: id("visitor") });
-      const deleted = await add(tx, "deleted", daysAgo(400), { entryType: "ONLINE", patientName: "Deleted user", phoneNumber: "", anonymizedAt: daysAgo(300) });
+      const online = await add(tx, "online", daysAgo(400), { entryType: "ONLINE", userId: id("visitor"), ...DETAILS });
+      const deleted = await add(tx, "deleted", daysAgo(400), { entryType: "ONLINE", ...DETAILS, patientName: "Deleted user", phoneNumber: "", anonymizedAt: daysAgo(300) });
       await eraseOldWalkInDetails(tx, now);
       expect(await row(tx, "online")).toEqual(online);
       expect(await row(tx, "deleted")).toEqual(deleted);
@@ -136,8 +161,8 @@ describe.skipIf(!url)("a walk-in's name and phone after 90 days (QM-228)", { tim
   it("leaves Insights totals identical", async () => {
     await rolledBack(async (tx) => {
       const at = (minutes: number) => new Date(daysAgo(95).getTime() + minutes * 60_000);
-      await add(tx, "served", daysAgo(95), { createdAt: at(0), visitStartedAt: at(10), completedAt: at(25) });
-      await add(tx, "noshow", daysAgo(95), { status: "NO_SHOW" });
+      await add(tx, "served", daysAgo(95), { ...DETAILS, createdAt: at(0), visitStartedAt: at(10), completedAt: at(25) });
+      await add(tx, "noshow", daysAgo(95), { ...DETAILS, status: "NO_SHOW" });
       await add(tx, "never", daysAgo(95), { status: "WAITING" });
       await add(tx, "web", daysAgo(95), { entryType: "ONLINE", userId: id("visitor"), status: "CANCELLED" });
       const totals = () => fetchInsightTotals(tx, { organizationId: id("org"), locationId: null, days: 200, now });
@@ -166,7 +191,7 @@ describe.skipIf(!url)("a walk-in's name and phone after 90 days (QM-228)", { tim
 
   it("changes nothing on a second run", async () => {
     await rolledBack(async (tx) => {
-      await add(tx, "twice", daysAgo(91));
+      await add(tx, "twice", daysAgo(91), DETAILS);
       await eraseOldWalkInDetails(tx, now);
       const once = await row(tx, "twice");
       expect(once.anonymizedAt).toEqual(now);
