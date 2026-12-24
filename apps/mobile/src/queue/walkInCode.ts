@@ -52,5 +52,5 @@ export function codeAlreadySent(refusal: Pick<ApiRefusal, "status" | "details">,
 
 /** Refusals that mean the ticket changed elsewhere, so the queue on screen is out of date. */
 export function ticketChanged(code: string | null): boolean {
-  return code === "ENTRY_NOT_ACTIVE" || code === "PHONE_ALREADY_CONFIRMED" || code === "ENTRY_NOT_FOUND";
+  return code === "ENTRY_NOT_ACTIVE" || code === "PHONE_ALREADY_CONFIRMED" || code === "WALK_IN_ALERTS_OFF" || code === "ENTRY_NOT_FOUND";
 }

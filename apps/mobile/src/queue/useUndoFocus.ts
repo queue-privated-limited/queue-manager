@@ -5,8 +5,8 @@ import type { UndoOffer } from "./deskController";
 import { isTypingTarget } from "./deskShortcuts";
 import { rowAfterUndo } from "./deskUndo";
 
-/** Where the desk is moving keyboard focus: its Undo button, a row's first action, or Refresh. */
-export type FocusTarget = { to: "undo" } | { to: "row"; entryId: string } | { to: "refresh" };
+/** Where the desk is moving keyboard focus: its Undo button, a row's first action or its Turn off alerts, or Refresh. */
+export type FocusTarget = { to: "undo" } | { to: "row" | "alertsOff"; entryId: string } | { to: "refresh" };
 
 /** What has focus in the browser; the mobile tsconfig has no DOM lib, so it is reached via globalThis. */
 function browserFocus(): unknown {
@@ -87,6 +87,17 @@ export function useUndoFocus({
 
   return {
     focusTarget,
+    /**
+     * QM-227: for a control that goes once it has done its work. Call this as it is pressed, and the
+     * result once it is gone: focus moves to the target under the rule above, with the keyboard's
+     * place in the queue as it was at the press, since Android moves focus off a control that goes.
+     */
+    holdFocus() {
+      const inQueue = keyboardInQueue.current;
+      return (target: FocusTarget) => {
+        if ((Platform.OS === "web" || inQueue) && !operatorIsTyping()) setFocusTarget(target);
+      };
+    },
     onQueueFocusChange: (focused: boolean) => {
       keyboardInQueue.current = focused;
       if (focused) setFocusTarget(null);

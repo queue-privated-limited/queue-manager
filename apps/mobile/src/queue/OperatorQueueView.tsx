@@ -90,6 +90,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     intakeError,
     issued,
     walkInCodes,
+    alertsOff,
   } = state;
 
   const undoBarRef = useRef<ComponentRef<typeof View>>(null);
@@ -113,7 +114,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   }, [undo, undoSettling]);
 
   // QM-210: keyboard focus moves to Undo after a keyed desk action, and back to the list after it.
-  const { focusTarget, onQueueFocusChange, onDeskTouchStart, undoButton } = useUndoFocus({ undo, entries, updatingEntryId });
+  const { focusTarget, holdFocus, onQueueFocusChange, onDeskTouchStart, undoButton } = useUndoFocus({ undo, entries, updatingEntryId });
 
   const [chimeOn, setChimeOn] = useState(() => !(chime?.muted ?? true));
   const [shortcutsOn, setShortcutsOn] = useState(() => !readFlag(browserStorage(), SHORTCUTS_OFF_KEY));
@@ -140,6 +141,21 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     if (!(await desk.checkWalkInCode(entry)) || !isWeb || operatorIsTyping()) return;
     if (onIssuedCard) nameField.current?.focus();
     else setConfirmedId(entry.id);
+  }
+
+  /** QM-227: turns a walk-in's alerts off; both its buttons then go, so focus moves to the row's first action. */
+  async function turnOffAlerts(entry: { id: string; tokenNumber: number }) {
+    const moveFocus = holdFocus();
+    if (!(await desk.turnOffAlerts(entry))) return;
+    const listed = desk.getState().entries.some((e) => e.id === entry.id);
+    moveFocus(listed ? { to: "row", entryId: entry.id } : { to: "refresh" });
+  }
+
+  /** The alerts question closed unanswered: focus goes back to the button that asked it. */
+  function keepAlerts(entryId: string) {
+    const moveFocus = holdFocus();
+    desk.keepAlerts();
+    moveFocus({ to: "alertsOff", entryId });
   }
 
   /** Focus goes back to the button that opened the list, unless the operator is typing in a field. */
@@ -169,6 +185,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
       case "escape":
         if (helpOpen) closeHelp(!isTypingTarget(target));
         else if (confirmRemoveId) desk.keepEntry();
+        else if (alertsOff) keepAlerts(alertsOff.entryId);
         else return false;
         return true;
       case "toggleHelp":
@@ -451,7 +468,47 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                     disabled={isUpdating}
                     onPress={() => desk.askRemove(entry.id)}
                   />
+                  {/* QM-227: only a walk-in that agreed to alerts has phoneConfirmed, whatever became of its code. */}
+                  {entry.phoneConfirmed !== undefined ? (
+                    <Button
+                      label="Turn off alerts"
+                      accessibilityLabel={`Turn off alerts for token ${entry.tokenNumber}`}
+                      variant="secondary"
+                      onPress={() => desk.askAlertsOff(entry.id)}
+                      takeFocus={focusTarget?.to === "alertsOff" && focusTarget.entryId === entry.id}
+                    />
+                  ) : null}
                 </View>
+                {entry.phoneConfirmed !== undefined && alertsOff?.entryId === entry.id ? (
+                  <View style={styles.confirmBox} collapsable={false}>
+                    <Text style={styles.confirmText}>
+                      Turn off alerts for token {entry.tokenNumber}? They can't be turned on again for this visit. Call
+                      them by token number.
+                    </Text>
+                    {alertsOff.error ? (
+                      <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
+                        {alertsOff.error}
+                      </Text>
+                    ) : null}
+                    <View style={styles.actions}>
+                      <Button
+                        label="Turn off alerts"
+                        loadingLabel="Turning off..."
+                        accessibilityLabel={`Confirm turning off alerts for token ${entry.tokenNumber}`}
+                        variant="danger"
+                        loading={alertsOff.busy}
+                        onPress={() => void turnOffAlerts(entry)}
+                      />
+                      <Button
+                        label="Keep"
+                        accessibilityLabel={`Keep alerts for token ${entry.tokenNumber}`}
+                        variant="secondary"
+                        disabled={alertsOff.busy}
+                        onPress={() => keepAlerts(entry.id)}
+                      />
+                    </View>
+                  </View>
+                ) : null}
                 {confirmRemoveId === entry.id ? (
                   <View style={styles.confirmBox} collapsable={false}>
                     <Text style={styles.confirmText}>

@@ -193,7 +193,7 @@ describe("route declarations (QM-190)", () => {
       .filter((file) => file.endsWith("route.ts") && !file.startsWith("health"))
       .sort();
     // The health checks take no input, sign-in or rate limit, so they have nothing to declare.
-    expect(routes).toHaveLength(32);
+    expect(routes).toHaveLength(33);
     for (const file of routes) {
       const source = readFileSync(join(root, file), "utf8");
       expect({ file, declared: source.includes("defineRoute(") }).toEqual({ file, declared: true });

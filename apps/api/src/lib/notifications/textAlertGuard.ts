@@ -19,7 +19,9 @@ import {
  *    staff type a walk-in's number, and until then nobody has proved it is the visitor's.
  * 2. The number is an Indian mobile (`+91` then 6 to 9 and nine more digits), as Twilio's Geo
  *    Permissions also enforce.
- * 3. No cap is reached (`textAlertCaps`): per ticket and kind ever, then per phone, per account,
+ * 3. The ticket still holds its visitor's consent, re-read in the reservation (QM-227): the visitor,
+ *    or the desk for a walk-in, may have turned alerts off since the dispatcher read the ticket.
+ * 4. No cap is reached (`textAlertCaps`): per ticket and kind ever, then per phone, per account,
  *    per organization and globally over the last 24 hours. The global cap fails closed and is
  *    reported to Sentry.
  *
@@ -45,6 +47,8 @@ export type SuppressionReason =
   // A walk-in whose phone no desk code confirmed (QM-215).
   | "WALK_IN"
   | "DESTINATION_NOT_ALLOWED"
+  // Alerts were turned off while this one was being prepared (QM-227).
+  | "CONSENT_WITHDRAWN"
   | "TICKET_CAP"
   | "PHONE_CAP"
   | "ACCOUNT_CAP"
@@ -137,6 +141,17 @@ type Tx = Prisma.TransactionClient;
 /** This ledger's lock keys, in the `text-alert:` namespace (`lockCapKey`; ADR-008's ledger uses `otp:`). */
 const lockTextAlerts = (tx: Tx, key: string) => lockCapKey(tx, `text-alert:${key}`);
 
+/**
+ * Whether the ticket holds consent now. The share lock makes this reservation and a withdrawal take
+ * turns: one being saved is waited for and seen, and one that comes later waits for this commit. The
+ * transactions that change a ticket never wait for a `text-alert:` lock, so this can't deadlock.
+ */
+async function hasConsent(tx: Tx, queueEntryId: string): Promise<boolean> {
+  const [ticket] = await tx.$queryRaw<Array<{ smsConsent: boolean }>>`
+    SELECT "smsConsent" FROM "QueueEntry" WHERE id = ${queueEntryId} FOR SHARE`;
+  return ticket?.smsConsent === true;
+}
+
 async function capReached(tx: Tx, req: TextAlertRequest, hash: string, caps: TextAlertCaps): Promise<SuppressionReason | null> {
   const since = { gte: new Date(Date.now() - CAP_WINDOW_MS) };
   const count = (where: Prisma.NotificationLogWhereInput) =>
@@ -174,7 +189,7 @@ export async function reserveTextAlert(prisma: PrismaClient, req: TextAlertReque
       if (req.userId) await lockTextAlerts(tx, `account:${req.userId}`);
       await lockTextAlerts(tx, `recipient:${hash}`);
 
-      const reason = await capReached(tx, req, hash, caps);
+      const reason = (await hasConsent(tx, req.queueEntryId)) ? await capReached(tx, req, hash, caps) : "CONSENT_WITHDRAWN";
       if (reason) return { ok: false, reason };
       const row = await tx.notificationLog.create({
         data: { queueEntryId: req.queueEntryId, kind: req.kind, channel: req.channel, status: "PENDING", recipientHash: hash },

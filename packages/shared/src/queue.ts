@@ -198,7 +198,7 @@ export type JoinQueueErrorCode = z.infer<typeof JoinQueueErrorCodeSchema>;
 export const UpdateTicketAlertsRequestSchema = z.object({ smsConsent: z.boolean() });
 export type UpdateTicketAlertsRequest = z.infer<typeof UpdateTicketAlertsRequestSchema>;
 
-/** The ticket's consent as stored after the change. */
+/** The ticket's consent as stored after the change; also what `POST /queue/{id}/alerts/off` answers (QM-227). */
 export const TicketAlertsResponseSchema = z.object({
   entry: z.object({ id: z.string(), smsConsent: z.boolean() }),
 });
