@@ -1,11 +1,22 @@
 # QM-145: signs out from any signed-in screen (the button is at the bottom of every tab).
 appId: com.queuemanager.app
 ---
-- scrollUntilVisible:
-    element: "Sign out"
-    direction: DOWN
-    timeout: 60000
-- tapOn: "Sign out"
-- extendedWaitUntil:
-    visible: "Create account"
-    timeout: 30000
+# While a tab loads, its page is short and the button shows; the content then pushes it off the screen,
+# so a tap can miss it. Wait for the page to settle, and try again until the app is signed out.
+- retry:
+    maxRetries: 2
+    commands:
+      - waitForAnimationToEnd:
+          timeout: 10000
+      - runFlow:
+          when:
+            visible: "Profile"
+          commands:
+            - scrollUntilVisible:
+                element: "Sign out"
+                direction: DOWN
+                timeout: 60000
+            - tapOn: "Sign out"
+      - extendedWaitUntil:
+          visible: "Create account"
+          timeout: 20000

@@ -185,7 +185,7 @@ or the gate, which run only the runner's offline unit tests.
 | Flow | Journey | Account |
 | --- | --- | --- |
 | `visitor-join-leave.yaml` | A visitor signs in, searches for the run's clinic, joins, sees the ticket (token 1, "0 people ahead of you") and leaves, then signs out | the suite's own visitor (`QM-200`) |
-| `desk-walk-in-no-show-undo.yaml` | The desk signs in, picks the run's location, issues two walk-ins, calls next (token 1 is "In progress"), marks token 2 a no-show, takes it back with Undo (token 2 is "Waiting" again), completes token 1, then starts and completes token 2, then signs out | the demo front desk, assigned to the run's own location (as in `QM-155`) |
+| `desk-walk-in-no-show-undo.yaml` | The desk signs in, picks the run's location, issues two walk-ins, calls next (token 1 is "In progress"), marks token 2 a no-show, takes it back with Undo (token 2 is back in line), completes token 1, then starts and completes token 2, then signs out | the demo front desk, assigned to the run's own location (as in `QM-155`) |
 
 `subflows/` holds the steps the flows share (sign in, sign out, issue a walk-in); they never run on
 their own.
@@ -195,6 +195,16 @@ their own.
 Needs `adb`, Maestro (`brew install mobile-dev-inc/tap/maestro`, Java 17+; ADLC-Workflow.md section
 4), and the dev build installed on one phone (USB debugging on) or emulator. With several connected,
 set `ANDROID_SERIAL`.
+
+**On an emulator**, set the keyboard up once per virtual device. Otherwise Google's keyboard can open
+as a floating stylus bar with a "Try out your stylus" tutorial over the app, and the flows' Back key
+(`hideKeyboard`) closes the app instead of the keyboard (seen on Android 16 with `hw.keyboard=yes`):
+
+```bash
+adb shell settings put secure stylus_handwriting_enabled 0
+adb shell settings put secure show_ime_with_hard_keyboard 1
+adb shell am force-stop com.google.android.inputmethod.latin
+```
 
 ```bash
 # The demo password comes from your .env.dev.local, inside the command, never echoed:

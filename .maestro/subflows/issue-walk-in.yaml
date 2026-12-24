@@ -16,7 +16,8 @@ appId: com.queuemanager.app
     direction: DOWN
     timeout: 15000
 - tapOn: "Issue token"
-- scrollUntilVisible:
-    element: ${ISSUED}
-    direction: UP
-    timeout: 30000
+# The new row in the live queue above can push the issued card below the screen.
+- runFlow:
+    file: find.yaml
+    env:
+      TARGET: ${ISSUED}

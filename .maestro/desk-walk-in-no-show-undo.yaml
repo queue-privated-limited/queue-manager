@@ -39,10 +39,10 @@ tags:
     direction: UP
     timeout: 15000
 - tapOn: "Call next"
-- scrollUntilVisible:
-    element: "Token 1, E2E android walk-in one, Walk-in, In progress"
-    direction: DOWN
-    timeout: 30000
+- runFlow:
+    file: subflows/find.yaml
+    env:
+      TARGET: "Token 1, E2E android walk-in one, Walk-in, In progress"
 - assertVisible: "Complete token 1"
 
 # No-show for token 2, then Undo (offered for 10 seconds) puts it back in line.
@@ -55,8 +55,9 @@ tags:
     visible: "Undo: Token 2 marked as missed\\."
     timeout: 8000
 - tapOn: "Undo: Token 2 marked as missed\\."
+# Back in line: "Turn is near" if it was already alerted, which the server does after answering.
 - extendedWaitUntil:
-    visible: "Token 2, E2E android walk-in two, Walk-in, Waiting"
+    visible: "Token 2, E2E android walk-in two, Walk-in, (Waiting|Turn is near)"
     timeout: 30000
 - assertNotVisible: "Undo: Token 2 marked as missed\\."
 
@@ -71,15 +72,15 @@ tags:
     timeout: 30000
 
 # Start serves a chosen ticket (token 2, back in line), then Complete.
-- scrollUntilVisible:
-    element: "Start token 2"
-    direction: DOWN
-    timeout: 15000
+- runFlow:
+    file: subflows/find.yaml
+    env:
+      TARGET: "Start token 2"
 - tapOn: "Start token 2"
-- scrollUntilVisible:
-    element: "Token 2, E2E android walk-in two, Walk-in, In progress"
-    direction: DOWN
-    timeout: 30000
+- runFlow:
+    file: subflows/find.yaml
+    env:
+      TARGET: "Token 2, E2E android walk-in two, Walk-in, In progress"
 - tapOn: "Complete token 2"
 - extendedWaitUntil:
     notVisible: "Token 2, E2E android walk-in two, .*"
