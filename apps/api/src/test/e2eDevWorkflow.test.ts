@@ -119,6 +119,8 @@ interface Stubs {
   jobs?: unknown;
   /** A commit's statuses as the statuses API lists them (gh's --jq filter runs on them); "fail" = the call fails; absent = none. */
   statuses?: Record<string, unknown>;
+  /** Real seconds each curl call takes, as on a loaded machine. */
+  curlSeconds?: number;
 }
 
 /** Takes the next line of "$1" (the last one once they run out) into $line, counting calls in "$1.n". */
@@ -130,6 +132,8 @@ const NEXT_LINE = String.raw`next_line() {
 }`;
 const CURL_STUB = String.raw`#!/bin/bash
 NEXT_LINE
+echo "$*" >> "$STUB_DIR/curl.log"
+[ "$CURL_SECONDS" = 0 ] || /bin/sleep "$CURL_SECONDS"
 host=web
 case "$*" in *api.dev.shubham-yadav.in*) host=api ;; esac
 n=$(( $(cat "$STUB_DIR/$host.polls" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB_DIR/$host.polls"
@@ -159,7 +163,8 @@ esac
 /**
  * QM-171: runs a step's script from the repository root with stubbed curl, gh and sleep. In the step
  * itself `sleep` advances bash's SECONDS instead of waiting, so a deadline is reached in polls, not in
- * real time. Returns the polls per host, gh's calls and what the step wrote to its output and summary.
+ * real time. Unset first, SECONDS is a plain variable that no longer counts real time too (QM-231).
+ * Returns the polls per host, curl's and gh's calls and what the step wrote to its output and summary.
  */
 function runStep(step: string, env: Record<string, string>, stubs: Stubs = {}) {
   const dir = mkdtempSync(join(SCRATCH, "step-"));
@@ -176,7 +181,7 @@ function runStep(step: string, env: Record<string, string>, stubs: Stubs = {}) {
   writeFileSync(join(bin, "sleep"), "#!/bin/bash\nexit 0\n", { mode: 0o755 });
   writeFileSync(join(dir, "output"), "");
   writeFileSync(join(dir, "summary"), "");
-  const script = `sleep() { SECONDS=$((SECONDS + $1)); }\n${stepScript(step)}`;
+  const script = `unset SECONDS; SECONDS=0\nsleep() { SECONDS=$((SECONDS + $1)); }\n${stepScript(step)}`;
   const run = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
     cwd: ROOT,
     env: {
@@ -184,6 +189,7 @@ function runStep(step: string, env: Record<string, string>, stubs: Stubs = {}) {
       PATH: `${bin}:${process.env.PATH ?? ""}`,
       HOME: dir,
       STUB_DIR: dir,
+      CURL_SECONDS: String(stubs.curlSeconds ?? 0),
       GITHUB_REPOSITORY: "o/r",
       GITHUB_OUTPUT: join(dir, "output"),
       GITHUB_STEP_SUMMARY: join(dir, "summary"),
@@ -209,6 +215,7 @@ function runStep(step: string, env: Record<string, string>, stubs: Stubs = {}) {
     webPolls: Number(read("web.polls") || 0),
     compareCalls: gh.filter((call) => call.includes("/compare/")).length,
     gh,
+    curl: read("curl.log").split("\n").filter(Boolean),
   };
 }
 
@@ -294,6 +301,18 @@ describe("dev e2e workflow (QM-154)", () => {
       expect(stale.status, status).toBe(1);
       expect(stale.webPolls, status).toBeGreaterThanOrEqual(45);
     }
+  });
+
+  // QM-231: real time counted towards the simulated deadline, so a loaded machine polled too few times.
+  it("moves the simulated clock only when the step sleeps, however long its commands take", { timeout: WAIT_TIMEOUT }, () => {
+    const pushed = "1".repeat(40);
+    const run = runStep(
+      "Wait for the dev web app to serve the pushed commit",
+      { PUSHED_SHA: pushed, GH_TOKEN: "t" },
+      { web: ["", pushed], curlSeconds: 1.1 },
+    );
+    expect(run.status).toBe(0);
+    expect(run.curl.map((call) => /\?t=(\d+)/.exec(call)?.[1])).toEqual(["0", "20"]);
   });
 
   it("waits for every push because the dev web app rebuilds every commit (no buildFilter)", () => {

@@ -72,6 +72,8 @@ export const privacyPolicy: { effectiveDate: string; intro: string; sections: Po
       heading: "How long we keep it",
       paragraphs: [
         "We keep your account details for as long as your account is open, and queue history so clinics and counters can see their own totals. When you delete your account, we delete your account details and sign-ins, cancel any queue you're in, remove your name, phone number, notes, age and gender from your past queue entries, and clear the details of alerts sent to you, keeping only anonymous records for those totals. Deleting a clinic owner's account also deletes any note our reviewer left for the owner.",
+        "If you were added at the desk as a walk-in, we remove your name, phone number, age, gender and any visit notes from the visit's record about 90 days after the visit, the next time a queue is used after that. The rest of the record stays, so the clinic's totals stay right: the token number, status and times, whether you agreed to alerts and confirmed your phone, and the delivery log of any alerts. If we texted you, Twilio keeps its own message records for as long as its own rules say.",
+        "Our database backups keep copies of removed details for up to about 31 days after we remove them.",
       ],
     },
     {
@@ -79,7 +81,7 @@ export const privacyPolicy: { effectiveDate: string; intro: string; sections: Po
       paragraphs: [
         "You can delete your account yourself, in the app or on the website: open the Profile tab and choose Delete account. Our account deletion page (/delete-account) explains the steps without signing in.",
         `Clinic owner accounts are deleted by request, so the clinic's staff aren't cut off. To delete one, or to see or correct what we hold about you, email ${PRIVACY_CONTACT_EMAIL} from the address you signed up with. We reply within 30 days. You can update your phone number at any time in the Profile tab.`,
-        "If you joined a queue as a walk-in, ask the clinic or counter, or email us with the phone number you gave.",
+        "If you joined a queue as a walk-in, ask the clinic or counter, or email us with the phone number you gave. We remove both your name and number from the visit's record, so after about 90 days we can no longer find your visit by your name or number; tell us the clinic, the date and your token number instead.",
       ],
     },
     {

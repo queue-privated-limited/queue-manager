@@ -8,7 +8,7 @@ import {
   dispatchMissedApproachingText,
   dispatchTurnApproachingNotifications,
 } from "@/lib/notifications/dispatcher";
-import { PHONE_CHECK_MIN_RESPONSE_MS, sweepPhoneVerifications } from "@/lib/notifications/phoneVerifyCaps";
+import { PHONE_CHECK_MIN_RESPONSE_MS, PHONE_VERIFICATION_TTL_MS, sweepPhoneVerifications } from "@/lib/notifications/phoneVerifyCaps";
 import type { NotificationProviders, TextAlert } from "@/lib/notifications/providers";
 import { recipientHash, resetSendCapStateForTests } from "@/lib/notifications/sendCaps";
 import { resetVerifyProviderStateForTests } from "@/lib/notifications/verifyProvider";
@@ -29,8 +29,8 @@ vi.mock("@sentry/nextjs", () => ({ captureMessage: vi.fn(), captureException: vi
 // The check's 1.5 s floor is asserted by its argument; waiting it out would add 1.5 s per check.
 vi.mock("@/lib/responseFloor", () => ({ holdResponseUntil: vi.fn(async () => undefined) }));
 
-// The after-response sweep covers the whole table, so on this suite's clock it would delete rows of
-// suites running beside it on an older one. The sweep has its own test below.
+// The after-response sweep covers the whole table, and this suite moves its clock forward, so its
+// sweep could clear rows of suites running beside it early. The sweep has its own test below.
 vi.mock("@/lib/notifications/sendCaps", async (original) => ({
   ...(await original<typeof import("@/lib/notifications/sendCaps")>()),
   shouldSweepNow: () => false,
@@ -136,8 +136,6 @@ describe.skipIf(!url)("walk-in desk code (QM-215, ADR-008)", { timeout: 60_000 }
     vi.mocked(holdResponseUntil).mockClear();
     vi.spyOn(prismaModule, "getPrisma").mockReturnValue(db);
     for (const [name, value] of Object.entries(TWILIO)) vi.stubEnv(name, value);
-    // Rows other test runs left in this database count toward the global cap; only its own test sets it.
-    vi.stubEnv("OTP_CAP_GLOBAL_DAY", "1000000");
     startAnswer = async () => new Response(JSON.stringify({ sid: `VE${run}${verifySeq++}`, status: "pending" }), { status: 201 });
     checkAnswer = async () => new Response(JSON.stringify({ status: "approved" }), { status: 200 });
     fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -272,19 +270,28 @@ describe.skipIf(!url)("walk-in desk code (QM-215, ADR-008)", { timeout: 60_000 }
     });
 
     it("answers a wrong code PHONE_CODE_INCORRECT, the 6th check EXPIRED, and confirms nothing", async () => {
+      // The clock moves only when Verify answers, 400 ms a check, so the deadlines below don't depend
+      // on how fast the machine is (QM-231).
+      freeze();
       const entry = await walkIn();
       expect((await start(entry.id)).status).toBe(202);
       await runAfterTasks();
-      checkAnswer = async () => new Response(JSON.stringify({ status: "pending" }), { status: 200 });
-      for (let i = 0; i < 5; i++) expect(await answer(await check(entry.id))).toEqual(INCORRECT);
+      checkAnswer = async () => {
+        later(400);
+        return new Response(JSON.stringify({ status: "pending" }), { status: 200 });
+      };
+      const floors: number[] = [];
+      const checkFromNow = () => {
+        floors.push(Date.now() + PHONE_CHECK_MIN_RESPONSE_MS);
+        return check(entry.id);
+      };
+      for (let i = 0; i < 5; i++) expect(await answer(await checkFromNow())).toEqual(INCORRECT);
       checkAnswer = async () => new Response(JSON.stringify({ status: "approved" }), { status: 200 });
-      expect(await answer(await check(entry.id))).toEqual(EXPIRED);
+      expect(await answer(await checkFromNow())).toEqual(EXPIRED);
       expect(await confirmedAt(entry.id)).toBeNull();
-      // Every 400 is held to the floor, so a suppressed code can't be told from a mistyped one.
-      expect(holdResponseUntil).toHaveBeenCalledTimes(6);
-      const [until] = vi.mocked(holdResponseUntil).mock.calls[0]!;
-      expect(until).toBeGreaterThan(Date.now());
-      expect(until).toBeLessThanOrEqual(Date.now() + PHONE_CHECK_MIN_RESPONSE_MS);
+      // Every 400 is held to the floor, so a suppressed code can't be told from a mistyped one. The
+      // floor runs from its own request, not from Verify's answer.
+      expect(vi.mocked(holdResponseUntil).mock.calls).toEqual(floors.map((until) => [until]));
     });
 
     it("confirms nothing when the ticket ends, or a newer code is asked for, while Verify answers", async () => {
@@ -333,14 +340,30 @@ describe.skipIf(!url)("walk-in desk code (QM-215, ADR-008)", { timeout: 60_000 }
     });
 
     it("the sweep nulls an expired row's phone and deletes it after 48 hours", async () => {
-      // Years ago, so the sweep, which covers the whole table, finds only this test's row.
-      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2020-01-06T06:00:00.000Z") });
-      const entry = await walkIn({ queueDate: getLocationQueueDate(TZ) });
-      expect((await start(entry.id)).status).toBe(202);
-      await sweepPhoneVerifications(db, new Date(Date.now() + 11 * 60_000));
+      // The sweep covers the whole table and other suites run it too, so the clock stays real and only
+      // this test's row is made older. A past clock would let their sweeps take the row early; a sweep
+      // on a future one would take their live rows (QM-229).
+      const age = (ms: number) => {
+        const createdAt = new Date(Date.now() - ms);
+        return db.phoneVerification.updateMany({
+          where: { queueEntryId: entry.id },
+          data: { createdAt, expiresAt: new Date(createdAt.getTime() + PHONE_VERIFICATION_TTL_MS) },
+        });
+      };
+      const entry = await walkIn();
+      const beside = await walkIn();
+      for (const ticket of [entry, beside]) expect((await start(ticket.id)).status).toBe(202);
+      await sweepPhoneVerifications(db);
+      expect((await rows(entry.id))[0]).toMatchObject({ phone: entry.phoneNumber });
+
+      await age(PHONE_VERIFICATION_TTL_MS + 60_000);
+      await sweepPhoneVerifications(db);
       expect((await rows(entry.id))[0]).toMatchObject({ phone: null });
-      await sweepPhoneVerifications(db, new Date(Date.now() + 48 * 60 * 60_000 + 1000));
+
+      await age(48 * 60 * 60_000 + 1000);
+      await sweepPhoneVerifications(db);
       expect(await rows(entry.id)).toEqual([]);
+      expect((await rows(beside.id))[0]).toMatchObject({ phone: beside.phoneNumber });
     });
   });
 
