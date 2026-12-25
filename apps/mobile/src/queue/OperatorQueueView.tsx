@@ -114,7 +114,12 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   }, [undo, undoSettling]);
 
   // QM-210: keyboard focus moves to Undo after a keyed desk action, and back to the list after it.
-  const { focusTarget, holdFocus, onQueueFocusChange, rowFocus, onDeskTouchStart, undoButton } = useUndoFocus({ undo, entries, updatingEntryId });
+  const { focusTarget, holdFocus, onQueueFocusChange, hideRing, rowFocus, deskTouches, undoButton } = useUndoFocus({
+    undo,
+    entries,
+    updatingEntryId,
+    shown: !loading && locations.length > 0,
+  });
 
   const [chimeOn, setChimeOn] = useState(() => !(chime?.muted ?? true));
   const [shortcutsOn, setShortcutsOn] = useState(() => !readFlag(browserStorage(), SHORTCUTS_OFF_KEY));
@@ -312,7 +317,10 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           accessibilityLabel={`Undo: ${undo.message}`}
           variant="secondary"
           loading={updatingEntryId === undo.entryId}
-          onPress={() => void desk.undo(undo)}
+          onPress={() => {
+            holdFocus();
+            void desk.undo(undo);
+          }}
           {...undoButton}
         />
       </DarkSurface>
@@ -609,7 +617,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     </View>
   );
   // QM-210: tells the desk when keyboard focus is in the queue section.
-  const queueSection = <FocusWithin onFocusChange={onQueueFocusChange}>{queue}</FocusWithin>;
+  const queueSection = <FocusWithin onFocusChange={onQueueFocusChange} hideRing={hideRing}>{queue}</FocusWithin>;
 
   const issuedEntry = issued ? entries.find((e) => e.id === issued.entryId) : undefined;
   const intake = (
@@ -722,7 +730,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   );
 
   return (
-    <View style={styles.container} onTouchStart={onDeskTouchStart}>
+    <View style={styles.container} {...deskTouches}>
       {announcer}
       <LiveSyncBanner status={liveStatus} loadErrorShown={deskLoadErrorShown(state)} />
       {error ? (

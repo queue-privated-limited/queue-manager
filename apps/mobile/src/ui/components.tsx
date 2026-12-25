@@ -135,7 +135,7 @@ export function DarkSurface({ dark = true, children }: { dark?: boolean; childre
   return <DarkSurfaceContext.Provider value={dark}>{children}</DarkSurfaceContext.Provider>;
 }
 
-const FocusWithinContext = createContext<{ onFocusChange: (focused: boolean) => void; onFocusLost?: () => void } | null>(null);
+const FocusWithinContext = createContext<{ onFocusChange: (focused: boolean) => void; onFocusLost?: () => void; hideRing: boolean } | null>(null);
 
 /**
  * Tells a screen when keyboard focus enters or leaves the controls it wraps (QM-210): each control that
@@ -146,17 +146,23 @@ const FocusWithinContext = createContext<{ onFocusChange: (focused: boolean) => 
  * `onFocusLost` is called when a wrapped control is removed while it has focus. It runs as React removes
  * it, before the screen's layout effects and before Android hears of it, so a layout effect can choose
  * where focus goes. The nearest FocusWithin is the one told.
+ *
+ * `hideRing` hides the focus ring in it, and in any FocusWithin inside: for a control that keeps focus
+ * after a touch (see Button's takeFocus).
  */
 export function FocusWithin({
   onFocusChange,
   onFocusLost,
+  hideRing = false,
   children,
 }: {
   onFocusChange: (focused: boolean) => void;
   onFocusLost?: () => void;
+  hideRing?: boolean;
   children: ReactNode;
 }) {
-  return <FocusWithinContext.Provider value={{ onFocusChange, onFocusLost }}>{children}</FocusWithinContext.Provider>;
+  const outer = useContext(FocusWithinContext);
+  return <FocusWithinContext.Provider value={{ onFocusChange, onFocusLost, hideRing: hideRing || Boolean(outer?.hideRing) }}>{children}</FocusWithinContext.Provider>;
 }
 
 /**
@@ -164,7 +170,8 @@ export function FocusWithin({
  * hardware keyboard or switch access (TalkBack off) focus moved with nothing on screen to show it.
  * A control that takes focus reports it (onFocus/onBlur) and draws this ring while it has it. Android
  * moves focus only for keys, the D-pad and switch access: React Native's views aren't focusable in
- * touch mode, so a tap never shows the ring. The web keeps the browser's own :focus-visible ring,
+ * touch mode, so a tap never shows the ring. The exception is a button once given focus by takeFocus; its
+ * screen hides the ring after a touch (FocusWithin's hideRing). The web keeps the browser's own :focus-visible ring,
  * which already stays off for mouse clicks; drawing one there too would draw two, and show on clicks.
  * iOS draws its own for Full Keyboard Access.
  *
@@ -188,7 +195,7 @@ function useFocusRing<E>(own: { onFocus?: ((e: E) => void) | null; onBlur?: ((e:
     [],
   );
   return {
-    ring: focused && Platform.OS === "android" ? (onDark ? styles.focusRingOnDark : styles.focusRing) : null,
+    ring: focused && !within?.hideRing && Platform.OS === "android" ? (onDark ? styles.focusRingOnDark : styles.focusRing) : null,
     onFocus: (e: E) => {
       hasFocus.current = true;
       setFocused(true);

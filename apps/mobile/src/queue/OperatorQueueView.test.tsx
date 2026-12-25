@@ -617,7 +617,7 @@ describe("operator desk", () => {
       await fireEvent(button("Mark token 3 as no-show"), "touchStart");
       expect(hasFocus(button("Undo: Token 2 marked as missed."))).toBe(false);
       await fireEvent.press(button("Mark token 3 as no-show"));
-      await fireEvent(button("Mark token 3 as no-show"), "touchEnd");
+      await fireEvent(screen.getByText("Live queue"), "touchEnd");
       await screen.findByText("Token 3 marked as missed.");
       await waitFor(() => expect(screen.queryByRole("button", { name: "Start token 3" })).toBeNull());
       expect(hasFocus(button("Undo: Token 3 marked as missed."))).toBe(false);

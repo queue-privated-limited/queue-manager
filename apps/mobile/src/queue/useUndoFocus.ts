@@ -36,22 +36,35 @@ export function operatorIsTyping(): boolean {
  *
  * The screen calls `holdFocus` as an action's button is pressed. It gives `focusTarget` to the matching
  * Button's takeFocus, `undoButton` to the Undo button, `onQueueFocusChange` to a FocusWithin around the
- * queue, `rowFocus` to one around each row, and `onDeskTouchStart` to its root View. A request ends once
+ * queue, `hideRing` too, `rowFocus` to one around each row, and `deskTouches` to its root View. A request ends once
  * focus lands in the queue, or at a touch.
  */
 export function useUndoFocus({
   undo,
   entries,
   updatingEntryId,
+  shown,
 }: {
   undo: UndoOffer | null;
   entries: readonly QueueEntryDto[];
   updatingEntryId: string | null;
+  /** Whether the desk is on screen, not its loading, error or no-locations message. */
+  shown: boolean;
 }) {
   const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
   const [undoFocused, setUndoFocused] = useState(false);
-  const keyboardInQueue = useRef(false);
-  /** `keyboardInQueue` as it was when `holdFocus` was last called, until a touch: whether that action was keyed. */
+  /** Whether a control in the queue has focus, as far as focus events say. A touch may leave it there. */
+  const focusInQueue = useRef(false);
+  /** Whether the operator last used touch, not a key: read by the handlers, and as state to hide the ring. */
+  const lastUsedTouch = useRef(false);
+  const [usedTouch, setUsedTouch] = useState(false);
+  const setLastUsedTouch = (touch: boolean) => {
+    lastUsedTouch.current = touch;
+    setUsedTouch(touch);
+  };
+  const fingerDown = useRef(false);
+  const keyed = () => focusInQueue.current && !lastUsedTouch.current;
+  /** Whether the action last pressed was keyed, until a touch. */
   const heldInQueue = useRef(false);
   const shownUndo = useRef<UndoOffer | null>(null);
   /** The rows as of the last render, for the place of one that went. */
@@ -64,7 +77,8 @@ export function useUndoFocus({
    * web that is all (Safari moves no focus on a click, and a shortcut key acts from anywhere). Natively,
    * focus must also have been in the queue when the action was pressed, which on Android means it was
    * keyed: a tap gives a view no focus. As of the press, since a live update may take the row, and the
-   * focus on it, away before the answer.
+   * focus on it, away before the answer. So an operator who tabs on to another button before the answer
+   * is still brought to Undo, for its 10 seconds.
    */
   const mayMoveFocus = () => !operatorIsTyping() && (Platform.OS === "web" || heldInQueue.current);
 
@@ -77,6 +91,11 @@ export function useUndoFocus({
     shownRows.current = rows;
     const lost = lostRow.current;
     lostRow.current = null;
+    if (!shown) {
+      // Nothing here can take focus, and it mustn't when the desk comes back.
+      setFocusTarget(null);
+      return;
+    }
     const missed = focusTarget && "entryId" in focusTarget && !rows.includes(focusTarget.entryId) ? focusTarget.entryId : null;
     const from = missed ?? lost;
     if (!from) return;
@@ -108,7 +127,7 @@ export function useUndoFocus({
     // bar goes once its refresh is in, so its row is back. A browser may send no blur for a focused button
     // that is disabled, so Undo can still look focused while the operator types elsewhere.
     setUndoFocused(false);
-    if (!undoFocused || !keyboardInQueue.current || operatorIsTyping()) {
+    if (!undoFocused || !keyed() || operatorIsTyping()) {
       setFocusTarget(notToUndo);
       return;
     }
@@ -118,8 +137,11 @@ export function useUndoFocus({
   }, [undo, undoReady]);
 
   const onQueueFocusChange = (focused: boolean) => {
-    keyboardInQueue.current = focused;
-    if (focused) setFocusTarget(null);
+    focusInQueue.current = focused;
+    if (!focused) return;
+    fingerDown.current = false; // its end may be lost, if the view touched was removed under it
+    setLastUsedTouch(false);
+    setFocusTarget(null);
   };
 
   return {
@@ -130,7 +152,9 @@ export function useUndoFocus({
      * touch in between cancels both.
      */
     holdFocus() {
-      heldInQueue.current = keyboardInQueue.current;
+      // No finger is down: this press is a key's, on the control with focus, even if the page was touched since.
+      if (!fingerDown.current) setLastUsedTouch(false);
+      heldInQueue.current = keyed();
       return (target: FocusTarget) => {
         if (mayMoveFocus()) setFocusTarget(target);
       };
@@ -140,20 +164,32 @@ export function useUndoFocus({
     rowFocus: (entryId: string) => ({
       onFocusChange: onQueueFocusChange,
       onFocusLost: () => {
-        if (Platform.OS === "android" && keyboardInQueue.current) lostRow.current = entryId;
+        if (Platform.OS === "android" && keyed()) lostRow.current = entryId;
       },
     }),
+    /** For the FocusWithin around the queue: no focus ring after a touch, until a key is used. */
+    hideRing: usedTouch,
     /**
-     * A touch anywhere on the desk: the operator has left the keyboard. A view that took focus through
-     * hasTVPreferredFocus stays focusable in touch mode, so Android keeps its focus and sends no blur
-     * when touch mode starts. Without this, after a tap (on Undo, a No-show, Call next or a walk-in
-     * chip) the expiring offer or the next one would still move focus and show the ring. Touch events
-     * bubble through the React tree, so the root sees them even if Fabric flattens its View.
+     * For the desk's root View. A touch means the operator has left the keyboard. A view that took focus
+     * through hasTVPreferredFocus stays focusable in touch mode, so Android keeps its focus and sends no
+     * blur when a touch starts. Without this, the ring would stay, and after a tap the expiring offer or the
+     * next one would still move focus. Touch events bubble through the React tree, so the root sees them
+     * even if Fabric flattens its View. The end of a touch reaches it after the tap's own press: React
+     * Native runs responder events first.
      */
-    onDeskTouchStart: () => {
-      keyboardInQueue.current = false;
-      heldInQueue.current = false;
-      setFocusTarget(null);
+    deskTouches: {
+      onTouchStart: () => {
+        fingerDown.current = true;
+        setLastUsedTouch(true);
+        heldInQueue.current = false;
+        setFocusTarget(null);
+      },
+      onTouchEnd: () => {
+        fingerDown.current = false;
+      },
+      onTouchCancel: () => {
+        fingerDown.current = false;
+      },
     },
     undoButton: {
       takeFocus: focusTarget?.to === "undo",
