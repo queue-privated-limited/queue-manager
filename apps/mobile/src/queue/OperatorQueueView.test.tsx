@@ -969,6 +969,174 @@ describe("operator desk", () => {
     await fireEvent.press(await screen.findByRole("button", { name: "Start token 1" }));
     expect(await screen.findByText("Network error while updating token status.")).toBeTruthy();
   });
+
+  // QM-236: the desk kept one row's mark, so a second row's action took the first's, and the first
+  // of the two to end cleared it for both.
+  describe("two actions at once", () => {
+    const asha = entry({ id: "e1", tokenNumber: 1, patientName: "Asha" });
+    const ravi = entry({ id: "e2", tokenNumber: 2, patientName: "Ravi" });
+    const UNDO = "Undo: Token 1 marked as missed.";
+    const isBusy = (name: string) => button(name).props.accessibilityState.busy === true;
+    const isDisabled = (name: string) => button(name).props.accessibilityState.disabled === true;
+    const failed = () => apiError(500, "INTERNAL", "The server had a problem.");
+    const release = (answer: ReturnType<typeof deferred>, res: Response) => act(async () => answer.resolve(res));
+
+    /** Start pressed on both rows, neither answered yet. */
+    async function startBoth() {
+      const answers = { first: deferred(), second: deferred() };
+      api.on("GET", "/queue/live", live([asha, ravi]));
+      api.on("PATCH", "/queue/e1/status", answers.first.reply);
+      api.on("PATCH", "/queue/e2/status", answers.second.reply);
+      await render(<OperatorQueueView />);
+      await fireEvent.press(await screen.findByRole("button", { name: "Start token 1" }));
+      expect(isDisabled("Start token 2")).toBe(false); // one row's action doesn't block another's
+      await fireEvent.press(button("Start token 2"));
+      return answers;
+    }
+
+    it("keeps both rows busy, and refuses a second press on the first", async () => {
+      await startBoth();
+      for (const token of [1, 2]) {
+        expect(isBusy(`Start token ${token}`)).toBe(true);
+        expect(isDisabled(`Mark token ${token} as no-show`)).toBe(true);
+        expect(isDisabled(`Remove token ${token}`)).toBe(true);
+      }
+      await fireEvent.press(button("Start token 1"));
+      expect(api.callsTo("PATCH", "/queue/e1/status")).toHaveLength(1);
+      expect(api.callsTo("PATCH", "/queue/e2/status")).toHaveLength(1);
+    });
+
+    it.each([
+      { ends: "first", token: 1, other: 2 },
+      { ends: "second", token: 2, other: 1 },
+    ] as const)("frees only the $ends row when its action ends before the other's", async ({ ends, token, other }) => {
+      const answers = await startBoth();
+      await release(answers[ends], failed());
+      await waitFor(() => expect(isBusy(`Start token ${token}`)).toBe(false));
+      expect(isBusy(`Start token ${other}`)).toBe(true);
+      expect(isDisabled(`Mark token ${other} as no-show`)).toBe(true);
+
+      await release(answers[ends === "first" ? "second" : "first"], failed());
+      await waitFor(() => expect(isBusy(`Start token ${other}`)).toBe(false));
+    });
+
+    it("keeps a row busy until its own refresh is in, though another row's action ends meanwhile", async () => {
+      const refreshed = deferred();
+      const answers = await startBoth();
+      api.on("GET", "/queue/live", refreshed.reply);
+      await release(answers.first, json({ entry: asha }));
+      await screen.findByText("Token 1 started.");
+      await release(answers.second, failed());
+      await waitFor(() => expect(isBusy("Start token 2")).toBe(false));
+      expect(isBusy("Start token 1")).toBe(true);
+      expect(isBusy("Undo: Token 1 started.")).toBe(true);
+
+      await release(refreshed, live([{ ...asha, status: "IN_PROGRESS" }, ravi]));
+      await waitFor(() => expect(isBusy("Undo: Token 1 started.")).toBe(false));
+      expect(isBusy("Complete token 1")).toBe(false);
+    });
+
+    // Only the newest read of the queue is shown, so the first row's own refresh is dropped here.
+    it("keeps the first row busy until its new status shows, when both save and the second's refresh overtakes its own", async () => {
+      const [own, newest] = [deferred(), deferred()];
+      const answers = await startBoth();
+      api.on("GET", "/queue/live", own.reply, newest.reply);
+      await release(answers.first, json({ entry: asha }));
+      await release(answers.second, json({ entry: ravi }));
+      await waitFor(() => expect(api.callsTo("GET", "/queue/live")).toHaveLength(3));
+
+      await release(own, live([{ ...asha, status: "IN_PROGRESS" }, ravi]));
+      expect(isBusy("Start token 1")).toBe(true);
+      expect(isBusy("Start token 2")).toBe(true);
+
+      await release(newest, live([{ ...asha, status: "IN_PROGRESS" }, { ...ravi, status: "IN_PROGRESS" }]));
+      await waitFor(() => expect(isBusy("Complete token 1")).toBe(false));
+      expect(isBusy("Complete token 2")).toBe(false);
+    });
+
+    it("keeps a row busy after a switch to another location, whose own action ends", async () => {
+      const [saving, hill] = [deferred(), deferred()];
+      const meera = entry({ id: "h1", tokenNumber: 5, patientName: "Meera", locationId: HILL.id });
+      const atHill = json({ location: HILL, queueDate: "2026-12-18", entries: [meera], missed: [], serverTime: SERVER_TIME });
+      api.on("GET", "/queue/locations", json({ locations: [MAIN, HILL] }));
+      api.on("GET", "/queue/live", live([asha]), atHill, live([asha]));
+      api.on("PATCH", "/queue/e1/status", saving.reply);
+      api.on("PATCH", "/queue/h1/status", hill.reply);
+      await render(<OperatorQueueView />);
+      await fireEvent.press(await screen.findByRole("button", { name: "Start token 1" }));
+      await fireEvent.press(screen.getByRole("radio", { name: "Hill Road Clinic" }));
+      await fireEvent.press(await screen.findByRole("button", { name: "Start token 5" }));
+      await release(hill, failed());
+      await waitFor(() => expect(isBusy("Start token 5")).toBe(false));
+
+      await fireEvent.press(screen.getByRole("radio", { name: "Main Street Clinic" }));
+      await screen.findByRole("button", { name: "Start token 1" });
+      expect(isBusy("Start token 1")).toBe(true);
+      await release(saving, json({ entry: asha }));
+      await waitFor(() => expect(isBusy("Start token 1")).toBe(false));
+    });
+
+    describe("with an undo running", () => {
+      /** Undo pressed for token 1's No-show, then Remove confirmed on token 2 (it offers no Undo of its own). */
+      async function undoThenRemove() {
+        const answers = { undo: deferred(), remove: deferred() };
+        api.on("GET", "/queue/live", live([asha, ravi]), live([ravi]));
+        api.on("PATCH", "/queue/e1/status", json({ entry: asha }), answers.undo.reply);
+        api.on("PATCH", "/queue/e2/status", answers.remove.reply);
+        await render(<OperatorQueueView />);
+        await fireEvent.press(await screen.findByRole("button", { name: "Mark token 1 as no-show" }));
+        await screen.findByRole("button", { name: UNDO });
+        await waitFor(() => expect(isBusy(UNDO)).toBe(false));
+        await fireEvent.press(button(UNDO));
+        await fireEvent.press(button("Remove token 2"));
+        await fireEvent.press(button("Confirm removing token 2"));
+        return answers;
+      }
+
+      it("keeps Undo busy, and refuses a second press, until the undo ends", async () => {
+        const answers = await undoThenRemove();
+        expect(isBusy(UNDO)).toBe(true);
+        await release(answers.remove, failed());
+        await waitFor(() => expect(isBusy("Confirm removing token 2")).toBe(false));
+        expect(isBusy(UNDO)).toBe(true);
+        await fireEvent.press(button(UNDO));
+        expect(api.callsTo("PATCH", "/queue/e1/status")).toHaveLength(2); // the No-show and one undo
+
+        api.on("GET", "/queue/live", live([asha, ravi]));
+        await release(answers.undo, json({ entry: asha }));
+        await waitFor(() => expect(screen.queryByRole("button", { name: UNDO })).toBeNull());
+        expect(isBusy("Start token 1")).toBe(false);
+      });
+
+      it("keeps Undo until its token is back, when a later refresh overtakes the undo's own", async () => {
+        const [own, newest] = [deferred(), deferred()];
+        const answers = await undoThenRemove();
+        const reads = api.callsTo("GET", "/queue/live").length;
+        api.on("GET", "/queue/live", own.reply, newest.reply);
+        await release(answers.undo, json({ entry: asha }));
+        await release(answers.remove, json({ entry: ravi }));
+        await waitFor(() => expect(api.callsTo("GET", "/queue/live")).toHaveLength(reads + 2));
+        await release(own, live([asha, ravi]));
+        expect(isBusy(UNDO)).toBe(true);
+
+        await release(newest, live([asha]));
+        await waitFor(() => expect(screen.queryByRole("button", { name: UNDO })).toBeNull());
+        expect(isBusy("Start token 1")).toBe(false);
+      });
+
+      it("keeps the other row busy when the undo ends first", async () => {
+        const answers = await undoThenRemove();
+        api.on("GET", "/queue/live", live([asha, ravi]));
+        await release(answers.undo, json({ entry: asha }));
+        await waitFor(() => expect(screen.queryByRole("button", { name: UNDO })).toBeNull());
+        expect(isBusy("Start token 2")).toBe(true);
+        expect(isDisabled("Remove token 2")).toBe(true);
+        expect(isBusy("Start token 1")).toBe(false);
+        await release(answers.remove, failed());
+        await waitFor(() => expect(isBusy("Start token 2")).toBe(false));
+      });
+    });
+  });
 });
 
 describe("walk-in intake", () => {

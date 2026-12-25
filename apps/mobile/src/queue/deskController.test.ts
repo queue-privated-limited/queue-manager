@@ -367,6 +367,35 @@ describe("desk controller: access lost mid-action (QM-149)", () => {
     expect(desk.getState().accessLost).toBeNull();
   });
 
+  it("QM-236: ends each token's own action when access goes with two running and a refresh unanswered", async () => {
+    const [asha, ravi] = [entry({ id: "e1", tokenNumber: 1 }), entry({ id: "e2", tokenNumber: 2 })];
+    const [first, second] = [later<ApiResult<unknown>>(), later<ApiResult<unknown>>()];
+    const refresh = later<ApiResult<LiveQueueResponse>>();
+    api.queue.staffLocations.mockResolvedValueOnce(ok({ locations: [MAIN, HILL] })).mockResolvedValue(ok({ locations: [HILL] }));
+    api.queue.live.mockResolvedValueOnce(live(MAIN, [asha, ravi])).mockImplementationOnce(() => refresh.promise);
+    api.queue.setStatus.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise);
+    const desk = await openDesk();
+    const starting = desk.setStatus(asha, "IN_PROGRESS");
+    const refused2 = desk.setStatus(ravi, "IN_PROGRESS");
+    first.resolve(ok({ entry: asha }));
+    await settle();
+
+    second.resolve(refused(404, "LOCATION_NOT_FOUND", "Location not found."));
+    await refused2;
+    expect(desk.getState().selectedLocationId).toBe(HILL.id);
+    expect(accessLostNote(desk.getState())).toMatch(/^You no longer have access to Main Street Clinic\./);
+
+    // The lost location's refresh is dropped, and waits for nothing at the new one.
+    refresh.resolve(live(MAIN, [asha, ravi]));
+    await starting;
+    expect(desk.getState().updatingEntryIds).toEqual([]);
+    expect(desk.getState().entries).toEqual([]);
+    api.queue.callNext.mockResolvedValue(ok({ entry: asha }));
+    desk.shortcut("callNext");
+    expect(api.queue.callNext).toHaveBeenCalledWith(HILL.id);
+    await settle();
+  });
+
   it("reads nothing out once the screen has gone", async () => {
     const asha = entry({ id: "e1", tokenNumber: 1 });
     api.queue.live.mockResolvedValue(live(MAIN, [asha]));
@@ -461,7 +490,7 @@ describe("desk controller: Undo (QM-64, QM-95)", () => {
     const offer = desk.getState().undo!;
     await vi.advanceTimersByTimeAsync(5_000);
     const undoing = desk.undo(offer);
-    expect(desk.getState().updatingEntryId).toBe("e1");
+    expect(desk.getState().updatingEntryIds).toEqual(["e1"]);
     await vi.advanceTimersByTimeAsync(20_000);
     expect(desk.getState().undo).toBe(offer);
 
@@ -491,6 +520,26 @@ describe("desk controller: Undo (QM-64, QM-95)", () => {
     await undoing;
     expect(desk.getState().entries.map((e) => e.id)).toEqual(["e1", "e2"]);
     expect(desk.getState().undo).toBeNull();
+  });
+
+  it("frees both tokens when the refresh that overtook the other fails (QM-236)", async () => {
+    const [own, newest] = [later<ApiResult<LiveQueueResponse>>(), later<ApiResult<LiveQueueResponse>>()];
+    api.queue.live
+      .mockResolvedValueOnce(live(MAIN, [asha, ravi]))
+      .mockImplementationOnce(() => own.promise)
+      .mockImplementationOnce(() => newest.promise);
+    api.queue.setStatus.mockResolvedValue(ok({ entry: asha }));
+    const desk = await openDesk();
+    const actions = [desk.setStatus(asha, "IN_PROGRESS"), desk.setStatus(ravi, "IN_PROGRESS")];
+    await settle();
+    own.resolve(live(MAIN, [asha, ravi]));
+    await settle();
+    expect(desk.getState().updatingEntryIds).toEqual(["e1", "e2"]);
+
+    newest.reject(new TypeError("Network request failed"));
+    await Promise.all(actions);
+    expect(desk.getState().updatingEntryIds).toEqual([]);
+    expect(desk.getState().queueError).toBe("Network error while loading live queue.");
   });
 
   it("keeps the offer when another token is moved, and drops it on a location switch", async () => {
@@ -545,7 +594,7 @@ describe("desk controller: Undo (QM-64, QM-95)", () => {
     const desk = await openDesk();
     await desk.setStatus(asha, "NO_SHOW");
     expect(desk.getState().error).toBe("Network error while updating token status.");
-    expect(desk.getState().updatingEntryId).toBeNull();
+    expect(desk.getState().updatingEntryIds).toEqual([]);
   });
 });
 
@@ -607,6 +656,30 @@ describe("desk controller: keyboard shortcuts (QM-73)", () => {
     expect(api.queue.callNext).toHaveBeenCalledTimes(1);
     expect(announce).toHaveBeenCalledWith("Calling the next token.");
     answer.resolve(ok({ entry: entry({ id: "e1", tokenNumber: 1 }) }));
+    await settle();
+  });
+
+  it("does nothing until every row's action has ended (QM-236)", async () => {
+    const [first, second] = [later<ApiResult<unknown>>(), later<ApiResult<unknown>>()];
+    const [asha, ravi] = [entry({ id: "e1", tokenNumber: 1 }), entry({ id: "e2", tokenNumber: 2 })];
+    api.queue.live.mockResolvedValue(live(MAIN, [asha, ravi]));
+    api.queue.setStatus.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise);
+    api.queue.callNext.mockResolvedValue(ok({ entry: asha }));
+    const desk = await openDesk();
+    void desk.setStatus(asha, "IN_PROGRESS");
+    void desk.setStatus(ravi, "IN_PROGRESS");
+
+    second.resolve(refused(500, "INTERNAL"));
+    await settle();
+    desk.shortcut("callNext");
+    desk.shortcut("start");
+    expect(api.queue.callNext).not.toHaveBeenCalled();
+    expect(api.queue.setStatus).toHaveBeenCalledTimes(2);
+
+    first.resolve(refused(500, "INTERNAL"));
+    await settle();
+    desk.shortcut("callNext");
+    expect(api.queue.callNext).toHaveBeenCalledTimes(1);
     await settle();
   });
 

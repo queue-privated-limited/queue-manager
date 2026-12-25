@@ -42,12 +42,13 @@ export function operatorIsTyping(): boolean {
 export function useUndoFocus({
   undo,
   entries,
-  updatingEntryId,
+  undoSettling,
   shown,
 }: {
   undo: UndoOffer | null;
   entries: readonly QueueEntryDto[];
-  updatingEntryId: string | null;
+  /** Whether the offer's row still has a request (or its refresh) running, so Undo can't be pressed yet. */
+  undoSettling: boolean;
   /** Whether the desk is on screen, not its loading, error or no-locations message. */
   shown: boolean;
 }) {
@@ -107,7 +108,7 @@ export function useUndoFocus({
   // Android's Undo can take focus as soon as it shows. Elsewhere it is disabled until the action's refresh
   // is in, and a disabled button refuses focus, so the move waits for that, and asks then whether the
   // operator is typing.
-  const undoReady = undo !== null && (Platform.OS === "android" || updatingEntryId !== undo.entryId);
+  const undoReady = undo !== null && (Platform.OS === "android" || !undoSettling);
   const readyUndo = useRef<UndoOffer | null>(null);
 
   // A layout effect: it reads focus as it was when the offer came or went, before the native views change

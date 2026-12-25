@@ -84,7 +84,8 @@ export type DeskState = {
   queueError: string | null;
   refreshing: boolean;
   callingNext: boolean;
-  updatingEntryId: string | null;
+  /** The rows whose status change, or the queue read after it, is running: one item per request (QM-236). */
+  updatingEntryIds: readonly string[];
   notesByEntryId: Record<string, string>;
   undo: UndoOffer | null;
   confirmRemoveId: string | null;
@@ -137,7 +138,7 @@ const INITIAL: DeskState = {
   queueError: null,
   refreshing: false,
   callingNext: false,
-  updatingEntryId: null,
+  updatingEntryIds: [],
   notesByEntryId: {},
   undo: null,
   confirmRemoveId: null,
@@ -202,6 +203,8 @@ export function createDeskController(initialDeps: DeskDeps) {
   // Only the newest live-queue request may update state (polls, refreshes and location switches
   // overlap); older responses are dropped.
   const queueRequests = createLatestRequestGuard();
+  // The newest of them at the selected location: one it overtook ends with it (QM-236).
+  let newestLoad: { locationId: string; done: Promise<void> } | null = null;
   // QM-153: a desk action's result, or the access check's line, shows only at the location it was
   // started at.
   const selection = createDeskSelection();
@@ -260,6 +263,7 @@ export function createDeskController(initialDeps: DeskDeps) {
     clearUndoTimer();
     arrivalWatch.reset();
     queueRequests.invalidate();
+    newestLoad = null;
     set({
       selectedLocationId: id,
       duplicatePhone: null,
@@ -318,10 +322,23 @@ export function createDeskController(initialDeps: DeskDeps) {
     }
   }
 
-  /** `cause` tells the new-arrival chime why the queue is re-read (QM-73); see ArrivalReadCause. */
-  async function loadLiveQueue(locationId: string, cause: ArrivalReadCause = "desk") {
-    if (!deps.signedIn) return;
+  /**
+   * Resolves once the queue shown is as new as this read: when a newer read overtakes it, its own
+   * answer is dropped and it waits for that one, so a row isn't freed with its old status still
+   * showing (QM-236). After a location switch it waits for nothing there.
+   * `cause` tells the new-arrival chime why the queue is re-read (QM-73); see ArrivalReadCause.
+   */
+  function loadLiveQueue(locationId: string, cause: ArrivalReadCause = "desk"): Promise<void> {
+    if (!deps.signedIn) return Promise.resolve();
     const request = queueRequests.start();
+    const done = readLiveQueue(locationId, cause, request).then(() =>
+      queueRequests.isCurrent(request) || newestLoad?.locationId !== locationId ? undefined : newestLoad.done,
+    );
+    newestLoad = { locationId, done };
+    return done;
+  }
+
+  async function readLiveQueue(locationId: string, cause: ArrivalReadCause, request: number) {
     arrivalWatch.readStarted(cause);
     // queueError is cleared only on success, so a persistent failure doesn't flash a spinner or
     // re-announce the alert on every poll.
@@ -408,7 +425,7 @@ export function createDeskController(initialDeps: DeskDeps) {
     const entryId = entry.id;
     const anchor = undoAnchor(state.entries.map((e) => e.id), entryId);
     const at = selection.start(locationId);
-    set({ error: null, updatingEntryId: entryId });
+    set({ error: null, updatingEntryIds: [...state.updatingEntryIds, entryId] });
     const endDeskRequest = beginDeskRequest();
     try {
       const note = state.notesByEntryId[entryId]?.trim();
@@ -449,7 +466,9 @@ export function createDeskController(initialDeps: DeskDeps) {
       if (selection.isCurrent(at)) set({ error: "Network error while updating token status." });
     } finally {
       endDeskRequest();
-      set({ updatingEntryId: null });
+      // Only this request's own mark: other rows' may still be running.
+      const own = state.updatingEntryIds.indexOf(entryId);
+      set({ updatingEntryIds: state.updatingEntryIds.filter((_, i) => i !== own) });
       // An undo's bar stays up (with its spinner) until the request settles, then goes.
       if (options.isUndo) dropUndoFor(entryId);
     }
@@ -780,7 +799,7 @@ export function createDeskController(initialDeps: DeskDeps) {
      * calls twice). The result is announced.
      */
     shortcut(shortcut: DeskQueueShortcut) {
-      const busy = deskRequests.inFlight > 0 || state.updatingEntryId !== null;
+      const busy = deskRequests.inFlight > 0;
       const loaded = state.queueLoaded && Boolean(state.selectedLocationId);
       switch (shortcut) {
         case "refresh":
