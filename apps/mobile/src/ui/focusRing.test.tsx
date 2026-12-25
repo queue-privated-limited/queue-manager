@@ -413,3 +413,42 @@ describe("Button while it works (QM-210)", () => {
     expect(onPress).not.toHaveBeenCalled();
   });
 });
+
+/** QM-235: a switch that saves its own change is busy, not unavailable, so on Android it stays enabled too. */
+describe("SwitchRow while it works (QM-235)", () => {
+  const os = Platform.OS;
+  afterEach(() => {
+    Platform.OS = os;
+  });
+  const onValueChange = vi.fn();
+  const row = (busy: boolean) => (
+    <SwitchRow value={false} onValueChange={onValueChange} accessibilityLabel="Alerts" {...{ busy }}>
+      <Text>Alerts</Text>
+    </SwitchRow>
+  );
+  const stop = () => screen.getByRole("switch", { name: "Alerts" });
+  beforeEach(() => onValueChange.mockClear());
+
+  it("on Android, keeps keyboard focus while busy, and ignores presses", async () => {
+    Platform.OS = "android";
+    await render(row(false));
+    await fireEvent(stop(), "focus");
+    await screen.rerender(row(true));
+    expect(keyboardFocus()).toBe("Alerts");
+    expectRing(stop());
+    expect(stop().props.accessibilityState).toEqual({ checked: false, disabled: false, busy: true });
+    await fireEvent.press(stop());
+    expect(onValueChange).not.toHaveBeenCalled();
+
+    await screen.rerender(row(false));
+    expect(stop().props.accessibilityState).toEqual({ checked: false, disabled: false, busy: false });
+    await fireEvent.press(stop());
+    expect(onValueChange).toHaveBeenCalledWith(true);
+  });
+
+  it.each(["web", "ios"] as const)("on %s, is disabled while busy", async (platform) => {
+    Platform.OS = platform;
+    await render(row(true));
+    expect(stop().props.disabled).toBe(true);
+  });
+});

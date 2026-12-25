@@ -200,6 +200,96 @@ describe("operator desk", () => {
     expect(await screen.findByText("No one is in the queue. Add a walk-in to start.")).toBeTruthy();
   });
 
+  // QM-235: Try again goes when the load succeeds. Android would move focus to a control of its own choice,
+  // such as Call next, where a second Enter would act.
+  describe("keyboard focus on Try again", () => {
+    const os = Platform.OS;
+    beforeEach(() => {
+      Platform.OS = "android";
+      focusLog.length = 0;
+    });
+    afterEach(() => {
+      Platform.OS = os;
+      setFocusLanding(null);
+    });
+    const ravi = entry({ id: "e2", tokenNumber: 2, patientName: "Ravi" });
+    const broken = () => apiError(503, "UNAVAILABLE", "Unavailable.");
+    /** Enter: Android sends a click, which has no touches. */
+    const enter = (name: string) => fireEvent(button(name), "press", { nativeEvent: {} });
+
+    async function keyTryAgain() {
+      await fireEvent(await screen.findByRole("button", { name: "Try again" }), "focus");
+      await enter("Try again");
+    }
+
+    it.each([
+      ["with tokens", [ravi]],
+      ["empty", []],
+    ])("goes to Refresh once the queue loads, %s, and refuses a second Enter there", async (_case, entries) => {
+      setFocusLanding("Call next");
+      api.on("GET", "/queue/live", broken(), live(entries));
+      await render(<OperatorQueueView />);
+      await keyTryAgain();
+      await waitFor(() => expect(keyboardFocus()).toBe("Refresh"));
+      await enter("Refresh");
+      expect(api.callsTo("GET", "/queue/live")).toHaveLength(2);
+      expect(announce).toHaveBeenCalledWith("Focus just moved to Refresh. Press again to use it.");
+    });
+
+    it.each(["OPERATOR", "SERVICE_PROVIDER"])("goes to Refresh once the locations load, for the role %s", async (role) => {
+      auth.state.user.role = role;
+      setFocusLanding("Call next");
+      const locations = deferred();
+      api.on("GET", "/queue/locations", broken(), locations.reply);
+      api.on("GET", "/queue/live", live([ravi]));
+      await render(<OperatorQueueView onSetUpClinic={() => undefined} />);
+      await keyTryAgain();
+      await act(async () => locations.resolve(json({ locations: [MAIN] })));
+      await screen.findByRole("button", { name: "Start token 2" });
+      await waitFor(() => expect(keyboardFocus()).toBe("Refresh"));
+    });
+
+    it.each(["/queue/live", "/queue/locations"])("stays on Try again when %s fails again", async (path) => {
+      api.on("GET", path, broken(), broken());
+      await render(<OperatorQueueView />);
+      await keyTryAgain();
+      await waitFor(() => expect(api.callsTo("GET", path)).toHaveLength(2));
+      await screen.findByText("Unavailable.");
+      expect(keyboardFocus()).toBe("Try again");
+    });
+
+    it.each(["/queue/live", "/queue/locations"])("moves no focus after a tap, when %s loads", async (path) => {
+      api.on("GET", "/queue/live", live([ravi]));
+      api.on("GET", path, broken(), path === "/queue/live" ? live([ravi]) : json({ locations: [MAIN] }));
+      await render(<OperatorQueueView />);
+      await fireEvent.press(await screen.findByRole("button", { name: "Try again" }));
+      await screen.findByRole("button", { name: "Start token 2" });
+      expect(focusLog).toEqual([]);
+    });
+
+    it("leaves a field the operator types in before the queue loads", async () => {
+      const queue = deferred();
+      api.on("GET", "/queue/live", broken(), queue.reply);
+      await render(<OperatorQueueView />);
+      await keyTryAgain();
+      await fireEvent(screen.getByLabelText("Name"), "focus");
+      const typing = keyboardFocus();
+      await act(async () => queue.resolve(live([ravi])));
+      await screen.findByRole("button", { name: "Start token 2" });
+      expect(keyboardFocus()).toBe(typing);
+      expect(focusLog).toEqual([]);
+    });
+
+    it.each(["web", "ios"] as const)("is left to the platform on %s", async (platform) => {
+      Platform.OS = platform;
+      api.on("GET", "/queue/live", broken(), live([ravi]));
+      await render(<OperatorQueueView />);
+      await keyTryAgain();
+      await screen.findByRole("button", { name: "Start token 2" });
+      expect(focusLog).toEqual([]);
+    });
+  });
+
   it("calls the next token and reloads the queue", async () => {
     const called = deferred();
     api.on(
@@ -1218,6 +1308,90 @@ describe("walk-in desk code", () => {
     await render(<OperatorQueueView />);
     await screen.findByRole("button", { name: "Mark token 7 as no-show" });
     expect(screen.queryByRole("button", { name: /Send code/ })).toBeNull();
+  });
+
+  // QM-235: Resend is unavailable for 60 seconds once it has sent a code. Android moves focus off a disabled view.
+  describe("keyboard focus on Resend code", () => {
+    const os = Platform.OS;
+    beforeEach(() => {
+      Platform.OS = "android";
+      vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["Date", "setInterval", "clearInterval"] });
+      vi.setSystemTime(SERVER_TIME);
+    });
+    afterEach(() => {
+      Platform.OS = os;
+    });
+    const RESEND = "Resend code, token 7";
+    const FIELD = "Code for token 7";
+    const cooldown = () => apiError(429, "RATE_LIMITED", "Too many codes.", { limit: "COOLDOWN", retryAfterSeconds: 40 });
+
+    /** A code sent a minute ago, so Resend can be pressed; the next answer is the test's. */
+    async function resendReady() {
+      const answer = deferred();
+      api.on("GET", "/queue/live", live([waiting(false)]));
+      api.on("POST", START, accepted(), answer.reply);
+      await render(<OperatorQueueView />);
+      await fireEvent.press(await screen.findByRole("button", { name: "Send code for alerts, token 7" }));
+      await screen.findByLabelText(FIELD);
+      await act(async () => {
+        vi.advanceTimersByTime(61_000);
+      });
+      focusLog.length = 0;
+      return (res: Response) => act(async () => answer.resolve(res));
+    }
+
+    it.each([
+      ["another code is sent", accepted],
+      ["the API says to wait", cooldown],
+    ])("goes to the code field when %s", async (_case, response) => {
+      const answer = await resendReady();
+      await fireEvent(button(RESEND), "focus");
+      await fireEvent.press(button(RESEND));
+      expect(keyboardFocus()).toBe(RESEND); // while it sends
+      await answer(response());
+      const waits = await screen.findByRole("button", { name: /^Resend code in \d+ s, token 7$/ });
+      expect(waits.props.accessibilityState).toEqual({ disabled: true, busy: false });
+      expect(keyboardFocus()).toBe(FIELD);
+    });
+
+    it("stays on Resend when the request fails", async () => {
+      const answer = await resendReady();
+      await fireEvent(button(RESEND), "focus");
+      await fireEvent.press(button(RESEND));
+      await answer(apiError(500, "INTERNAL", "Broken."));
+      await screen.findByText("Broken.");
+      expect(keyboardFocus()).toBe(RESEND);
+    });
+
+    it("moves no focus after a tap", async () => {
+      const answer = await resendReady();
+      await fireEvent.press(button(RESEND));
+      await answer(accepted());
+      await screen.findByText(/^Resend code in/);
+      expect(focusLog).toEqual([]);
+    });
+
+    it("leaves a field the operator types in while it sends", async () => {
+      const answer = await resendReady();
+      await fireEvent(button(RESEND), "focus");
+      await fireEvent.press(button(RESEND));
+      await fireEvent(screen.getByLabelText("Name"), "focus");
+      const typing = keyboardFocus();
+      await answer(accepted());
+      await screen.findByText(/^Resend code in/);
+      expect(keyboardFocus()).toBe(typing);
+      expect(focusLog).toEqual([]);
+    });
+
+    it.each(["web", "ios"] as const)("is left to the platform on %s", async (platform) => {
+      const answer = await resendReady();
+      Platform.OS = platform;
+      await fireEvent(button(RESEND), "focus");
+      await fireEvent.press(button(RESEND));
+      await answer(accepted());
+      await screen.findByText(/^Resend code in/);
+      expect(focusLog).toEqual([]);
+    });
   });
 
   // Focus moves on from a control that goes, but never away from a field being typed in: there the
