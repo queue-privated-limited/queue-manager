@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Platform, TextInput } from "react-native";
+import { Platform, TextInput, type GestureResponderEvent } from "react-native";
 import type { QueueEntryDto } from "@qm/shared";
 import type { UndoOffer } from "./deskController";
 import { isTypingTarget } from "./deskShortcuts";
@@ -126,8 +126,10 @@ export function useUndoFocus({
     // The offer went. `undoFocused` is as of this render, before any blur its removal sends. An undo's own
     // bar goes once its refresh is in, so its row is back. A browser may send no blur for a focused button
     // that is disabled, so Undo can still look focused while the operator types elsewhere.
+    const undoKeyed = undoFocused && keyed();
     setUndoFocused(false);
-    if (!undoFocused || !keyed() || operatorIsTyping()) {
+    if (undoFocused && Platform.OS === "android") focusInQueue.current = false; // a removed view may send no blur
+    if (!undoKeyed || operatorIsTyping()) {
       setFocusTarget(notToUndo);
       return;
     }
@@ -144,6 +146,10 @@ export function useUndoFocus({
     setFocusTarget(null);
   };
 
+  const fingerUp = (event: GestureResponderEvent) => {
+    fingerDown.current = event.nativeEvent.touches.length > 0; // the fingers still down
+  };
+
   return {
     focusTarget,
     /**
@@ -152,8 +158,9 @@ export function useUndoFocus({
      * touch in between cancels both.
      */
     holdFocus() {
-      // No finger is down: this press is a key's, on the control with focus, even if the page was touched since.
-      if (!fingerDown.current) setLastUsedTouch(false);
+      // No finger is down: this press is a key's, on the control with focus, even if the page was touched
+      // since. Not on the web, where a tap's click comes after its touchend.
+      if (Platform.OS === "android" && !fingerDown.current) setLastUsedTouch(false);
       heldInQueue.current = keyed();
       return (target: FocusTarget) => {
         if (mayMoveFocus()) setFocusTarget(target);
@@ -164,7 +171,9 @@ export function useUndoFocus({
     rowFocus: (entryId: string) => ({
       onFocusChange: onQueueFocusChange,
       onFocusLost: () => {
-        if (Platform.OS === "android" && keyed()) lostRow.current = entryId;
+        if (Platform.OS !== "android") return;
+        if (keyed()) lostRow.current = entryId;
+        focusInQueue.current = false; // a removed view may send no blur
       },
     }),
     /** For the FocusWithin around the queue: no focus ring after a touch, until a key is used. */
@@ -184,12 +193,8 @@ export function useUndoFocus({
         heldInQueue.current = false;
         setFocusTarget(null);
       },
-      onTouchEnd: () => {
-        fingerDown.current = false;
-      },
-      onTouchCancel: () => {
-        fingerDown.current = false;
-      },
+      onTouchEnd: fingerUp,
+      onTouchCancel: fingerUp,
     },
     undoButton: {
       takeFocus: focusTarget?.to === "undo",
