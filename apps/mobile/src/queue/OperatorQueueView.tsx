@@ -79,7 +79,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     queueError,
     refreshing,
     callingNext,
-    updatingEntryId,
+    updatingEntryIds,
     notesByEntryId,
     undo,
     confirmRemoveId,
@@ -101,7 +101,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
    * refreshes that only move the bar do not pull the screen back (see revealUndoNow).
    */
   const revealedUndo = useRef<UndoOffer | null>(null);
-  const undoSettling = undo !== null && updatingEntryId === undo.entryId;
+  const undoSettling = undo !== null && updatingEntryIds.includes(undo.entryId);
   const revealUndoBar = () => {
     if (!undo || !revealUndoNow(undoSettling, revealedUndo.current === undo)) return;
     if (!undoSettling) revealedUndo.current = undo;
@@ -117,7 +117,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   const { focusTarget, holdFocus, onQueueFocusChange, hideRing, rowFocus, deskTouches, undoButton } = useUndoFocus({
     undo,
     entries,
-    updatingEntryId,
+    undoSettling,
     shown: !loading && locations.length > 0,
   });
 
@@ -316,7 +316,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           label="Undo"
           accessibilityLabel={`Undo: ${undo.message}`}
           variant="secondary"
-          loading={updatingEntryId === undo.entryId}
+          loading={undoSettling}
           onPress={() => {
             holdFocus();
             void desk.undo(undo);
@@ -406,7 +406,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           {queueState === "empty"
             ? [undoBar, <Text key="empty" style={styles.muted}>No one is in the queue. Add a walk-in to start.</Text>]
             : entries.flatMap((entry, i) => {
-            const isUpdating = updatingEntryId === entry.id;
+            const isUpdating = updatingEntryIds.includes(entry.id);
             // QM-210: the row's first action (Start or Complete) takes focus back from a gone Undo bar.
             const takesFocus = focusTarget?.to === "row" && focusTarget.entryId === entry.id;
             const details = [
@@ -599,7 +599,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
                       label={label}
                       accessibilityLabel={`${label}: token ${m.tokenNumber}`}
                       variant="secondary"
-                      loading={updatingEntryId === m.id}
+                      loading={updatingEntryIds.includes(m.id)}
                       onPress={() =>
                         void setStatus({ id: m.id, tokenNumber: m.tokenNumber, status: "NO_SHOW" }, "WAITING", {
                           isUndo: true,

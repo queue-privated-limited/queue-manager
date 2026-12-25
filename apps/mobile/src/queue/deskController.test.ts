@@ -461,7 +461,7 @@ describe("desk controller: Undo (QM-64, QM-95)", () => {
     const offer = desk.getState().undo!;
     await vi.advanceTimersByTimeAsync(5_000);
     const undoing = desk.undo(offer);
-    expect(desk.getState().updatingEntryId).toBe("e1");
+    expect(desk.getState().updatingEntryIds).toEqual(["e1"]);
     await vi.advanceTimersByTimeAsync(20_000);
     expect(desk.getState().undo).toBe(offer);
 
@@ -545,7 +545,7 @@ describe("desk controller: Undo (QM-64, QM-95)", () => {
     const desk = await openDesk();
     await desk.setStatus(asha, "NO_SHOW");
     expect(desk.getState().error).toBe("Network error while updating token status.");
-    expect(desk.getState().updatingEntryId).toBeNull();
+    expect(desk.getState().updatingEntryIds).toEqual([]);
   });
 });
 

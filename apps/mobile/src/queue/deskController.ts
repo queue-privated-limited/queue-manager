@@ -84,7 +84,8 @@ export type DeskState = {
   queueError: string | null;
   refreshing: boolean;
   callingNext: boolean;
-  updatingEntryId: string | null;
+  /** The rows whose status change (and the refresh after it) is running, one item per request (QM-236). */
+  updatingEntryIds: readonly string[];
   notesByEntryId: Record<string, string>;
   undo: UndoOffer | null;
   confirmRemoveId: string | null;
@@ -137,7 +138,7 @@ const INITIAL: DeskState = {
   queueError: null,
   refreshing: false,
   callingNext: false,
-  updatingEntryId: null,
+  updatingEntryIds: [],
   notesByEntryId: {},
   undo: null,
   confirmRemoveId: null,
@@ -408,7 +409,7 @@ export function createDeskController(initialDeps: DeskDeps) {
     const entryId = entry.id;
     const anchor = undoAnchor(state.entries.map((e) => e.id), entryId);
     const at = selection.start(locationId);
-    set({ error: null, updatingEntryId: entryId });
+    set({ error: null, updatingEntryIds: [...state.updatingEntryIds, entryId] });
     const endDeskRequest = beginDeskRequest();
     try {
       const note = state.notesByEntryId[entryId]?.trim();
@@ -449,7 +450,9 @@ export function createDeskController(initialDeps: DeskDeps) {
       if (selection.isCurrent(at)) set({ error: "Network error while updating token status." });
     } finally {
       endDeskRequest();
-      set({ updatingEntryId: null });
+      // Only this request's own mark: other rows' may still be running.
+      const own = state.updatingEntryIds.indexOf(entryId);
+      set({ updatingEntryIds: state.updatingEntryIds.filter((_, i) => i !== own) });
       // An undo's bar stays up (with its spinner) until the request settles, then goes.
       if (options.isUndo) dropUndoFor(entryId);
     }
@@ -780,7 +783,7 @@ export function createDeskController(initialDeps: DeskDeps) {
      * calls twice). The result is announced.
      */
     shortcut(shortcut: DeskQueueShortcut) {
-      const busy = deskRequests.inFlight > 0 || state.updatingEntryId !== null;
+      const busy = deskRequests.inFlight > 0;
       const loaded = state.queueLoaded && Boolean(state.selectedLocationId);
       switch (shortcut) {
         case "refresh":
