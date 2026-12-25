@@ -328,6 +328,13 @@ const refusePress = () => undefined;
 /** How long a button refuses keys after its screen moved focus to it: long enough to see that it moved. */
 const FOCUS_SETTLE_MS = 1000;
 
+/** Whether a time is within the last FOCUS_SETTLE_MS. A clock set back since then doesn't count. */
+function justNow(at: number | null): boolean {
+  if (at === null) return false;
+  const elapsed = Date.now() - at;
+  return elapsed >= 0 && elapsed < FOCUS_SETTLE_MS;
+}
+
 /**
  * Whether a press came from a key, or a screen reader's activation, not a touch or click. A browser's click
  * has detail 0 then. Natively it is a click event, without the touches of a touch.
@@ -415,11 +422,18 @@ export function Button({
     if (takeFocus && !android) ref.current?.focus();
   }, [takeFocus, android]);
   const within = useContext(FocusWithinContext);
+  /**
+   * When takeFocus last turned true. Android's focus event comes later, and takeFocus may be false again by
+   * then: Android can first focus another control, whose event ends the screen's request.
+   */
+  const askedAt = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (takeFocus) askedAt.current = Date.now();
+  }, [takeFocus]);
   /** When takeFocus last gave this button focus, until focus leaves. */
   const givenFocusAt = useRef<number | null>(null);
   const press = (event: GestureResponderEvent) => {
-    const settling = givenFocusAt.current !== null && Date.now() - givenFocusAt.current < FOCUS_SETTLE_MS;
-    if (settling && pressedByKey(event)) within?.announce?.(`Focus just moved to ${a11y.accessibilityLabel}. Press again to use it.`);
+    if (justNow(givenFocusAt.current) && pressedByKey(event)) within?.announce?.(`Focus just moved to ${a11y.accessibilityLabel}. Press again to use it.`);
     else onPress(event);
   };
   return (
@@ -428,7 +442,8 @@ export function Button({
       {...(Platform.OS === "web" ? ignoreHeldKey : null)}
       hasTVPreferredFocus={android && takeFocus}
       onFocus={() => {
-        if (takeFocus && !pressAtOnce) givenFocusAt.current = Date.now();
+        if (!pressAtOnce && (takeFocus || justNow(askedAt.current))) givenFocusAt.current = Date.now();
+        askedAt.current = null;
         onFocus?.();
       }}
       onBlur={() => {
