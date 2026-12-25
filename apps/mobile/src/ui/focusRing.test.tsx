@@ -5,7 +5,7 @@
  * Web keeps the browser's own :focus-visible ring, so the shared controls draw none there.
  * QM-209: on a dark surface (inside DarkSurface) the ring is drawn light, so it stays visible there.
  */
-import type { ReactElement } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { Platform, StyleSheet, Text, type ViewStyle } from "react-native";
@@ -294,6 +294,46 @@ describe("Button just given focus by its screen (QM-210)", () => {
       await press(key);
       expect(onPress).toHaveBeenCalledTimes(1);
     });
+  });
+
+  // Android may first focus a control of its own choice, whose event ends the screen's request.
+  it("on android, refuses a key even when takeFocus ended before the focus event came", async () => {
+    Platform.OS = "android";
+    const onPress = vi.fn();
+    function Desk({ move }: { move: boolean }) {
+      const [ended, setEnded] = useState(false);
+      useEffect(() => setEnded(move), [move]);
+      return <Button label="Start" onPress={onPress} takeFocus={move && !ended} />;
+    }
+    await render(<Desk move={false} />);
+    await screen.rerender(<Desk move />);
+    expect(keyboardFocus()).toBe("Start");
+    await fireEvent(start(), "press", { nativeEvent: {} });
+    expect(onPress).not.toHaveBeenCalled();
+  });
+
+  it("on android, takes a key at once after a Tab long after a request that never got focus", async () => {
+    Platform.OS = "android";
+    const onPress = vi.fn();
+    const button = (takeFocus: boolean) => <Button label="Start" onPress={onPress} takeFocus={takeFocus} disabled={takeFocus} />;
+    await render(button(false));
+    await screen.rerender(button(true));
+    await screen.rerender(button(false));
+    vi.advanceTimersByTime(1000);
+    await fireEvent(start(), "focus");
+    await fireEvent(start(), "press", { nativeEvent: {} });
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it("on android, takes a key when the clock was set back after focus moved", async () => {
+    Platform.OS = "android";
+    const onPress = vi.fn();
+    const button = (takeFocus: boolean) => <Button label="Start" onPress={onPress} takeFocus={takeFocus} />;
+    await render(button(false));
+    await screen.rerender(button(true));
+    vi.setSystemTime(Date.now() - 60_000);
+    await fireEvent(start(), "press", { nativeEvent: {} });
+    expect(onPress).toHaveBeenCalledTimes(1);
   });
 
   // A browser clicks the focused button again for each repeat of a held Enter. Android clicks on release.

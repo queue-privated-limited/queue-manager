@@ -759,6 +759,15 @@ describe("operator desk", () => {
       await waitFor(() => expect(patches()).toHaveLength(2));
     });
 
+    it.each(["Refresh", "Start token 1"])("starts no one either when Android put focus on %s first", async (landing) => {
+      setFocusLanding(landing);
+      await keyedNoShowOnTimers();
+      await offerRunsOut();
+      await waitFor(() => expect(keyboardFocus()).toBe("Start token 3"));
+      await enter("Start token 3");
+      expect(patches()).toHaveLength(1); // the No-show
+    });
+
     it("acts at once on a tap where focus just moved", async () => {
       await keyedNoShowOnTimers();
       await offerRunsOut();
