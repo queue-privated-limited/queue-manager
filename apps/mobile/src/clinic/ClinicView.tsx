@@ -208,7 +208,7 @@ export function ClinicView() {
                 <SwitchRow
                   style={styles.switchRow}
                   value={location.isQueueOpen}
-                  disabled={togglingId !== null}
+                  busy={togglingId !== null}
                   onValueChange={(value) => void handleToggle(location, value)}
                   accessibilityLabel={`Accepting patients at ${location.name}`}
                 >

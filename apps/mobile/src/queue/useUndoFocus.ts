@@ -27,7 +27,8 @@ export function operatorIsTyping(): boolean {
  * - when the offer goes from under focus, focus moves to the token's row, or the row now in its place, or
  *   Refresh with no rows left;
  * - on Android, when any other control of a row goes from under focus (Remove, Bring back, a refusal or a
- *   live update), focus moves the same way. The browser keeps its own place in the page.
+ *   live update), focus moves the same way. The browser keeps its own place in the page;
+ * - on Android, when Try again goes from under focus, focus moves to Refresh, which does the same (QM-235).
  *
  * Focus only ever moves to a control already on screen, as the one that had it goes, so no move is left
  * waiting to take focus from what the operator does next. On Android it also rests on the pressed button
@@ -36,7 +37,7 @@ export function operatorIsTyping(): boolean {
  *
  * The screen calls `holdFocus` as an action's button is pressed. It gives `focusTarget` to the matching
  * Button's takeFocus, `undoButton` to the Undo button, `onQueueFocusChange` to a FocusWithin around the
- * queue, `hideRing` too, `rowFocus` to one around each row, and `deskTouches` to its root View. A request ends once
+ * queue, `hideRing` too, `rowFocus` to one around each row, `tryAgainFocus` to one around each Try again, and `deskTouches` to its root View. A request ends once
  * focus lands in the queue, or at a touch.
  */
 export function useUndoFocus({
@@ -69,8 +70,8 @@ export function useUndoFocus({
   const shownUndo = useRef<UndoOffer | null>(null);
   /** The rows as of the last render, for the place of one that went. */
   const shownRows = useRef<string[]>([]);
-  /** The row whose control was removed while it had focus, until this render's layout effect. */
-  const lostRow = useRef<string | null>(null);
+  /** The control removed while it had focus, until this render's layout effect: its row, or null for Try again. */
+  const lostControl = useRef<{ entryId: string | null } | null>(null);
 
   /**
    * Whether focus may move once an action is done: never while the operator is typing in a field. On the
@@ -84,22 +85,22 @@ export function useUndoFocus({
 
   const rowOrRefresh = (entryId: string | null): FocusTarget => (entryId ? { to: "row", entryId } : { to: "refresh" });
 
-  // A row's control went with focus on it, or the row focus was on its way to went first.
+  // A row's control or Try again went with focus on it, or the row focus was on its way to went first.
   useLayoutEffect(() => {
     const before = shownRows.current;
     const rows = entries.map((e) => e.id);
     shownRows.current = rows;
-    const lost = lostRow.current;
-    lostRow.current = null;
+    const lost = lostControl.current;
+    lostControl.current = null;
     if (!shown) {
       // Nothing here can take focus, and it mustn't when the desk comes back.
       setFocusTarget(null);
       return;
     }
     const missed = focusTarget && "entryId" in focusTarget && !rows.includes(focusTarget.entryId) ? focusTarget.entryId : null;
-    const from = missed ?? lost;
-    if (!from) return;
-    const next = rowOrRefresh(rowAfterUndo(rows, from, undoAnchor(before, from)));
+    if (!missed && !lost) return;
+    const from = missed ?? lost?.entryId ?? null;
+    const next = rowOrRefresh(from && rowAfterUndo(rows, from, undoAnchor(before, from)));
     // A move already chosen, such as Keep's back to Turn off alerts, stands.
     setFocusTarget((target) => (target && target !== focusTarget ? target : missed ? next : (target ?? next)));
   });
@@ -150,6 +151,15 @@ export function useUndoFocus({
     fingerDown.current = event.nativeEvent.touches.length > 0; // the fingers still down
   };
 
+  const focusWithin = (entryId: string | null) => ({
+    onFocusChange: onQueueFocusChange,
+    onFocusLost: () => {
+      if (Platform.OS !== "android") return;
+      if (keyed()) lostControl.current = { entryId };
+      focusInQueue.current = false; // a removed view may send no blur
+    },
+  });
+
   return {
     focusTarget,
     /**
@@ -168,14 +178,12 @@ export function useUndoFocus({
     },
     onQueueFocusChange,
     /** For a FocusWithin around one row, listed or missed, inside the queue's: its focus is the queue's too. */
-    rowFocus: (entryId: string) => ({
-      onFocusChange: onQueueFocusChange,
-      onFocusLost: () => {
-        if (Platform.OS !== "android") return;
-        if (keyed()) lostRow.current = entryId;
-        focusInQueue.current = false; // a removed view may send no blur
-      },
-    }),
+    rowFocus: (entryId: string) => focusWithin(entryId),
+    /**
+     * For a FocusWithin around a Try again, the queue's or the locations' (QM-235). It goes once the load
+     * succeeds. Refresh is there by then, and a late Enter meant for Try again does no harm on it.
+     */
+    tryAgainFocus: focusWithin(null),
     /** For the FocusWithin around the queue: no focus ring after a touch, until a key is used. */
     hideRing: usedTouch,
     /**

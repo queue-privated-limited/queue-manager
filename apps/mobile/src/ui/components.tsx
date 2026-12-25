@@ -268,7 +268,10 @@ type SwitchRowProps = {
   accessibilityLabel: string;
   /** Read after the label, for visible text beside the switch that the label doesn't say. */
   accessibilityHint?: string;
+  /** For a switch that is unavailable, not for one whose change is being saved. */
   disabled?: boolean;
+  /** QM-235: refuses changes for a moment while one is saved. As Button's busy: dimmed, and on Android still enabled, so it keeps keyboard focus. */
+  busy?: boolean;
   trackColor?: SwitchProps["trackColor"];
   style?: StyleProp<ViewStyle>;
   children: ReactNode;
@@ -285,7 +288,7 @@ type SwitchRowProps = {
  * Elsewhere the native Switch takes focus: iOS draws its own ring, and the web its :focus-visible one.
  * collapsable={false} keeps the row one native view, so its place in the focus order never moves.
  */
-export function SwitchRow({ style, children, value, onValueChange, disabled, accessibilityLabel, accessibilityHint, trackColor }: SwitchRowProps) {
+export function SwitchRow({ style, children, value, onValueChange, disabled = false, busy = false, accessibilityLabel, accessibilityHint, trackColor }: SwitchRowProps) {
   if (Platform.OS !== "android") {
     return (
       <View style={style} collapsable={false}>
@@ -293,7 +296,7 @@ export function SwitchRow({ style, children, value, onValueChange, disabled, acc
         <Switch
           value={value}
           onValueChange={onValueChange}
-          disabled={disabled}
+          disabled={disabled || busy}
           accessibilityLabel={accessibilityLabel}
           accessibilityHint={accessibilityHint}
           trackColor={trackColor}
@@ -307,22 +310,23 @@ export function SwitchRow({ style, children, value, onValueChange, disabled, acc
       style={style}
       // Pressable already keeps itself one native view; said here too, as the focus order depends on it.
       collapsable={false}
-      onPress={() => onValueChange(!value)}
+      onPress={busy ? refusePress : () => onValueChange(!value)}
+      android_disableSound={busy}
       disabled={disabled}
       accessibilityRole="switch"
       accessibilityLabel={accessibilityLabel}
       accessibilityHint={accessibilityHint}
-      accessibilityState={{ checked: value, disabled }}
+      accessibilityState={{ checked: value, disabled, busy }}
     >
       {children}
-      <View style={[styles.switchTrack, { backgroundColor: track }, value && styles.switchTrackOn, disabled && styles.buttonInactive]}>
+      <View style={[styles.switchTrack, { backgroundColor: track }, value && styles.switchTrackOn, (disabled || busy) && styles.buttonInactive]}>
         <View style={styles.switchThumb} />
       </View>
     </FocusPressable>
   );
 }
 
-/** The press of a button that is working on its last one and can't be disabled (see Button's busy). */
+/** The press of a button or switch that is working on its last one and can't be disabled (see Button's busy). */
 const refusePress = () => undefined;
 
 /** How long a button refuses keys after its screen moved focus to it: long enough to see that it moved. */

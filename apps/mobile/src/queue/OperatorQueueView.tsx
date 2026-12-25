@@ -114,7 +114,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   }, [undo, undoSettling]);
 
   // QM-210: keyboard focus moves to Undo after a keyed desk action, and back to the list after it.
-  const { focusTarget, holdFocus, onQueueFocusChange, hideRing, rowFocus, deskTouches, undoButton } = useUndoFocus({
+  const { focusTarget, holdFocus, onQueueFocusChange, hideRing, rowFocus, tryAgainFocus, deskTouches, undoButton } = useUndoFocus({
     undo,
     entries,
     updatingEntryId,
@@ -239,21 +239,27 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   // QM-67: a provider with no location yet sets one up in the Clinic tab; there is no one to ask.
   if (locations.length === 0 && !error && user?.role === "SERVICE_PROVIDER") {
     return (
-      <View style={styles.center}>
-        <Text style={styles.muted}>You have no locations yet. Add your first one to start a queue.</Text>
-        {onSetUpClinic ? <Button label="Set up your clinic" onPress={onSetUpClinic} /> : null}
-      </View>
+      // QM-235: this shows in Try again's place while the locations reload, and React keeps the button there,
+      // focus included, so both are wrapped alike.
+      <FocusWithin {...tryAgainFocus}>
+        <View style={styles.center}>
+          <Text style={styles.muted}>You have no locations yet. Add your first one to start a queue.</Text>
+          {onSetUpClinic ? <Button label="Set up your clinic" onPress={onSetUpClinic} /> : null}
+        </View>
+      </FocusWithin>
     );
   }
 
   if (locations.length === 0) {
     return (
-      <View style={styles.center}>
-        <Text style={error ? styles.error : styles.muted} accessibilityRole={error || accessLostNote ? "alert" : undefined}>
-          {error ?? accessLostNote ?? "No service locations are assigned to your account yet. Ask your provider to add you."}
-        </Text>
-        <Button label="Try again" variant="secondary" onPress={() => void desk.loadLocations()} />
-      </View>
+      <FocusWithin {...tryAgainFocus}>
+        <View style={styles.center}>
+          <Text style={error ? styles.error : styles.muted} accessibilityRole={error || accessLostNote ? "alert" : undefined}>
+            {error ?? accessLostNote ?? "No service locations are assigned to your account yet. Ask your provider to add you."}
+          </Text>
+          <Button label="Try again" variant="secondary" onPress={() => void desk.loadLocations()} />
+        </View>
+      </FocusWithin>
     );
   }
 
@@ -392,7 +398,9 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
           <Text style={styles.error} accessibilityRole="alert">
             {queueError}
           </Text>
-          <Button label="Try again" variant="secondary" onPress={() => void desk.refresh()} />
+          <FocusWithin {...tryAgainFocus}>
+            <Button label="Try again" variant="secondary" onPress={() => void desk.refresh()} />
+          </FocusWithin>
         </View>
       ) : (
         // QM-210: the empty queue shares the list's View, so when the last row leaves, the Undo bar stays the

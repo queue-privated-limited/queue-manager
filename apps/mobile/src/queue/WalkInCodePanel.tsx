@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ComponentRef } from "react";
-import { StyleSheet, Text, View, type TextInput } from "react-native";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from "react";
+import { Platform, StyleSheet, Text, View, type TextInput } from "react-native";
 import { PHONE_CODE_LENGTH, PHONE_RESEND_COOLDOWN_SECONDS } from "@qm/shared";
 import { resendLabel } from "../profile/phoneVerify";
 import { Button, TextField } from "../ui/components";
@@ -48,6 +48,17 @@ export function WalkInCodePanel({
     if (!operatorIsTyping()) codeField.current?.focus();
   }, [code.sent]);
 
+  /**
+   * QM-235: Resend is unavailable while it counts down, so it is disabled, and Android moves keyboard focus
+   * off a disabled view, to the first control on the page. Focus moves to the code field instead, as after
+   * Send code: the code is what comes next. Only when Resend has focus, which a tap doesn't give it. A layout
+   * effect, so it reads focus before Android's own move. The browser keeps its own place in the page.
+   */
+  const resendFocused = useRef(false);
+  useLayoutEffect(() => {
+    if (counting && resendFocused.current && Platform.OS === "android" && !operatorIsTyping()) codeField.current?.focus();
+  }, [counting]);
+
   const send = () => {
     pressedSend.current = !code.sent;
     setNow(Date.now());
@@ -88,6 +99,8 @@ export function WalkInCodePanel({
               loading={code.busy === "send"}
               disabled={code.busy !== null || counting}
               onPress={send}
+              onFocus={() => (resendFocused.current = true)}
+              onBlur={() => (resendFocused.current = false)}
             />
           </View>
         </>
