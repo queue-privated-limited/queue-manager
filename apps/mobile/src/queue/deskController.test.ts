@@ -367,6 +367,34 @@ describe("desk controller: access lost mid-action (QM-149)", () => {
     expect(desk.getState().accessLost).toBeNull();
   });
 
+  it("QM-236: ends each token's own action when access goes with two running and a refresh unanswered", async () => {
+    const [asha, ravi] = [entry({ id: "e1", tokenNumber: 1 }), entry({ id: "e2", tokenNumber: 2 })];
+    const [first, second] = [later<ApiResult<unknown>>(), later<ApiResult<unknown>>()];
+    const refresh = later<ApiResult<LiveQueueResponse>>();
+    api.queue.staffLocations.mockResolvedValueOnce(ok({ locations: [MAIN, HILL] })).mockResolvedValue(ok({ locations: [HILL] }));
+    api.queue.live.mockResolvedValueOnce(live(MAIN, [asha, ravi])).mockImplementationOnce(() => refresh.promise);
+    api.queue.setStatus.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise);
+    const desk = await openDesk();
+    const starting = desk.setStatus(asha, "IN_PROGRESS");
+    const refused2 = desk.setStatus(ravi, "IN_PROGRESS");
+    first.resolve(ok({ entry: asha }));
+    await settle();
+
+    second.resolve(refused(404, "LOCATION_NOT_FOUND", "Location not found."));
+    await refused2;
+    expect(desk.getState().selectedLocationId).toBe(HILL.id);
+    expect(accessLostNote(desk.getState())).toMatch(/^You no longer have access to Main Street Clinic\./);
+
+    // The lost location's refresh is dropped, and waits for nothing at the new one.
+    refresh.resolve(live(MAIN, [asha, ravi]));
+    await starting;
+    expect(desk.getState().entries).toEqual([]);
+    api.queue.callNext.mockResolvedValue(ok({ entry: asha }));
+    desk.shortcut("callNext");
+    expect(api.queue.callNext).toHaveBeenCalledWith(HILL.id);
+    await settle();
+  });
+
   it("reads nothing out once the screen has gone", async () => {
     const asha = entry({ id: "e1", tokenNumber: 1 });
     api.queue.live.mockResolvedValue(live(MAIN, [asha]));

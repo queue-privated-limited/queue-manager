@@ -1036,6 +1036,24 @@ describe("operator desk", () => {
       expect(isBusy("Complete token 1")).toBe(false);
     });
 
+    // Only the newest read of the queue is shown, so the first row's own refresh is dropped here.
+    it("keeps the first row busy until its new status shows, when both save and the second's refresh overtakes its own", async () => {
+      const [own, newest] = [deferred(), deferred()];
+      const answers = await startBoth();
+      api.on("GET", "/queue/live", own.reply, newest.reply);
+      await release(answers.first, json({ entry: asha }));
+      await release(answers.second, json({ entry: ravi }));
+      await waitFor(() => expect(api.callsTo("GET", "/queue/live")).toHaveLength(3));
+
+      await release(own, live([{ ...asha, status: "IN_PROGRESS" }, ravi]));
+      expect(isBusy("Start token 1")).toBe(true);
+      expect(isBusy("Start token 2")).toBe(true);
+
+      await release(newest, live([{ ...asha, status: "IN_PROGRESS" }, { ...ravi, status: "IN_PROGRESS" }]));
+      await waitFor(() => expect(isBusy("Complete token 1")).toBe(false));
+      expect(isBusy("Complete token 2")).toBe(false);
+    });
+
     it("keeps a row busy after a switch to another location, whose own action ends", async () => {
       const [saving, hill] = [deferred(), deferred()];
       const meera = entry({ id: "h1", tokenNumber: 5, patientName: "Meera", locationId: HILL.id });
@@ -1086,6 +1104,22 @@ describe("operator desk", () => {
 
         api.on("GET", "/queue/live", live([asha, ravi]));
         await release(answers.undo, json({ entry: asha }));
+        await waitFor(() => expect(screen.queryByRole("button", { name: UNDO })).toBeNull());
+        expect(isBusy("Start token 1")).toBe(false);
+      });
+
+      it("keeps Undo until its token is back, when a later refresh overtakes the undo's own", async () => {
+        const [own, newest] = [deferred(), deferred()];
+        const answers = await undoThenRemove();
+        const reads = api.callsTo("GET", "/queue/live").length;
+        api.on("GET", "/queue/live", own.reply, newest.reply);
+        await release(answers.undo, json({ entry: asha }));
+        await release(answers.remove, json({ entry: ravi }));
+        await waitFor(() => expect(api.callsTo("GET", "/queue/live")).toHaveLength(reads + 2));
+        await release(own, live([asha, ravi]));
+        expect(isBusy(UNDO)).toBe(true);
+
+        await release(newest, live([asha]));
         await waitFor(() => expect(screen.queryByRole("button", { name: UNDO })).toBeNull());
         expect(isBusy("Start token 1")).toBe(false);
       });
