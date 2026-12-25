@@ -39,7 +39,15 @@ export function operatorIsTyping(): boolean {
  * queue, `rowFocus` to one around each row, and `onDeskTouchStart` to its root View. A request ends once
  * focus lands in the queue, or at a touch.
  */
-export function useUndoFocus({ undo, entries }: { undo: UndoOffer | null; entries: readonly QueueEntryDto[] }) {
+export function useUndoFocus({
+  undo,
+  entries,
+  updatingEntryId,
+}: {
+  undo: UndoOffer | null;
+  entries: readonly QueueEntryDto[];
+  updatingEntryId: string | null;
+}) {
   const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
   const [undoFocused, setUndoFocused] = useState(false);
   const keyboardInQueue = useRef(false);
@@ -77,28 +85,37 @@ export function useUndoFocus({ undo, entries }: { undo: UndoOffer | null; entrie
     setFocusTarget((target) => (target && target !== focusTarget ? target : missed ? next : (target ?? next)));
   });
 
+  // Android's Undo can take focus as soon as it shows. Elsewhere it is disabled until the action's refresh
+  // is in, and a disabled button refuses focus, so the move waits for that, and asks then whether the
+  // operator is typing.
+  const undoReady = undo !== null && (Platform.OS === "android" || updatingEntryId !== undo.entryId);
+  const readyUndo = useRef<UndoOffer | null>(null);
+
   // A layout effect: it reads focus as it was when the offer came or went, before the native views change
   // and Android's blur for a removed Undo arrives.
   useLayoutEffect(() => {
     const before = shownUndo.current;
     shownUndo.current = undo;
-    if (undo === before) return;
     const notToUndo = (target: FocusTarget | null) => (target?.to === "undo" ? null : target);
     if (undo) {
+      if (!undoReady || readyUndo.current === undo) return;
+      readyUndo.current = undo;
       setFocusTarget(mayMoveFocus() ? { to: "undo" } : notToUndo);
       return;
     }
+    if (!before) return;
     // The offer went. `undoFocused` is as of this render, before any blur its removal sends. An undo's own
-    // bar goes once its refresh is in, so its row is back.
+    // bar goes once its refresh is in, so its row is back. A browser may send no blur for a focused button
+    // that is disabled, so Undo can still look focused while the operator types elsewhere.
     setUndoFocused(false);
-    if (!before || !undoFocused || !keyboardInQueue.current) {
+    if (!undoFocused || !keyboardInQueue.current || operatorIsTyping()) {
       setFocusTarget(notToUndo);
       return;
     }
     setFocusTarget(rowOrRefresh(rowAfterUndo(entries.map((e) => e.id), before.entryId, before.anchor)));
     // Only a new or ended offer moves focus; the rest is read as of that render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [undo]);
+  }, [undo, undoReady]);
 
   const onQueueFocusChange = (focused: boolean) => {
     keyboardInQueue.current = focused;

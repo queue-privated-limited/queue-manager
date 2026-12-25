@@ -114,7 +114,7 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   }, [undo, undoSettling]);
 
   // QM-210: keyboard focus moves to Undo after a keyed desk action, and back to the list after it.
-  const { focusTarget, holdFocus, onQueueFocusChange, rowFocus, onDeskTouchStart, undoButton } = useUndoFocus({ undo, entries });
+  const { focusTarget, holdFocus, onQueueFocusChange, rowFocus, onDeskTouchStart, undoButton } = useUndoFocus({ undo, entries, updatingEntryId });
 
   const [chimeOn, setChimeOn] = useState(() => !(chime?.muted ?? true));
   const [shortcutsOn, setShortcutsOn] = useState(() => !readFlag(browserStorage(), SHORTCUTS_OFF_KEY));

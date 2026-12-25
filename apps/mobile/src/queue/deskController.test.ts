@@ -471,6 +471,28 @@ describe("desk controller: Undo (QM-64, QM-95)", () => {
     expect(api.queue.setStatus.mock.calls[1]).toEqual(["e1", { status: "WAITING", expectedStatus: "IN_PROGRESS" }]);
   });
 
+  // QM-210: focus on the bar can then go straight to the row the undo brought back.
+  it("keeps the bar until an undo's refresh is in", async () => {
+    api.queue.live.mockResolvedValue(live(MAIN, [asha]));
+    api.queue.setStatus.mockResolvedValue(ok({ entry: ravi }));
+    const desk = newDesk();
+    await desk.loadLocations();
+    await desk.setStatus(ravi, "NO_SHOW");
+    const offer = desk.getState().undo!;
+
+    const refresh = later<Awaited<ReturnType<typeof live>>>();
+    const reads = api.queue.live.mock.calls.length;
+    api.queue.live.mockImplementationOnce(() => refresh.promise);
+    const undoing = desk.undo(offer);
+    await vi.waitFor(() => expect(api.queue.live.mock.calls.length).toBe(reads + 1));
+    expect(desk.getState().undo).toBe(offer);
+
+    refresh.resolve(live(MAIN, [asha, ravi]));
+    await undoing;
+    expect(desk.getState().entries.map((e) => e.id)).toEqual(["e1", "e2"]);
+    expect(desk.getState().undo).toBeNull();
+  });
+
   it("keeps the offer when another token is moved, and drops it on a location switch", async () => {
     api.queue.staffLocations.mockResolvedValue(ok({ locations: [MAIN, HILL] }));
     api.queue.live.mockResolvedValue(live(MAIN, [asha, ravi]));
