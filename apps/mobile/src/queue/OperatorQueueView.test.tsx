@@ -671,6 +671,70 @@ describe("operator desk", () => {
     });
   });
 
+  // The browser gives a disabled button no focus, and Undo is disabled until the action's refresh is in.
+  describe("on the web, keyboard focus after a desk action that offers Undo", () => {
+    const os = Platform.OS;
+    const page = globalThis as { document?: unknown };
+    const hadDocument = page.document;
+    const focusOn = (activeElement: unknown) => {
+      page.document = { activeElement, addEventListener: () => undefined, removeEventListener: () => undefined };
+    };
+    const NOTHING = { tagName: "BODY" };
+    const NAME_FIELD = { tagName: "INPUT", type: "text" };
+    beforeEach(() => {
+      Platform.OS = "web";
+      focusOn(NOTHING);
+      focusLog.length = 0;
+    });
+    afterEach(() => {
+      Platform.OS = os;
+      page.document = hadDocument;
+    });
+    const ravi = entry({ id: "e2", tokenNumber: 2, patientName: "Ravi" });
+    const UNDO = "Undo: Token 2 marked as missed.";
+
+    /** No-show on token 2, saved, with the refresh after it still running. */
+    async function noShow() {
+      const refreshed = deferred();
+      api.on("GET", "/queue/live", live([ravi]), refreshed.reply, live([ravi]));
+      api.on("PATCH", "/queue/e2/status", json({ entry: ravi }));
+      await render(<OperatorQueueView />);
+      await fireEvent.press(await screen.findByRole("button", { name: "Mark token 2 as no-show" }));
+      await screen.findByText("Token 2 marked as missed.");
+      return () => act(async () => refreshed.resolve(live([])));
+    }
+
+    it("goes to Undo once it can be pressed, then to the row the undo brings back", async () => {
+      const refresh = await noShow();
+      await refresh();
+      await waitFor(() => expect(focusLog).toEqual([UNDO]));
+      await fireEvent.press(button(UNDO));
+      await waitFor(() => expect(focusLog).toEqual([UNDO, "Start token 2"]));
+    });
+
+    it("leaves a field the operator types in during the refresh", async () => {
+      const refresh = await noShow();
+      focusOn(NAME_FIELD);
+      await refresh();
+      await waitFor(() => expect(button(UNDO).props.accessibilityState).toMatchObject({ disabled: false }));
+      expect(focusLog).toEqual([]);
+    });
+
+    it("leaves a field the operator types in while the undo runs", async () => {
+      const refresh = await noShow();
+      await refresh();
+      await waitFor(() => expect(focusLog).toEqual([UNDO]));
+      // A browser may send no blur for a focused button that is disabled, so Undo still looks focused.
+      const answer = deferred();
+      api.on("PATCH", "/queue/e2/status", answer.reply);
+      await fireEvent.press(button(UNDO));
+      focusOn(NAME_FIELD);
+      await act(async () => answer.resolve(json({ entry: ravi })));
+      await waitFor(() => expect(screen.queryByRole("button", { name: UNDO })).toBeNull());
+      expect(focusLog).toEqual([UNDO]);
+    });
+  });
+
   it("starts a token, then undoes it", async () => {
     api.on(
       "GET",

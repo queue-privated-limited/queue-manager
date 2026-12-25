@@ -158,13 +158,14 @@ function focusEvents(stop: FocusStop) {
 export const Pressable = forwardRef<unknown, Props>(function Pressable(props, ref) {
   const { style, children, disabled, accessibilityState, accessible, ...rest } = props;
   const stop = useFocusStop(props, false);
+  const enabled = !(disabled ?? props["aria-disabled"] ?? (accessibilityState as { disabled?: boolean } | undefined)?.disabled);
   useImperativeHandle(ref, () => ({
     focus: () => {
-      if (Platform.OS !== "android") takeFocus(stop);
+      // The browser gives a disabled button no focus either.
+      if (Platform.OS !== "android" && enabled) takeFocus(stop);
     },
     blur: () => undefined,
   }));
-  const enabled = !(disabled ?? props["aria-disabled"] ?? (accessibilityState as { disabled?: boolean } | undefined)?.disabled);
   useEffect(() => {
     if (enabled || Platform.OS !== "android" || focused !== stop) return;
     send(stop, "onBlur");
