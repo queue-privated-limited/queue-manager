@@ -599,6 +599,65 @@ describe("operator desk", () => {
       expect(button("Start token 2").props.hasTVPreferredFocus).toBe(false);
     });
 
+    /** A finger on the page and off again, as a scroll is. */
+    async function touchPage() {
+      await fireEvent(screen.getByText("Live queue"), "touchStart");
+      await fireEvent(screen.getByText("Live queue"), "touchEnd");
+    }
+
+    // A view that took focus through hasTVPreferredFocus keeps it when a touch starts, with no blur.
+    it("shows no ring on Undo after a touch, nor on the next offer when that is tapped", async () => {
+      api.on("GET", "/queue/live", live([asha, ravi, meera]), live([asha, meera]), live([asha]));
+      api.on("PATCH", "/queue/e2/status", json({ entry: ravi }));
+      api.on("PATCH", "/queue/e3/status", json({ entry: meera }));
+      await render(<OperatorQueueView />);
+      await keyPress("Mark token 2 as no-show");
+      await waitFor(() => expect(hasFocus(button("Undo: Token 2 marked as missed."))).toBe(true));
+
+      await fireEvent(button("Mark token 3 as no-show"), "touchStart");
+      expect(hasFocus(button("Undo: Token 2 marked as missed."))).toBe(false);
+      await fireEvent.press(button("Mark token 3 as no-show"));
+      await fireEvent(button("Mark token 3 as no-show"), "touchEnd");
+      await screen.findByText("Token 3 marked as missed.");
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Start token 3" })).toBeNull());
+      expect(hasFocus(button("Undo: Token 3 marked as missed."))).toBe(false);
+
+      // The next Tab shows where focus is again.
+      await fireEvent(button("Complete token 1"), "focus");
+      expect(hasFocus(button("Complete token 1"))).toBe(true);
+    });
+
+    it("still follows a key press on Undo, and then on the row, after the page was scrolled by touch", async () => {
+      const started = { ...ravi, status: "IN_PROGRESS" as const };
+      api.on("GET", "/queue/live", live([asha, ravi]), live([asha, started]), live([asha, ravi]), live([asha, started]));
+      api.on("PATCH", "/queue/e2/status", json({ entry: ravi }));
+      await render(<OperatorQueueView />);
+      await keyPress("Start token 2");
+      await waitFor(() => expect(keyboardFocus()).toBe("Undo: Token 2 started."));
+
+      await touchPage();
+      await fireEvent.press(button("Undo: Token 2 started.")); // Enter: no touch, and no new focus event
+      await waitFor(() => expect(keyboardFocus()).toBe("Start token 2"));
+      expect(hasFocus(button("Start token 2"))).toBe(true);
+
+      await touchPage();
+      await fireEvent.press(button("Start token 2"));
+      await waitFor(() => expect(keyboardFocus()).toBe("Undo: Token 2 started."));
+      expect(hasFocus(button("Undo: Token 2 started."))).toBe(true);
+    });
+
+    it("leaves no move waiting when the desk itself goes from the screen", async () => {
+      api.on("GET", "/queue/locations", json({ locations: [MAIN] }), json({ locations: [] }), json({ locations: [MAIN] }));
+      api.on("GET", "/queue/live", live([asha, ravi]));
+      api.on("PATCH", "/queue/e2/status", apiError(403, "FORBIDDEN", "Not yours."));
+      await render(<OperatorQueueView />);
+      await keyPress("Start token 2");
+      await fireEvent.press(await screen.findByRole("button", { name: "Try again" }));
+      await screen.findByRole("button", { name: "Start token 2" });
+      expect(button("Refresh").props.hasTVPreferredFocus).toBe(false);
+      expect(hasFocus(button("Refresh"))).toBe(false);
+    });
+
     it("goes to the token's row after Bring back", async () => {
       const missedRavi = { id: "e2", tokenNumber: 2, patientName: "Ravi", entryType: "WALK_IN", missedAt: "2026-12-18T04:55:00.000Z" };
       const withMissed = json({ location: MAIN, queueDate: "2026-12-18", entries: [asha], missed: [missedRavi], serverTime: SERVER_TIME });
