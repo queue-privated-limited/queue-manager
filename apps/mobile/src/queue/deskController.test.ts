@@ -388,6 +388,7 @@ describe("desk controller: access lost mid-action (QM-149)", () => {
     // The lost location's refresh is dropped, and waits for nothing at the new one.
     refresh.resolve(live(MAIN, [asha, ravi]));
     await starting;
+    expect(desk.getState().updatingEntryIds).toEqual([]);
     expect(desk.getState().entries).toEqual([]);
     api.queue.callNext.mockResolvedValue(ok({ entry: asha }));
     desk.shortcut("callNext");
@@ -519,6 +520,26 @@ describe("desk controller: Undo (QM-64, QM-95)", () => {
     await undoing;
     expect(desk.getState().entries.map((e) => e.id)).toEqual(["e1", "e2"]);
     expect(desk.getState().undo).toBeNull();
+  });
+
+  it("frees both tokens when the refresh that overtook the other fails (QM-236)", async () => {
+    const [own, newest] = [later<ApiResult<LiveQueueResponse>>(), later<ApiResult<LiveQueueResponse>>()];
+    api.queue.live
+      .mockResolvedValueOnce(live(MAIN, [asha, ravi]))
+      .mockImplementationOnce(() => own.promise)
+      .mockImplementationOnce(() => newest.promise);
+    api.queue.setStatus.mockResolvedValue(ok({ entry: asha }));
+    const desk = await openDesk();
+    const actions = [desk.setStatus(asha, "IN_PROGRESS"), desk.setStatus(ravi, "IN_PROGRESS")];
+    await settle();
+    own.resolve(live(MAIN, [asha, ravi]));
+    await settle();
+    expect(desk.getState().updatingEntryIds).toEqual(["e1", "e2"]);
+
+    newest.reject(new TypeError("Network request failed"));
+    await Promise.all(actions);
+    expect(desk.getState().updatingEntryIds).toEqual([]);
+    expect(desk.getState().queueError).toBe("Network error while loading live queue.");
   });
 
   it("keeps the offer when another token is moved, and drops it on a location switch", async () => {
