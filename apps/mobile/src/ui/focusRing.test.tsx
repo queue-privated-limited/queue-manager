@@ -5,10 +5,11 @@
  * Web keeps the browser's own :focus-visible ring, so the shared controls draw none there.
  * QM-209: on a dark surface (inside DarkSurface) the ring is drawn light, so it stays visible there.
  */
-import type { ReactElement } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { Platform, StyleSheet, Text, type ViewStyle } from "react-native";
+import { keyboardFocus, TOP_OF_PAGE } from "../test/react-native.mjs";
 import { Button, Chip, DarkSurface, FocusGroup, SwitchRow } from "./components";
 import { TextLink } from "./TextLink";
 import { colors, contrastRatio } from "./theme";
@@ -226,8 +227,189 @@ describe("Button takeFocus (QM-210)", () => {
     await screen.rerender(undo(true));
     expect(onFocus).toHaveBeenCalledTimes(1);
 
+    // Focus moves on, then comes back: a control that already has focus is sent no event.
+    await fireEvent(screen.getByRole("button", { name: "Undo" }), "blur");
     await screen.rerender(undo(false));
     await screen.rerender(undo(true));
     expect(onFocus).toHaveBeenCalledTimes(2);
+  });
+});
+
+/**
+ * QM-210: a screen moves focus as the control that had it goes, so an Enter meant for that control can land
+ * on the next one. Native clicks carry no touches; a browser's have detail 0 from a key, 1 or more from a pointer.
+ */
+describe("Button just given focus by its screen (QM-210)", () => {
+  const os = Platform.OS;
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    Platform.OS = os;
+  });
+  const start = () => screen.getByRole("button", { name: "Start" });
+
+  describe.each([
+    ["android", {}, { touches: [] }],
+    ["web", { detail: 0 }, { detail: 1 }],
+  ] as const)("on %s", (platform, key, pointer) => {
+    const press = (nativeEvent: object) => fireEvent(start(), "press", { nativeEvent });
+    async function moved(props: { pressAtOnce?: boolean } = {}) {
+      Platform.OS = platform;
+      const onPress = vi.fn();
+      const button = (takeFocus: boolean) => <Button label="Start" onPress={onPress} takeFocus={takeFocus} {...props} />;
+      await render(button(false));
+      await screen.rerender(button(true));
+      await screen.rerender(button(false));
+      expect(keyboardFocus()).toBe("Start");
+      return onPress;
+    }
+
+    it("refuses a key for a second, then takes it", async () => {
+      const onPress = await moved();
+      vi.advanceTimersByTime(900);
+      await press(key);
+      expect(onPress).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(100);
+      await press(key);
+      expect(onPress).toHaveBeenCalledTimes(1);
+    });
+
+    it("never refuses a tap or click", async () => {
+      const onPress = await moved();
+      await press(pointer);
+      expect(onPress).toHaveBeenCalledTimes(1);
+    });
+
+    it("takes a key at once with pressAtOnce, and after the operator left and came back", async () => {
+      const undo = await moved({ pressAtOnce: true });
+      await press(key);
+      expect(undo).toHaveBeenCalledTimes(1);
+      await screen.unmount();
+
+      const onPress = await moved();
+      await fireEvent(start(), "blur");
+      await fireEvent(start(), "focus");
+      await press(key);
+      expect(onPress).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // Android may first focus a control of its own choice, whose event ends the screen's request.
+  it("on android, refuses a key even when takeFocus ended before the focus event came", async () => {
+    Platform.OS = "android";
+    const onPress = vi.fn();
+    function Desk({ move }: { move: boolean }) {
+      const [ended, setEnded] = useState(false);
+      useEffect(() => setEnded(move), [move]);
+      return <Button label="Start" onPress={onPress} takeFocus={move && !ended} />;
+    }
+    await render(<Desk move={false} />);
+    await screen.rerender(<Desk move />);
+    expect(keyboardFocus()).toBe("Start");
+    await fireEvent(start(), "press", { nativeEvent: {} });
+    expect(onPress).not.toHaveBeenCalled();
+  });
+
+  it("on android, takes a key at once after a Tab long after a request that never got focus", async () => {
+    Platform.OS = "android";
+    const onPress = vi.fn();
+    const button = (takeFocus: boolean) => <Button label="Start" onPress={onPress} takeFocus={takeFocus} disabled={takeFocus} />;
+    await render(button(false));
+    await screen.rerender(button(true));
+    await screen.rerender(button(false));
+    vi.advanceTimersByTime(1000);
+    await fireEvent(start(), "focus");
+    await fireEvent(start(), "press", { nativeEvent: {} });
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it("on android, takes a key when the clock was set back after focus moved", async () => {
+    Platform.OS = "android";
+    const onPress = vi.fn();
+    const button = (takeFocus: boolean) => <Button label="Start" onPress={onPress} takeFocus={takeFocus} />;
+    await render(button(false));
+    await screen.rerender(button(true));
+    vi.setSystemTime(Date.now() - 60_000);
+    await fireEvent(start(), "press", { nativeEvent: {} });
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  // A browser clicks the focused button again for each repeat of a held Enter. Android clicks on release.
+  it.each([
+    ["Enter", true, true],
+    [" ", true, true],
+    ["Enter", false, false],
+    ["Tab", true, false],
+  ])("on the web, for the key %j with repeat %s, cancels the press: %s", async (key, repeat, cancelled) => {
+    Platform.OS = "web";
+    await render(<Button label="Start" onPress={() => undefined} />);
+    const preventDefault = vi.fn();
+    await fireEvent(start(), "keyDown", { nativeEvent: { key, repeat }, key, repeat, preventDefault });
+    expect(preventDefault).toHaveBeenCalledTimes(cancelled ? 1 : 0);
+  });
+});
+
+/**
+ * QM-210: Android moves keyboard focus off a view when it is disabled, to the first control on the page,
+ * and gives none to a disabled view. So a button that works on its press stays enabled there, and
+ * refuses presses itself; only a button that is unavailable is disabled.
+ */
+describe("Button while it works (QM-210)", () => {
+  const os = Platform.OS;
+  afterEach(() => {
+    Platform.OS = os;
+  });
+
+  it.each(["loading", "busy"] as const)("on Android, keeps keyboard focus while %s, and ignores presses", async (prop) => {
+    Platform.OS = "android";
+    const onPress = vi.fn();
+    const save = (working: boolean) => <Button label="Save" onPress={onPress} {...{ [prop]: working }} />;
+    await render(save(false));
+    await fireEvent(screen.getByRole("button", { name: "Save" }), "focus");
+    await screen.rerender(save(true));
+    expect(keyboardFocus()).toBe("Save");
+    expectRing(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("button", { name: "Save" }).props.accessibilityState).toEqual({ disabled: false, busy: true });
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    expect(onPress).not.toHaveBeenCalled();
+
+    await screen.rerender(save(false));
+    expect(screen.getByRole("button", { name: "Save" }).props.accessibilityState).toEqual({ disabled: false, busy: false });
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it("on Android, takes focus while loading", async () => {
+    Platform.OS = "android";
+    const undo = (takeFocus: boolean) => <Button label="Undo" onPress={() => undefined} loading takeFocus={takeFocus} />;
+    await render(undo(false));
+    await screen.rerender(undo(true));
+    expect(keyboardFocus()).toBe("Undo");
+  });
+
+  it("on Android, is still disabled, and loses focus, when it is unavailable", async () => {
+    Platform.OS = "android";
+    const resend = (disabled: boolean) => <Button label="Resend" onPress={() => undefined} disabled={disabled} />;
+    await render(resend(false));
+    await fireEvent(screen.getByRole("button", { name: "Resend" }), "focus");
+    await screen.rerender(resend(true));
+    expect(screen.getByRole("button", { name: "Resend" }).props.accessibilityState).toEqual({ disabled: true, busy: false });
+    expect(keyboardFocus()).toBe(TOP_OF_PAGE);
+  });
+
+  it.each([
+    ["web", "loading", { disabled: true, busy: true }],
+    ["web", "busy", { disabled: true, busy: false }],
+    ["ios", "loading", { disabled: true, busy: true }],
+    ["ios", "busy", { disabled: true, busy: false }],
+  ] as const)("on %s, is disabled while %s, as before", async (platform, prop, state) => {
+    Platform.OS = platform;
+    const onPress = vi.fn();
+    await render(<Button label="Save" onPress={onPress} {...{ [prop]: true }} />);
+    expect(screen.getByRole("button", { name: "Save" }).props.accessibilityState).toEqual(state);
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    expect(onPress).not.toHaveBeenCalled();
   });
 });

@@ -41,6 +41,13 @@ describe("buttonA11y", () => {
     });
   });
 
+  // QM-210: Android moves keyboard focus off a view told it is disabled.
+  it("is busy but not disabled while it works and must keep keyboard focus", () => {
+    for (const state of [{ loading: true, disabled: false }, { loading: false, disabled: true }, { loading: true, disabled: true }]) {
+      expect(buttonA11y({ label: "Start", ...state, keepsFocus: true }).accessibilityState).toEqual({ disabled: false, busy: true });
+    }
+  });
+
   it("always sets a label and both states, never undefined", () => {
     for (const loading of [false, true]) {
       for (const disabled of [false, true]) {

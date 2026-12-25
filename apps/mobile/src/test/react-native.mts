@@ -6,7 +6,7 @@
  * props passed through, so queries by role, label and text and fireEvent work as they do on a device.
  * Native-only APIs are inert stubs; tests spy on them where a screen's behaviour depends on a call.
  */
-import { createElement, forwardRef, useEffect, useImperativeHandle, type ReactNode } from "react";
+import { createElement, forwardRef, useEffect, useImperativeHandle, useRef, type ReactNode } from "react";
 
 type Props = Record<string, unknown> & { children?: ReactNode };
 
@@ -20,9 +20,14 @@ function host(name: string, defaults: Props = {}) {
 export const View = host("View");
 export const Text = host("Text");
 /** TextInput: its ref has the methods the screens call; focus() moves keyboard focus, on Android too. */
-export const TextInput = forwardRef<unknown, Props>(function TextInput(props, ref) {
-  useImperativeHandle(ref, () => ({ focus: () => takeFocus(props), blur: () => undefined, clear: () => undefined, isFocused: () => false }));
-  return createElement("TextInput", props);
+const TextInputHost = forwardRef<unknown, Props>(function TextInput(props, ref) {
+  const stop = useFocusStop(props, true);
+  useImperativeHandle(ref, () => ({ focus: () => takeFocus(stop), blur: () => undefined, clear: () => undefined, isFocused: () => focused === stop }));
+  return createElement("TextInput", { ...props, ...focusEvents(stop) });
+});
+/** Its State names the field being typed in, natively (React Native Web's can't say). */
+export const TextInput = Object.assign(TextInputHost, {
+  State: { currentlyFocusedInput: () => (focused?.typing ? focused : null) },
 });
 /**
  * ScrollView: its ref has the methods a form's reveal of its first error calls (QM-96). There is no
@@ -43,19 +48,91 @@ export const ActivityIndicator = host("View");
 
 type FocusHandler = ((event: { nativeEvent: object }) => void) | undefined;
 
-/** The props of the control holding keyboard focus, so moving focus blurs it (QM-210). */
-let focused: Props | null = null;
+/** A control that can hold keyboard focus, with its props as last rendered. */
+type FocusStop = { props: Props; typing: boolean };
+
+/** The control holding keyboard focus, so moving focus blurs it (QM-210). */
+let focused: FocusStop | null = null;
+/** Whether Android has put focus on the page's first control, after the one that held it was disabled or removed. */
+let atTop = false;
+
+/** Every control on screen that can hold focus, and the one Android's own move lands on, if a test names it. */
+const stops = new Set<FocusStop>();
+let landing: string | null = null;
+
+/** Names the control Android lands on when the one with focus goes, instead of TOP_OF_PAGE. Null resets it. */
+export function setFocusLanding(name: string | null) {
+  landing = name;
+}
+
+/** Sends a focus event as a device does: later, from the UI thread, but in order. */
+function send(stop: FocusStop, handler: "onFocus" | "onBlur") {
+  void Promise.resolve().then(() => (stop.props[handler] as FocusHandler)?.({ nativeEvent: {} }));
+}
+
+/** Android's own move, once the control with focus is disabled or removed. */
+function landElsewhere() {
+  focused = null;
+  if (Platform.OS !== "android") return;
+  const next = [...stops].find((stop) => landing !== null && (stop.props.accessibilityLabel ?? stop.props.label) === landing);
+  if (next) takeFocus(next);
+  else atTop = true;
+}
 
 /** The spoken names of the controls that took focus, in order. For the web, where the app draws no focus ring. */
 export const focusLog: unknown[] = [];
 
-/** Moves keyboard focus to a control: the last one gets onBlur, this one onFocus, as on a device. */
-function takeFocus(props: Props) {
-  focusLog.push(props.accessibilityLabel);
+export const TOP_OF_PAGE = "(the first control on the page)";
+
+/** The spoken name of the control with keyboard focus, TOP_OF_PAGE once Android has moved it there, or null. */
+export function keyboardFocus(): unknown {
+  return focused ? focused.props.accessibilityLabel : atTop ? TOP_OF_PAGE : null;
+}
+
+function useFocusStop(props: Props, typing: boolean): FocusStop {
+  const stop = useRef<FocusStop>({ props, typing }).current;
+  stop.props = props;
+  // Removed with focus: Android gives focus to the page's first control (ViewGroup.removeViewInternal,
+  // rootViewRequestFocus). No blur is sent here: on a device it comes later, and may find no component.
+  useEffect(() => {
+    stops.add(stop);
+    return () => {
+      stops.delete(stop);
+      if (focused === stop) landElsewhere();
+    };
+  }, [stop]);
+  return stop;
+}
+
+/** Records that a control got focus. Returns the one that had it, if another did, to be sent its blur first. */
+function moveFocusTo(stop: FocusStop): FocusStop | null {
   const last = focused;
-  focused = props;
-  if (last && last !== props) (last.onBlur as FocusHandler)?.({ nativeEvent: {} });
-  (props.onFocus as FocusHandler)?.({ nativeEvent: {} });
+  focused = stop;
+  atTop = false;
+  return last === stop ? null : last;
+}
+
+/** Moves keyboard focus to a control. One that already has it is sent no event. */
+function takeFocus(stop: FocusStop) {
+  focusLog.push(stop.props.accessibilityLabel);
+  if (focused === stop) return;
+  const last = moveFocusTo(stop);
+  if (last) send(last, "onBlur");
+  send(stop, "onFocus");
+}
+
+/** A host element's focus events, so a test's fireEvent(control, "focus") moves focus too. */
+function focusEvents(stop: FocusStop) {
+  return {
+    onFocus: (event: { nativeEvent: object }) => {
+      (moveFocusTo(stop)?.props.onBlur as FocusHandler)?.(event);
+      (stop.props.onFocus as FocusHandler)?.(event);
+    },
+    onBlur: (event: { nativeEvent: object }) => {
+      if (focused === stop) focused = null;
+      (stop.props.onBlur as FocusHandler)?.(event);
+    },
+  };
 }
 
 /**
@@ -66,19 +143,39 @@ function takeFocus(props: Props) {
  * nothing for a view that isn't a text input (React Native's enableImperativeFocus flag is off), and
  * hasTVPreferredFocus takes focus each time it turns true, as ReactViewManager's setter does.
  * Elsewhere ref.focus() takes it.
+ *
+ * Android's focus also depends on `disabled`, which React Native passes to View.setEnabled
+ * (BaseViewManager.setViewState):
+ * - disabling the view with focus clears it, and the page's first control gets it (View.setFlags,
+ *   clearFocus);
+ * - a disabled view refuses focus (View.canTakeFocus), and hasTVPreferredFocus doesn't ask again
+ *   when it is enabled.
+ *
+ * What this can't show: which control Android's own move lands on (a test names one with setFocusLanding);
+ * how long a device's focus events take; touch mode, in which a view that once took focus through
+ * hasTVPreferredFocus can still be given it; layout; and Tab order.
  */
 export const Pressable = forwardRef<unknown, Props>(function Pressable(props, ref) {
   const { style, children, disabled, accessibilityState, accessible, ...rest } = props;
+  const stop = useFocusStop(props, false);
+  const enabled = !(disabled ?? props["aria-disabled"] ?? (accessibilityState as { disabled?: boolean } | undefined)?.disabled);
   useImperativeHandle(ref, () => ({
     focus: () => {
-      if (Platform.OS !== "android") takeFocus(props);
+      // The browser gives a disabled button no focus either.
+      if (Platform.OS !== "android" && enabled) takeFocus(stop);
     },
     blur: () => undefined,
   }));
+  useEffect(() => {
+    if (enabled || Platform.OS !== "android" || focused !== stop) return;
+    send(stop, "onBlur");
+    landElsewhere();
+  }, [enabled, stop]);
   const preferred = props.hasTVPreferredFocus === true;
   useEffect(() => {
     // Only a change to true takes focus, as on the device.
-    if (preferred && Platform.OS === "android") takeFocus(props);
+    if (preferred && enabled && Platform.OS === "android") takeFocus(stop);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preferred]);
   // Never held down in a test: a press is one event.
   const pressed = false;
@@ -89,6 +186,7 @@ export const Pressable = forwardRef<unknown, Props>(function Pressable(props, re
     "View",
     {
       ...rest,
+      ...focusEvents(stop),
       accessible: accessible !== false,
       accessibilityState: { ...(accessibilityState as object | undefined), ...(disabled ? { disabled: true } : {}) },
       style: resolvedStyle,

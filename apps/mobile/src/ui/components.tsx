@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -21,6 +22,7 @@ import {
   Text,
   TextInput,
   View,
+  type GestureResponderEvent,
   type StyleProp,
   type SwitchProps,
   type TextInputProps,
@@ -134,16 +136,45 @@ export function DarkSurface({ dark = true, children }: { dark?: boolean; childre
   return <DarkSurfaceContext.Provider value={dark}>{children}</DarkSurfaceContext.Provider>;
 }
 
-const FocusWithinContext = createContext<((focused: boolean) => void) | null>(null);
+const FocusWithinContext = createContext<{
+  onFocusChange: (focused: boolean) => void;
+  onFocusLost?: () => void;
+  hideRing: boolean;
+  announce?: (message: string) => void;
+} | null>(null);
 
 /**
  * Tells a screen when keyboard focus enters or leaves the controls it wraps (QM-210): each control that
  * draws the focus ring (FocusPressable, Button, Chip, FocusGroup, SwitchRow) reports its focus and blur.
  * On Android that is also how a screen knows a keyboard is in use: React Native's views take focus
  * only from keys, the D-pad and switch access, never from a tap. Like DarkSurface, it adds no view.
+ *
+ * `onFocusLost` is called when a wrapped control is removed while it has focus. It runs as React removes
+ * it, before the screen's layout effects and before Android hears of it, so a layout effect can choose
+ * where focus goes. The nearest FocusWithin is the one told.
+ *
+ * `hideRing` hides the focus ring in it, and in any FocusWithin inside: for a control that keeps focus
+ * after a touch (see Button's takeFocus).
+ *
+ * `announce` is the screen's announcer (useAnnouncer), for a Button in it, or in any FocusWithin inside, to
+ * say that it refused a key (see Button's pressAtOnce). Give it wherever a button uses takeFocus.
  */
-export function FocusWithin({ onFocusChange, children }: { onFocusChange: (focused: boolean) => void; children: ReactNode }) {
-  return <FocusWithinContext.Provider value={onFocusChange}>{children}</FocusWithinContext.Provider>;
+export function FocusWithin({
+  onFocusChange,
+  onFocusLost,
+  hideRing = false,
+  announce,
+  children,
+}: {
+  onFocusChange: (focused: boolean) => void;
+  onFocusLost?: () => void;
+  hideRing?: boolean;
+  announce?: (message: string) => void;
+  children: ReactNode;
+}) {
+  const outer = useContext(FocusWithinContext);
+  const value = { onFocusChange, onFocusLost, hideRing: hideRing || Boolean(outer?.hideRing), announce: announce ?? outer?.announce };
+  return <FocusWithinContext.Provider value={value}>{children}</FocusWithinContext.Provider>;
 }
 
 /**
@@ -151,7 +182,8 @@ export function FocusWithin({ onFocusChange, children }: { onFocusChange: (focus
  * hardware keyboard or switch access (TalkBack off) focus moved with nothing on screen to show it.
  * A control that takes focus reports it (onFocus/onBlur) and draws this ring while it has it. Android
  * moves focus only for keys, the D-pad and switch access: React Native's views aren't focusable in
- * touch mode, so a tap never shows the ring. The web keeps the browser's own :focus-visible ring,
+ * touch mode, so a tap never shows the ring. The exception is a button once given focus by takeFocus; its
+ * screen hides the ring after a touch (FocusWithin's hideRing). The web keeps the browser's own :focus-visible ring,
  * which already stays off for mouse clicks; drawing one there too would draw two, and show on clicks.
  * iOS draws its own for Full Keyboard Access.
  *
@@ -161,17 +193,31 @@ export function FocusWithin({ onFocusChange, children }: { onFocusChange: (focus
 function useFocusRing<E>(own: { onFocus?: ((e: E) => void) | null; onBlur?: ((e: E) => void) | null }) {
   const [focused, setFocused] = useState(false);
   const onDark = useContext(DarkSurfaceContext);
-  const reportFocus = useContext(FocusWithinContext);
+  const within = useContext(FocusWithinContext);
+  /** `focused` as of the last event, not the last render: a blur may be waiting for its render. */
+  const hasFocus = useRef(false);
+  const latestWithin = useRef(within);
+  useLayoutEffect(() => {
+    latestWithin.current = within;
+  });
+  useLayoutEffect(
+    () => () => {
+      if (hasFocus.current) latestWithin.current?.onFocusLost?.();
+    },
+    [],
+  );
   return {
-    ring: focused && Platform.OS === "android" ? (onDark ? styles.focusRingOnDark : styles.focusRing) : null,
+    ring: focused && !within?.hideRing && Platform.OS === "android" ? (onDark ? styles.focusRingOnDark : styles.focusRing) : null,
     onFocus: (e: E) => {
+      hasFocus.current = true;
       setFocused(true);
-      reportFocus?.(true);
+      within?.onFocusChange(true);
       own.onFocus?.(e);
     },
     onBlur: (e: E) => {
+      hasFocus.current = false;
       setFocused(false);
-      reportFocus?.(false);
+      within?.onFocusChange(false);
       own.onBlur?.(e);
     },
   };
@@ -276,6 +322,40 @@ export function SwitchRow({ style, children, value, onValueChange, disabled, acc
   );
 }
 
+/** The press of a button that is working on its last one and can't be disabled (see Button's busy). */
+const refusePress = () => undefined;
+
+/** How long a button refuses keys after its screen moved focus to it: long enough to see that it moved. */
+const FOCUS_SETTLE_MS = 1000;
+
+/** Whether a time is within the last FOCUS_SETTLE_MS. A clock set back since then doesn't count. */
+function justNow(at: number | null): boolean {
+  if (at === null) return false;
+  const elapsed = Date.now() - at;
+  return elapsed >= 0 && elapsed < FOCUS_SETTLE_MS;
+}
+
+/**
+ * Whether a press came from a key, or a screen reader's activation, not a touch or click. A browser's click
+ * has detail 0 then. Natively it is a click event, without the touches of a touch.
+ */
+function pressedByKey(event: GestureResponderEvent): boolean {
+  const native = event.nativeEvent as { detail?: number; touches?: unknown };
+  return Platform.OS === "web" ? native.detail === 0 : native.touches === undefined;
+}
+
+/**
+ * A browser clicks the focused button again for each repeat of a held Enter, and for a held Space once it is
+ * let go, even on a button that got focus while the key was down. So a repeat presses nothing. Android
+ * clicks only the view the key went down on (View.onKeyDown, onKeyUp).
+ */
+const ignoreHeldKey = {
+  onKeyDown: (event: { nativeEvent: { key?: string; repeat?: boolean }; preventDefault: () => void }) => {
+    const { key, repeat } = event.nativeEvent;
+    if (repeat && (key === "Enter" || key === " ")) event.preventDefault();
+  },
+};
+
 type ButtonVariant = "primary" | "secondary" | "danger";
 
 export function Button({
@@ -284,19 +364,31 @@ export function Button({
   variant = "primary",
   loading = false,
   loadingLabel,
+  busy = false,
   disabled = false,
   style,
   accessibilityLabel,
   takeFocus = false,
+  pressAtOnce = false,
   onFocus,
   onBlur,
 }: {
   label: string;
-  onPress: () => void;
+  onPress: (event: GestureResponderEvent) => void;
   variant?: ButtonVariant;
   loading?: boolean;
   /** Shown while loading, e.g. "Saving..." (defaults to the label). */
   loadingLabel?: string;
+  /**
+   * QM-210: refuses presses for a moment while a request it belongs to runs, such as a row's No-show
+   * while the row's status changes. Dimmed, as disabled is, with no spinner.
+   *
+   * While loading or busy, a button on Android stays enabled and refuses presses itself. `disabled` there
+   * is View.setEnabled(false), which moves keyboard focus from the button just pressed to the first control
+   * on the page, and a disabled view can't take focus (takeFocus) either. Use `disabled` for a button
+   * that is unavailable, not for one whose press is being worked on.
+   */
+  busy?: boolean;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
   /** Spoken name when the visible label is ambiguous, e.g. per-row "Start token 3". */
@@ -309,26 +401,58 @@ export function Button({
    * ask for focus only while a keyboard is in use (see FocusWithin), or a tap would show the ring.
    */
   takeFocus?: boolean;
+  /**
+   * QM-210: focus given by takeFocus often comes as another control goes, so an Enter meant for that one
+   * can land here. The button therefore refuses keys for its first second with such focus, and tells
+   * screen readers. Touches and clicks are never refused. Set this for a button where a quick press is
+   * wanted and does no harm, such as Undo.
+   */
+  pressAtOnce?: boolean;
   onFocus?: () => void;
   onBlur?: () => void;
 }) {
-  const inactive = disabled || loading;
+  const android = Platform.OS === "android";
+  const inactive = disabled || loading || busy;
+  const keepsFocus = android && (loading || busy);
   // QM-94: the name and states are always set, never undefined, so Android rewrites the
   // description when loading ends instead of keeping a stale "busy" (see buttonA11y).
-  const a11y = buttonA11y({ label, accessibilityLabel, loading, loadingLabel, disabled });
+  const a11y = buttonA11y({ label, accessibilityLabel, loading, loadingLabel, disabled: disabled || busy, keepsFocus });
   const ref = useRef<ComponentRef<typeof Pressable>>(null);
-  const android = Platform.OS === "android";
   useEffect(() => {
     if (takeFocus && !android) ref.current?.focus();
   }, [takeFocus, android]);
+  const within = useContext(FocusWithinContext);
+  /**
+   * When takeFocus last turned true. Android's focus event comes later, and takeFocus may be false again by
+   * then: Android can first focus another control, whose event ends the screen's request.
+   */
+  const askedAt = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (takeFocus) askedAt.current = Date.now();
+  }, [takeFocus]);
+  /** When takeFocus last gave this button focus, until focus leaves. */
+  const givenFocusAt = useRef<number | null>(null);
+  const press = (event: GestureResponderEvent) => {
+    if (justNow(givenFocusAt.current) && pressedByKey(event)) within?.announce?.(`Focus just moved to ${a11y.accessibilityLabel}. Press again to use it.`);
+    else onPress(event);
+  };
   return (
     <FocusPressable
       ref={ref}
+      {...(Platform.OS === "web" ? ignoreHeldKey : null)}
       hasTVPreferredFocus={android && takeFocus}
-      onFocus={onFocus}
-      onBlur={onBlur}
-      onPress={onPress}
-      disabled={inactive}
+      onFocus={() => {
+        if (!pressAtOnce && (takeFocus || justNow(askedAt.current))) givenFocusAt.current = Date.now();
+        askedAt.current = null;
+        onFocus?.();
+      }}
+      onBlur={() => {
+        givenFocusAt.current = null;
+        onBlur?.();
+      }}
+      onPress={keepsFocus ? refusePress : press}
+      android_disableSound={keepsFocus}
+      disabled={inactive && !keepsFocus}
       accessibilityRole="button"
       accessibilityLabel={a11y.accessibilityLabel}
       accessibilityState={a11y.accessibilityState}
@@ -338,7 +462,7 @@ export function Button({
         styles.button,
         buttonVariants[variant],
         pressed && !inactive && styles.buttonPressed,
-        disabled && styles.buttonInactive, // loading keeps full contrast; the spinner shows it's busy
+        (disabled || busy) && styles.buttonInactive, // loading keeps full contrast; the spinner shows it's busy
         style,
       ]}
     >

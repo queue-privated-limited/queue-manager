@@ -442,7 +442,8 @@ export function createDeskController(initialDeps: DeskDeps) {
       const offer = options.isUndo ? null : undoFor(entry.status, status, entry.tokenNumber);
       // The entry is now in `status`; Undo moves it from there to offer.target.
       if (offer) showUndo({ entryId, tokenNumber: entry.tokenNumber, status: status as QueueEntryDto["status"], ...offer, anchor });
-      else dropUndoFor(entryId);
+      // An undo's own bar stays until its refresh is in, so focus goes from it to a row that is there (QM-210).
+      else if (!options.isUndo) dropUndoFor(entryId);
       await loadLiveQueue(locationId);
     } catch {
       if (selection.isCurrent(at)) set({ error: "Network error while updating token status." });
