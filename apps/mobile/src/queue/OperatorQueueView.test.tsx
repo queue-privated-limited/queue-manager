@@ -599,11 +599,33 @@ describe("operator desk", () => {
       expect(button("Start token 2").props.hasTVPreferredFocus).toBe(false);
     });
 
+    /** A finger leaving the page, with this many still on it. */
+    const fingerUp = (left = 0) =>
+      fireEvent(screen.getByText("Live queue"), "touchEnd", { nativeEvent: { touches: Array(left).fill({}) } });
+
     /** A finger on the page and off again, as a scroll is. */
     async function touchPage() {
       await fireEvent(screen.getByText("Live queue"), "touchStart");
-      await fireEvent(screen.getByText("Live queue"), "touchEnd");
+      await fingerUp();
     }
+
+    it("takes a tap for a tap when a palm on the page lifts before the finger", async () => {
+      api.on("GET", "/queue/live", live([asha, ravi, meera]), live([asha, meera]), live([asha]));
+      api.on("PATCH", "/queue/e2/status", json({ entry: ravi }));
+      api.on("PATCH", "/queue/e3/status", json({ entry: meera }));
+      await render(<OperatorQueueView />);
+      await keyPress("Mark token 2 as no-show");
+      await waitFor(() => expect(hasFocus(button("Undo: Token 2 marked as missed."))).toBe(true));
+
+      await fireEvent(screen.getByText("Live queue"), "touchStart"); // the palm
+      await fireEvent(button("Mark token 3 as no-show"), "touchStart");
+      await fingerUp(1);
+      await fireEvent.press(button("Mark token 3 as no-show"));
+      await fingerUp();
+      await screen.findByText("Token 3 marked as missed.");
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Start token 3" })).toBeNull());
+      expect(hasFocus(button("Undo: Token 3 marked as missed."))).toBe(false);
+    });
 
     // A view that took focus through hasTVPreferredFocus keeps it when a touch starts, with no blur.
     it("shows no ring on Undo after a touch, nor on the next offer when that is tapped", async () => {
@@ -617,7 +639,7 @@ describe("operator desk", () => {
       await fireEvent(button("Mark token 3 as no-show"), "touchStart");
       expect(hasFocus(button("Undo: Token 2 marked as missed."))).toBe(false);
       await fireEvent.press(button("Mark token 3 as no-show"));
-      await fireEvent(screen.getByText("Live queue"), "touchEnd");
+      await fingerUp();
       await screen.findByText("Token 3 marked as missed.");
       await waitFor(() => expect(screen.queryByRole("button", { name: "Start token 3" })).toBeNull());
       expect(hasFocus(button("Undo: Token 3 marked as missed."))).toBe(false);
@@ -728,6 +750,19 @@ describe("operator desk", () => {
       });
       expect(hasFocus(button("Start token 3"))).toBe(false);
     });
+
+    it("forgets the focus Undo had once the offer went after a touch, so a screen reader's press moves none", async () => {
+      await keyedNoShowOnTimers();
+      await touchPage();
+      await offerRunsOut();
+      api.on("PATCH", "/queue/e3/status", json({ entry: meera }));
+      await fireEvent.press(button("Mark token 3 as no-show")); // TalkBack's activation: no touch, no focus event
+      await screen.findByText("Token 3 marked as missed.");
+      await act(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 50));
+      });
+      expect(hasFocus(button("Undo: Token 3 marked as missed."))).toBe(false);
+    });
   });
 
   // The browser gives a disabled button no focus, and Undo is disabled until the action's refresh is in.
@@ -769,6 +804,19 @@ describe("operator desk", () => {
       await waitFor(() => expect(focusLog).toEqual([UNDO]));
       await fireEvent.press(button(UNDO));
       await waitFor(() => expect(focusLog).toEqual([UNDO, "Start token 2"]));
+    });
+
+    // A browser sends a tap's click after its touchend.
+    it("stays put when Undo is tapped", async () => {
+      const refresh = await noShow();
+      await refresh();
+      await waitFor(() => expect(focusLog).toEqual([UNDO]));
+      await fireEvent(button(UNDO), "touchStart");
+      await fireEvent(button(UNDO), "touchEnd", { nativeEvent: { touches: [] } });
+      await fireEvent.press(button(UNDO));
+      await screen.findByRole("button", { name: "Start token 2" });
+      await waitFor(() => expect(screen.queryByRole("button", { name: UNDO })).toBeNull());
+      expect(focusLog).toEqual([UNDO]);
     });
 
     it("leaves a field the operator types in during the refresh", async () => {
