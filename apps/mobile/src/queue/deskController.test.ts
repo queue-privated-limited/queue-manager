@@ -610,6 +610,30 @@ describe("desk controller: keyboard shortcuts (QM-73)", () => {
     await settle();
   });
 
+  it("does nothing until every row's action has ended (QM-236)", async () => {
+    const [first, second] = [later<ApiResult<unknown>>(), later<ApiResult<unknown>>()];
+    const [asha, ravi] = [entry({ id: "e1", tokenNumber: 1 }), entry({ id: "e2", tokenNumber: 2 })];
+    api.queue.live.mockResolvedValue(live(MAIN, [asha, ravi]));
+    api.queue.setStatus.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise);
+    api.queue.callNext.mockResolvedValue(ok({ entry: asha }));
+    const desk = await openDesk();
+    void desk.setStatus(asha, "IN_PROGRESS");
+    void desk.setStatus(ravi, "IN_PROGRESS");
+
+    second.resolve(refused(500, "INTERNAL"));
+    await settle();
+    desk.shortcut("callNext");
+    desk.shortcut("start");
+    expect(api.queue.callNext).not.toHaveBeenCalled();
+    expect(api.queue.setStatus).toHaveBeenCalledTimes(2);
+
+    first.resolve(refused(500, "INTERNAL"));
+    await settle();
+    desk.shortcut("callNext");
+    expect(api.queue.callNext).toHaveBeenCalledTimes(1);
+    await settle();
+  });
+
   it("starts the lowest waiting token, and says when there is nothing to act on", async () => {
     api.queue.live.mockResolvedValue(
       live(MAIN, [entry({ id: "e3", tokenNumber: 3 }), entry({ id: "e2", tokenNumber: 2, status: "NOTIFIED" })]),
