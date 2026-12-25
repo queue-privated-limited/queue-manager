@@ -249,6 +249,24 @@ describe("operator desk", () => {
       await waitFor(() => expect(keyboardFocus()).toBe("Refresh"));
     });
 
+    it.each(["OPERATOR", "SERVICE_PROVIDER"])("stays Try again while the locations reload, and a second Enter does nothing, for the role %s", async (role) => {
+      auth.state.user.role = role;
+      const locations = deferred();
+      const onSetUpClinic = vi.fn();
+      api.on("GET", "/queue/locations", broken(), locations.reply);
+      await render(<OperatorQueueView onSetUpClinic={onSetUpClinic} />);
+      await keyTryAgain();
+      expect(screen.getByText("Loading the desk...")).toBeTruthy();
+      expect(screen.queryByText(/no locations yet|No service locations/)).toBeNull();
+      expect(keyboardFocus()).toBe("Try again");
+      await enter("Try again");
+      expect(api.callsTo("GET", "/queue/locations")).toHaveLength(2);
+      expect(onSetUpClinic).not.toHaveBeenCalled();
+      await act(async () => locations.resolve(broken()));
+      expect(await screen.findByText("Unavailable.")).toBeTruthy();
+      expect(keyboardFocus()).toBe("Try again");
+    });
+
     it.each(["/queue/live", "/queue/locations"])("stays on Try again when %s fails again", async (path) => {
       api.on("GET", path, broken(), broken());
       await render(<OperatorQueueView />);
