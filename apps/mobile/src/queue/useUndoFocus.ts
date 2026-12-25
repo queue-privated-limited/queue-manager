@@ -198,6 +198,7 @@ export function useUndoFocus({
     },
     undoButton: {
       takeFocus: focusTarget?.to === "undo",
+      pressAtOnce: true, // its offer is short
       onFocus: () => setUndoFocused(true),
       onBlur: () => setUndoFocused(false),
     },

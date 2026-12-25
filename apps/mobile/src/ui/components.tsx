@@ -22,6 +22,7 @@ import {
   Text,
   TextInput,
   View,
+  type GestureResponderEvent,
   type StyleProp,
   type SwitchProps,
   type TextInputProps,
@@ -135,7 +136,12 @@ export function DarkSurface({ dark = true, children }: { dark?: boolean; childre
   return <DarkSurfaceContext.Provider value={dark}>{children}</DarkSurfaceContext.Provider>;
 }
 
-const FocusWithinContext = createContext<{ onFocusChange: (focused: boolean) => void; onFocusLost?: () => void; hideRing: boolean } | null>(null);
+const FocusWithinContext = createContext<{
+  onFocusChange: (focused: boolean) => void;
+  onFocusLost?: () => void;
+  hideRing: boolean;
+  announce?: (message: string) => void;
+} | null>(null);
 
 /**
  * Tells a screen when keyboard focus enters or leaves the controls it wraps (QM-210): each control that
@@ -149,20 +155,26 @@ const FocusWithinContext = createContext<{ onFocusChange: (focused: boolean) => 
  *
  * `hideRing` hides the focus ring in it, and in any FocusWithin inside: for a control that keeps focus
  * after a touch (see Button's takeFocus).
+ *
+ * `announce` is the screen's announcer (useAnnouncer), for a Button in it, or in any FocusWithin inside, to
+ * say that it refused a key (see Button's pressAtOnce). Give it wherever a button uses takeFocus.
  */
 export function FocusWithin({
   onFocusChange,
   onFocusLost,
   hideRing = false,
+  announce,
   children,
 }: {
   onFocusChange: (focused: boolean) => void;
   onFocusLost?: () => void;
   hideRing?: boolean;
+  announce?: (message: string) => void;
   children: ReactNode;
 }) {
   const outer = useContext(FocusWithinContext);
-  return <FocusWithinContext.Provider value={{ onFocusChange, onFocusLost, hideRing: hideRing || Boolean(outer?.hideRing) }}>{children}</FocusWithinContext.Provider>;
+  const value = { onFocusChange, onFocusLost, hideRing: hideRing || Boolean(outer?.hideRing), announce: announce ?? outer?.announce };
+  return <FocusWithinContext.Provider value={value}>{children}</FocusWithinContext.Provider>;
 }
 
 /**
@@ -313,6 +325,30 @@ export function SwitchRow({ style, children, value, onValueChange, disabled, acc
 /** The press of a button that is working on its last one and can't be disabled (see Button's busy). */
 const refusePress = () => undefined;
 
+/** How long a button refuses keys after its screen moved focus to it: long enough to see that it moved. */
+const FOCUS_SETTLE_MS = 1000;
+
+/**
+ * Whether a press came from a key, or a screen reader's activation, not a touch or click. A browser's click
+ * has detail 0 then. Natively it is a click event, without the touches of a touch.
+ */
+function pressedByKey(event: GestureResponderEvent): boolean {
+  const native = event.nativeEvent as { detail?: number; touches?: unknown };
+  return Platform.OS === "web" ? native.detail === 0 : native.touches === undefined;
+}
+
+/**
+ * A browser clicks the focused button again for each repeat of a held Enter, and for a held Space once it is
+ * let go, even on a button that got focus while the key was down. So a repeat presses nothing. Android
+ * clicks only the view the key went down on (View.onKeyDown, onKeyUp).
+ */
+const ignoreHeldKey = {
+  onKeyDown: (event: { nativeEvent: { key?: string; repeat?: boolean }; preventDefault: () => void }) => {
+    const { key, repeat } = event.nativeEvent;
+    if (repeat && (key === "Enter" || key === " ")) event.preventDefault();
+  },
+};
+
 type ButtonVariant = "primary" | "secondary" | "danger";
 
 export function Button({
@@ -326,11 +362,12 @@ export function Button({
   style,
   accessibilityLabel,
   takeFocus = false,
+  pressAtOnce = false,
   onFocus,
   onBlur,
 }: {
   label: string;
-  onPress: () => void;
+  onPress: (event: GestureResponderEvent) => void;
   variant?: ButtonVariant;
   loading?: boolean;
   /** Shown while loading, e.g. "Saving..." (defaults to the label). */
@@ -357,6 +394,13 @@ export function Button({
    * ask for focus only while a keyboard is in use (see FocusWithin), or a tap would show the ring.
    */
   takeFocus?: boolean;
+  /**
+   * QM-210: focus given by takeFocus often comes as another control goes, so an Enter meant for that one
+   * can land here. The button therefore refuses keys for its first second with such focus, and tells
+   * screen readers. Touches and clicks are never refused. Set this for a button where a quick press is
+   * wanted and does no harm, such as Undo.
+   */
+  pressAtOnce?: boolean;
   onFocus?: () => void;
   onBlur?: () => void;
 }) {
@@ -370,13 +414,28 @@ export function Button({
   useEffect(() => {
     if (takeFocus && !android) ref.current?.focus();
   }, [takeFocus, android]);
+  const within = useContext(FocusWithinContext);
+  /** When takeFocus last gave this button focus, until focus leaves. */
+  const givenFocusAt = useRef<number | null>(null);
+  const press = (event: GestureResponderEvent) => {
+    const settling = givenFocusAt.current !== null && Date.now() - givenFocusAt.current < FOCUS_SETTLE_MS;
+    if (settling && pressedByKey(event)) within?.announce?.(`Focus just moved to ${a11y.accessibilityLabel}. Press again to use it.`);
+    else onPress(event);
+  };
   return (
     <FocusPressable
       ref={ref}
+      {...(Platform.OS === "web" ? ignoreHeldKey : null)}
       hasTVPreferredFocus={android && takeFocus}
-      onFocus={onFocus}
-      onBlur={onBlur}
-      onPress={keepsFocus ? refusePress : onPress}
+      onFocus={() => {
+        if (takeFocus && !pressAtOnce) givenFocusAt.current = Date.now();
+        onFocus?.();
+      }}
+      onBlur={() => {
+        givenFocusAt.current = null;
+        onBlur?.();
+      }}
+      onPress={keepsFocus ? refusePress : press}
       android_disableSound={keepsFocus}
       disabled={inactive && !keepsFocus}
       accessibilityRole="button"

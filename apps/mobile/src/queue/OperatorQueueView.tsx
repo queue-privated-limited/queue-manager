@@ -617,7 +617,11 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     </View>
   );
   // QM-210: tells the desk when keyboard focus is in the queue section.
-  const queueSection = <FocusWithin onFocusChange={onQueueFocusChange} hideRing={hideRing}>{queue}</FocusWithin>;
+  const queueSection = (
+    <FocusWithin onFocusChange={onQueueFocusChange} hideRing={hideRing} announce={announce}>
+      {queue}
+    </FocusWithin>
+  );
 
   const issuedEntry = issued ? entries.find((e) => e.id === issued.entryId) : undefined;
   const intake = (
