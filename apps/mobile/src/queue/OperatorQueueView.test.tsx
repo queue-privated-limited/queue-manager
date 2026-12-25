@@ -739,6 +739,52 @@ describe("operator desk", () => {
       await waitFor(() => expect(hasFocus(button("Start token 3"))).toBe(true));
     });
 
+    /** Enter, Space or a screen reader's activation: Android sends a click, which has no touches. */
+    const enter = (name: string) => fireEvent(button(name), "press", { nativeEvent: {} });
+    const patches = () => api.calls.filter((c) => c.method === "PATCH");
+
+    it("starts no one when Enter, meant for Undo, comes just after the offer ran out", async () => {
+      await keyedNoShowOnTimers();
+      await offerRunsOut();
+      await waitFor(() => expect(keyboardFocus()).toBe("Start token 3"));
+      await enter("Start token 3");
+      expect(patches()).toHaveLength(1); // the No-show
+      expect(announce).toHaveBeenCalledWith("Focus just moved to Start token 3. Press again to use it.");
+
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+      });
+      api.on("PATCH", "/queue/e3/status", json({ entry: meera }));
+      await enter("Start token 3");
+      await waitFor(() => expect(patches()).toHaveLength(2));
+    });
+
+    it("acts at once on a tap where focus just moved", async () => {
+      await keyedNoShowOnTimers();
+      await offerRunsOut();
+      await waitFor(() => expect(keyboardFocus()).toBe("Start token 3"));
+      api.on("PATCH", "/queue/e3/status", json({ entry: meera }));
+      await fireEvent.press(button("Start token 3"));
+      await waitFor(() => expect(patches()).toHaveLength(2));
+    });
+
+    it("acts at once on Enter on Undo, whose offer is short", async () => {
+      await keyedNoShowOnTimers();
+      await enter("Undo: Token 2 marked as missed.");
+      await waitFor(() => expect(patches()).toHaveLength(2));
+    });
+
+    it("leaves the neighbour alone when Enter is pressed twice on Confirm removing", async () => {
+      api.on("GET", "/queue/live", live([asha, ravi, meera]), live([asha, meera]));
+      api.on("PATCH", "/queue/e2/status", json({ entry: ravi }));
+      await render(<OperatorQueueView />);
+      await keyPress("Remove token 2");
+      await keyPress("Confirm removing token 2");
+      await waitFor(() => expect(keyboardFocus()).toBe("Start token 3"));
+      await enter("Start token 3");
+      expect(patches()).toHaveLength(1); // the removal
+    });
+
     it("stays put when the offer runs out after a tap outside the queue", async () => {
       await keyedNoShowOnTimers();
       // A walk-in chip takes no focus from a tap, so Undo keeps it with no blur; the touch is what tells.

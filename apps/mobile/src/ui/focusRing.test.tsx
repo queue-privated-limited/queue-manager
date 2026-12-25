@@ -236,6 +236,82 @@ describe("Button takeFocus (QM-210)", () => {
 });
 
 /**
+ * QM-210: a screen moves focus as the control that had it goes, so an Enter meant for that control can land
+ * on the next one. Native clicks carry no touches; a browser's have detail 0 from a key, 1 or more from a pointer.
+ */
+describe("Button just given focus by its screen (QM-210)", () => {
+  const os = Platform.OS;
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    Platform.OS = os;
+  });
+  const start = () => screen.getByRole("button", { name: "Start" });
+
+  describe.each([
+    ["android", {}, { touches: [] }],
+    ["web", { detail: 0 }, { detail: 1 }],
+  ] as const)("on %s", (platform, key, pointer) => {
+    const press = (nativeEvent: object) => fireEvent(start(), "press", { nativeEvent });
+    async function moved(props: { pressAtOnce?: boolean } = {}) {
+      Platform.OS = platform;
+      const onPress = vi.fn();
+      const button = (takeFocus: boolean) => <Button label="Start" onPress={onPress} takeFocus={takeFocus} {...props} />;
+      await render(button(false));
+      await screen.rerender(button(true));
+      await screen.rerender(button(false));
+      expect(keyboardFocus()).toBe("Start");
+      return onPress;
+    }
+
+    it("refuses a key for a second, then takes it", async () => {
+      const onPress = await moved();
+      vi.advanceTimersByTime(900);
+      await press(key);
+      expect(onPress).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(100);
+      await press(key);
+      expect(onPress).toHaveBeenCalledTimes(1);
+    });
+
+    it("never refuses a tap or click", async () => {
+      const onPress = await moved();
+      await press(pointer);
+      expect(onPress).toHaveBeenCalledTimes(1);
+    });
+
+    it("takes a key at once with pressAtOnce, and after the operator left and came back", async () => {
+      const undo = await moved({ pressAtOnce: true });
+      await press(key);
+      expect(undo).toHaveBeenCalledTimes(1);
+      await screen.unmount();
+
+      const onPress = await moved();
+      await fireEvent(start(), "blur");
+      await fireEvent(start(), "focus");
+      await press(key);
+      expect(onPress).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // A browser clicks the focused button again for each repeat of a held Enter. Android clicks on release.
+  it.each([
+    ["Enter", true, true],
+    [" ", true, true],
+    ["Enter", false, false],
+    ["Tab", true, false],
+  ])("on the web, for the key %j with repeat %s, cancels the press: %s", async (key, repeat, cancelled) => {
+    Platform.OS = "web";
+    await render(<Button label="Start" onPress={() => undefined} />);
+    const preventDefault = vi.fn();
+    await fireEvent(start(), "keyDown", { nativeEvent: { key, repeat }, key, repeat, preventDefault });
+    expect(preventDefault).toHaveBeenCalledTimes(cancelled ? 1 : 0);
+  });
+});
+
+/**
  * QM-210: Android moves keyboard focus off a view when it is disabled, to the first control on the page,
  * and gives none to a disabled view. So a button that works on its press stays enabled there, and
  * refuses presses itself; only a button that is unavailable is disabled.
