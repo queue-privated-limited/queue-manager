@@ -124,6 +124,15 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   const [chimeOn, setChimeOn] = useState(() => !(chime?.muted ?? true));
   const [shortcutsOn, setShortcutsOn] = useState(() => !readFlag(browserStorage(), SHORTCUTS_OFF_KEY));
   const [helpOpen, setHelpOpen] = useState(false);
+  // QM-235: Try again stays itself while the locations reload. The controller clears the error first, and a
+  // provider's focused button would become Set up your clinic, for a second Enter to press.
+  const [retrying, setRetrying] = useState(false);
+  async function retryLocations() {
+    if (retrying) return;
+    setRetrying(true);
+    await desk.loadLocations();
+    setRetrying(false);
+  }
   const helpButton = useRef<ComponentRef<typeof Pressable>>(null);
   const nameField = useRef<ComponentRef<typeof TextInput>>(null);
 
@@ -237,10 +246,10 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
   const queueState = deskQueueState(state);
 
   // QM-67: a provider with no location yet sets one up in the Clinic tab; there is no one to ask.
-  if (locations.length === 0 && !error && user?.role === "SERVICE_PROVIDER") {
+  if (locations.length === 0 && !error && !retrying && user?.role === "SERVICE_PROVIDER") {
     return (
-      // QM-235: this shows in Try again's place while the locations reload, and React keeps the button there,
-      // focus included, so both are wrapped alike.
+      // QM-235: this can take Try again's place, and React then keeps the button, focus included, so both are
+      // wrapped alike.
       <FocusWithin {...tryAgainFocus}>
         <View style={styles.center}>
           <Text style={styles.muted}>You have no locations yet. Add your first one to start a queue.</Text>
@@ -254,10 +263,10 @@ export function OperatorQueueView({ onSetUpClinic }: { onSetUpClinic?: () => voi
     return (
       <FocusWithin {...tryAgainFocus}>
         <View style={styles.center}>
-          <Text style={error ? styles.error : styles.muted} accessibilityRole={error || accessLostNote ? "alert" : undefined}>
-            {error ?? accessLostNote ?? "No service locations are assigned to your account yet. Ask your provider to add you."}
+          <Text style={error ? styles.error : styles.muted} accessibilityRole={!retrying && (error || accessLostNote) ? "alert" : undefined}>
+            {retrying ? "Loading the desk..." : error ?? accessLostNote ?? "No service locations are assigned to your account yet. Ask your provider to add you."}
           </Text>
-          <Button label="Try again" variant="secondary" onPress={() => void desk.loadLocations()} />
+          <Button label="Try again" variant="secondary" onPress={() => void retryLocations()} />
         </View>
       </FocusWithin>
     );

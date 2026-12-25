@@ -37,8 +37,8 @@ export function operatorIsTyping(): boolean {
  *
  * The screen calls `holdFocus` as an action's button is pressed. It gives `focusTarget` to the matching
  * Button's takeFocus, `undoButton` to the Undo button, `onQueueFocusChange` to a FocusWithin around the
- * queue, `hideRing` too, `rowFocus` to one around each row, `tryAgainFocus` to one around each Try again, and `deskTouches` to its root View. A request ends once
- * focus lands in the queue, or at a touch.
+ * queue, `hideRing` too, `rowFocus` to one around each row, `tryAgainFocus` to one around each Try again, and
+ * `deskTouches` to its root View. A request ends once focus lands in the queue, or at a touch.
  */
 export function useUndoFocus({
   undo,
@@ -180,7 +180,7 @@ export function useUndoFocus({
     /** For a FocusWithin around one row, listed or missed, inside the queue's: its focus is the queue's too. */
     rowFocus: (entryId: string) => focusWithin(entryId),
     /**
-     * For a FocusWithin around a Try again, the queue's or the locations' (QM-235). It goes once the load
+     * For a FocusWithin around a Try again, the queue's or the locations' (QM-235), or the Set up your clinic in its place. It goes once the load
      * succeeds. Refresh is there by then, and a late Enter meant for Try again does no harm on it.
      */
     tryAgainFocus: focusWithin(null),

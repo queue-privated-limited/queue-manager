@@ -422,7 +422,7 @@ describe("SwitchRow while it works (QM-235)", () => {
   });
   const onValueChange = vi.fn();
   const row = (busy: boolean) => (
-    <SwitchRow value={false} onValueChange={onValueChange} accessibilityLabel="Alerts" {...{ busy }}>
+    <SwitchRow value={false} onValueChange={onValueChange} accessibilityLabel="Alerts" busy={busy}>
       <Text>Alerts</Text>
     </SwitchRow>
   );
