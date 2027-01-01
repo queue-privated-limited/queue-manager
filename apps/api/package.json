@@ -22,7 +22,7 @@
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "@qm/shared": "*",
-    "@sentry/nextjs": "^11.29.0",
+    "@sentry/nextjs": "^11.30.0",
     "dotenv": "^18.0.10",
     "jose": "^6.3.1",
     "next": "^16.5.3",
@@ -38,7 +38,7 @@
     "@types/react-dom": "^19.1.0",
     "@vitest/coverage-v8": "^5.1.2",
     "prisma": "^7.10.1",
-    "tsx": "^4.23.16",
+    "tsx": "^4.23.17",
     "typescript": "~7.1.2",
     "vitest": "^5.1.2"
   }
